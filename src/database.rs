@@ -13,6 +13,7 @@ use crate::file::pager::Pager;
 use crate::file::{journal, record};
 use crate::schema::{self, Affinity, Index, Table, View};
 use crate::storage::{Lock, Storage};
+pub use crate::file::crypt::Key;
 pub use crate::file::wal::Mode as CheckpointMode;
 use crate::value::Value;
 pub use crate::sql::exec::QueryResult;
@@ -189,7 +190,36 @@ impl Database {
     #[cfg(any(windows, unix))]
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Database> {
         let path = path.as_ref();
-        Database::build(Box::new(crate::storage::FileStorage::open_read_only(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()))
+        Database::build(Box::new(crate::storage::FileStorage::open_read_only(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()), None)
+    }
+
+    /// Opens an encrypted file (SQLCipher 4's format, 4 KB pages) for reading. A wrong key, or a
+    /// changed or damaged page, is refused: nothing is read as data without its HMAC checked.
+    #[cfg(any(windows, unix))]
+    pub fn open_encrypted(path: impl AsRef<std::path::Path>, key: &Key) -> Result<Database> {
+        let path = path.as_ref();
+        Database::build(Box::new(crate::storage::FileStorage::open_read_only(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()), Some(key))
+    }
+
+    /// Opens an encrypted file for reading and writing.
+    #[cfg(any(windows, unix))]
+    pub fn open_writable_encrypted(path: impl AsRef<std::path::Path>, key: &Key) -> Result<Database> {
+        let path = path.as_ref();
+        Database::build(Box::new(crate::storage::FileStorage::open_read_write(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()), Some(key))
+    }
+
+    /// Makes a new, empty encrypted `.phdb` (a SQLCipher 4 file: 4 KB pages, 80 bytes kept on each
+    /// page for its IV and HMAC, a random salt) and opens it for writing. The file must not exist.
+    #[cfg(any(windows, unix))]
+    pub fn create_encrypted(path: impl AsRef<std::path::Path>, key: &Key) -> Result<Database> {
+        use crate::file::crypt::{Codec, DEFAULT_PAGE_SIZE, RESERVE};
+        let path = path.as_ref();
+        let storage = crate::storage::FileStorage::create_new(path)?;
+        let codec = Codec::new(key, Codec::new_salt()?, DEFAULT_PAGE_SIZE);
+        storage.write_at(0, &codec.encrypted(1, &empty_file(DEFAULT_PAGE_SIZE, RESERVE as u8))?)?;
+        storage.sync()?;
+        drop(storage);
+        Self::open_writable_encrypted(path, key)
     }
 
     /// Opens a SQLite or `.phdb` file for reading and writing. A transaction that was cut off
@@ -201,7 +231,7 @@ impl Database {
     #[cfg(any(windows, unix))]
     pub fn open_writable(path: impl AsRef<std::path::Path>) -> Result<Database> {
         let path = path.as_ref();
-        Database::build(Box::new(crate::storage::FileStorage::open_read_write(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()))
+        Database::build(Box::new(crate::storage::FileStorage::open_read_write(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()), None)
     }
 
     /// Makes a new, empty `.phdb` (a SQLite 3 file marked as Phai's) and opens it for writing.
@@ -210,7 +240,7 @@ impl Database {
     pub fn create(path: impl AsRef<std::path::Path>) -> Result<Database> {
         let path = path.as_ref();
         let storage = crate::storage::FileStorage::create_new(path)?;
-        storage.write_at(0, &empty_file(4096))?;
+        storage.write_at(0, &empty_file(4096, 0))?;
         storage.sync()?;
         drop(storage);
         Self::open_writable(path)
@@ -218,17 +248,17 @@ impl Database {
 
     /// A new, empty database held in memory.
     pub fn in_memory() -> Result<Database> {
-        Database::from_storage(Box::new(crate::storage::MemoryStorage::new(empty_file(4096))), DEFAULT_CACHE_PAGES)
+        Database::from_storage(Box::new(crate::storage::MemoryStorage::new(empty_file(4096, 0))), DEFAULT_CACHE_PAGES)
     }
 
     /// Opens a database on any storage, with a cache of `cache_pages` pages.
     pub fn from_storage(storage: Box<dyn Storage>, cache_pages: usize) -> Result<Database> {
-        Database::build(storage, cache_pages, None)
+        Database::build(storage, cache_pages, None, None)
     }
 
     /// Opens a database holding SHARED while it reads the header and the schema, after rolling
     /// back a cut-off transaction.
-    fn build(storage: Box<dyn Storage>, cache_pages: usize, path: Option<PathBuf>) -> Result<Database> {
+    fn build(storage: Box<dyn Storage>, cache_pages: usize, path: Option<PathBuf>, key: Option<&Key>) -> Result<Database> {
         #[cfg(any(windows, unix))]
         let jpath = path.as_deref().map(|p| side(p, "-journal"));
         #[cfg(not(any(windows, unix)))]
@@ -252,19 +282,36 @@ impl Database {
             }
         }
         // read_open gives the storage back on failure only by dropping it, which unlocks.
-        let db = Database::read_open(storage, cache_pages, path, jpath)?;
+        let db = Database::read_open(storage, cache_pages, path, jpath, key)?;
         db.held.set(Lock::Shared);
         db.unlock_if_idle();
         Ok(db)
     }
 
-    fn read_open(storage: Box<dyn Storage>, cache_pages: usize, path: Option<PathBuf>, journal: Option<PathBuf>) -> Result<Database> {
+    fn read_open(storage: Box<dyn Storage>, cache_pages: usize, path: Option<PathBuf>, journal: Option<PathBuf>, key: Option<&Key>) -> Result<Database> {
         let len = storage.len()?;
         if len < 100 {
             return Err(Error::NotADatabase(format!("it is {len} bytes, shorter than a SQLite header")));
         }
         let mut h = [0u8; 100];
-        storage.read_at(0, &mut h)?;
+        // An encrypted file: the salt is its first 16 bytes; page 1 decrypted (its HMAC checked)
+        // gives the header.
+        let codec = match key {
+            Some(k) => {
+                use crate::file::crypt::{Codec, DEFAULT_PAGE_SIZE, SALT};
+                let mut raw = vec![0u8; DEFAULT_PAGE_SIZE];
+                storage.read_at(0, &mut raw).map_err(|_| Error::NotADatabase("shorter than one encrypted page".into()))?;
+                let codec = Codec::new(k, raw[..SALT].try_into().expect("16 bytes"), DEFAULT_PAGE_SIZE);
+                let mut plain = vec![0u8; DEFAULT_PAGE_SIZE];
+                codec.decrypt(1, &raw, &mut plain).map_err(|_| Error::NotADatabase("the key is wrong, or this isn't an encrypted SQLCipher 4 file".into()))?;
+                h.copy_from_slice(&plain[..100]);
+                Some(Rc::new(codec))
+            }
+            None => {
+                storage.read_at(0, &mut h)?;
+                None
+            }
+        };
         let mut header = Header::parse(&h)?;
         let file_pages = u32::try_from(len / u64::from(header.page_size)).map_err(|_| corrupt("more pages than a SQLite file can have"))?;
         if file_pages == 0 {
@@ -278,7 +325,13 @@ impl Database {
         } else {
             None
         };
-        let pager = Pager::new(storage, header.page_size as usize, page_count, cache_pages);
+        if codec.is_some() && (header.page_size as usize != crate::file::crypt::DEFAULT_PAGE_SIZE || usize::from(header.reserved) != crate::file::crypt::RESERVE) {
+            return Err(Error::Unsupported("an encrypted file with settings other than SQLCipher 4's defaults (4 KB pages, 80 reserved bytes)".into()));
+        }
+        let mut pager = Pager::new(storage, header.page_size as usize, page_count, cache_pages);
+        if let Some(c) = codec {
+            pager.set_codec(c);
+        }
         if let (true, Some(p)) = (header.wal(), &path) {
             // WAL mode: the newest pages are in the -wal. Read through a snapshot of it.
             pager.set_wal(crate::file::wal::Wal::open(p, header.page_size as usize)?);
@@ -442,8 +495,7 @@ impl Database {
         let ps = self.pager.page_size();
         let file_count = |h: &Header| -> Result<u32> { Ok(if h.page_count_valid() { h.page_count } else { (s.len()? / ps as u64) as u32 }) };
         if !self.pager.is_wal() {
-            let mut h = [0u8; 100];
-            s.read_at(0, &mut h)?;
+            let h = self.file_header()?;
             let now: [u8; 20] = h[24..44].try_into().expect("20 bytes");
             if now == self.seen.get() && !self.stale.get() {
                 return Ok(());
@@ -476,11 +528,7 @@ impl Database {
         }
         let count = match self.pager.wal_page_count() {
             Some(n) => n,
-            None => {
-                let mut h = [0u8; 100];
-                s.read_at(0, &mut h)?;
-                file_count(&Header::parse(&h)?)?
-            }
+            None => file_count(&Header::parse(&self.file_header()?)?)?,
         };
         self.pager.reset(count);
         let header = Header::parse(self.pager.page(1)?[..100].try_into().expect("100 bytes"))?;
@@ -488,6 +536,24 @@ impl Database {
             return Err(Error::Unsupported("another program changed the file's page size (VACUUM): open it again".into()));
         }
         self.apply_header(header)
+    }
+
+    /// The first 100 bytes of the file as they stand on the disk now (not the cache): decrypted
+    /// for an encrypted file.
+    fn file_header(&self) -> Result<[u8; 100]> {
+        let s = self.pager.storage();
+        let mut h = [0u8; 100];
+        match self.pager.codec() {
+            Some(c) => {
+                let ps = self.pager.page_size();
+                let (mut raw, mut plain) = (vec![0u8; ps], vec![0u8; ps]);
+                s.read_at(0, &mut raw)?;
+                c.decrypt(1, &raw, &mut plain)?;
+                h.copy_from_slice(&plain[..100]);
+            }
+            None => s.read_at(0, &mut h)?,
+        }
+        Ok(h)
     }
 
     /// A header read again: kept, and the schema read again if its cookie moved.
@@ -823,7 +889,7 @@ impl Database {
             drop(jf);
         }
         for (n, data) in &dirty {
-            db.write_at(u64::from(n - 1) * ps as u64, data)?;
+            db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
         }
         let want = u64::from(self.pager.page_count()) * ps as u64;
         if db.len()? != want {
@@ -894,14 +960,14 @@ impl Database {
 }
 
 /// An empty database file of one page: the header and an empty sqlite_schema, marked as Phai's.
-fn empty_file(page_size: usize) -> Vec<u8> {
+fn empty_file(page_size: usize, reserved: u8) -> Vec<u8> {
     let mut b = vec![0u8; page_size];
     b[..16].copy_from_slice(MAGIC);
     let ps = if page_size == 65536 { 1u16 } else { page_size as u16 };
     b[16..18].copy_from_slice(&ps.to_be_bytes());
     b[18] = 1; // rollback journal
     b[19] = 1;
-    b[20] = 0; // reserved bytes
+    b[20] = reserved; // bytes kept at the end of each page (80 for an encrypted file)
     b[21] = 64;
     b[22] = 32;
     b[23] = 32;

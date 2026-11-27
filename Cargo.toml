@@ -12,6 +12,16 @@ name = "phai_database"
 path = "src/lib.rs"
 
 [dependencies]
+# Stage 4.5, encryption: SQLCipher 4's page codec and key slots, all from RustCrypto (MIT/Apache).
+aes = "0.8"
+cbc = "0.1"
+hmac = "0.12"
+sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+zeroize = "1"
+getrandom = "0.2"
 
 # File locks as SQLite takes them, so SQLite and phai-database can use one file at once.
 [target.'cfg(windows)'.dependencies]

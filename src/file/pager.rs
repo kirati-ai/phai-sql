@@ -55,6 +55,9 @@ pub(crate) struct Pager {
     undo: RefCell<Option<(HashMap<u32, Option<Rc<[u8]>>, BuildHasherDefault<PageHasher>>, u32)>>,
     /// In WAL mode: the -wal and -shm files, and the read's snapshot of them.
     wal: RefCell<Option<crate::file::wal::Wal>>,
+    /// An encrypted file: pages are decrypted as they are read from the file or the WAL, and
+    /// encrypted as they are written. The journal keeps pages as the file holds them (encrypted).
+    codec: Option<Rc<crate::file::crypt::Codec>>,
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -101,6 +104,7 @@ impl Pager {
             dirty: RefCell::new(HashMap::default()),
             undo: RefCell::new(None),
             wal: RefCell::new(None),
+            codec: None,
         }
     }
 
@@ -164,6 +168,22 @@ impl Pager {
     }
 
 
+    pub(crate) fn set_codec(&mut self, c: Rc<crate::file::crypt::Codec>) {
+        self.codec = Some(c);
+    }
+
+    pub(crate) fn codec(&self) -> Option<&crate::file::crypt::Codec> {
+        self.codec.as_deref()
+    }
+
+    /// Page `n`'s bytes as they go to the file: encrypted when the file is.
+    pub(crate) fn to_disk<'p>(&self, n: u32, data: &'p [u8]) -> Result<std::borrow::Cow<'p, [u8]>> {
+        Ok(match &self.codec {
+            Some(c) => std::borrow::Cow::Owned(c.encrypted(n, data)?),
+            None => std::borrow::Cow::Borrowed(data),
+        })
+    }
+
     pub(crate) fn set_wal(&self, w: crate::file::wal::Wal) {
         *self.wal.borrow_mut() = Some(w);
     }
@@ -215,6 +235,14 @@ impl Pager {
 
     /// Commits the transaction's pages as WAL frames.
     pub(crate) fn wal_commit(&self, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
+        let encrypted: Vec<(u32, Rc<[u8]>)>;
+        let pages = match &self.codec {
+            Some(c) => {
+                encrypted = pages.iter().map(|(n, p)| Ok((*n, Rc::from(c.encrypted(*n, p)?)))).collect::<Result<_>>()?;
+                &encrypted
+            }
+            None => pages,
+        };
         let mut w = self.wal.borrow_mut();
         w.as_mut().expect("in WAL mode").commit(pages, self.page_count.get())
     }
@@ -352,7 +380,14 @@ impl Pager {
                     Some(b) => b,
                     None => Rc::from(vec![0u8; self.page_size]),
                 };
-                w.read_page(at, Rc::get_mut(&mut buf).expect("unique"))?;
+                match &self.codec {
+                    Some(codec) => {
+                        let mut raw = vec![0u8; self.page_size];
+                        w.read_page(at, &mut raw)?;
+                        codec.decrypt(n, &raw, Rc::get_mut(&mut buf).expect("unique"))?;
+                    }
+                    None => w.read_page(at, Rc::get_mut(&mut buf).expect("unique"))?,
+                }
                 c.pages.insert(n, buf.clone());
                 c.order.push_back(n);
                 c.next_in_order = 0;
@@ -391,13 +426,20 @@ impl Pager {
         let mut first = None;
         for k in 0..count {
             let bytes = &scratch[k as usize * ps..(k as usize + 1) * ps];
-            let page: Rc<[u8]> = match c.make_room(ps) {
-                Some(mut buf) => {
-                    Rc::get_mut(&mut buf).expect("checked unique").copy_from_slice(bytes);
-                    buf
-                }
-                None => Rc::from(bytes),
+            let mut page: Rc<[u8]> = match c.make_room(ps) {
+                Some(b) => b,
+                None => Rc::from(vec![0u8; ps]),
             };
+            let buf = Rc::get_mut(&mut page).expect("unique");
+            match &self.codec {
+                Some(codec) => {
+                    if let Err(e) = codec.decrypt(n + k, bytes, buf) {
+                        c.scratch = scratch;
+                        return Err(e);
+                    }
+                }
+                None => buf.copy_from_slice(bytes),
+            }
             c.pages.insert(n + k, page.clone());
             c.order.push_back(n + k);
             if k == 0 {
