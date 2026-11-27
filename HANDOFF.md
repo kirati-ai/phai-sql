@@ -560,9 +560,10 @@ over 140,000.
 ### Not done yet
 
 - ~~Switching a file to WAL mode from phai-database~~: done, see "PRAGMA" below.
-- **FULL, RESTART and TRUNCATE checkpoints** (they wait for readers); PASSIVE only.
+- ~~FULL, RESTART and TRUNCATE checkpoints~~: done, see "Stage 4's gaps" below.
 - **synchronous = NORMAL** (a flush per checkpoint instead of per commit): every commit flushes.
-- The rest of the stage 4 list above: unix locks, the hour-long test, a read-only -shm.
+- The rest of the stage 4 list above: a read-only -shm. (Unix locks and the hour-long test: see
+  "Stage 4's gaps" below.)
 
 Clippy's one error, a stage 3 loop in the index delete (`write.rs`) whose body always returned,
 is now a plain block. The behaviour is the same.
@@ -591,3 +592,93 @@ Checked in tests/wal.rs:
 
 bench_write `--wal` now switches its file with phai-database's own PRAGMA: inserts 2.2×,
 updates 3.3×, deletes 2.3× SQLite's time.
+
+## 2026-11-27: stage 4's gaps, and a WAL bug the soak test found
+
+- **Checkpoints in all four of SQLite's modes.** Use `PRAGMA wal_checkpoint(PASSIVE | FULL |
+  RESTART | TRUNCATE)` or `Database::checkpoint_with(CheckpointMode::…)`.
+  - FULL holds WRITE and waits, up to the busy timeout, for readers of older snapshots.
+  - RESTART then waits until no reader is in the WAL, and starts it over.
+  - TRUNCATE also cuts the -wal to nothing.
+  - The answers match SQLite's: busy is 1 when a reader is in the way. RESTART gives the frame
+    counts from before it started over, and TRUNCATE gives (0, 0). `tests/wal.rs`
+    `checkpoint_modes` checks this, including a SQLite reader on an old snapshot and SQLite
+    truncating a WAL phai-database wrote.
+- **Locks on unix.** The same protocol through fcntl, on the same bytes, following os_unix.c:
+  SHARED goes through a read lock on PENDING, and EXCLUSIVE turns the read lock into a write
+  lock in place.
+  - On Linux and Android these are open-file-description locks, so two connections in one
+    process exclude each other, and closing one doesn't drop the other's locks. They also
+    conflict with SQLite's classic POSIX locks.
+  - Elsewhere they are classic POSIX locks: one connection per file per process.
+  - **They compile for Linux (x86_64-unknown-linux-musl) but have not been run**: there is no
+    Linux machine or WSL here. On Linux, run tests/concurrency.rs and tests/wal.rs, and
+    examples/soak.rs for an hour.
+- **examples/soak.rs, the blueprint's "done when".**
+  - The setup: rollback mode and WAL mode at once. Per file there are a SQLite writer and a
+    phai-database writer, running random transactions (pairs inserted, moves between rows,
+    deletes that put the sum back, rollbacks, rows big enough to overflow) with checkpoints in
+    every mode, and a reader of each kind checking every state.
+  - `-- minutes`, plus switches to narrow a failure down: SOAK_MODES, SOAK_PHAI_WRITER,
+    SOAK_SQLITE_WRITER, SOAK_CKPT, SOAK_AUTO, SOAK_CKPT_EVERY, SOAK_DIR.
+  - **Passed for 60 minutes.** Rollback mode: 59,426 phai-database and 18,615 SQLite commits,
+    about 600,000 reads. WAL mode: 16,180 and 153,496 commits, 70 checkpoints, about 670,000
+    reads. Both files ended with integrity_check ok and a sum of 0.
+- **The bug the soak test found** (within seconds, before the fix):
+  1. While a read read the file alone (the WAL all copied in), the page-to-frame map wasn't
+     grown.
+  2. This connection's next commit then marked the map complete, skipping frames other
+     programs had written meanwhile.
+  3. A later read took an older frame of a page that SQLite had changed: stale rows, and
+     then damage.
+
+  The map is now brought up to date before a commit adds its own frames.
+  `tests/wal.rs` `own_commit_after_reading_the_file_alone` reproduces the case in a fixed
+  order (it needs a SQLite reader that blocks the restart, and a cache emptied by another
+  program's commit).
+
+## 2026-11-27: speed, the first four changes of docs/speed-research.md
+
+1. **count(\*)** counts the full index with the fewest columns (one entry per row, far fewer
+   pages), walking children left to right so read-ahead works.
+2. **Scans of rowid tables use `Scan::next_row`:** the rowid and the record are borrowed from
+   the page, with no Entry or Rc per row. One-byte varints are read inline.
+3. **Writes allocate less:**
+   - `varint::push` and `record::encode_with` write straight from the values into one buffer.
+   - Index entries and records need no gathered Vec, and B-tree keys are borrowed.
+   - The one-row INSERT check no longer builds its values twice.
+4. **SELECTs are kept compiled by their text** (per Database, cleared whenever the schema is
+   read again), so running one again skips parsing and planning.
+   - **Found while adding it:** uncorrelated subqueries keep their result inside the plan. A kept
+     plan would have answered from old rows, or from other parameters. Those results now carry
+     the number of the run that made them.
+   - `tests/plans.rs` checks kept plans against SQLite: after changes here and in SQLite, after
+     a schema change in SQLite, after a rolled-back one here, and after ALTER. It fails without
+     the run numbers.
+   - The research worktree's plan cache had this bug; it was switched off in its tests.
+
+Measured on a quiet machine, each bench pinned to one core (`start /affinity 8`). Ratios are to
+SQLite's time; below 1 is faster:
+
+| Query or operation | Before | After |
+|---|---|---|
+| look up by id, normal locking | 0.6–1.0× | 0.5–0.6× |
+| look up by id, exclusive locking | 2× | 0.3× |
+| first screen of 50 rows, exclusive | about 1× | 0.3× |
+| count(\*) | 2.0× | 0.4–0.5× |
+| sum and avg over all | 1.2–1.5× | 1.1–1.2× |
+| filter without an index | 1.8× | 1.4–1.5× |
+| group by month | 1.1× | 0.9–1.0× |
+| sort without an index, top 10 | 1.7× | 1.7–1.8× (change #5 not done yet) |
+| count of an index range | 2.6–4× | 2.9–3.1× (change #6 not done yet) |
+| insert 100k rows, rollback / WAL | 2.4× / 2.2× | 1.5× / 1.4× |
+| update a tenth, rollback / WAL | 2.1× / 3.3× | 1.8× / 2.7× |
+| delete a tenth, rollback / WAL | 1.1× / 2.3× | 1.1× / 2.0× |
+
+Next, from docs/speed-research.md:
+- #5: sort keys in one buffer.
+- #6: text keys compared as bytes.
+- #7: leaf edits in place, for updates and deletes.
+- #8: the fill rule, which shrinks the file from 7.3 MB to about 6.0 MB.
+- #9: UPDATE and DELETE along one cursor.
+- Kept plans for INSERT, UPDATE and DELETE too.
