@@ -1,0 +1,141 @@
+//! The parsed statement.
+
+use crate::value::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Or,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Concat,
+    BitAnd,
+    BitOr,
+    Shl,
+    Shr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Pos,
+    Not,
+    BitNot,
+}
+
+#[derive(Clone, Debug)]
+pub enum Expr {
+    Lit(Value),
+    /// A parameter, numbered from 0.
+    Param(usize),
+    Col { table: Option<String>, name: String },
+    Unary(UnOp, Box<Expr>),
+    Bin(BinOp, Box<Expr>, Box<Expr>),
+    /// `a IS b`, `a IS NOT b` (`IS [NOT] DISTINCT FROM` turned into these).
+    Is { l: Box<Expr>, r: Box<Expr>, not: bool },
+    Between { e: Box<Expr>, lo: Box<Expr>, hi: Box<Expr>, not: bool },
+    InList { e: Box<Expr>, list: Vec<Expr>, not: bool },
+    InSelect { e: Box<Expr>, sel: Box<Select>, not: bool },
+    /// LIKE (glob false) or GLOB.
+    Like { e: Box<Expr>, pat: Box<Expr>, esc: Option<Box<Expr>>, not: bool, glob: bool },
+    Case { base: Option<Box<Expr>>, whens: Vec<(Expr, Expr)>, otherwise: Option<Box<Expr>> },
+    Cast(Box<Expr>, String),
+    Func { name: String, args: Vec<Expr>, star: bool, distinct: bool },
+    Exists(Box<Select>),
+    Subquery(Box<Select>),
+    Collate(Box<Expr>, String),
+}
+
+#[derive(Clone, Debug)]
+pub enum ResultCol {
+    Star,
+    TableStar(String),
+    /// An expression, its alias, and its text as written (the column's name without an alias).
+    Expr(Expr, Option<String>, String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Source {
+    Table { name: String, alias: Option<String> },
+    Sub { sel: Box<Select>, alias: Option<String> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinKind {
+    Inner,
+    Left,
+}
+
+#[derive(Clone, Debug)]
+pub struct Join {
+    pub kind: JoinKind,
+    pub natural: bool,
+    pub src: Source,
+    pub on: Option<Expr>,
+    pub using: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct From {
+    pub first: Source,
+    pub joins: Vec<Join>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Core {
+    Select { distinct: bool, cols: Vec<ResultCol>, from: Option<From>, filter: Option<Expr>, group: Vec<Expr>, having: Option<Expr> },
+    Values(Vec<Vec<Expr>>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compound {
+    UnionAll,
+    Union,
+    Intersect,
+    Except,
+}
+
+#[derive(Clone, Debug)]
+pub struct OrderTerm {
+    pub e: Expr,
+    pub desc: bool,
+    /// Some(true) for NULLS FIRST, Some(false) for NULLS LAST.
+    pub nulls_first: Option<bool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cte {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub sel: Select,
+}
+
+#[derive(Clone, Debug)]
+pub struct Select {
+    pub with: Vec<Cte>,
+    pub first: Core,
+    pub rest: Vec<(Compound, Core)>,
+    pub order: Vec<OrderTerm>,
+    pub limit: Option<Expr>,
+    pub offset: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Stmt {
+    Select(Select),
+    /// MySQL's SHOW TABLES.
+    ShowTables,
+    /// MySQL's SHOW COLUMNS FROM t, DESCRIBE t.
+    ShowColumns(String),
+    /// A statement that writes, kept for a clear error until stage 3.
+    Write(String),
+}

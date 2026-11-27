@@ -10,7 +10,25 @@ use crate::error::{corrupt, Result};
 /// One entry: a table row's rowid and record, or an index key's record (rowid 0).
 pub(crate) struct Entry {
     pub rowid: i64,
-    pub payload: Vec<u8>,
+    pub payload: Payload,
+}
+
+/// A record's bytes: still in its page when it fits there (no copy), or joined from overflow
+/// pages.
+pub(crate) enum Payload {
+    Local(Rc<[u8]>, usize, usize),
+    Owned(Vec<u8>),
+}
+
+impl std::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Payload::Local(page, start, end) => &page[*start..*end],
+            Payload::Owned(v) => v,
+        }
+    }
 }
 
 /// How much of a payload of `p` bytes stays on its page, with `u` usable bytes per page.
@@ -98,7 +116,7 @@ impl<'a> Scan<'a> {
     }
 
     /// A payload of `p` bytes starting at `start`, joined with its overflow pages.
-    fn payload(&self, page: &[u8], start: usize, p: u64, table_leaf: bool) -> Result<Vec<u8>> {
+    fn payload(&self, page: &Rc<[u8]>, start: usize, p: u64, table_leaf: bool) -> Result<Payload> {
         let u = self.usable;
         let limit = self.pager.page_count() as u64 * u as u64;
         if p > limit {
@@ -107,6 +125,9 @@ impl<'a> Scan<'a> {
         let p = p as usize;
         let local = local_size(p, u, table_leaf);
         let end = start.checked_add(local).filter(|&e| e <= page.len()).ok_or_else(|| corrupt("a payload runs past its page"))?;
+        if local == p {
+            return Ok(Payload::Local(page.clone(), start, end));
+        }
         let mut out = Vec::with_capacity(p);
         out.extend_from_slice(&page[start..end]);
         if local < p {
@@ -126,10 +147,10 @@ impl<'a> Scan<'a> {
                 next = u32_at(&ov, 0).expect("a page is longer than 4 bytes");
             }
         }
-        Ok(out)
+        Ok(Payload::Owned(out))
     }
 
-    fn leaf_entry(&self, page: &[u8], off: usize) -> Result<Entry> {
+    fn leaf_entry(&self, page: &Rc<[u8]>, off: usize) -> Result<Entry> {
         let short = || corrupt("a cell is cut short");
         let (p, n1) = varint::read(&page[off..]).ok_or_else(short)?;
         if self.index {
@@ -139,9 +160,130 @@ impl<'a> Scan<'a> {
         Ok(Entry { rowid: rowid as i64, payload: self.payload(page, off + n1 + n2, p, true)? })
     }
 
-    fn interior_key(&self, page: &[u8], off: usize) -> Result<Entry> {
+    fn interior_key(&self, page: &Rc<[u8]>, off: usize) -> Result<Entry> {
         let (p, n) = varint::read(page.get(off + 4..).unwrap_or(&[])).ok_or_else(|| corrupt("a cell is cut short"))?;
         Ok(Entry { rowid: 0, payload: self.payload(page, off + 4 + n, p, false)? })
+    }
+
+    /// The rowid of a table cell, or (for an interior page) its key.
+    fn table_key(page: &[u8], off: usize, leaf: bool) -> Result<i64> {
+        let at = if leaf {
+            let (_, n) = varint::read(&page[off..]).ok_or_else(|| corrupt("a cell is cut short"))?;
+            off + n
+        } else {
+            off + 4
+        };
+        let (k, _) = varint::read(page.get(at..).unwrap_or(&[])).ok_or_else(|| corrupt("a cell is cut short"))?;
+        Ok(k as i64)
+    }
+
+    /// The first cell of the top page for which `ge` holds (cells are in key order, so `ge` is
+    /// false and then true), or the cell count if none.
+    fn first_ge(&self, ge: &mut dyn FnMut(&Scan<'a>, &Frame, usize) -> Result<bool>) -> Result<usize> {
+        let f = self.stack.last().expect("a page was entered");
+        let (mut lo, mut hi) = (0, f.cells);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if ge(self, f, mid)? {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        Ok(lo)
+    }
+
+    /// Places a table scan so that it goes on from the first row whose rowid is at least `start`.
+    pub(crate) fn seek_rowid(&mut self, start: i64) -> Result<()> {
+        self.stack.clear();
+        self.entered = 0;
+        self.started = true;
+        self.failed = false;
+        self.enter(self.root)?;
+        loop {
+            let leaf = self.stack.last().expect("entered").leaf;
+            let i = self.first_ge(&mut |_, f, i| Ok(Self::table_key(&f.page, f.cell_offset(i)?, f.leaf)? >= start))?;
+            let f = self.stack.last_mut().expect("entered");
+            if leaf {
+                f.next = i;
+                return Ok(());
+            }
+            let child = if i < f.cells {
+                let off = f.cell_offset(i)?;
+                u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+            } else {
+                u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+            };
+            f.next = i + 1;
+            self.enter(child)?;
+        }
+    }
+
+    /// Places an index scan so that it goes on from the first entry that `cmp` doesn't put
+    /// before the key (`cmp` compares an entry's values with the key).
+    pub(crate) fn seek_index(&mut self, cmp: &dyn Fn(&[u8]) -> Result<std::cmp::Ordering>) -> Result<()> {
+        self.stack.clear();
+        self.entered = 0;
+        self.started = true;
+        self.failed = false;
+        self.enter(self.root)?;
+        loop {
+            let leaf = self.stack.last().expect("entered").leaf;
+            let i = self.first_ge(&mut |s, f, i| {
+                let off = f.cell_offset(i)?;
+                let e = if f.leaf { s.leaf_entry(&f.page, off)? } else { s.interior_key(&f.page, off)? };
+                Ok(cmp(&e.payload)? != std::cmp::Ordering::Less)
+            })?;
+            let f = self.stack.last_mut().expect("entered");
+            if leaf {
+                f.next = i;
+                return Ok(());
+            }
+            let child = if i < f.cells {
+                let off = f.cell_offset(i)?;
+                f.key_due = true;
+                u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+            } else {
+                u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+            };
+            f.next = i + 1;
+            self.enter(child)?;
+        }
+    }
+
+    /// How many entries the tree holds, counted from the page headers without reading a
+    /// payload.
+    pub(crate) fn count_entries(&mut self) -> Result<u64> {
+        self.entered = 0;
+        self.started = true;
+        let mut todo = vec![self.root];
+        let mut n = 0u64;
+        while let Some(pgno) = todo.pop() {
+            self.stack.clear();
+            self.enter(pgno)?;
+            let f = self.stack.pop().expect("just entered");
+            if f.leaf || self.index {
+                n += f.cells as u64;
+            }
+            if !f.leaf {
+                for i in 0..f.cells {
+                    let off = f.cell_offset(i)?;
+                    todo.push(u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?);
+                }
+                todo.push(u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered"));
+            }
+        }
+        self.stack.clear();
+        Ok(n)
+    }
+
+    /// The row with this rowid, if there is one.
+    pub(crate) fn lookup(&mut self, rowid: i64) -> Result<Option<Entry>> {
+        self.seek_rowid(rowid)?;
+        match self.step()? {
+            Some(e) if e.rowid == rowid => Ok(Some(e)),
+            _ => Ok(None),
+        }
     }
 
     fn step(&mut self) -> Result<Option<Entry>> {

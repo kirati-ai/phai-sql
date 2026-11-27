@@ -1,0 +1,877 @@
+//! Tokens into a statement, following the grammar of sqlite.org/lang.html, with the MySQL forms
+//! Thai PHP programmers write (backquotes, `LIMIT a, b`, `SHOW TABLES`, `DESCRIBE t`, `<=>`).
+
+use super::ast::*;
+use super::lexer::{tokenize, Token, K};
+use crate::error::{Error, Result};
+use crate::value::Value;
+
+/// Words that end an expression or can't be an alias without AS.
+const RESERVED: &[&str] = &[
+    "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "INTERSECT", "EXCEPT", "ON", "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "AS", "AND", "OR", "NOT",
+    "IS", "IN", "LIKE", "GLOB", "BETWEEN", "ESCAPE", "COLLATE", "ASC", "DESC", "SELECT", "VALUES", "WINDOW", "CASE", "WHEN", "THEN", "ELSE", "END", "NULLS", "ISNULL", "NOTNULL", "INDEXED",
+];
+
+pub fn parse(sql: &str) -> Result<Stmt> {
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new() };
+    let stmt = p.statement()?;
+    while p.eat_op(";") {}
+    if p.peek().k != K::End {
+        return Err(p.syntax());
+    }
+    Ok(stmt)
+}
+
+struct Parser<'a> {
+    sql: &'a str,
+    toks: Vec<Token>,
+    pos: usize,
+    /// Parameters numbered so far.
+    params: usize,
+    named: Vec<(String, usize)>,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> &Token {
+        &self.toks[self.pos]
+    }
+
+    fn peek_at(&self, n: usize) -> &Token {
+        &self.toks[(self.pos + n).min(self.toks.len() - 1)]
+    }
+
+    fn next(&mut self) -> Token {
+        let t = self.toks[self.pos].clone();
+        if t.k != K::End {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn syntax(&self) -> Error {
+        let t = self.peek();
+        if t.k == K::End {
+            Error::Sql("incomplete input".into())
+        } else {
+            Error::Sql(format!("near \"{}\": syntax error", &self.sql[t.start..t.end]))
+        }
+    }
+
+    fn is_kw(&self, kw: &str) -> bool {
+        let t = self.peek();
+        t.k == K::Word && t.text.eq_ignore_ascii_case(kw)
+    }
+
+    fn is_kw_at(&self, n: usize, kw: &str) -> bool {
+        let t = self.peek_at(n);
+        t.k == K::Word && t.text.eq_ignore_ascii_case(kw)
+    }
+
+    fn eat_kw(&mut self, kw: &str) -> bool {
+        if self.is_kw(kw) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_kw(&mut self, kw: &str) -> Result<()> {
+        if self.eat_kw(kw) {
+            Ok(())
+        } else {
+            Err(self.syntax())
+        }
+    }
+
+    fn is_op(&self, op: &str) -> bool {
+        let t = self.peek();
+        t.k == K::Op && t.text == op
+    }
+
+    fn eat_op(&mut self, op: &str) -> bool {
+        if self.is_op(op) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_op(&mut self, op: &str) -> Result<()> {
+        if self.eat_op(op) {
+            Ok(())
+        } else {
+            Err(self.syntax())
+        }
+    }
+
+    fn reserved(&self) -> bool {
+        let t = self.peek();
+        t.k == K::Word && RESERVED.iter().any(|r| t.text.eq_ignore_ascii_case(r))
+    }
+
+    /// A name: a bare word that isn't reserved, a quoted name, or a string.
+    fn name(&mut self) -> Result<String> {
+        let t = self.peek();
+        match t.k {
+            K::Word if !self.reserved() => Ok(self.next().text),
+            K::Quoted | K::Str => Ok(self.next().text),
+            _ => Err(self.syntax()),
+        }
+    }
+
+    fn statement(&mut self) -> Result<Stmt> {
+        if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+            return Ok(Stmt::Select(self.select()?));
+        }
+        if self.is_kw("SHOW") {
+            self.pos += 1;
+            if self.eat_kw("TABLES") {
+                return Ok(Stmt::ShowTables);
+            }
+            self.eat_kw("FULL");
+            if self.eat_kw("COLUMNS") || self.eat_kw("FIELDS") {
+                if !self.eat_kw("FROM") {
+                    self.expect_kw("IN")?;
+                }
+                return Ok(Stmt::ShowColumns(self.name()?));
+            }
+            return Err(self.syntax());
+        }
+        if self.is_kw("DESCRIBE") || (self.is_kw("DESC") && matches!(self.peek_at(1).k, K::Word | K::Quoted)) {
+            self.pos += 1;
+            return Ok(Stmt::ShowColumns(self.name()?));
+        }
+        for w in ["INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "BEGIN", "COMMIT", "ROLLBACK", "VACUUM", "PRAGMA", "ATTACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE"] {
+            if self.is_kw(w) {
+                while self.peek().k != K::End {
+                    self.pos += 1;
+                }
+                return Ok(Stmt::Write(w.to_string()));
+            }
+        }
+        Err(self.syntax())
+    }
+
+    fn select(&mut self) -> Result<Select> {
+        let mut with = Vec::new();
+        if self.eat_kw("WITH") {
+            if self.eat_kw("RECURSIVE") {
+                return Err(Error::Unsupported("WITH RECURSIVE (a later stage)".into()));
+            }
+            loop {
+                let name = self.name()?;
+                let mut columns = Vec::new();
+                if self.eat_op("(") {
+                    loop {
+                        columns.push(self.name()?);
+                        if !self.eat_op(",") {
+                            break;
+                        }
+                    }
+                    self.expect_op(")")?;
+                }
+                self.expect_kw("AS")?;
+                self.eat_kw("NOT");
+                self.eat_kw("MATERIALIZED");
+                self.expect_op("(")?;
+                let sel = self.select()?;
+                self.expect_op(")")?;
+                with.push(Cte { name, columns, sel });
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+        }
+        let first = self.core()?;
+        let mut rest = Vec::new();
+        loop {
+            let op = if self.eat_kw("UNION") {
+                if self.eat_kw("ALL") {
+                    Compound::UnionAll
+                } else {
+                    Compound::Union
+                }
+            } else if self.eat_kw("INTERSECT") {
+                Compound::Intersect
+            } else if self.eat_kw("EXCEPT") {
+                Compound::Except
+            } else {
+                break;
+            };
+            rest.push((op, self.core()?));
+        }
+        let mut order = Vec::new();
+        if self.eat_kw("ORDER") {
+            self.expect_kw("BY")?;
+            order = self.order_terms()?;
+        }
+        let (mut limit, mut offset) = (None, None);
+        if self.eat_kw("LIMIT") {
+            let a = self.expr()?;
+            if self.eat_op(",") {
+                // LIMIT offset, count - in SQLite and MySQL alike.
+                offset = Some(a);
+                limit = Some(self.expr()?);
+            } else {
+                limit = Some(a);
+                if self.eat_kw("OFFSET") {
+                    offset = Some(self.expr()?);
+                }
+            }
+        }
+        Ok(Select { with, first, rest, order, limit, offset })
+    }
+
+    fn order_terms(&mut self) -> Result<Vec<OrderTerm>> {
+        let mut terms = Vec::new();
+        loop {
+            let e = self.expr()?;
+            let desc = if self.eat_kw("DESC") {
+                true
+            } else {
+                self.eat_kw("ASC");
+                false
+            };
+            let mut nulls_first = None;
+            if self.eat_kw("NULLS") {
+                nulls_first = Some(if self.eat_kw("FIRST") {
+                    true
+                } else {
+                    self.expect_kw("LAST")?;
+                    false
+                });
+            }
+            terms.push(OrderTerm { e, desc, nulls_first });
+            if !self.eat_op(",") {
+                return Ok(terms);
+            }
+        }
+    }
+
+    fn core(&mut self) -> Result<Core> {
+        if self.eat_kw("VALUES") {
+            let mut rows = Vec::new();
+            loop {
+                self.expect_op("(")?;
+                rows.push(self.expr_list()?);
+                self.expect_op(")")?;
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            if rows.iter().any(|r| r.len() != rows[0].len()) {
+                return Err(Error::Sql("all VALUES must have the same number of terms".into()));
+            }
+            return Ok(Core::Values(rows));
+        }
+        self.expect_kw("SELECT")?;
+        let distinct = if self.eat_kw("DISTINCT") {
+            true
+        } else {
+            self.eat_kw("ALL");
+            false
+        };
+        let mut cols = Vec::new();
+        loop {
+            if self.eat_op("*") {
+                cols.push(ResultCol::Star);
+            } else if matches!(self.peek().k, K::Word | K::Quoted) && self.peek_at(1).k == K::Op && self.peek_at(1).text == "." && self.peek_at(2).text == "*" && self.peek_at(2).k == K::Op {
+                let t = self.next().text;
+                self.pos += 2;
+                cols.push(ResultCol::TableStar(t));
+            } else {
+                let start = self.peek().start;
+                let e = self.expr()?;
+                let text = self.sql[start..self.toks[self.pos - 1].end].to_string();
+                let alias = if self.eat_kw("AS") {
+                    Some(self.name()?)
+                } else if matches!(self.peek().k, K::Quoted | K::Str) || (self.peek().k == K::Word && !self.reserved()) {
+                    Some(self.name()?)
+                } else {
+                    None
+                };
+                cols.push(ResultCol::Expr(e, alias, text));
+            }
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        let from = if self.eat_kw("FROM") { Some(self.from()?) } else { None };
+        let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
+        let mut group = Vec::new();
+        let mut having = None;
+        if self.eat_kw("GROUP") {
+            self.expect_kw("BY")?;
+            group = self.expr_list()?;
+        }
+        if self.eat_kw("HAVING") {
+            having = Some(self.expr()?);
+        }
+        if self.is_kw("WINDOW") {
+            return Err(Error::Unsupported("window functions (a later stage)".into()));
+        }
+        Ok(Core::Select { distinct, cols, from, filter, group, having })
+    }
+
+    fn source(&mut self) -> Result<Source> {
+        if self.eat_op("(") {
+            if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+                let sel = self.select()?;
+                self.expect_op(")")?;
+                let alias = self.alias()?;
+                return Ok(Source::Sub { sel: Box::new(sel), alias });
+            }
+            return Err(Error::Unsupported("a parenthesised join in FROM".into()));
+        }
+        let mut name = self.name()?;
+        if self.eat_op(".") {
+            // schema.table: only the main database exists.
+            let schema = name;
+            name = self.name()?;
+            if !schema.eq_ignore_ascii_case("main") {
+                return Err(Error::Sql(format!("unknown database {schema}")));
+            }
+        }
+        if self.is_op("(") {
+            return Err(Error::Unsupported(format!("the table-valued function {name}")));
+        }
+        let alias = self.alias()?;
+        if self.eat_kw("INDEXED") {
+            self.expect_kw("BY")?;
+            self.name()?;
+        } else if self.is_kw("NOT") && self.is_kw_at(1, "INDEXED") {
+            self.pos += 2;
+        }
+        Ok(Source::Table { name, alias })
+    }
+
+    fn alias(&mut self) -> Result<Option<String>> {
+        if self.eat_kw("AS") {
+            return Ok(Some(self.name()?));
+        }
+        if matches!(self.peek().k, K::Quoted | K::Str) || (self.peek().k == K::Word && !self.reserved()) {
+            return Ok(Some(self.name()?));
+        }
+        Ok(None)
+    }
+
+    fn from(&mut self) -> Result<From> {
+        let first = self.source()?;
+        let mut joins = Vec::new();
+        loop {
+            let (kind, natural) = if self.eat_op(",") {
+                (JoinKind::Inner, false)
+            } else {
+                let natural = self.eat_kw("NATURAL");
+                let kind = if self.eat_kw("LEFT") {
+                    self.eat_kw("OUTER");
+                    JoinKind::Left
+                } else if self.is_kw("RIGHT") || self.is_kw("FULL") {
+                    return Err(Error::Unsupported("RIGHT and FULL joins (a later stage)".into()));
+                } else {
+                    if !self.eat_kw("INNER") {
+                        self.eat_kw("CROSS");
+                    }
+                    JoinKind::Inner
+                };
+                if !self.eat_kw("JOIN") {
+                    if natural || kind == JoinKind::Left {
+                        return Err(self.syntax());
+                    }
+                    break;
+                }
+                (kind, natural)
+            };
+            let src = self.source()?;
+            let mut on = None;
+            let mut using = Vec::new();
+            if self.eat_kw("ON") {
+                on = Some(self.expr()?);
+            } else if self.eat_kw("USING") {
+                self.expect_op("(")?;
+                loop {
+                    using.push(self.name()?);
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+                self.expect_op(")")?;
+            }
+            joins.push(Join { kind, natural, src, on, using });
+        }
+        Ok(From { first, joins })
+    }
+
+    fn expr_list(&mut self) -> Result<Vec<Expr>> {
+        let mut v = vec![self.expr()?];
+        while self.eat_op(",") {
+            v.push(self.expr()?);
+        }
+        Ok(v)
+    }
+
+    pub fn expr(&mut self) -> Result<Expr> {
+        self.or()
+    }
+
+    fn or(&mut self) -> Result<Expr> {
+        let mut l = self.and()?;
+        while self.eat_kw("OR") {
+            l = Expr::Bin(BinOp::Or, Box::new(l), Box::new(self.and()?));
+        }
+        Ok(l)
+    }
+
+    fn and(&mut self) -> Result<Expr> {
+        let mut l = self.not()?;
+        while self.eat_kw("AND") {
+            l = Expr::Bin(BinOp::And, Box::new(l), Box::new(self.not()?));
+        }
+        Ok(l)
+    }
+
+    fn not(&mut self) -> Result<Expr> {
+        if self.eat_kw("NOT") {
+            return Ok(Expr::Unary(UnOp::Not, Box::new(self.not()?)));
+        }
+        self.equality()
+    }
+
+    fn equality(&mut self) -> Result<Expr> {
+        let mut l = self.comparison()?;
+        loop {
+            let op = match self.peek() {
+                t if t.k == K::Op && (t.text == "=" || t.text == "==") => Some(BinOp::Eq),
+                t if t.k == K::Op && (t.text == "!=" || t.text == "<>") => Some(BinOp::Ne),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.pos += 1;
+                l = Expr::Bin(op, Box::new(l), Box::new(self.comparison()?));
+                continue;
+            }
+            if self.eat_op("<=>") {
+                l = Expr::Is { l: Box::new(l), r: Box::new(self.comparison()?), not: false };
+                continue;
+            }
+            if self.eat_kw("IS") {
+                let mut not = self.eat_kw("NOT");
+                if self.eat_kw("DISTINCT") {
+                    self.expect_kw("FROM")?;
+                    not = !not;
+                }
+                l = Expr::Is { l: Box::new(l), r: Box::new(self.comparison()?), not };
+                continue;
+            }
+            if self.eat_kw("ISNULL") {
+                l = Expr::Is { l: Box::new(l), r: Box::new(Expr::Lit(Value::Null)), not: false };
+                continue;
+            }
+            if self.eat_kw("NOTNULL") || (self.is_kw("NOT") && self.is_kw_at(1, "NULL") && {
+                self.pos += 1;
+                true
+            } && self.eat_kw("NULL"))
+            {
+                l = Expr::Is { l: Box::new(l), r: Box::new(Expr::Lit(Value::Null)), not: true };
+                continue;
+            }
+            let not = self.is_kw("NOT") && (self.is_kw_at(1, "IN") || self.is_kw_at(1, "LIKE") || self.is_kw_at(1, "GLOB") || self.is_kw_at(1, "BETWEEN"));
+            if not {
+                self.pos += 1;
+            }
+            if self.eat_kw("IN") {
+                if self.eat_op("(") {
+                    if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+                        let sel = self.select()?;
+                        self.expect_op(")")?;
+                        l = Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not };
+                    } else {
+                        let list = if self.is_op(")") { Vec::new() } else { self.expr_list()? };
+                        self.expect_op(")")?;
+                        l = Expr::InList { e: Box::new(l), list, not };
+                    }
+                } else {
+                    // IN table-name
+                    let name = self.name()?;
+                    let sel = Select {
+                        with: Vec::new(),
+                        first: Core::Select {
+                            distinct: false,
+                            cols: vec![ResultCol::Star],
+                            from: Some(From { first: Source::Table { name, alias: None }, joins: Vec::new() }),
+                            filter: None,
+                            group: Vec::new(),
+                            having: None,
+                        },
+                        rest: Vec::new(),
+                        order: Vec::new(),
+                        limit: None,
+                        offset: None,
+                    };
+                    l = Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not };
+                }
+                continue;
+            }
+            let glob = self.is_kw("GLOB");
+            if self.eat_kw("LIKE") || self.eat_kw("GLOB") {
+                let pat = self.comparison()?;
+                let esc = if self.eat_kw("ESCAPE") { Some(Box::new(self.comparison()?)) } else { None };
+                l = Expr::Like { e: Box::new(l), pat: Box::new(pat), esc, not, glob };
+                continue;
+            }
+            if self.eat_kw("BETWEEN") {
+                let lo = self.comparison()?;
+                self.expect_kw("AND")?;
+                let hi = self.comparison()?;
+                l = Expr::Between { e: Box::new(l), lo: Box::new(lo), hi: Box::new(hi), not };
+                continue;
+            }
+            if not {
+                self.pos -= 1;
+            }
+            return Ok(l);
+        }
+    }
+
+    fn comparison(&mut self) -> Result<Expr> {
+        let mut l = self.bits()?;
+        loop {
+            let op = match self.peek() {
+                t if t.k == K::Op && t.text == "<" => BinOp::Lt,
+                t if t.k == K::Op && t.text == "<=" => BinOp::Le,
+                t if t.k == K::Op && t.text == ">" => BinOp::Gt,
+                t if t.k == K::Op && t.text == ">=" => BinOp::Ge,
+                _ => return Ok(l),
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.bits()?));
+        }
+    }
+
+    fn bits(&mut self) -> Result<Expr> {
+        let mut l = self.add()?;
+        loop {
+            let op = match self.peek() {
+                t if t.k == K::Op && t.text == "<<" => BinOp::Shl,
+                t if t.k == K::Op && t.text == ">>" => BinOp::Shr,
+                t if t.k == K::Op && t.text == "&" => BinOp::BitAnd,
+                t if t.k == K::Op && t.text == "|" => BinOp::BitOr,
+                _ => return Ok(l),
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.add()?));
+        }
+    }
+
+    fn add(&mut self) -> Result<Expr> {
+        let mut l = self.mul()?;
+        loop {
+            let op = match self.peek() {
+                t if t.k == K::Op && t.text == "+" => BinOp::Add,
+                t if t.k == K::Op && t.text == "-" => BinOp::Sub,
+                _ => return Ok(l),
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.mul()?));
+        }
+    }
+
+    fn mul(&mut self) -> Result<Expr> {
+        let mut l = self.concat()?;
+        loop {
+            let op = match self.peek() {
+                t if t.k == K::Op && t.text == "*" => BinOp::Mul,
+                t if t.k == K::Op && t.text == "/" => BinOp::Div,
+                t if t.k == K::Op && t.text == "%" => BinOp::Rem,
+                _ => return Ok(l),
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.concat()?));
+        }
+    }
+
+    fn concat(&mut self) -> Result<Expr> {
+        let mut l = self.unary()?;
+        loop {
+            if self.eat_op("||") {
+                l = Expr::Bin(BinOp::Concat, Box::new(l), Box::new(self.unary()?));
+            } else if self.is_op("->") || self.is_op("->>") {
+                return Err(Error::Unsupported("JSON operators -> and ->> (a later stage)".into()));
+            } else {
+                return Ok(l);
+            }
+        }
+    }
+
+    fn unary(&mut self) -> Result<Expr> {
+        let op = match self.peek() {
+            t if t.k == K::Op && t.text == "-" => Some(UnOp::Neg),
+            t if t.k == K::Op && t.text == "+" => Some(UnOp::Pos),
+            t if t.k == K::Op && t.text == "~" => Some(UnOp::BitNot),
+            _ => None,
+        };
+        if let Some(op) = op {
+            self.pos += 1;
+            let e = self.unary()?;
+            // -9223372036854775808 is an integer, though 9223372036854775808 alone is not.
+            if op == UnOp::Neg {
+                if let Expr::Lit(Value::Real(r)) = e {
+                    if r == 9_223_372_036_854_775_808.0 && self.toks[self.pos - 1].text == "9223372036854775808" {
+                        return Ok(Expr::Lit(Value::Integer(i64::MIN)));
+                    }
+                }
+            }
+            return Ok(Expr::Unary(op, Box::new(e)));
+        }
+        let mut e = self.primary()?;
+        while self.eat_kw("COLLATE") {
+            let name = self.name()?;
+            e = Expr::Collate(Box::new(e), name);
+        }
+        Ok(e)
+    }
+
+    fn primary(&mut self) -> Result<Expr> {
+        let t = self.peek().clone();
+        match &t.k {
+            K::Num => {
+                self.pos += 1;
+                Ok(Expr::Lit(number(&t.text)?))
+            }
+            K::Str => {
+                self.pos += 1;
+                Ok(Expr::Lit(Value::Text(t.text)))
+            }
+            K::Blob(b) => {
+                self.pos += 1;
+                Ok(Expr::Lit(Value::Blob(b.clone())))
+            }
+            K::Param => {
+                self.pos += 1;
+                let n = if t.text == "?" {
+                    self.params += 1;
+                    self.params - 1
+                } else if let Some(num) = t.text.strip_prefix('?') {
+                    let n: usize = num.parse().map_err(|_| self.syntax())?;
+                    if n == 0 {
+                        return Err(Error::Sql("parameters are numbered from 1".into()));
+                    }
+                    self.params = self.params.max(n);
+                    n - 1
+                } else if let Some(&(_, n)) = self.named.iter().find(|(name, _)| *name == t.text) {
+                    n
+                } else {
+                    self.params += 1;
+                    self.named.push((t.text.clone(), self.params - 1));
+                    self.params - 1
+                };
+                Ok(Expr::Param(n))
+            }
+            K::Op if t.text == "(" => {
+                self.pos += 1;
+                if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+                    let sel = self.select()?;
+                    self.expect_op(")")?;
+                    return Ok(Expr::Subquery(Box::new(sel)));
+                }
+                let e = self.expr()?;
+                if self.is_op(",") {
+                    return Err(Error::Unsupported("row values (a later stage)".into()));
+                }
+                self.expect_op(")")?;
+                Ok(e)
+            }
+            K::Word => {
+                let w = t.text.to_ascii_uppercase();
+                match w.as_str() {
+                    "NULL" => {
+                        self.pos += 1;
+                        return Ok(Expr::Lit(Value::Null));
+                    }
+                    "TRUE" => {
+                        self.pos += 1;
+                        return Ok(Expr::Lit(Value::Integer(1)));
+                    }
+                    "FALSE" => {
+                        self.pos += 1;
+                        return Ok(Expr::Lit(Value::Integer(0)));
+                    }
+                    "CURRENT_TIME" | "CURRENT_DATE" | "CURRENT_TIMESTAMP" => {
+                        self.pos += 1;
+                        let f = match w.as_str() {
+                            "CURRENT_TIME" => "time",
+                            "CURRENT_DATE" => "date",
+                            _ => "datetime",
+                        };
+                        return Ok(Expr::Func { name: f.into(), args: vec![Expr::Lit(Value::Text("now".into()))], star: false, distinct: false });
+                    }
+                    "CASE" => {
+                        self.pos += 1;
+                        let base = if self.is_kw("WHEN") { None } else { Some(Box::new(self.expr()?)) };
+                        let mut whens = Vec::new();
+                        while self.eat_kw("WHEN") {
+                            let w = self.expr()?;
+                            self.expect_kw("THEN")?;
+                            whens.push((w, self.expr()?));
+                        }
+                        if whens.is_empty() {
+                            return Err(self.syntax());
+                        }
+                        let otherwise = if self.eat_kw("ELSE") { Some(Box::new(self.expr()?)) } else { None };
+                        self.expect_kw("END")?;
+                        return Ok(Expr::Case { base, whens, otherwise });
+                    }
+                    "CAST" => {
+                        self.pos += 1;
+                        self.expect_op("(")?;
+                        let e = self.expr()?;
+                        self.expect_kw("AS")?;
+                        let start = self.peek().start;
+                        let mut end = start;
+                        while !self.is_op(")") && self.peek().k != K::End {
+                            if self.eat_op("(") {
+                                while !self.eat_op(")") {
+                                    if self.next().k == K::End {
+                                        return Err(self.syntax());
+                                    }
+                                }
+                            } else {
+                                self.pos += 1;
+                            }
+                            end = self.toks[self.pos - 1].end;
+                        }
+                        let type_name = self.sql[start..end].to_string();
+                        self.expect_op(")")?;
+                        return Ok(Expr::Cast(Box::new(e), type_name));
+                    }
+                    "EXISTS" if self.peek_at(1).text == "(" => {
+                        self.pos += 2;
+                        let sel = self.select()?;
+                        self.expect_op(")")?;
+                        return Ok(Expr::Exists(Box::new(sel)));
+                    }
+                    "RAISE" => return Err(Error::Unsupported("RAISE outside a trigger".into())),
+                    _ => {}
+                }
+                if self.peek_at(1).k == K::Op && self.peek_at(1).text == "(" {
+                    self.pos += 2;
+                    let mut args = Vec::new();
+                    let mut star = false;
+                    let distinct = self.eat_kw("DISTINCT");
+                    if self.eat_op("*") {
+                        star = true;
+                    } else if !self.is_op(")") {
+                        args = self.expr_list()?;
+                    }
+                    self.expect_op(")")?;
+                    if self.is_kw("FILTER") || self.is_kw("OVER") {
+                        return Err(Error::Unsupported("FILTER and OVER (window functions, a later stage)".into()));
+                    }
+                    return Ok(Expr::Func { name: t.text.to_ascii_lowercase(), args, star, distinct });
+                }
+                if self.reserved() {
+                    return Err(self.syntax());
+                }
+                self.column()
+            }
+            K::Quoted => self.column(),
+            _ => Err(self.syntax()),
+        }
+    }
+
+    fn column(&mut self) -> Result<Expr> {
+        let first = self.next().text;
+        if self.eat_op(".") {
+            let second = self.name()?;
+            if self.eat_op(".") {
+                // schema.table.column
+                let third = self.name()?;
+                return Ok(Expr::Col { table: Some(second), name: third });
+            }
+            return Ok(Expr::Col { table: Some(first), name: second });
+        }
+        Ok(Expr::Col { table: None, name: first })
+    }
+}
+
+/// A view's column names (if given) and its SELECT, from `CREATE VIEW name [(cols)] AS select`.
+pub fn parse_view(sql: &str) -> Result<(Vec<String>, Select)> {
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new() };
+    p.expect_kw("CREATE")?;
+    if !p.eat_kw("TEMP") {
+        p.eat_kw("TEMPORARY");
+    }
+    p.expect_kw("VIEW")?;
+    if p.eat_kw("IF") {
+        p.expect_kw("NOT")?;
+        p.expect_kw("EXISTS")?;
+    }
+    p.name()?;
+    if p.eat_op(".") {
+        p.name()?;
+    }
+    let mut cols = Vec::new();
+    if p.eat_op("(") {
+        loop {
+            cols.push(p.name()?);
+            if !p.eat_op(",") {
+                break;
+            }
+        }
+        p.expect_op(")")?;
+    }
+    p.expect_kw("AS")?;
+    let sel = p.select()?;
+    Ok((cols, sel))
+}
+
+fn number(text: &str) -> Result<Value> {
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        if hex.is_empty() || hex.len() > 16 {
+            return Err(Error::Sql(format!("hex literal too big: {text}")));
+        }
+        return Ok(Value::Integer(u64::from_str_radix(hex, 16).map_err(|_| Error::Sql(format!("malformed hex literal {text}")))? as i64));
+    }
+    if !text.contains(['.', 'e', 'E']) {
+        if let Ok(i) = text.parse::<i64>() {
+            return Ok(Value::Integer(i));
+        }
+    }
+    text.parse::<f64>().map(Value::Real).map_err(|_| Error::Sql(format!("malformed number {text}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_what_programs_write() {
+        for sql in [
+            "SELECT * FROM t",
+            "select a, b as x, c y from t where a > 1 and not b like 'x%' order by 2 desc limit 10 offset 5",
+            "SELECT `ชื่อ`, [ราคา] FROM `สินค้า` LIMIT 20, 10",
+            "SELECT count(*), sum(DISTINCT x) FROM t GROUP BY y HAVING count(*) > 1",
+            "SELECT t.*, u.name FROM t LEFT JOIN u ON u.id = t.uid JOIN v USING (k)",
+            "SELECT CASE WHEN a IS NULL THEN 'none' ELSE a END, CAST(b AS VARCHAR(10)) FROM t",
+            "SELECT * FROM t WHERE a IN (1, 2, 3) AND b NOT IN (SELECT x FROM u) AND EXISTS (SELECT 1)",
+            "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1",
+            "WITH c AS (SELECT 1 AS n) SELECT n FROM c",
+            "VALUES (1, 'a'), (2, 'b')",
+            "SELECT x BETWEEN 1 AND 5 AND y IS NOT DISTINCT FROM z, a <=> b FROM t",
+            "SELECT ?, ?3, :name, :name FROM t",
+            "SHOW TABLES",
+            "DESCRIBE customers",
+        ] {
+            parse(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+    }
+
+    #[test]
+    fn errors_name_the_place() {
+        let e = parse("SELECT FROM WHERE").unwrap_err().to_string();
+        assert!(e.contains("syntax error"), "{e}");
+        assert!(parse("SELECT 1 +").unwrap_err().to_string().contains("incomplete"));
+    }
+}

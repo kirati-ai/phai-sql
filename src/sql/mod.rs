@@ -1,0 +1,10 @@
+//! SQL: the lexer, the parser for SQLite's dialect and the MySQL forms, functions, and the
+//! planner and executor for SELECT (stage 2).
+
+pub(crate) mod ast;
+pub(crate) mod convert;
+pub(crate) mod datetime;
+pub(crate) mod exec;
+pub(crate) mod func;
+pub(crate) mod lexer;
+pub(crate) mod parser;

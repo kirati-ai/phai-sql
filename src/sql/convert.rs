@@ -1,0 +1,404 @@
+//! Turning values into one another as SQLite does: text to numbers, numbers to text, affinities,
+//! CAST, and the order of values with collations.
+
+use std::cmp::Ordering;
+
+use crate::schema::Affinity;
+use crate::value::Value;
+
+/// A collating sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coll {
+    Binary,
+    NoCase,
+    RTrim,
+}
+
+impl Coll {
+    pub fn from_name(name: &str) -> Option<Coll> {
+        match name.to_ascii_uppercase().as_str() {
+            "BINARY" => Some(Coll::Binary),
+            "NOCASE" => Some(Coll::NoCase),
+            "RTRIM" => Some(Coll::RTrim),
+            _ => None,
+        }
+    }
+
+    pub fn compare(self, a: &str, b: &str) -> Ordering {
+        match self {
+            Coll::Binary => a.as_bytes().cmp(b.as_bytes()),
+            Coll::NoCase => {
+                let la = a.bytes().map(|c| c.to_ascii_lowercase());
+                let lb = b.bytes().map(|c| c.to_ascii_lowercase());
+                la.cmp(lb)
+            }
+            Coll::RTrim => a.trim_end_matches(' ').as_bytes().cmp(b.trim_end_matches(' ').as_bytes()),
+        }
+    }
+}
+
+fn rank(v: &Value) -> u8 {
+    match v {
+        Value::Null => 0,
+        Value::Integer(_) | Value::Real(_) => 1,
+        Value::Text(_) => 2,
+        Value::Blob(_) => 3,
+    }
+}
+
+/// An integer against a real, exactly (not by turning the integer into a real).
+pub fn int_real(i: i64, r: f64) -> Ordering {
+    if r.is_nan() {
+        return Ordering::Greater;
+    }
+    if r < -9_223_372_036_854_775_808.0 {
+        return Ordering::Greater;
+    }
+    if r >= 9_223_372_036_854_775_808.0 {
+        return Ordering::Less;
+    }
+    let t = r.trunc();
+    let ti = t as i64;
+    match i.cmp(&ti) {
+        Ordering::Equal => 0.0f64.partial_cmp(&(r - t)).unwrap_or(Ordering::Equal),
+        o => o,
+    }
+}
+
+/// SQLite's order of any two values: NULL, numbers, text (by collation), blobs.
+pub fn compare(a: &Value, b: &Value, coll: Coll) -> Ordering {
+    match (a, b) {
+        (Value::Integer(x), Value::Integer(y)) => x.cmp(y),
+        (Value::Real(x), Value::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (Value::Integer(x), Value::Real(y)) => int_real(*x, *y),
+        (Value::Real(x), Value::Integer(y)) => int_real(*y, *x).reverse(),
+        (Value::Text(x), Value::Text(y)) => coll.compare(x, y),
+        (Value::Blob(x), Value::Blob(y)) => x.cmp(y),
+        _ => rank(a).cmp(&rank(b)),
+    }
+}
+
+/// How SQLite writes a real as text: `%!.15g` - up to 15 significant digits, always with a
+/// decimal point, exponents of at least two digits.
+pub fn real_to_text(r: f64) -> String {
+    if r.is_infinite() {
+        return if r > 0.0 { "Inf".into() } else { "-Inf".into() };
+    }
+    if r.is_nan() {
+        return "NaN".into();
+    }
+    if r == 0.0 {
+        return if r.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    }
+    let e_form = format!("{:.14e}", r);
+    let (mant, exp) = e_form.split_once('e').expect("an exponent");
+    let exp: i32 = exp.parse().expect("a number");
+    let neg = mant.starts_with('-');
+    let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if exp < -4 || exp >= 15 {
+        out.push_str(&digits[..1]);
+        out.push('.');
+        out.push_str(if digits.len() > 1 { &digits[1..] } else { "0" });
+        out.push('e');
+        out.push(if exp < 0 { '-' } else { '+' });
+        out.push_str(&format!("{:02}", exp.abs()));
+    } else if exp < 0 {
+        out.push_str("0.");
+        for _ in 0..(-exp - 1) {
+            out.push('0');
+        }
+        out.push_str(digits);
+    } else {
+        let int_len = exp as usize + 1;
+        if digits.len() <= int_len {
+            out.push_str(digits);
+            for _ in digits.len()..int_len {
+                out.push('0');
+            }
+            out.push_str(".0");
+        } else {
+            out.push_str(&digits[..int_len]);
+            out.push('.');
+            out.push_str(&digits[int_len..]);
+        }
+    }
+    out
+}
+
+/// A value as text, as `||` and CAST(... AS TEXT) give it.
+pub fn to_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::Integer(i) => Some(i.to_string()),
+        Value::Real(r) => Some(real_to_text(*r)),
+        Value::Text(s) => Some(s.clone()),
+        Value::Blob(b) => Some(String::from_utf8_lossy(b).into_owned()),
+    }
+}
+
+/// The length of the longest prefix of `s` that is a number, and whether it is a whole,
+/// well-formed number (only spaces around it).
+fn number_prefix(s: &str) -> (usize, bool, bool) {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let start = i;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let digits_start = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    let mut int_digits = i - digits_start;
+    let mut real = false;
+    if i < b.len() && b[i] == b'.' {
+        let dot = i;
+        i += 1;
+        let frac_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if int_digits == 0 && i == frac_start {
+            i = dot;
+        } else {
+            real = true;
+            int_digits += i - frac_start;
+        }
+    }
+    if int_digits == 0 {
+        return (start.min(0), false, false);
+    }
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        let exp_start = j;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > exp_start {
+            i = j;
+            real = true;
+        }
+    }
+    let end = i;
+    let mut k = i;
+    while k < b.len() && b[k].is_ascii_whitespace() {
+        k += 1;
+    }
+    (end, k == b.len(), real)
+}
+
+fn parse_num(s: &str, real: bool) -> Value {
+    let t = s.trim();
+    if !real {
+        if let Ok(i) = t.parse::<i64>() {
+            return Value::Integer(i);
+        }
+    }
+    Value::Real(t.parse::<f64>().unwrap_or(0.0))
+}
+
+/// Text as a number if all of it is one (spaces around allowed): numeric affinity.
+pub fn text_as_number(s: &str) -> Option<Value> {
+    let (end, whole, real) = number_prefix(s);
+    if end == 0 || !whole {
+        return None;
+    }
+    Some(parse_num(&s[..end], real))
+}
+
+/// The number at the start of text, 0 if none: what arithmetic does with text.
+pub fn text_prefix_number(s: &str) -> Value {
+    let (end, _, real) = number_prefix(s);
+    if end == 0 {
+        return Value::Integer(0);
+    }
+    parse_num(&s[..end], real)
+}
+
+/// A value for arithmetic: NULL stays NULL, text and blobs give their leading number.
+pub fn numeric(v: &Value) -> Value {
+    match v {
+        Value::Text(s) => text_prefix_number(s),
+        Value::Blob(b) => text_prefix_number(&String::from_utf8_lossy(b)),
+        v => v.clone(),
+    }
+}
+
+/// A real as an integer, truncated and clamped.
+pub fn real_to_int(r: f64) -> i64 {
+    if r.is_nan() {
+        0
+    } else if r <= -9.223_372_036_854_775_808e18 {
+        i64::MIN
+    } else if r >= 9.223_372_036_854_775_807e18 {
+        i64::MAX
+    } else {
+        r as i64
+    }
+}
+
+/// The integer at the start of text: digits only, clamped when too big (SQLite's Atoi64), so
+/// '1e3' is 1 and '12.9' is 12.
+pub fn text_int_prefix(s: &str) -> i64 {
+    let b = s.trim_start().as_bytes();
+    let (neg, digits) = match b.first() {
+        Some(b'-') => (true, &b[1..]),
+        Some(b'+') => (false, &b[1..]),
+        _ => (false, b),
+    };
+    let mut v: i128 = 0;
+    for &d in digits.iter().take_while(|d| d.is_ascii_digit()) {
+        v = (v * 10 + i128::from(d - b'0')).min(i128::from(i64::MAX) + 1);
+    }
+    let v = if neg { -v } else { v };
+    v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+/// A value as an integer, as SQLite's sqlite3_value_int64 gives it.
+pub fn to_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Null => None,
+        Value::Integer(i) => Some(*i),
+        Value::Real(r) => Some(real_to_int(*r)),
+        Value::Text(s) => Some(text_int_prefix(s)),
+        Value::Blob(b) => Some(text_int_prefix(&String::from_utf8_lossy(b))),
+    }
+}
+
+pub fn to_real(v: &Value) -> Option<f64> {
+    match numeric(v) {
+        Value::Integer(i) => Some(i as f64),
+        Value::Real(r) => Some(r),
+        _ => None,
+    }
+}
+
+/// Truth as WHERE sees it: NULL is unknown, numbers are true when not zero, text by its number.
+pub fn truth(v: &Value) -> Option<bool> {
+    match v {
+        Value::Null => None,
+        Value::Integer(i) => Some(*i != 0),
+        Value::Real(r) => Some(*r != 0.0),
+        v => Some(to_real(v).is_some_and(|r| r != 0.0)),
+    }
+}
+
+/// A real that is a whole number within range, as an integer (NUMERIC and INTEGER affinity).
+fn intify(r: f64) -> Value {
+    if r.fract() == 0.0 && r > -9.223_372_036_854_775e18 && r < 9.223_372_036_854_775e18 {
+        Value::Integer(r as i64)
+    } else {
+        Value::Real(r)
+    }
+}
+
+/// An affinity applied to a value, as when it is compared with a column or stored in one.
+pub fn apply_affinity(v: Value, a: Affinity) -> Value {
+    match a {
+        Affinity::Blob => v,
+        Affinity::Text => match v {
+            Value::Integer(_) | Value::Real(_) => Value::Text(to_text(&v).expect("a number")),
+            v => v,
+        },
+        Affinity::Integer | Affinity::Numeric => match v {
+            Value::Text(ref s) => match text_as_number(s) {
+                Some(Value::Real(r)) => intify(r),
+                Some(n) => n,
+                None => v,
+            },
+            Value::Real(r) => intify(r),
+            v => v,
+        },
+        Affinity::Real => match v {
+            Value::Text(ref s) => match text_as_number(s) {
+                Some(Value::Integer(i)) => Value::Real(i as f64),
+                Some(n) => n,
+                None => v,
+            },
+            Value::Integer(i) => Value::Real(i as f64),
+            v => v,
+        },
+    }
+}
+
+/// CAST(v AS type).
+pub fn cast(v: &Value, type_name: &str) -> Value {
+    if matches!(v, Value::Null) {
+        return Value::Null;
+    }
+    match crate::schema::affinity_of(type_name) {
+        Affinity::Text => Value::Text(to_text(v).expect("not null")),
+        Affinity::Blob => match v {
+            Value::Blob(b) => Value::Blob(b.clone()),
+            v => Value::Blob(to_text(v).expect("not null").into_bytes()),
+        },
+        Affinity::Integer => match v {
+            Value::Real(r) => Value::Integer(real_to_int(*r)),
+            v => Value::Integer(to_int(v).unwrap_or(0)),
+        },
+        Affinity::Real => match numeric(v) {
+            Value::Integer(i) => Value::Real(i as f64),
+            n => n,
+        },
+        Affinity::Numeric => match v {
+            Value::Integer(_) | Value::Real(_) => v.clone(),
+            _ => match numeric(v) {
+                Value::Real(r) => intify(r),
+                n => n,
+            },
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reals_as_sqlite_writes_them() {
+        assert_eq!(real_to_text(1.0), "1.0");
+        assert_eq!(real_to_text(0.1 + 0.2), "0.3");
+        assert_eq!(real_to_text(-2.5), "-2.5");
+        assert_eq!(real_to_text(1e20), "1.0e+20");
+        assert_eq!(real_to_text(1.5e-7), "1.5e-07");
+        assert_eq!(real_to_text(123456789012345.0), "123456789012345.0");
+        assert_eq!(real_to_text(1234567890123456.0), "1.23456789012346e+15");
+        assert_eq!(real_to_text(0.0001), "0.0001");
+        assert_eq!(real_to_text(100.0), "100.0");
+    }
+
+    #[test]
+    fn numbers_in_text() {
+        assert_eq!(text_as_number(" 12 "), Some(Value::Integer(12)));
+        assert_eq!(text_as_number("1e3"), Some(Value::Real(1000.0)));
+        assert_eq!(text_as_number(".5"), Some(Value::Real(0.5)));
+        assert_eq!(text_as_number("12abc"), None);
+        assert_eq!(text_as_number("inf"), None);
+        assert_eq!(text_prefix_number("12abc"), Value::Integer(12));
+        assert_eq!(text_prefix_number("1.5x"), Value::Real(1.5));
+        assert_eq!(text_prefix_number("abc"), Value::Integer(0));
+        assert_eq!(text_prefix_number("-"), Value::Integer(0));
+    }
+
+    #[test]
+    fn order_of_values() {
+        assert_eq!(compare(&Value::Integer(1), &Value::Real(1.5), Coll::Binary), Ordering::Less);
+        assert_eq!(compare(&Value::Integer(2), &Value::Real(2.0), Coll::Binary), Ordering::Equal);
+        assert_eq!(compare(&Value::Real(9e18), &Value::Integer(i64::MAX), Coll::Binary), Ordering::Less);
+        assert_eq!(compare(&Value::Null, &Value::Integer(0), Coll::Binary), Ordering::Less);
+        assert_eq!(compare(&Value::Text("a".into()), &Value::Integer(9), Coll::Binary), Ordering::Greater);
+        assert_eq!(compare(&Value::Text("ABC".into()), &Value::Text("abc".into()), Coll::NoCase), Ordering::Equal);
+    }
+}

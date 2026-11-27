@@ -41,6 +41,12 @@ pub(crate) fn text(b: &[u8], enc: TextEncoding) -> String {
 
 /// The values of one record, in the order they are stored.
 pub(crate) fn decode(p: &[u8], enc: TextEncoding) -> Result<Vec<Value>> {
+    decode_some(p, enc, None)
+}
+
+/// The values of one record; where `wanted` says false, text and blobs are skipped (NULL), which
+/// saves building values a query never reads.
+pub(crate) fn decode_some(p: &[u8], enc: TextEncoding, wanted: Option<&[bool]>) -> Result<Vec<Value>> {
     let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
     let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
     let mut types = Vec::new();
@@ -52,9 +58,14 @@ pub(crate) fn decode(p: &[u8], enc: TextEncoding) -> Result<Vec<Value>> {
     }
     let mut body = size;
     let mut out = Vec::with_capacity(types.len());
-    for t in types {
+    for (k, t) in types.into_iter().enumerate() {
         let end = body.checked_add(body_len(t)?).filter(|&e| e <= p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
         let b = &p[body..end];
+        if t >= 12 && wanted.is_some_and(|w| !w.get(k).copied().unwrap_or(true)) {
+            out.push(Value::Null);
+            body = end;
+            continue;
+        }
         out.push(match t {
             0 => Value::Null,
             1..=6 => Value::Integer(int(b)),

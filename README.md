@@ -19,6 +19,21 @@ for row in db.rows("customers")? {
 }
 ```
 
+## Stage 2: SQL that reads (written)
+
+```rust
+let db = phai_database::Database::open("shop.phdb")?;
+let r = db.query("SELECT city, count(*) FROM customers WHERE age > ? GROUP BY city ORDER BY 2 DESC", &[30.into()])?;
+println!("{:?}", r.columns);
+for row in r.rows {
+    println!("{row:?}");
+}
+```
+
+SELECT with joins, GROUP BY, DISTINCT, UNION, ORDER BY, LIMIT, subqueries, views and WITH, the
+core, aggregate and date functions, and MySQL's backquotes, `LIMIT a, b`, `SHOW TABLES` and
+`DESCRIBE`. Tested query for query against real SQLite.
+
 Try it on any SQLite file:
 
 ```powershell

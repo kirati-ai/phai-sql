@@ -8,6 +8,7 @@ use crate::file::record;
 use crate::schema::{self, Affinity, Index, Table, View};
 use crate::storage::Storage;
 use crate::value::Value;
+pub use crate::sql::exec::QueryResult;
 
 /// Pages kept in memory by default: 2,000 (8 MB with 4 KB pages), whatever the file's size.
 pub const DEFAULT_CACHE_PAGES: usize = 2000;
@@ -96,7 +97,10 @@ impl Database {
             let sql = text(4);
             match kind.as_str() {
                 "table" => tables.push(schema::table(name, root, sql.unwrap_or_default())),
-                "index" => indexes.push(Index { name, table: tbl_name, root, sql }),
+                "index" => {
+                    let (columns, partial) = sql.as_deref().map(schema::parse_index).unwrap_or((None, false));
+                    indexes.push(Index { name, table: tbl_name, root, sql, columns, partial })
+                }
                 "view" => views.push(View { name, sql: sql.unwrap_or_default() }),
                 _ => {} // triggers: nothing to read in stage 1
             }
@@ -106,6 +110,27 @@ impl Database {
 
     pub fn header(&self) -> &Header {
         &self.header
+    }
+
+    pub(crate) fn pager(&self) -> &Pager {
+        &self.pager
+    }
+
+    /// Runs a SELECT (or MySQL's SHOW TABLES / SHOW COLUMNS / DESCRIBE) and gives all its rows.
+    /// `params` fill `?`, `?N`, `:name`, `@name` and `$name` in order.
+    pub fn query(&self, sql: &str, params: &[Value]) -> Result<QueryResult> {
+        let mut rows = Vec::new();
+        let columns = crate::sql::exec::run(self, sql, params, &mut |r| {
+            rows.push(r.to_vec());
+            true
+        })?;
+        Ok(QueryResult { columns, rows })
+    }
+
+    /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
+    /// columns' names.
+    pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+        crate::sql::exec::run(self, sql, params, f)
     }
 
     /// The tables, in the order sqlite_schema lists them (virtual ones included, marked
@@ -174,7 +199,7 @@ impl Iterator for Rows<'_> {
 /// A stored record turned into the table's columns: values put back in column order, columns
 /// added later read as their DEFAULT, the rowid alias filled in, REAL columns stored as integers
 /// read as reals (as SQLite does).
-fn assemble(t: &Table, rowid: i64, mut stored: Vec<Value>) -> Result<Row> {
+pub(crate) fn assemble(t: &Table, rowid: i64, mut stored: Vec<Value>) -> Result<Row> {
     let mut values = vec![Value::Null; t.columns.len()];
     for (pos, &col) in t.storage.iter().enumerate() {
         values[col] = if pos < stored.len() {

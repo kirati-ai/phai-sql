@@ -304,7 +304,7 @@ apply from the stage that brings each part: streaming and the cache budget from 
 sorts, the planner's indexes and keyset paging from stage 2; fast loading and bottom-up
 `CREATE INDEX` from stage 3; WAL limits from stage 4.
 
-### Stage 1: read any SQLite file
+### Stage 1: read any SQLite file (written 2026-11-27)
 
 Header, pager, B-tree cursors, records, overflow, the schema. Tables and indexes are read through
 a Rust API (`db.table("customers").rows()`), with no SQL yet.
@@ -319,7 +319,7 @@ Done when:
 Safe when: `cargo-fuzz` feeds broken pages for hours and gets only errors, never a panic and never
 unbounded memory. Reading all of a 10-million-row file stays under the cache budget.
 
-### Stage 2: SQL that reads
+### Stage 2: SQL that reads (written 2026-11-27; what is left is in HANDOFF.md)
 
 Lexer, parser (both dialects), resolver, planner, executor:
 - `SELECT` with `WHERE`, `ORDER BY`, `GROUP BY`, `HAVING`, `LIMIT`

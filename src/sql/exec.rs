@@ -1,0 +1,2128 @@
+//! Planning and running a SELECT: names resolved, joins as nested loops with each condition
+//! checked at the first loop where it can be, rowid and index seeks where a condition allows,
+//! then grouping, DISTINCT, compounds, ORDER BY and LIMIT.
+//!
+//! Rows are pushed to the caller as they are made: `LIMIT 50` without ORDER BY reads about 50
+//! rows. Sorting, grouping and DISTINCT hold their rows in memory for now; spilling to disk is
+//! still to come (see HANDOFF.md).
+
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use super::ast::*;
+use super::convert::{apply_affinity, cast, compare, numeric, to_int, to_text, truth, Coll};
+use super::func::{self, AggState};
+use crate::database::Database;
+use crate::error::{Error, Result};
+use crate::file::btree::Scan;
+use crate::file::record;
+use crate::schema::{affinity_of, Affinity, Table};
+use crate::value::Value;
+
+/// What a query gives: its columns' names and its rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueryResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+}
+
+fn sql_err(s: impl Into<String>) -> Error {
+    Error::Sql(s.into())
+}
+
+// ---------------------------------------------------------------- comparisons
+
+/// How two values are compared: the affinity applied to each side first, and the collation.
+#[derive(Clone, Copy, Debug)]
+struct Cmp {
+    l: Option<Affinity>,
+    r: Option<Affinity>,
+    coll: Coll,
+}
+
+fn numeric_aff(a: Option<Affinity>) -> bool {
+    matches!(a, Some(Affinity::Integer | Affinity::Real | Affinity::Numeric))
+}
+
+/// SQLite's rules for comparing (sqlite.org/datatype3.html, 4.2).
+fn cmp_for(la: Option<Affinity>, ra: Option<Affinity>, coll: Coll) -> Cmp {
+    let (mut l, mut r) = (None, None);
+    if numeric_aff(la) && !numeric_aff(ra) {
+        r = Some(Affinity::Numeric);
+    } else if numeric_aff(ra) && !numeric_aff(la) {
+        l = Some(Affinity::Numeric);
+    } else if la == Some(Affinity::Text) && ra.is_none() {
+        r = Some(Affinity::Text);
+    } else if ra == Some(Affinity::Text) && la.is_none() {
+        l = Some(Affinity::Text);
+    }
+    Cmp { l, r, coll }
+}
+
+fn conv(v: Value, a: Option<Affinity>) -> Value {
+    match a {
+        Some(a) => apply_affinity(v, a),
+        None => v,
+    }
+}
+
+/// Values compared column by column, each with its collation: keys for DISTINCT, GROUP BY,
+/// UNION and sorting.
+#[derive(Clone, Debug)]
+struct Key {
+    vals: Vec<Value>,
+    colls: Rc<Vec<Coll>>,
+}
+
+impl Ord for Key {
+    fn cmp(&self, o: &Key) -> Ordering {
+        for (i, (a, b)) in self.vals.iter().zip(&o.vals).enumerate() {
+            let c = compare(a, b, self.colls.get(i).copied().unwrap_or(Coll::Binary));
+            if c != Ordering::Equal {
+                return c;
+            }
+        }
+        self.vals.len().cmp(&o.vals.len())
+    }
+}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, o: &Key) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, o: &Key) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+
+impl Eq for Key {}
+
+// ---------------------------------------------------------------- plans
+
+enum CE {
+    Lit(Value),
+    Param(usize),
+    Col { depth: usize, idx: usize },
+    Agg(usize),
+    Unary(UnOp, Box<CE>),
+    Bin(BinOp, Box<CE>, Box<CE>, Cmp),
+    Is(Box<CE>, Box<CE>, bool, Cmp),
+    Between(Box<CE>, Box<CE>, Box<CE>, bool, Cmp, Cmp),
+    InList(Box<CE>, Vec<(CE, Cmp)>, bool),
+    InSub(Box<CE>, Rc<SelPlan>, bool, Cmp, RefCell<Option<Rc<Vec<Value>>>>),
+    Like { e: Box<CE>, pat: Box<CE>, esc: Option<Box<CE>>, not: bool, glob: bool },
+    Case { base: Option<Box<CE>>, whens: Vec<(CE, CE, Cmp)>, otherwise: Option<Box<CE>> },
+    Cast(Box<CE>, String),
+    Func(String, Vec<CE>),
+    Exists(Rc<SelPlan>, RefCell<Option<bool>>),
+    Scalar(Rc<SelPlan>, RefCell<Option<Value>>),
+}
+
+struct AggSpec {
+    name: String,
+    args: Vec<CE>,
+    distinct: bool,
+    coll: Coll,
+}
+
+enum Src {
+    Table(Rc<Table>),
+    Sub(Rc<SelPlan>),
+}
+
+enum Access {
+    Scan,
+    Rowid { eq: Option<CE>, lo: Option<CE>, hi: Option<CE> },
+    Index { root: u32, colls: Vec<Coll>, descs: Vec<bool>, eq: Vec<(CE, Option<Affinity>)> },
+}
+
+struct Level {
+    src: Src,
+    offset: usize,
+    width: usize,
+    left: bool,
+    on: Vec<CE>,
+    filters: Vec<CE>,
+    access: Access,
+    /// For each stored value of the table, whether the query reads it (None: all).
+    wanted: Option<Vec<bool>>,
+}
+
+struct CorePlan {
+    values: Option<Vec<Vec<CE>>>,
+    levels: Vec<Level>,
+    width: usize,
+    pre: Vec<CE>,
+    result: Vec<CE>,
+    distinct: bool,
+    result_colls: Rc<Vec<Coll>>,
+    group: Vec<CE>,
+    group_colls: Rc<Vec<Coll>>,
+    having: Option<CE>,
+    aggs: Vec<AggSpec>,
+    is_agg: bool,
+    minmax: Option<usize>,
+    order: Vec<CE>,
+}
+
+struct SortSpec {
+    desc: bool,
+    nulls_first: bool,
+    coll: Coll,
+}
+
+pub(crate) struct SelPlan {
+    cores: Vec<(Option<Compound>, CorePlan)>,
+    names: Vec<String>,
+    affs: Vec<Option<Affinity>>,
+    colls: Vec<Option<Coll>>,
+    sort: Vec<SortSpec>,
+    /// For a compound, the result column each sort key is.
+    sort_cols: Vec<usize>,
+    limit: Option<CE>,
+    offset: Option<CE>,
+    correlated: bool,
+}
+
+// ---------------------------------------------------------------- scopes
+
+struct ColInfo {
+    name: String,
+    aff: Option<Affinity>,
+    coll: Option<Coll>,
+    /// Hidden from `*` and unqualified names: the right side of USING / NATURAL.
+    hidden: bool,
+}
+
+struct SrcInfo {
+    name: String,
+    cols: Vec<ColInfo>,
+    offset: usize,
+    rowid: bool,
+    /// The INTEGER PRIMARY KEY column, which `rowid` is.
+    alias: Option<usize>,
+}
+
+struct Scope<'p> {
+    srcs: Vec<SrcInfo>,
+    parent: Option<&'p Scope<'p>>,
+    outer_used: Cell<bool>,
+}
+
+struct Typed {
+    e: CE,
+    aff: Option<Affinity>,
+    /// The collation, and whether it was written with COLLATE.
+    coll: Option<(Coll, bool)>,
+    /// The column's name, for a plain column reference.
+    name: Option<String>,
+}
+
+fn typed(e: CE) -> Typed {
+    Typed { e, aff: None, coll: None, name: None }
+}
+
+/// Where an expression is compiled: its scope, whether aggregates may appear (and where they
+/// go), and the result aliases it may use.
+struct Cx<'a, 's> {
+    scope: &'a Scope<'s>,
+    aggs: Option<&'a RefCell<Vec<AggSpec>>>,
+    aliases: &'a [(String, Expr)],
+    /// Aliases being expanded, so `SELECT a AS a` doesn't loop.
+    expanding: &'a RefCell<Vec<String>>,
+}
+
+fn is_rowid_name(n: &str) -> bool {
+    n.eq_ignore_ascii_case("rowid") || n.eq_ignore_ascii_case("oid") || n.eq_ignore_ascii_case("_rowid_")
+}
+
+fn coll_of(name: &Option<String>) -> Result<Option<Coll>> {
+    match name {
+        None => Ok(None),
+        Some(n) => Coll::from_name(n).map(Some).ok_or_else(|| sql_err(format!("no such collation sequence: {n}"))),
+    }
+}
+
+fn has_agg(e: &Expr) -> bool {
+    match e {
+        Expr::Func { name, args, star, .. } => func::is_aggregate(name, args.len(), *star) || args.iter().any(has_agg),
+        Expr::Unary(_, a) | Expr::Cast(a, _) | Expr::Collate(a, _) => has_agg(a),
+        Expr::Bin(_, a, b) | Expr::Is { l: a, r: b, .. } => has_agg(a) || has_agg(b),
+        Expr::Between { e, lo, hi, .. } => has_agg(e) || has_agg(lo) || has_agg(hi),
+        Expr::InList { e, list, .. } => has_agg(e) || list.iter().any(has_agg),
+        Expr::InSelect { e, .. } => has_agg(e),
+        Expr::Like { e, pat, esc, .. } => has_agg(e) || has_agg(pat) || esc.as_ref().is_some_and(|x| has_agg(x)),
+        Expr::Case { base, whens, otherwise } => base.as_ref().is_some_and(|x| has_agg(x)) || whens.iter().any(|(a, b)| has_agg(a) || has_agg(b)) || otherwise.as_ref().is_some_and(|x| has_agg(x)),
+        _ => false,
+    }
+}
+
+fn split_and(e: Expr, out: &mut Vec<Expr>) {
+    match e {
+        Expr::Bin(BinOp::And, a, b) => {
+            split_and(*a, out);
+            split_and(*b, out);
+        }
+        e => out.push(e),
+    }
+}
+
+/// The highest join level an expression reads from in its own query (`last` if it holds a
+/// correlated subquery, None if it reads none).
+fn max_level(e: &CE, level_of: &dyn Fn(usize) -> usize, last: usize) -> Option<usize> {
+    let mut m: Option<usize> = None;
+    fn go(e: &CE, level_of: &dyn Fn(usize) -> usize, last: usize, m: &mut Option<usize>) {
+        let mut put = |l: usize| *m = Some(m.map_or(l, |x: usize| x.max(l)));
+        match e {
+            CE::Col { depth: 0, idx } => put(level_of(*idx)),
+            CE::InSub(a, p, ..) => {
+                if p.correlated {
+                    put(last);
+                }
+                go(a, level_of, last, m);
+            }
+            CE::Exists(p, _) | CE::Scalar(p, _) => {
+                if p.correlated {
+                    put(last);
+                }
+            }
+            CE::Unary(_, a) | CE::Cast(a, _) => go(a, level_of, last, m),
+            CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => {
+                go(a, level_of, last, m);
+                go(b, level_of, last, m);
+            }
+            CE::Between(a, b, c, ..) => {
+                go(a, level_of, last, m);
+                go(b, level_of, last, m);
+                go(c, level_of, last, m);
+            }
+            CE::InList(a, list, _) => {
+                go(a, level_of, last, m);
+                for (x, _) in list {
+                    go(x, level_of, last, m);
+                }
+            }
+            CE::Like { e, pat, esc, .. } => {
+                go(e, level_of, last, m);
+                go(pat, level_of, last, m);
+                if let Some(x) = esc {
+                    go(x, level_of, last, m);
+                }
+            }
+            CE::Case { base, whens, otherwise } => {
+                if let Some(b) = base {
+                    go(b, level_of, last, m);
+                }
+                for (a, b, _) in whens {
+                    go(a, level_of, last, m);
+                    go(b, level_of, last, m);
+                }
+                if let Some(o) = otherwise {
+                    go(o, level_of, last, m);
+                }
+            }
+            CE::Func(_, args) => {
+                for a in args {
+                    go(a, level_of, last, m);
+                }
+            }
+            _ => {}
+        }
+    }
+    go(e, level_of, last, &mut m);
+    m
+}
+
+// ---------------------------------------------------------------- compiling
+
+pub(crate) struct Compiler<'d> {
+    db: &'d Database,
+    ctes: Vec<Rc<Cte>>,
+    depth: usize,
+    /// The collations of the single core's ORDER BY keys, handed from `core` to `select`.
+    order_colls: Vec<Coll>,
+}
+
+impl<'d> Compiler<'d> {
+    pub(crate) fn new(db: &'d Database) -> Compiler<'d> {
+        Compiler { db, ctes: Vec::new(), depth: 0, order_colls: Vec::new() }
+    }
+
+    fn select(&mut self, s: &Select, parent: Option<&Scope>) -> Result<Rc<SelPlan>> {
+        self.depth += 1;
+        if self.depth > 64 {
+            return Err(sql_err("the statement nests too deeply"));
+        }
+        let pushed = s.with.len();
+        for c in &s.with {
+            self.ctes.push(Rc::new(c.clone()));
+        }
+        let r = self.select_inner(s, parent);
+        self.ctes.truncate(self.ctes.len() - pushed);
+        self.depth -= 1;
+        r
+    }
+
+    fn select_inner(&mut self, s: &Select, parent: Option<&Scope>) -> Result<Rc<SelPlan>> {
+        let single = s.rest.is_empty();
+        let mut correlated = false;
+        let mut cores = Vec::new();
+        let (first, names, affs, colls, used) = self.core(&s.first, parent, if single { &s.order } else { &[] })?;
+        correlated |= used;
+        cores.push((None, first));
+        for (op, c) in &s.rest {
+            let (plan, n, _, _, used) = self.core(c, parent, &[])?;
+            if n.len() != names.len() {
+                let what = match op {
+                    Compound::UnionAll => "UNION ALL",
+                    Compound::Union => "UNION",
+                    Compound::Intersect => "INTERSECT",
+                    Compound::Except => "EXCEPT",
+                };
+                return Err(sql_err(format!("SELECTs to the left and right of {what} do not have the same number of result columns")));
+            }
+            correlated |= used;
+            cores.push((Some(*op), plan));
+        }
+        let mut sort = Vec::new();
+        let mut sort_cols = Vec::new();
+        for t in &s.order {
+            let coll = match &t.e {
+                Expr::Collate(_, c) => coll_of(&Some(c.clone()))?.unwrap_or(Coll::Binary),
+                _ => Coll::Binary,
+            };
+            if !single {
+                // In a compound, ORDER BY names a result column: by number, alias or same text.
+                let idx = match &t.e {
+                    Expr::Lit(Value::Integer(k)) if *k >= 1 && (*k as usize) <= names.len() => *k as usize - 1,
+                    Expr::Col { table: None, name } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("1st ORDER BY term does not match any column in the result set")))?,
+                    Expr::Collate(inner, _) => match &**inner {
+                        Expr::Lit(Value::Integer(k)) if *k >= 1 && (*k as usize) <= names.len() => *k as usize - 1,
+                        Expr::Col { table: None, name } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err("ORDER BY term does not match any column in the result set"))?,
+                        _ => return Err(sql_err("ORDER BY term does not match any column in the result set")),
+                    },
+                    _ => return Err(sql_err("ORDER BY term does not match any column in the result set")),
+                };
+                sort_cols.push(idx);
+                let coll = if matches!(t.e, Expr::Collate(..)) { coll } else { colls[idx].unwrap_or(Coll::Binary) };
+                sort.push(SortSpec { desc: t.desc, nulls_first: t.nulls_first.unwrap_or(!t.desc), coll });
+            } else {
+                sort.push(SortSpec { desc: t.desc, nulls_first: t.nulls_first.unwrap_or(!t.desc), coll });
+            }
+        }
+        // Single core: each sort key's collation is the expression's, unless written.
+        if single {
+            let order_colls = std::mem::take(&mut self.order_colls);
+            for (spec, c) in sort.iter_mut().zip(order_colls) {
+                spec.coll = c;
+            }
+        }
+        let empty = Scope { srcs: Vec::new(), parent, outer_used: Cell::new(false) };
+        let no_aliases: Vec<(String, Expr)> = Vec::new();
+        let expanding = RefCell::new(Vec::new());
+        let cx = Cx { scope: &empty, aggs: None, aliases: &no_aliases, expanding: &expanding };
+        let limit = match &s.limit {
+            Some(e) => Some(self.expr(e, &cx)?.e),
+            None => None,
+        };
+        let offset = match &s.offset {
+            Some(e) => Some(self.expr(e, &cx)?.e),
+            None => None,
+        };
+        correlated |= empty.outer_used.get();
+        Ok(Rc::new(SelPlan { cores, names, affs, colls, sort, sort_cols, limit, offset, correlated }))
+    }
+
+    /// A table, view or CTE by name, as a source.
+    fn named_source(&mut self, name: &str, parent: Option<&Scope>) -> Result<(Src, Vec<ColInfo>, bool)> {
+        if let Some(cte) = self.ctes.iter().rev().find(|c| c.name.eq_ignore_ascii_case(name)).cloned() {
+            // A CTE sees the CTEs before it, not itself.
+            let pos = self.ctes.iter().rposition(|c| Rc::ptr_eq(c, &cte)).expect("found");
+            let saved = self.ctes.split_off(pos);
+            let plan = self.select(&cte.sel, None);
+            self.ctes.extend(saved);
+            let plan = plan?;
+            if !cte.columns.is_empty() && cte.columns.len() != plan.names.len() {
+                return Err(sql_err(format!("table {} has {} values for {} columns", cte.name, plan.names.len(), cte.columns.len())));
+            }
+            let cols = (0..plan.names.len())
+                .map(|i| ColInfo { name: cte.columns.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: false })
+                .collect();
+            return Ok((Src::Sub(plan), cols, false));
+        }
+        if let Some(t) = self.db.table(name) {
+            if let Some(why) = &t.unsupported {
+                return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
+            }
+            let cols = t.columns.iter().map(|c| Ok(ColInfo { name: c.name.clone(), aff: Some(c.affinity), coll: coll_of(&c.collation)?, hidden: false })).collect::<Result<Vec<_>>>()?;
+            return Ok((Src::Table(Rc::new(t.clone())), cols, !t.without_rowid));
+        }
+        if let Some(v) = self.db.views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
+            let (vcols, sel) = super::parser::parse_view(&v.sql)?;
+            let _ = parent;
+            let plan = self.select(&sel, None)?;
+            let cols = (0..plan.names.len())
+                .map(|i| ColInfo { name: vcols.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: false })
+                .collect();
+            return Ok((Src::Sub(plan), cols, false));
+        }
+        if name.eq_ignore_ascii_case("sqlite_schema") || name.eq_ignore_ascii_case("sqlite_master") {
+            return Err(Error::Unsupported("reading sqlite_schema with SQL (use Database::tables)".into()));
+        }
+        Err(sql_err(format!("no such table: {name}")))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn core(&mut self, c: &Core, parent: Option<&Scope>, order: &[OrderTerm]) -> Result<(CorePlan, Vec<String>, Vec<Option<Affinity>>, Vec<Option<Coll>>, bool)> {
+        let no_aliases: Vec<(String, Expr)> = Vec::new();
+        let expanding = RefCell::new(Vec::new());
+        let (distinct, cols, from, filter, group, having) = match c {
+            Core::Values(rows) => {
+                let scope = Scope { srcs: Vec::new(), parent, outer_used: Cell::new(false) };
+                let cx = Cx { scope: &scope, aggs: None, aliases: &no_aliases, expanding: &expanding };
+                let mut out = Vec::new();
+                let mut affs = Vec::new();
+                for (i, r) in rows.iter().enumerate() {
+                    let mut row = Vec::new();
+                    for e in r {
+                        let t = self.expr(e, &cx)?;
+                        if i == 0 {
+                            affs.push(t.aff);
+                        }
+                        row.push(t.e);
+                    }
+                    out.push(row);
+                }
+                let n = rows.first().map_or(0, Vec::len);
+                let names = (1..=n).map(|i| format!("column{i}")).collect();
+                self.order_colls = order.iter().map(|_| Coll::Binary).collect();
+                let plan = CorePlan {
+                    values: Some(out),
+                    levels: Vec::new(),
+                    width: 0,
+                    pre: Vec::new(),
+                    result: Vec::new(),
+                    distinct: false,
+                    result_colls: Rc::new(vec![Coll::Binary; n]),
+                    group: Vec::new(),
+                    group_colls: Rc::new(Vec::new()),
+                    having: None,
+                    aggs: Vec::new(),
+                    is_agg: false,
+                    minmax: None,
+                    order: Vec::new(),
+                };
+                if !order.is_empty() {
+                    return Err(Error::Unsupported("ORDER BY on VALUES alone".into()));
+                }
+                return Ok((plan, names, affs, vec![None; n], scope.outer_used.get()));
+            }
+            Core::Select { distinct, cols, from, filter, group, having } => (*distinct, cols, from, filter, group, having),
+        };
+
+        // Sources.
+        let mut scope = Scope { srcs: Vec::new(), parent, outer_used: Cell::new(false) };
+        let mut drafts: Vec<(Src, bool, Vec<Expr>)> = Vec::new();
+        let mut width = 0;
+        if let Some(f) = from {
+            let all: Vec<(&Source, Option<&Join>)> = std::iter::once((&f.first, None)).chain(f.joins.iter().map(|j| (&j.src, Some(j)))).collect();
+            for (src, join) in all {
+                let alias_col = match src {
+                    Source::Table { name, .. } => self.db.table(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
+                    _ => None,
+                };
+                let (s, mut cols, rowid, alias) = match src {
+                    Source::Table { name, alias } => {
+                        let (s, cols, rowid) = self.named_source(name, parent)?;
+                        (s, cols, rowid, alias.clone().unwrap_or_else(|| name.clone()))
+                    }
+                    Source::Sub { sel, alias } => {
+                        let plan = self.select(sel, parent)?;
+                        let cols = (0..plan.names.len()).map(|i| ColInfo { name: plan.names[i].clone(), aff: plan.affs[i], coll: plan.colls[i], hidden: false }).collect();
+                        (Src::Sub(plan), cols, false, alias.clone().unwrap_or_else(|| format!("(subquery-{})", drafts.len() + 1)))
+                    }
+                };
+                let mut on = Vec::new();
+                let mut left = false;
+                if let Some(j) = join {
+                    left = j.kind == JoinKind::Left;
+                    let mut using = j.using.clone();
+                    if j.natural {
+                        for c in &cols {
+                            if scope.srcs.iter().any(|s| s.cols.iter().any(|x| !x.hidden && x.name.eq_ignore_ascii_case(&c.name))) {
+                                using.push(c.name.clone());
+                            }
+                        }
+                    }
+                    for u in &using {
+                        let lsrc = scope.srcs.iter().find(|s| s.cols.iter().any(|x| !x.hidden && x.name.eq_ignore_ascii_case(u))).ok_or_else(|| sql_err(format!("cannot join using column {u} - column not present in both tables")))?;
+                        let ci = cols.iter().position(|x| x.name.eq_ignore_ascii_case(u)).ok_or_else(|| sql_err(format!("cannot join using column {u} - column not present in both tables")))?;
+                        cols[ci].hidden = true;
+                        on.push(Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(lsrc.name.clone()), name: u.clone() }), Box::new(Expr::Col { table: Some(alias.clone()), name: u.clone() })));
+                    }
+                    if let Some(e) = &j.on {
+                        split_and(e.clone(), &mut on);
+                    }
+                }
+                if let Src::Sub(p) = &s {
+                    if p.correlated {
+                        scope.outer_used.set(true);
+                    }
+                }
+                let n = cols.len();
+                scope.srcs.push(SrcInfo { name: alias, cols, offset: width, rowid, alias: alias_col });
+                width += n + 1;
+                drafts.push((s, left, on));
+            }
+        }
+        let nlevels = drafts.len();
+        let offsets: Vec<usize> = scope.srcs.iter().map(|s| s.offset).collect();
+        let level_of = |idx: usize| offsets.iter().rposition(|&o| o <= idx).unwrap_or(0);
+
+        // Result columns, expanded.
+        let mut items: Vec<(Expr, Option<String>, String)> = Vec::new();
+        for rc in cols {
+            match rc {
+                ResultCol::Star | ResultCol::TableStar(_) => {
+                    let only = match rc {
+                        ResultCol::TableStar(t) => Some(t),
+                        _ => None,
+                    };
+                    if scope.srcs.is_empty() {
+                        return Err(sql_err("no tables specified"));
+                    }
+                    let mut any = false;
+                    for s in &scope.srcs {
+                        if only.is_some_and(|t| !t.eq_ignore_ascii_case(&s.name)) {
+                            continue;
+                        }
+                        any = true;
+                        for col in &s.cols {
+                            if col.hidden && only.is_none() {
+                                continue;
+                            }
+                            items.push((Expr::Col { table: Some(s.name.clone()), name: col.name.clone() }, None, col.name.clone()));
+                        }
+                    }
+                    if !any {
+                        return Err(sql_err(format!("no such table: {}", only.cloned().unwrap_or_default())));
+                    }
+                }
+                ResultCol::Expr(e, alias, text) => items.push((e.clone(), alias.clone(), text.clone())),
+            }
+        }
+        let aliases: Vec<(String, Expr)> = items.iter().filter_map(|(e, a, _)| a.as_ref().map(|a| (a.clone(), e.clone()))).collect();
+        let is_agg = !group.is_empty() || items.iter().any(|(e, ..)| has_agg(e)) || having.as_ref().is_some_and(has_agg) || order.iter().any(|t| has_agg(&t.e));
+        if having.is_some() && !is_agg {
+            return Err(sql_err("a GROUP BY clause is required before HAVING"));
+        }
+
+        // WHERE and ON, split into conditions.
+        let row_cx = Cx { scope: &scope, aggs: None, aliases: &aliases, expanding: &expanding };
+        let mut conds: Vec<(CE, Option<usize>)> = Vec::new(); // (condition, the join it belongs to)
+        if let Some(w) = filter {
+            let mut parts = Vec::new();
+            split_and(w.clone(), &mut parts);
+            for p in parts {
+                if has_agg(&p) {
+                    return Err(sql_err(format!("misuse of aggregate: {}()", agg_name(&p))));
+                }
+                conds.push((self.expr(&p, &row_cx)?.e, None));
+            }
+        }
+        for (i, (_, _, on)) in drafts.iter().enumerate() {
+            for p in on {
+                let ce = self.expr(p, &row_cx)?.e;
+                if max_level(&ce, &level_of, nlevels.saturating_sub(1)).is_some_and(|m| m > i) {
+                    return Err(sql_err("ON clause references tables to its right"));
+                }
+                conds.push((ce, Some(i)));
+            }
+        }
+
+        // Results, grouping, HAVING and ORDER BY.
+        let aggs = RefCell::new(Vec::new());
+        let agg_cx = Cx { scope: &scope, aggs: if is_agg { Some(&aggs) } else { None }, aliases: &aliases, expanding: &expanding };
+        let mut result = Vec::new();
+        let mut names = Vec::new();
+        let mut affs = Vec::new();
+        let mut colls = Vec::new();
+        for (e, alias, text) in &items {
+            let t = self.expr(e, &agg_cx)?;
+            names.push(alias.clone().or(t.name.clone()).unwrap_or_else(|| text.clone()));
+            affs.push(t.aff);
+            colls.push(t.coll.map(|c| c.0));
+            result.push(t.e);
+        }
+        let group_cx = Cx { scope: &scope, aggs: None, aliases: &aliases, expanding: &expanding };
+        let mut group_ce = Vec::new();
+        let mut group_colls = Vec::new();
+        for g in group {
+            // GROUP BY 2 means the second result column.
+            let g = match g {
+                Expr::Lit(Value::Integer(k)) => {
+                    if *k < 1 || *k as usize > items.len() {
+                        return Err(sql_err(format!("GROUP BY term out of range - should be between 1 and {}", items.len())));
+                    }
+                    items[*k as usize - 1].0.clone()
+                }
+                g => g.clone(),
+            };
+            if has_agg(&g) {
+                return Err(sql_err("aggregate functions are not allowed in the GROUP BY clause"));
+            }
+            let t = self.expr(&g, &group_cx)?;
+            group_colls.push(t.coll.map_or(Coll::Binary, |c| c.0));
+            group_ce.push(t.e);
+        }
+        let having_ce = match having {
+            Some(h) => Some(self.expr(h, &agg_cx)?.e),
+            None => None,
+        };
+        let mut order_ce = Vec::new();
+        let mut order_colls = Vec::new();
+        for t in order {
+            let (e, explicit) = match &t.e {
+                Expr::Collate(inner, c) => (&**inner, Some(coll_of(&Some(c.clone()))?.unwrap_or(Coll::Binary))),
+                e => (e, None),
+            };
+            let target = match e {
+                Expr::Lit(Value::Integer(k)) => {
+                    if *k < 1 || *k as usize > items.len() {
+                        return Err(sql_err(format!("ORDER BY term out of range - should be between 1 and {}", items.len())));
+                    }
+                    Some(*k as usize - 1)
+                }
+                Expr::Col { table: None, name } => items.iter().position(|(_, a, _)| a.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(name))),
+                _ => None,
+            };
+            let (ce, coll) = match target {
+                Some(k) => {
+                    let t = self.expr(&items[k].0, &agg_cx)?;
+                    (t.e, t.coll.map(|c| c.0))
+                }
+                None => {
+                    let t = self.expr(e, &agg_cx)?;
+                    (t.e, t.coll.map(|c| c.0))
+                }
+            };
+            order_colls.push(explicit.or(coll).unwrap_or(Coll::Binary));
+            order_ce.push(ce);
+        }
+        self.order_colls = order_colls;
+        let aggs = aggs.into_inner();
+        let minmax = {
+            let mm: Vec<usize> = aggs.iter().enumerate().filter(|(_, a)| a.name == "min" || a.name == "max").map(|(i, _)| i).collect();
+            if mm.len() == 1 {
+                Some(mm[0])
+            } else {
+                None
+            }
+        };
+
+        // Each condition goes to the first loop where all it reads is known.
+        let last = nlevels.saturating_sub(1);
+        let mut pre = Vec::new();
+        let mut on_at: Vec<Vec<CE>> = (0..nlevels).map(|_| Vec::new()).collect();
+        let mut filters_at: Vec<Vec<CE>> = (0..nlevels).map(|_| Vec::new()).collect();
+        for (ce, join) in conds {
+            match join {
+                Some(i) => on_at[i].push(ce),
+                None => match max_level(&ce, &level_of, last) {
+                    _ if nlevels == 0 => pre.push(ce),
+                    None => pre.push(ce),
+                    Some(l) => {
+                        // A WHERE condition on the inner side of a LEFT JOIN is checked after the
+                        // NULL row is made, at that join's level or later - which `l` already is.
+                        filters_at[l].push(ce);
+                    }
+                },
+            }
+        }
+        let mut levels = Vec::new();
+        for (i, ((src, left, _), (on, filters))) in drafts.into_iter().zip(on_at.into_iter().zip(filters_at)).enumerate() {
+            let info = &scope.srcs[i];
+            let access = match &src {
+                Src::Table(t) if !t.without_rowid => {
+                    let usable: Vec<&CE> = if left { on.iter().collect() } else { on.iter().chain(filters.iter()).collect() };
+                    self.access(t, info, i, &usable, &level_of, last)?
+                }
+                _ => Access::Scan,
+            };
+            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, on, filters, access, wanted: None });
+        }
+        // Which columns each table's rows must give: those any expression of this query reads.
+        // A correlated subquery may read any, so then all are read.
+        let mut read = vec![false; width];
+        let mut all = false;
+        {
+            let mut mark = |e: &CE| collect_cols(e, &mut read, &mut all);
+            for e in result.iter().chain(&order_ce).chain(&group_ce).chain(having_ce.iter()).chain(&pre) {
+                mark(e);
+            }
+            for a in &aggs {
+                for e in &a.args {
+                    mark(e);
+                }
+            }
+            for lv in &levels {
+                for e in lv.on.iter().chain(&lv.filters) {
+                    mark(e);
+                }
+                match &lv.access {
+                    Access::Rowid { eq, lo, hi } => {
+                        for e in eq.iter().chain(lo).chain(hi) {
+                            mark(e);
+                        }
+                    }
+                    Access::Index { eq, .. } => {
+                        for (e, _) in eq {
+                            mark(e);
+                        }
+                    }
+                    Access::Scan => {}
+                }
+            }
+        }
+        if !all {
+            for lv in &mut levels {
+                if let Src::Table(t) = &lv.src {
+                    // Stored order: t.storage maps each stored value to its column.
+                    lv.wanted = Some(t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect());
+                }
+            }
+        }
+        let used = scope.outer_used.get();
+        let plan = CorePlan {
+            values: None,
+            levels,
+            width,
+            pre,
+            result,
+            distinct,
+            result_colls: Rc::new(colls.iter().map(|c| c.unwrap_or(Coll::Binary)).collect()),
+            group: group_ce,
+            group_colls: Rc::new(group_colls),
+            having: having_ce,
+            aggs,
+            is_agg,
+            minmax,
+            order: order_ce,
+        };
+        Ok((plan, names, affs, colls, used))
+    }
+
+    /// The best way into a table at join level `i`, from the conditions usable there.
+    fn access(&self, t: &Table, info: &SrcInfo, i: usize, conds: &[&CE], level_of: &dyn Fn(usize) -> usize, last: usize) -> Result<Access> {
+        // `col op key` where the key reads only earlier levels.
+        let mut terms: Vec<(usize, BinOp, &CE, Cmp, bool)> = Vec::new(); // (column slot, op, key, cmp, column on the left)
+        for c in conds {
+            let CE::Bin(op, a, b, cmp) = c else { continue };
+            if !matches!(op, BinOp::Eq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+                continue;
+            }
+            let earlier = |e: &CE| keyable(e) && max_level(e, level_of, last).is_none_or(|m| m < i);
+            let mine = |e: &CE| match e {
+                CE::Col { depth: 0, idx } if *idx >= info.offset && *idx <= info.offset + info.cols.len() => Some(*idx - info.offset),
+                _ => None,
+            };
+            if let (Some(slot), true) = (mine(a), earlier(b)) {
+                terms.push((slot, *op, b, *cmp, true));
+            } else if let (Some(slot), true) = (mine(b), earlier(a)) {
+                let flipped = match op {
+                    BinOp::Lt => BinOp::Gt,
+                    BinOp::Le => BinOp::Ge,
+                    BinOp::Gt => BinOp::Lt,
+                    BinOp::Ge => BinOp::Le,
+                    o => *o,
+                };
+                terms.push((slot, flipped, a, *cmp, false));
+            }
+        }
+        let is_rowid = |slot: usize| slot == 0 || t.rowid_alias.is_some_and(|a| slot == a + 1);
+        // rowid = key
+        if let Some((_, _, key, ..)) = terms.iter().find(|(s, op, ..)| is_rowid(*s) && *op == BinOp::Eq) {
+            return Ok(Access::Rowid { eq: Some(clone_key(key)?), lo: None, hi: None });
+        }
+        // An index whose leading columns are all `= key`.
+        let mut best: Option<(usize, Access)> = None;
+        for ix in self.db.indexes().iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
+            let Some(icols) = &ix.columns else { continue };
+            let mut eq = Vec::new();
+            let mut colls = Vec::new();
+            let mut descs = Vec::new();
+            for ic in icols {
+                let Some(ci) = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name)) else { break };
+                let coll = coll_of(&ic.collation.clone().or(t.columns[ci].collation.clone()))?.unwrap_or(Coll::Binary);
+                let found = terms.iter().find(|(s, op, _, cmp, _)| *s == ci + 1 && *op == BinOp::Eq && cmp.coll == coll);
+                let Some((_, _, key, cmp, col_left)) = found else { break };
+                let key_aff = if *col_left { cmp.r } else { cmp.l };
+                eq.push((clone_key(key)?, key_aff));
+                colls.push(coll);
+                descs.push(ic.desc);
+            }
+            if !eq.is_empty() && best.as_ref().is_none_or(|(n, _)| eq.len() > *n) {
+                best = Some((eq.len(), Access::Index { root: ix.root, colls, descs, eq }));
+            }
+        }
+        if let Some((_, a)) = best {
+            return Ok(a);
+        }
+        // rowid ranges
+        let lo = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Gt | BinOp::Ge));
+        let hi = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Lt | BinOp::Le));
+        if lo.is_some() || hi.is_some() {
+            return Ok(Access::Rowid { eq: None, lo: lo.map(|x| clone_key(x.2)).transpose()?, hi: hi.map(|x| clone_key(x.2)).transpose()? });
+        }
+        Ok(Access::Scan)
+    }
+
+    fn resolve(&self, table: Option<&str>, name: &str, cx: &Cx) -> Result<Res> {
+        let mut scope = Some(cx.scope);
+        let mut depth = 0;
+        let mut walked: Vec<&Scope> = Vec::new();
+        while let Some(s) = scope {
+            let mut found: Option<Typed> = None;
+            let mut count = 0;
+            for src in &s.srcs {
+                if let Some(t) = table {
+                    if !t.eq_ignore_ascii_case(&src.name) {
+                        continue;
+                    }
+                }
+                let cols = src.cols.iter().enumerate().filter(|(_, c)| c.name.eq_ignore_ascii_case(name) && (table.is_some() || !c.hidden));
+                for (ci, c) in cols {
+                    count += 1;
+                    // A column always has a collation (BINARY unless declared), and it counts
+                    // when a comparison picks one.
+                    found = Some(Typed { e: CE::Col { depth, idx: src.offset + 1 + ci }, aff: c.aff, coll: Some((c.coll.unwrap_or(Coll::Binary), false)), name: Some(c.name.clone()) });
+                }
+            }
+            if count == 0 && is_rowid_name(name) {
+                for src in &s.srcs {
+                    if table.is_some_and(|t| !t.eq_ignore_ascii_case(&src.name)) || !src.rowid {
+                        continue;
+                    }
+                    count += 1;
+                    let shown = src.alias.map_or(name.to_string(), |a| src.cols[a].name.clone());
+                    found = Some(Typed { e: CE::Col { depth, idx: src.offset }, aff: Some(Affinity::Integer), coll: Some((Coll::Binary, false)), name: Some(shown) });
+                }
+            }
+            if count > 1 {
+                return Err(sql_err(format!("ambiguous column name: {}", table.map_or(name.to_string(), |t| format!("{t}.{name}")))));
+            }
+            if let Some(f) = found {
+                for w in &walked {
+                    w.outer_used.set(true);
+                }
+                return Ok(Res::Found(f));
+            }
+            if depth == 0 && table.is_none() {
+                // A result alias, as SQLite allows in WHERE, GROUP BY, HAVING and ORDER BY.
+                if let Some((a, e)) = cx.aliases.iter().find(|(a, _)| a.eq_ignore_ascii_case(name)) {
+                    if !cx.expanding.borrow().iter().any(|x| x.eq_ignore_ascii_case(a)) {
+                        return Ok(Res::Alias(a.clone(), e.clone()));
+                    }
+                }
+            }
+            walked.push(s);
+            scope = s.parent;
+            depth += 1;
+        }
+        Ok(Res::Missing)
+    }
+
+    fn expr(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        Ok(match e {
+            Expr::Lit(v) => typed(CE::Lit(v.clone())),
+            Expr::Param(n) => typed(CE::Param(*n)),
+            Expr::Col { table, name } => match self.resolve(table.as_deref(), name, cx)? {
+                Res::Found(t) => t,
+                Res::Alias(a, ae) => {
+                    cx.expanding.borrow_mut().push(a);
+                    let r = self.expr(&ae, cx);
+                    cx.expanding.borrow_mut().pop();
+                    r?
+                }
+                Res::Missing => return Err(sql_err(format!("no such column: {}", table.as_ref().map_or(name.clone(), |t| format!("{t}.{name}"))))),
+            },
+            Expr::Unary(op, a) => {
+                let t = self.expr(a, cx)?;
+                let aff = if *op == UnOp::Pos { t.aff } else { None };
+                Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll: if *op == UnOp::Pos { t.coll } else { None }, name: None }
+            }
+            Expr::Bin(op, a, b) => {
+                let ta = self.expr(a, cx)?;
+                let tb = self.expr(b, cx)?;
+                let coll = pick_coll(&ta, &tb);
+                let cmp = cmp_for(ta.aff, tb.aff, coll);
+                let out_coll = if *op == BinOp::Concat { None } else { None };
+                Typed { e: CE::Bin(*op, Box::new(ta.e), Box::new(tb.e), cmp), aff: None, coll: out_coll, name: None }
+            }
+            Expr::Is { l, r, not } => {
+                let ta = self.expr(l, cx)?;
+                let tb = self.expr(r, cx)?;
+                let cmp = cmp_for(ta.aff, tb.aff, pick_coll(&ta, &tb));
+                typed(CE::Is(Box::new(ta.e), Box::new(tb.e), *not, cmp))
+            }
+            Expr::Between { e, lo, hi, not } => {
+                let te = self.expr(e, cx)?;
+                let tl = self.expr(lo, cx)?;
+                let th = self.expr(hi, cx)?;
+                let c1 = cmp_for(te.aff, tl.aff, pick_coll(&te, &tl));
+                let c2 = cmp_for(te.aff, th.aff, pick_coll(&te, &th));
+                typed(CE::Between(Box::new(te.e), Box::new(tl.e), Box::new(th.e), *not, c1, c2))
+            }
+            Expr::InList { e, list, not } => {
+                let te = self.expr(e, cx)?;
+                let mut items = Vec::new();
+                for x in list {
+                    let tx = self.expr(x, cx)?;
+                    let coll = te.coll.map_or(Coll::Binary, |c| c.0);
+                    let cmp = cmp_for(te.aff, if te.aff.is_some() { None } else { tx.aff }, coll);
+                    items.push((tx.e, cmp));
+                }
+                typed(CE::InList(Box::new(te.e), items, *not))
+            }
+            Expr::InSelect { e, sel, not } => {
+                let te = self.expr(e, cx)?;
+                let plan = self.select(sel, Some(cx.scope))?;
+                if plan.names.len() != 1 {
+                    return Err(sql_err(format!("sub-select returns {} columns - expected 1", plan.names.len())));
+                }
+                let coll = te.coll.map(|c| c.0).or(plan.colls[0]).unwrap_or(Coll::Binary);
+                let cmp = cmp_for(te.aff, plan.affs[0], coll);
+                typed(CE::InSub(Box::new(te.e), plan, *not, cmp, RefCell::new(None)))
+            }
+            Expr::Like { e, pat, esc, not, glob } => {
+                let te = self.expr(e, cx)?;
+                let tp = self.expr(pat, cx)?;
+                let esc = match esc {
+                    Some(x) => Some(Box::new(self.expr(x, cx)?.e)),
+                    None => None,
+                };
+                typed(CE::Like { e: Box::new(te.e), pat: Box::new(tp.e), esc, not: *not, glob: *glob })
+            }
+            Expr::Case { base, whens, otherwise } => {
+                let tb = match base {
+                    Some(b) => Some(self.expr(b, cx)?),
+                    None => None,
+                };
+                let mut ws = Vec::new();
+                for (w, t) in whens {
+                    let tw = self.expr(w, cx)?;
+                    let cmp = match &tb {
+                        Some(b) => cmp_for(b.aff, tw.aff, pick_coll(b, &tw)),
+                        None => cmp_for(None, None, Coll::Binary),
+                    };
+                    ws.push((tw.e, self.expr(t, cx)?.e, cmp));
+                }
+                let otherwise = match otherwise {
+                    Some(o) => Some(Box::new(self.expr(o, cx)?.e)),
+                    None => None,
+                };
+                typed(CE::Case { base: tb.map(|b| Box::new(b.e)), whens: ws, otherwise })
+            }
+            Expr::Cast(a, ty) => {
+                let t = self.expr(a, cx)?;
+                Typed { e: CE::Cast(Box::new(t.e), ty.clone()), aff: Some(affinity_of(ty)), coll: t.coll, name: None }
+            }
+            Expr::Collate(a, c) => {
+                let mut t = self.expr(a, cx)?;
+                t.coll = Some((coll_of(&Some(c.clone()))?.expect("named"), true));
+                t
+            }
+            Expr::Func { name, args, star, distinct } => {
+                let name = match name.as_str() {
+                    "string_agg" => "group_concat".to_string(),
+                    n => n.to_string(),
+                };
+                if func::is_aggregate(&name, args.len(), *star) {
+                    let Some(slots) = cx.aggs else {
+                        return Err(sql_err(format!("misuse of aggregate: {name}()")));
+                    };
+                    let inner = Cx { scope: cx.scope, aggs: None, aliases: cx.aliases, expanding: cx.expanding };
+                    let mut ce_args = Vec::new();
+                    let mut coll = Coll::Binary;
+                    let mut aff = None;
+                    for (i, a) in args.iter().enumerate() {
+                        if has_agg(a) {
+                            return Err(sql_err(format!("misuse of aggregate function {name}()")));
+                        }
+                        let t = self.expr(a, &inner)?;
+                        if i == 0 {
+                            coll = t.coll.map_or(Coll::Binary, |c| c.0);
+                            aff = t.aff;
+                        }
+                        ce_args.push(t.e);
+                    }
+                    if *distinct && ce_args.len() != 1 {
+                        return Err(sql_err(format!("DISTINCT aggregates must have exactly one argument")));
+                    }
+                    let mut v = slots.borrow_mut();
+                    v.push(AggSpec { name: name.clone(), args: ce_args, distinct: *distinct, coll });
+                    let keep_aff = if name == "min" || name == "max" { aff } else { None };
+                    return Ok(Typed { e: CE::Agg(v.len() - 1), aff: keep_aff, coll: None, name: None });
+                }
+                if *star || *distinct {
+                    return Err(sql_err(format!("wrong number of arguments to function {name}()")));
+                }
+                if !func::exists(&name) {
+                    return Err(sql_err(format!("no such function: {name}")));
+                }
+                let mut ce_args = Vec::new();
+                let mut first_coll = None;
+                for (i, a) in args.iter().enumerate() {
+                    let t = self.expr(a, cx)?;
+                    if i == 0 {
+                        first_coll = t.coll;
+                    }
+                    ce_args.push(t.e);
+                }
+                let name = match name.as_str() {
+                    "if" => "iif".to_string(),
+                    n => n.to_string(),
+                };
+                // Check arity now, as SQLite does when preparing.
+                if let Err(e) = probe_arity(&name, ce_args.len()) {
+                    return Err(e);
+                }
+                let coll = if matches!(name.as_str(), "lower" | "upper" | "trim" | "ltrim" | "rtrim" | "substr" | "substring" | "replace") { first_coll.map(|c| (c.0, false)) } else { None };
+                Typed { e: CE::Func(name, ce_args), aff: None, coll, name: None }
+            }
+            Expr::Exists(sel) => {
+                let plan = self.select(sel, Some(cx.scope))?;
+                typed(CE::Exists(plan, RefCell::new(None)))
+            }
+            Expr::Subquery(sel) => {
+                let plan = self.select(sel, Some(cx.scope))?;
+                let aff = plan.affs.first().copied().flatten();
+                let coll = plan.colls.first().copied().flatten().map(|c| (c, false));
+                Typed { e: CE::Scalar(plan, RefCell::new(None)), aff, coll, name: None }
+            }
+        })
+    }
+}
+
+enum Res {
+    Found(Typed),
+    Alias(String, Expr),
+    Missing,
+}
+
+fn agg_name(e: &Expr) -> String {
+    match e {
+        Expr::Func { name, args, star, .. } if func::is_aggregate(name, args.len(), *star) => name.clone(),
+        Expr::Func { args, .. } => args.iter().find(|a| has_agg(a)).map(agg_name).unwrap_or_default(),
+        Expr::Unary(_, a) | Expr::Cast(a, _) | Expr::Collate(a, _) => agg_name(a),
+        Expr::Bin(_, a, b) | Expr::Is { l: a, r: b, .. } => {
+            if has_agg(a) {
+                agg_name(a)
+            } else {
+                agg_name(b)
+            }
+        }
+        _ => "count".into(),
+    }
+}
+
+fn probe_arity(name: &str, n: usize) -> Result<()> {
+    let ok = match name {
+        "abs" | "length" | "char_length" | "character_length" | "octet_length" | "lower" | "upper" | "lcase" | "ucase" | "hex" | "quote" | "typeof" | "sign" | "unicode" | "zeroblob" | "likely" | "unlikely" | "randomblob" => n == 1,
+        "ifnull" | "nullif" | "glob" | "instr" | "likelihood" | "left" | "right" => n == 2,
+        "iif" | "replace" => n == 3,
+        "coalesce" => n >= 2,
+        "max" | "min" => n >= 2,
+        "substr" | "substring" | "mid" => n == 2 || n == 3,
+        "trim" | "ltrim" | "rtrim" | "round" | "unhex" => n == 1 || n == 2,
+        "like" => n == 2 || n == 3,
+        "random" => n == 0,
+        "concat" | "printf" | "format" => n >= 1,
+        "concat_ws" => n >= 2,
+        "strftime" => n >= 1,
+        _ => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(sql_err(format!("wrong number of arguments to function {name}()")))
+    }
+}
+
+/// The collation of a comparison: COLLATE written on the left, then the right, then the left
+/// column's, then the right column's.
+fn pick_coll(a: &Typed, b: &Typed) -> Coll {
+    match (a.coll, b.coll) {
+        (Some((c, true)), _) => c,
+        (_, Some((c, true))) => c,
+        (Some((c, false)), _) => c,
+        (_, Some((c, false))) => c,
+        _ => Coll::Binary,
+    }
+}
+
+/// Keys used by an access path are compiled again from the same expression - CE has caches and
+/// isn't Clone, so a key is rebuilt from its parts.
+fn keyable(e: &CE) -> bool {
+    match e {
+        CE::Lit(_) | CE::Param(_) | CE::Col { .. } => true,
+        CE::Scalar(p, _) => !p.correlated,
+        CE::Unary(_, a) | CE::Cast(a, _) => keyable(a),
+        CE::Bin(_, a, b, _) => keyable(a) && keyable(b),
+        CE::Func(n, args) => !matches!(n.as_str(), "random" | "randomblob") && args.iter().all(keyable),
+        _ => false,
+    }
+}
+
+fn clone_key(e: &CE) -> Result<CE> {
+    Ok(match e {
+        CE::Lit(v) => CE::Lit(v.clone()),
+        CE::Param(n) => CE::Param(*n),
+        CE::Col { depth, idx } => CE::Col { depth: *depth, idx: *idx },
+        CE::Unary(op, a) => CE::Unary(*op, Box::new(clone_key(a)?)),
+        CE::Bin(op, a, b, c) => CE::Bin(*op, Box::new(clone_key(a)?), Box::new(clone_key(b)?), *c),
+        CE::Cast(a, t) => CE::Cast(Box::new(clone_key(a)?), t.clone()),
+        CE::Func(n, args) => CE::Func(n.clone(), args.iter().map(clone_key).collect::<Result<_>>()?),
+        CE::Scalar(p, _) => CE::Scalar(p.clone(), RefCell::new(None)),
+        _ => unreachable!("only keyable expressions are seek keys"),
+    })
+}
+
+// ---------------------------------------------------------------- running
+
+struct Env<'a> {
+    row: &'a [Value],
+    aggs: &'a [Value],
+    outer: Option<&'a Env<'a>>,
+    params: &'a [Value],
+}
+
+type Emit<'e> = dyn FnMut(Vec<Value>) -> Result<bool> + 'e;
+
+pub(crate) struct Runner<'d> {
+    db: &'d Database,
+}
+
+fn rowid_key(v: Value) -> Option<i64> {
+    match apply_affinity(v, Affinity::Numeric) {
+        Value::Integer(i) => Some(i),
+        Value::Real(r) if r.fract() == 0.0 && r.abs() < 9.2e18 => Some(r as i64),
+        _ => None,
+    }
+}
+
+impl<'d> Runner<'d> {
+    pub(crate) fn new(db: &'d Database) -> Runner<'d> {
+        Runner { db }
+    }
+
+    fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
+        Ok(match e {
+            CE::Lit(v) => v.clone(),
+            CE::Param(n) => env.params.get(*n).cloned().unwrap_or(Value::Null),
+            CE::Col { depth, idx } => {
+                let mut en = env;
+                for _ in 0..*depth {
+                    en = en.outer.expect("resolved against an outer query");
+                }
+                en.row.get(*idx).cloned().unwrap_or(Value::Null)
+            }
+            CE::Agg(i) => env.aggs.get(*i).cloned().unwrap_or(Value::Null),
+            CE::Unary(op, a) => {
+                let v = self.eval(a, env)?;
+                match op {
+                    UnOp::Pos => v,
+                    UnOp::Neg => match numeric(&v) {
+                        Value::Integer(i) => i.checked_neg().map_or(Value::Real(-(i as f64)), Value::Integer),
+                        Value::Real(r) => Value::Real(-r),
+                        _ => Value::Null,
+                    },
+                    UnOp::Not => match truth(&v) {
+                        None => Value::Null,
+                        Some(b) => Value::Integer(!b as i64),
+                    },
+                    UnOp::BitNot => to_int(&v).map_or(Value::Null, |i| Value::Integer(!i)),
+                }
+            }
+            CE::Bin(op, a, b, cmp) => return self.binary(*op, a, b, cmp, env),
+            CE::Is(a, b, not, cmp) => {
+                let (x, y) = (conv(self.eval(a, env)?, cmp.l), conv(self.eval(b, env)?, cmp.r));
+                let same = match (&x, &y) {
+                    (Value::Null, Value::Null) => true,
+                    (Value::Null, _) | (_, Value::Null) => false,
+                    _ => compare(&x, &y, cmp.coll) == Ordering::Equal,
+                };
+                Value::Integer((same != *not) as i64)
+            }
+            CE::Between(x, lo, hi, not, c1, c2) => {
+                let v = self.eval(x, env)?;
+                let l = self.eval(lo, env)?;
+                let h = self.eval(hi, env)?;
+                let ge = cmp_op(BinOp::Ge, conv(v.clone(), c1.l), conv(l, c1.r), c1.coll);
+                let le = cmp_op(BinOp::Le, conv(v, c2.l), conv(h, c2.r), c2.coll);
+                let r = and3(ge, le);
+                if *not {
+                    r.map(|b| !b)
+                } else {
+                    r
+                }
+                .map_or(Value::Null, |b| Value::Integer(b as i64))
+            }
+            CE::InList(x, list, not) => {
+                let v = self.eval(x, env)?;
+                if list.is_empty() {
+                    return Ok(Value::Integer(*not as i64));
+                }
+                if matches!(v, Value::Null) {
+                    return Ok(Value::Null);
+                }
+                let mut saw_null = false;
+                for (item, cmp) in list {
+                    let iv = self.eval(item, env)?;
+                    let (a, b) = (conv(v.clone(), cmp.l), conv(iv, cmp.r));
+                    if matches!(b, Value::Null) {
+                        saw_null = true;
+                    } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
+                        return Ok(Value::Integer(!*not as i64));
+                    }
+                }
+                if saw_null {
+                    Value::Null
+                } else {
+                    Value::Integer(*not as i64)
+                }
+            }
+            CE::InSub(x, plan, not, cmp, cache) => {
+                let v = self.eval(x, env)?;
+                let cached = cache.borrow().clone();
+                let vals = match cached {
+                    Some(c) => c,
+                    None => {
+                        let mut out = Vec::new();
+                        self.run_select(plan, Some(env), env.params, &mut |r| {
+                            out.push(r.into_iter().next().unwrap_or(Value::Null));
+                            Ok(true)
+                        })?;
+                        let out = Rc::new(out);
+                        if !plan.correlated {
+                            *cache.borrow_mut() = Some(out.clone());
+                        }
+                        out
+                    }
+                };
+                if vals.is_empty() {
+                    return Ok(Value::Integer(*not as i64));
+                }
+                if matches!(v, Value::Null) {
+                    return Ok(Value::Null);
+                }
+                let mut saw_null = false;
+                for iv in vals.iter() {
+                    let (a, b) = (conv(v.clone(), cmp.l), conv(iv.clone(), cmp.r));
+                    if matches!(b, Value::Null) {
+                        saw_null = true;
+                    } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
+                        return Ok(Value::Integer(!*not as i64));
+                    }
+                }
+                if saw_null {
+                    Value::Null
+                } else {
+                    Value::Integer(*not as i64)
+                }
+            }
+            CE::Like { e, pat, esc, not, glob } => {
+                let s = self.eval(e, env)?;
+                let p = self.eval(pat, env)?;
+                let esc_v = match esc {
+                    Some(x) => Some(self.eval(x, env)?),
+                    None => None,
+                };
+                if matches!(s, Value::Null) || matches!(p, Value::Null) || matches!(esc_v, Some(Value::Null)) {
+                    return Ok(Value::Null);
+                }
+                let esc_c = match &esc_v {
+                    Some(v) => {
+                        let t = to_text(v).unwrap_or_default();
+                        let mut cs = t.chars();
+                        match (cs.next(), cs.next()) {
+                            (Some(c), None) => Some(c),
+                            _ => return Err(sql_err("ESCAPE expression must be a single character")),
+                        }
+                    }
+                    None => None,
+                };
+                let (s, p) = (to_text(&s).unwrap_or_default(), to_text(&p).unwrap_or_default());
+                let m = if *glob { func::glob(&p, &s) } else { func::like(&p, &s, esc_c) };
+                Value::Integer((m != *not) as i64)
+            }
+            CE::Case { base, whens, otherwise } => {
+                let b = match base {
+                    Some(b) => Some(self.eval(b, env)?),
+                    None => None,
+                };
+                for (w, t, cmp) in whens {
+                    let wv = self.eval(w, env)?;
+                    let hit = match &b {
+                        Some(bv) => {
+                            let (x, y) = (conv(bv.clone(), cmp.l), conv(wv, cmp.r));
+                            !matches!(x, Value::Null) && !matches!(y, Value::Null) && compare(&x, &y, cmp.coll) == Ordering::Equal
+                        }
+                        None => truth(&wv) == Some(true),
+                    };
+                    if hit {
+                        return self.eval(t, env);
+                    }
+                }
+                match otherwise {
+                    Some(o) => self.eval(o, env)?,
+                    None => Value::Null,
+                }
+            }
+            CE::Cast(a, ty) => cast(&self.eval(a, env)?, ty),
+            CE::Func(name, args) => {
+                // Short-circuit the ones that choose.
+                match name.as_str() {
+                    "coalesce" | "ifnull" => {
+                        for a in args {
+                            let v = self.eval(a, env)?;
+                            if !matches!(v, Value::Null) {
+                                return Ok(v);
+                            }
+                        }
+                        return Ok(Value::Null);
+                    }
+                    "iif" if args.len() == 3 => {
+                        let c = self.eval(&args[0], env)?;
+                        return self.eval(if truth(&c) == Some(true) { &args[1] } else { &args[2] }, env);
+                    }
+                    _ => {}
+                }
+                let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
+                func::call(name, &vals)?
+            }
+            CE::Exists(plan, cache) => {
+                if let Some(b) = *cache.borrow() {
+                    return Ok(Value::Integer(b as i64));
+                }
+                let mut any = false;
+                self.run_select(plan, Some(env), env.params, &mut |_| {
+                    any = true;
+                    Ok(false)
+                })?;
+                if !plan.correlated {
+                    *cache.borrow_mut() = Some(any);
+                }
+                Value::Integer(any as i64)
+            }
+            CE::Scalar(plan, cache) => {
+                if let Some(v) = cache.borrow().clone() {
+                    return Ok(v);
+                }
+                let mut first = Value::Null;
+                self.run_select(plan, Some(env), env.params, &mut |r| {
+                    first = r.into_iter().next().unwrap_or(Value::Null);
+                    Ok(false)
+                })?;
+                if !plan.correlated {
+                    *cache.borrow_mut() = Some(first.clone());
+                }
+                first
+            }
+        })
+    }
+
+    fn binary(&self, op: BinOp, a: &CE, b: &CE, cmp: &Cmp, env: &Env) -> Result<Value> {
+        let bool_v = |b: Option<bool>| b.map_or(Value::Null, |b| Value::Integer(b as i64));
+        match op {
+            BinOp::And => {
+                let x = truth(&self.eval(a, env)?);
+                if x == Some(false) {
+                    return Ok(Value::Integer(0));
+                }
+                let y = truth(&self.eval(b, env)?);
+                return Ok(bool_v(and3(x, y)));
+            }
+            BinOp::Or => {
+                let x = truth(&self.eval(a, env)?);
+                if x == Some(true) {
+                    return Ok(Value::Integer(1));
+                }
+                let y = truth(&self.eval(b, env)?);
+                return Ok(bool_v(match (x, y) {
+                    (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+        let x = self.eval(a, env)?;
+        let y = self.eval(b, env)?;
+        if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+            return Ok(bool_v(cmp_op(op, conv(x, cmp.l), conv(y, cmp.r), cmp.coll)));
+        }
+        if matches!(x, Value::Null) || matches!(y, Value::Null) {
+            return Ok(Value::Null);
+        }
+        Ok(match op {
+            BinOp::Concat => Value::Text(to_text(&x).unwrap_or_default() + &to_text(&y).unwrap_or_default()),
+            BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => {
+                let (i, j) = (to_int(&x).unwrap_or(0), to_int(&y).unwrap_or(0));
+                Value::Integer(match op {
+                    BinOp::BitAnd => i & j,
+                    BinOp::BitOr => i | j,
+                    _ => {
+                        let (left, n) = if (op == BinOp::Shl) == (j >= 0) { (true, j.unsigned_abs()) } else { (false, j.unsigned_abs()) };
+                        if n >= 64 {
+                            if left || i >= 0 {
+                                0
+                            } else {
+                                -1
+                            }
+                        } else if left {
+                            i << n
+                        } else {
+                            i >> n
+                        }
+                    }
+                })
+            }
+            _ => arith(op, numeric(&x), numeric(&y)),
+        })
+    }
+
+    /// Runs a whole SELECT, pushing each result row to `emit` until it returns false.
+    fn run_select(&self, p: &SelPlan, outer: Option<&Env>, params: &[Value], emit: &mut Emit) -> Result<()> {
+        let no_row: [Value; 0] = [];
+        let env = Env { row: &no_row, aggs: &[], outer, params };
+        let limit = match &p.limit {
+            Some(e) => match apply_affinity(self.eval(e, &env)?, Affinity::Numeric) {
+                Value::Integer(i) => Some(i),
+                _ => return Err(sql_err("datatype mismatch")),
+            },
+            None => None,
+        };
+        let offset = match &p.offset {
+            Some(e) => match apply_affinity(self.eval(e, &env)?, Affinity::Numeric) {
+                Value::Integer(i) => i.max(0),
+                _ => return Err(sql_err("datatype mismatch")),
+            },
+            None => 0,
+        };
+        let limit = limit.filter(|l| *l >= 0);
+        if limit == Some(0) {
+            return Ok(());
+        }
+        let mut skipped = 0i64;
+        let mut sent = 0i64;
+        let mut push = |row: Vec<Value>, emit: &mut Emit| -> Result<bool> {
+            if skipped < offset {
+                skipped += 1;
+                return Ok(true);
+            }
+            sent += 1;
+            let more = emit(row)?;
+            Ok(more && limit.is_none_or(|l| sent < l))
+        };
+        if p.cores.len() == 1 && p.sort.is_empty() {
+            let core = &p.cores[0].1;
+            self.run_core(core, outer, params, &mut |row, _| push(row, emit))?;
+            return Ok(());
+        }
+        if p.cores.len() == 1 {
+            let core = &p.cores[0].1;
+            let mut rows: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
+            // With a LIMIT, only the first offset + limit rows in order are ever needed: keep
+            // twice that many and cut back to them whenever the buffer fills.
+            let keep = limit.map(|l| (l + offset) as usize);
+            self.run_core(core, outer, params, &mut |row, keys| {
+                rows.push((keys, row));
+                if let Some(k) = keep {
+                    if rows.len() >= 2 * k.max(64) {
+                        sort_rows(&mut rows, &p.sort);
+                        rows.truncate(k);
+                    }
+                }
+                Ok(true)
+            })?;
+            sort_rows(&mut rows, &p.sort);
+            for (_, r) in rows {
+                if !push(r, emit)? {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        // A compound: each part in full, then put together.
+        let colls: Rc<Vec<Coll>> = Rc::new(p.colls.iter().map(|c| c.unwrap_or(Coll::Binary)).collect());
+        let mut acc: Vec<Vec<Value>> = Vec::new();
+        for (op, core) in &p.cores {
+            let mut part = Vec::new();
+            self.run_core(core, outer, params, &mut |row, _| {
+                part.push(row);
+                Ok(true)
+            })?;
+            let key = |r: Vec<Value>| Key { vals: r, colls: colls.clone() };
+            acc = match op {
+                None => part,
+                Some(Compound::UnionAll) => {
+                    acc.extend(part);
+                    acc
+                }
+                Some(Compound::Union) => {
+                    let set: BTreeSet<Key> = acc.into_iter().chain(part).map(key).collect();
+                    set.into_iter().map(|k| k.vals).collect()
+                }
+                Some(Compound::Intersect) => {
+                    let right: BTreeSet<Key> = part.into_iter().map(key).collect();
+                    let left: BTreeSet<Key> = acc.into_iter().map(key).collect();
+                    left.into_iter().filter(|k| right.contains(k)).map(|k| k.vals).collect()
+                }
+                Some(Compound::Except) => {
+                    let right: BTreeSet<Key> = part.into_iter().map(key).collect();
+                    let left: BTreeSet<Key> = acc.into_iter().map(key).collect();
+                    left.into_iter().filter(|k| !right.contains(k)).map(|k| k.vals).collect()
+                }
+            };
+        }
+        let mut rows: Vec<(Vec<Value>, Vec<Value>)> = acc.into_iter().map(|r| (p.sort_cols.iter().map(|&c| r[c].clone()).collect(), r)).collect();
+        if !p.sort.is_empty() {
+            sort_rows(&mut rows, &p.sort);
+        }
+        for (_, r) in rows {
+            if !push(r, emit)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs one SELECT core, pushing each result row with its sort keys.
+    fn run_core(&self, c: &CorePlan, outer: Option<&Env>, params: &[Value], emit: &mut dyn FnMut(Vec<Value>, Vec<Value>) -> Result<bool>) -> Result<()> {
+        if let Some(rows) = &c.values {
+            let env = Env { row: &[], aggs: &[], outer, params };
+            for r in rows {
+                let vals = r.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                if !emit(vals, Vec::new())? {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        // Subqueries in FROM, made once for this run.
+        let mut subs: Vec<Option<Rc<Vec<Vec<Value>>>>> = Vec::new();
+        for lv in &c.levels {
+            subs.push(match &lv.src {
+                Src::Sub(p) => {
+                    let mut rows = Vec::new();
+                    self.run_select(p, outer, params, &mut |r| {
+                        rows.push(r);
+                        Ok(true)
+                    })?;
+                    Some(Rc::new(rows))
+                }
+                Src::Table(_) => None,
+            });
+        }
+        let mut row = vec![Value::Null; c.width];
+        let pre_ok = {
+            let env = Env { row: &row, aggs: &[], outer, params };
+            let mut ok = true;
+            for p in &c.pre {
+                if truth(&self.eval(p, &env)?) != Some(true) {
+                    ok = false;
+                    break;
+                }
+            }
+            ok
+        };
+        let mut seen: BTreeSet<Key> = BTreeSet::new();
+        let mut out = |vals: Vec<Value>, keys: Vec<Value>, emit: &mut dyn FnMut(Vec<Value>, Vec<Value>) -> Result<bool>| -> Result<bool> {
+            if c.distinct && !seen.insert(Key { vals: vals.clone(), colls: c.result_colls.clone() }) {
+                return Ok(true);
+            }
+            emit(vals, keys)
+        };
+        if !c.is_agg {
+            if !pre_ok {
+                return Ok(());
+            }
+            self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
+                let env = Env { row: r, aggs: &[], outer, params };
+                let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                let keys = c.order.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                out(vals, keys, emit)
+            })?;
+            return Ok(());
+        }
+        // Aggregates: groups by key, in key order.
+        struct Group {
+            states: Vec<AggState>,
+            distinct: Vec<Option<BTreeSet<Key>>>,
+            rep: Vec<Value>,
+        }
+        let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
+        let new_group = |rep: Vec<Value>| Group {
+            states: c.aggs.iter().map(|a| AggState::new(&a.name)).collect(),
+            distinct: c.aggs.iter().map(|a| a.distinct.then(BTreeSet::new)).collect(),
+            rep,
+        };
+        // count(*) of a whole table: count the cells, read no rows.
+        let count_only = pre_ok
+            && c.group.is_empty()
+            && c.levels.len() == 1
+            && c.levels[0].on.is_empty()
+            && c.levels[0].filters.is_empty()
+            && matches!(c.levels[0].access, Access::Scan)
+            && c.aggs.len() == 1
+            && c.aggs[0].name == "count"
+            && c.aggs[0].args.is_empty();
+        if count_only {
+            if let Src::Table(t) = &c.levels[0].src {
+                let n = Scan::new(self.db.pager(), self.db.header().usable_size() as usize, t.root, t.without_rowid).count_entries()?;
+                let mut g = new_group(vec![Value::Null; c.width]);
+                g.states[0] = AggState::Count(n as i64);
+                groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
+            }
+        }
+        if pre_ok && !(count_only && !groups.is_empty()) {
+            self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
+                let env = Env { row: r, aggs: &[], outer, params };
+                let key = Key { vals: c.group.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?, colls: c.group_colls.clone() };
+                let g = groups.entry(key).or_insert_with(|| new_group(r.to_vec()));
+                let mut rep_now = c.minmax.is_none();
+                for (i, a) in c.aggs.iter().enumerate() {
+                    let args = a.args.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                    if let Some(set) = &mut g.distinct[i] {
+                        if matches!(args.first(), Some(Value::Null)) || !set.insert(Key { vals: args.clone(), colls: Rc::new(vec![a.coll]) }) {
+                            continue;
+                        }
+                    }
+                    let changed = g.states[i].step(&a.name, &args, a.coll);
+                    if c.minmax == Some(i) && changed {
+                        rep_now = true;
+                    }
+                }
+                if rep_now {
+                    g.rep = r.to_vec();
+                }
+                Ok(true)
+            })?;
+        }
+        if groups.is_empty() && c.group.is_empty() {
+            groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, new_group(vec![Value::Null; c.width]));
+        }
+        for (_, g) in groups {
+            let finished = g.states.iter().map(AggState::finish).collect::<Result<Vec<_>>>()?;
+            let env = Env { row: &g.rep, aggs: &finished, outer, params };
+            if let Some(h) = &c.having {
+                if truth(&self.eval(h, &env)?) != Some(true) {
+                    continue;
+                }
+            }
+            let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+            let keys = c.order.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+            if !out(vals, keys, emit)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// The nested loops: level `i` and everything after it.
+    #[allow(clippy::too_many_arguments)]
+    fn join(&self, c: &CorePlan, i: usize, row: &mut Vec<Value>, subs: &[Option<Rc<Vec<Vec<Value>>>>], outer: Option<&Env>, params: &[Value], f: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<bool> {
+        if i == c.levels.len() {
+            return f(row);
+        }
+        let lv = &c.levels[i];
+        let mut matched = false;
+        let mut each = |rowid: Option<i64>, vals: Vec<Value>, row: &mut Vec<Value>, matched: &mut bool| -> Result<bool> {
+            row[lv.offset] = rowid.map_or(Value::Null, Value::Integer);
+            for (k, v) in vals.into_iter().enumerate() {
+                row[lv.offset + 1 + k] = v;
+            }
+            let pass = {
+                let env = Env { row, aggs: &[], outer, params };
+                let mut ok = true;
+                for o in &lv.on {
+                    if truth(&self.eval(o, &env)?) != Some(true) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    *matched = true;
+                    for w in &lv.filters {
+                        if truth(&self.eval(w, &env)?) != Some(true) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                ok
+            };
+            if pass {
+                return self.join(c, i + 1, row, subs, outer, params, f);
+            }
+            Ok(true)
+        };
+        match &lv.src {
+            Src::Sub(_) => {
+                let rows = subs[i].clone().expect("made at the start");
+                for r in rows.iter() {
+                    if !each(None, r.clone(), row, &mut matched)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Src::Table(t) => {
+                let usable = self.db.header().usable_size() as usize;
+                let enc = self.db.header().text_encoding;
+                let decode = |e: crate::file::btree::Entry| -> Result<(i64, Vec<Value>)> {
+                    let stored = record::decode_some(&e.payload, enc, lv.wanted.as_deref())?;
+                    let r = crate::database::assemble(t, e.rowid, stored)?;
+                    Ok((e.rowid, r.values))
+                };
+                let key_env_eval = |e: &CE, row: &Vec<Value>| -> Result<Value> {
+                    let env = Env { row, aggs: &[], outer, params };
+                    self.eval(e, &env)
+                };
+                match &lv.access {
+                    Access::Scan => {
+                        for e in Scan::new(self.db.pager(), usable, t.root, t.without_rowid) {
+                            let (id, vals) = decode(e?)?;
+                            if !each((!t.without_rowid).then_some(id), vals, row, &mut matched)? {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                    Access::Rowid { eq: Some(k), .. } => {
+                        if let Some(id) = rowid_key(key_env_eval(k, row)?) {
+                            if let Some(e) = Scan::new(self.db.pager(), usable, t.root, false).lookup(id)? {
+                                let (id, vals) = decode(e)?;
+                                if !each(Some(id), vals, row, &mut matched)? {
+                                    return Ok(false);
+                                }
+                            }
+                        }
+                    }
+                    Access::Rowid { eq: None, lo, hi } => {
+                        let bound = |k: &Option<CE>, row: &Vec<Value>| -> Result<Option<f64>> {
+                            Ok(match k {
+                                Some(k) => match apply_affinity(key_env_eval(k, row)?, Affinity::Numeric) {
+                                    Value::Integer(i) => Some(i as f64),
+                                    Value::Real(r) => Some(r),
+                                    _ => None,
+                                },
+                                None => None,
+                            })
+                        };
+                        let lo_v = bound(lo, row)?;
+                        let hi_v = bound(hi, row)?;
+                        let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
+                        if let Some(l) = lo_v {
+                            scan.seek_rowid(if l <= -9.2e18 { i64::MIN } else { l.floor() as i64 })?;
+                        }
+                        for e in scan {
+                            let e = e?;
+                            if hi_v.is_some_and(|h| (e.rowid as f64) > h) {
+                                break;
+                            }
+                            let (id, vals) = decode(e)?;
+                            if !each(Some(id), vals, row, &mut matched)? {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                    Access::Index { root, colls, descs, eq } => {
+                        let mut key = Vec::new();
+                        for (k, aff) in eq {
+                            key.push(conv(key_env_eval(k, row)?, *aff));
+                        }
+                        if !key.iter().any(|v| matches!(v, Value::Null)) {
+                            let cmp_prefix = |payload: &[u8]| -> Result<Ordering> {
+                                let vals = record::decode(payload, enc)?;
+                                for (j, kv) in key.iter().enumerate() {
+                                    let Some(v) = vals.get(j) else { return Ok(Ordering::Less) };
+                                    let mut o = compare(v, kv, colls[j]);
+                                    if descs[j] {
+                                        o = o.reverse();
+                                    }
+                                    if o != Ordering::Equal {
+                                        return Ok(o);
+                                    }
+                                }
+                                Ok(Ordering::Equal)
+                            };
+                            let mut scan = Scan::new(self.db.pager(), usable, *root, true);
+                            scan.seek_index(&cmp_prefix)?;
+                            let mut table = Scan::new(self.db.pager(), usable, t.root, false);
+                            for e in scan {
+                                let e = e?;
+                                if cmp_prefix(&e.payload)? != Ordering::Equal {
+                                    break;
+                                }
+                                let vals = record::decode(&e.payload, enc)?;
+                                let Some(Value::Integer(id)) = vals.last() else { continue };
+                                if let Some(te) = table.lookup(*id)? {
+                                    let (id, vals) = decode(te)?;
+                                    if !each(Some(id), vals, row, &mut matched)? {
+                                        return Ok(false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if lv.left && !matched {
+            for k in lv.offset..lv.offset + lv.width {
+                row[k] = Value::Null;
+            }
+            let pass = {
+                let env = Env { row, aggs: &[], outer, params };
+                let mut ok = true;
+                for w in &lv.filters {
+                    if truth(&self.eval(w, &env)?) != Some(true) {
+                        ok = false;
+                        break;
+                    }
+                }
+                ok
+            };
+            if pass {
+                return self.join(c, i + 1, row, subs, outer, params, f);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Marks the columns of this query that an expression reads; `all` if it can't tell.
+fn collect_cols(e: &CE, read: &mut [bool], all: &mut bool) {
+    match e {
+        CE::Col { depth: 0, idx } => {
+            if let Some(r) = read.get_mut(*idx) {
+                *r = true;
+            }
+        }
+        CE::InSub(a, p, ..) => {
+            if p.correlated {
+                *all = true;
+            }
+            collect_cols(a, read, all);
+        }
+        CE::Exists(p, _) | CE::Scalar(p, _) => {
+            if p.correlated {
+                *all = true;
+            }
+        }
+        CE::Unary(_, a) | CE::Cast(a, _) => collect_cols(a, read, all),
+        CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => {
+            collect_cols(a, read, all);
+            collect_cols(b, read, all);
+        }
+        CE::Between(a, b, c, ..) => {
+            collect_cols(a, read, all);
+            collect_cols(b, read, all);
+            collect_cols(c, read, all);
+        }
+        CE::InList(a, list, _) => {
+            collect_cols(a, read, all);
+            for (x, _) in list {
+                collect_cols(x, read, all);
+            }
+        }
+        CE::Like { e, pat, esc, .. } => {
+            collect_cols(e, read, all);
+            collect_cols(pat, read, all);
+            if let Some(x) = esc {
+                collect_cols(x, read, all);
+            }
+        }
+        CE::Case { base, whens, otherwise } => {
+            if let Some(b) = base {
+                collect_cols(b, read, all);
+            }
+            for (a, b, _) in whens {
+                collect_cols(a, read, all);
+                collect_cols(b, read, all);
+            }
+            if let Some(o) = otherwise {
+                collect_cols(o, read, all);
+            }
+        }
+        CE::Func(_, args) => {
+            for a in args {
+                collect_cols(a, read, all);
+            }
+        }
+        CE::Lit(_) | CE::Param(_) | CE::Agg(_) | CE::Col { .. } => {}
+    }
+}
+
+fn and3(x: Option<bool>, y: Option<bool>) -> Option<bool> {
+    match (x, y) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+fn cmp_op(op: BinOp, x: Value, y: Value, coll: Coll) -> Option<bool> {
+    if matches!(x, Value::Null) || matches!(y, Value::Null) {
+        return None;
+    }
+    let o = compare(&x, &y, coll);
+    Some(match op {
+        BinOp::Eq => o == Ordering::Equal,
+        BinOp::Ne => o != Ordering::Equal,
+        BinOp::Lt => o == Ordering::Less,
+        BinOp::Le => o != Ordering::Greater,
+        BinOp::Gt => o == Ordering::Greater,
+        _ => o != Ordering::Less,
+    })
+}
+
+fn arith(op: BinOp, x: Value, y: Value) -> Value {
+    let real = |r: f64| if r.is_nan() { Value::Null } else { Value::Real(r) };
+    match (x, y) {
+        (Value::Integer(a), Value::Integer(b)) => match op {
+            BinOp::Add => a.checked_add(b).map_or_else(|| real(a as f64 + b as f64), Value::Integer),
+            BinOp::Sub => a.checked_sub(b).map_or_else(|| real(a as f64 - b as f64), Value::Integer),
+            BinOp::Mul => a.checked_mul(b).map_or_else(|| real(a as f64 * b as f64), Value::Integer),
+            BinOp::Div => {
+                if b == 0 {
+                    Value::Null
+                } else {
+                    a.checked_div(b).map_or_else(|| real(a as f64 / b as f64), Value::Integer)
+                }
+            }
+            _ => {
+                if b == 0 {
+                    Value::Null
+                } else {
+                    Value::Integer(a.checked_rem(b).unwrap_or(0))
+                }
+            }
+        },
+        (x, y) => {
+            let a = match x {
+                Value::Integer(i) => i as f64,
+                Value::Real(r) => r,
+                _ => 0.0,
+            };
+            let b = match y {
+                Value::Integer(i) => i as f64,
+                Value::Real(r) => r,
+                _ => 0.0,
+            };
+            match op {
+                BinOp::Add => real(a + b),
+                BinOp::Sub => real(a - b),
+                BinOp::Mul => real(a * b),
+                BinOp::Div => {
+                    if b == 0.0 {
+                        Value::Null
+                    } else {
+                        real(a / b)
+                    }
+                }
+                _ => {
+                    let (ia, ib) = (super::convert::real_to_int(a), super::convert::real_to_int(b));
+                    if ib == 0 {
+                        Value::Null
+                    } else {
+                        Value::Real(ia.checked_rem(ib).unwrap_or(0) as f64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], spec: &[SortSpec]) {
+    rows.sort_by(|(a, _), (b, _)| {
+        for (i, s) in spec.iter().enumerate() {
+            let (x, y) = (&a[i], &b[i]);
+            let o = match (matches!(x, Value::Null), matches!(y, Value::Null)) {
+                (true, true) => Ordering::Equal,
+                (true, false) => {
+                    if s.nulls_first {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    }
+                }
+                (false, true) => {
+                    if s.nulls_first {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    }
+                }
+                _ => {
+                    let o = compare(x, y, s.coll);
+                    if s.desc {
+                        o.reverse()
+                    } else {
+                        o
+                    }
+                }
+            };
+            if o != Ordering::Equal {
+                return o;
+            }
+        }
+        Ordering::Equal
+    });
+}
+
+// ---------------------------------------------------------------- the entry point
+
+pub(crate) fn run(db: &Database, sql: &str, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+    match super::parser::parse(sql)? {
+        Stmt::Select(s) => {
+            let mut c = Compiler::new(db);
+            let plan = c.select(&s, None)?;
+            let r = Runner::new(db);
+            r.run_select(&plan, None, params, &mut |row| Ok(emit(&row)))?;
+            Ok(plan.names.clone())
+        }
+        Stmt::ShowTables => {
+            for t in db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")) {
+                if !emit(&[Value::Text(t.name.clone())]) {
+                    break;
+                }
+            }
+            Ok(vec!["Tables_in_main".into()])
+        }
+        Stmt::ShowColumns(name) => {
+            let t = db.table(&name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
+            for (i, col) in t.columns.iter().enumerate() {
+                let default = col.default.as_ref().map_or(Value::Null, |v| Value::Text(v.to_string()));
+                let row = [
+                    Value::Text(col.name.clone()),
+                    Value::Text(col.decl_type.clone()),
+                    Value::Text(if col.not_null || col.primary_key { "NO" } else { "YES" }.into()),
+                    Value::Text(if col.primary_key { "PRI" } else { "" }.into()),
+                    default,
+                    Value::Text(if t.rowid_alias == Some(i) { "auto_increment" } else { "" }.into()),
+                ];
+                if !emit(&row) {
+                    break;
+                }
+            }
+            Ok(["Field", "Type", "Null", "Key", "Default", "Extra"].iter().map(|s| s.to_string()).collect())
+        }
+        Stmt::Write(w) => Err(Error::Unsupported(format!("{w}: this engine reads only for now; writing comes with stage 3"))),
+    }
+}

@@ -50,6 +50,9 @@ pub struct Column {
     pub(crate) default_unreadable: bool,
     pub primary_key: bool,
     pub generated: Option<Generated>,
+    /// COLLATE on the column, if any (BINARY when None).
+    pub collation: Option<String>,
+    pub not_null: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +80,56 @@ pub struct Index {
     pub root: u32,
     /// None for the indexes SQLite makes itself for UNIQUE and PRIMARY KEY constraints.
     pub sql: Option<String>,
+    /// The indexed columns with their COLLATE and DESC, when they are plain columns (None for
+    /// SQLite's own indexes and indexes on expressions).
+    pub columns: Option<Vec<IndexColumn>>,
+    /// A partial index (with WHERE): it holds only some rows.
+    pub partial: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct IndexColumn {
+    pub name: String,
+    pub collation: Option<String>,
+    pub desc: bool,
+}
+
+/// The columns of a `CREATE INDEX`, and whether it has a WHERE.
+pub(crate) fn parse_index(sql: &str) -> (Option<Vec<IndexColumn>>, bool) {
+    let Ok(toks) = tokenize(sql) else { return (None, false) };
+    let Some(open) = toks.iter().position(|t| *t == Tok::P('(')) else { return (None, false) };
+    let partial = toks.iter().any(|t| is(Some(t), "WHERE"));
+    let mut cols = Vec::new();
+    let mut k = open + 1;
+    loop {
+        let Some(name) = ident(toks.get(k)) else { return (None, partial) };
+        k += 1;
+        let mut col = IndexColumn { name, collation: None, desc: false };
+        loop {
+            match toks.get(k) {
+                Some(Tok::P(',')) => {
+                    k += 1;
+                    break;
+                }
+                Some(Tok::P(')')) => {
+                    cols.push(col);
+                    return (Some(cols), partial);
+                }
+                Some(t) if is(Some(t), "COLLATE") => {
+                    col.collation = ident(toks.get(k + 1));
+                    k += 2;
+                }
+                Some(t) if is(Some(t), "DESC") => {
+                    col.desc = true;
+                    k += 1;
+                }
+                Some(t) if is(Some(t), "ASC") => k += 1,
+                // An expression, not a plain column.
+                _ => return (None, partial),
+            }
+        }
+        cols.push(col);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -452,6 +505,8 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             default_unreadable: false,
             primary_key: false,
             generated: None,
+            collation: None,
+            not_null: false,
         };
         while k < item.len() {
             if is(item.get(k), "PRIMARY") {
@@ -465,6 +520,12 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
                     Some(v) => col.default = Some(v),
                     None => col.default_unreadable = true,
                 }
+            } else if is(item.get(k), "COLLATE") {
+                col.collation = ident(item.get(k + 1));
+                k += 2;
+            } else if is(item.get(k), "NOT") && is(item.get(k + 1), "NULL") {
+                col.not_null = true;
+                k += 2;
             } else if is(item.get(k), "AS") {
                 k += 1;
                 if item.get(k) == Some(&Tok::P('(')) {

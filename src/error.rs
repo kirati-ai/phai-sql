@@ -14,6 +14,9 @@ pub enum Error {
     Unsupported(String),
     /// No table or index of that name.
     NoSuchTable(String),
+    /// A statement that is wrong: a syntax error, an unknown column or function, a misused
+    /// aggregate. The text is worded as SQLite words it.
+    Sql(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -26,6 +29,7 @@ impl fmt::Display for Error {
             Error::Corrupt(why) => write!(f, "the database is damaged: {why}"),
             Error::Unsupported(why) => write!(f, "not supported yet: {why}"),
             Error::NoSuchTable(name) => write!(f, "no table or index named {name}"),
+            Error::Sql(why) => write!(f, "{why}"),
         }
     }
 }
