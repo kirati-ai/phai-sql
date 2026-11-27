@@ -682,3 +682,31 @@ Next, from docs/speed-research.md:
 - #8: the fill rule, which shrinks the file from 7.3 MB to about 6.0 MB.
 - #9: UPDATE and DELETE along one cursor.
 - Kept plans for INSERT, UPDATE and DELETE too.
+
+## 2026-11-27: speed, three more changes (#5, #6 and #8 of docs/speed-research.md)
+
+- **Sort keys** are worked out into one reused vector. A row that ORDER BY … LIMIT turns away
+  no longer costs a new vector.
+- **UTF-8 text in keys** is compared as bytes (`Coll::compare_bytes`), as SQLite does, with no
+  UTF-8 check on every comparison. Invalid UTF-8 now sorts by its bytes, like SQLite, where it
+  used to sort by its lossy text.
+- **The fill rule.** A balance adds a page only in an index, and only when the pages would come
+  out more than 90% full. Table leaves no longer get the extra page: a row that grew by a byte
+  turned three full pages into five at 60%.
+
+Measured pinned to one core, as ratios to SQLite's time:
+- sort without an index, top 10: 1.7–1.8× → **1.2–1.3×**
+- count of an index range: 2.9–3.1× → 2.6–2.7×
+- **file size after bench_write: 7.3 MB → 6.0 MB** (SQLite's is 5.7 MB)
+- unchanged within noise: inserts 1.4×, updates 1.8× (WAL 2.8×), deletes 1.0× (WAL 1.9×),
+  sum/avg 1.2×, filter 1.4×.
+- WAL insert runs on this laptop ranged from 1.4× to 2.4×. Take the minimum of several runs.
+
+Left in the plan, in order:
+- **#7, leaf edits in place,** and **#9, UPDATE and DELETE along one cursor,** for updates.
+- **Kept plans for INSERT, UPDATE and DELETE.**
+- **#10:** fewer allocations when planning.
+- **#12:** comparison nodes made for `column op literal`, for the filter.
+- **#14:** whole-number REALs stored as integers.
+- **The index range count:** it still decodes into Values and goes through the join. A count over
+  an index range could count cells the way count(\*) does.

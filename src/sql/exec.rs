@@ -1823,12 +1823,19 @@ impl<'d> Runner<'d> {
             if !pre_ok {
                 return Ok(());
             }
+            // The sort keys are worked out into one reused vector; a row turned away (most rows,
+            // under ORDER BY ... LIMIT) costs no new one.
+            let mut kbuf: Vec<Value> = Vec::with_capacity(c.order.len());
             self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
-                let keys = c.order.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
-                if want.is_some_and(|w| !w(&keys)) {
+                kbuf.clear();
+                for e in &c.order {
+                    kbuf.push(self.eval(e, &env)?);
+                }
+                if want.is_some_and(|w| !w(&kbuf)) {
                     return Ok(true);
                 }
+                let keys = kbuf.clone();
                 let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
                 out(vals, keys, emit)
             })?;
@@ -2313,10 +2320,10 @@ fn compare_raw(a: &record::Raw, b: &Value, coll: Coll, enc: crate::file::header:
         (Raw::Int(x), Value::Real(y)) => super::convert::int_real(*x, *y),
         (Raw::Real(x), Value::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
         (Raw::Real(x), Value::Integer(y)) => super::convert::int_real(*y, *x).reverse(),
-        (Raw::Text(t), Value::Text(y)) => match (enc, std::str::from_utf8(t)) {
-            (crate::file::header::TextEncoding::Utf8, Ok(s)) => coll.compare(s, y),
-            _ => coll.compare(&record::text(t, enc), y),
-        },
+        // UTF-8 text is compared as bytes, as SQLite does: the same order as comparing strings
+        // for valid text, with no UTF-8 check on every comparison.
+        (Raw::Text(t), Value::Text(y)) if enc == crate::file::header::TextEncoding::Utf8 => coll.compare_bytes(t, y.as_bytes()),
+        (Raw::Text(t), Value::Text(y)) => coll.compare(&record::text(t, enc), y),
         (Raw::Blob(x), Value::Blob(y)) => (*x).cmp(y.as_slice()),
         _ => compare(&raw_value(a, enc), b, coll),
     }

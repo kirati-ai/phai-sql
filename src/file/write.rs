@@ -907,9 +907,13 @@ impl<'a> Tree<'a> {
         let (mut plan, mut div_at) = cut(&sizes, room, promote, None)?;
         if !appending && plan.len() > 1 {
             let total: usize = sizes.iter().sum();
-            // When the pages would come out more than about two thirds full, one more page leaves
-            // each some room, so the next inserts don't balance them again at once.
-            let k = if total * 3 > plan.len() * room * 2 { plan.len() + 1 } else { plan.len() };
+            // In an index, when the pages would come out more than 90% full, one more page leaves
+            // each some room, so the next inserts (which land anywhere in an index) don't balance
+            // them again at once. A table's leaves get no extra page: rows mostly come at the end,
+            // and a row that grows by a byte shouldn't turn three full pages into five at 60%
+            // (measured: that made the file 28% bigger than SQLite's after an UPDATE).
+            let extra = self.index && total * 10 > plan.len() * room * 9;
+            let k = if extra { plan.len() + 1 } else { plan.len() };
             let even = cut(&sizes, room, promote, Some(total / k + 1))?;
             if even.0.len() == k || even.0.len() == plan.len() {
                 (plan, div_at) = even;
