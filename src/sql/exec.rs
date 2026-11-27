@@ -479,12 +479,13 @@ impl<'d> Compiler<'d> {
                 .collect();
             return Ok((Src::Sub(plan), cols, false));
         }
-        if let Some(t) = self.db.cached_table(name) {
+        if let Some(t) = self.db.table_rc(name) {
             if let Some(why) = &t.unsupported {
                 return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
             }
             let cols = t.columns.iter().map(|c| Ok(ColInfo { name: c.name.clone(), aff: Some(c.affinity), coll: coll_of(&c.collation)?, hidden: false })).collect::<Result<Vec<_>>>()?;
-            return Ok((Src::Table(Rc::new(t.clone())), cols, !t.without_rowid));
+            let rowid = !t.without_rowid;
+            return Ok((Src::Table(t), cols, rowid));
         }
         if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
             let (vcols, sel) = super::parser::parse_view(&v.sql)?;
@@ -558,7 +559,7 @@ impl<'d> Compiler<'d> {
             let all: Vec<(&Source, Option<&Join>)> = std::iter::once((&f.first, None)).chain(f.joins.iter().map(|j| (&j.src, Some(j)))).collect();
             for (src, join) in all {
                 let alias_col = match src {
-                    Source::Table { name, .. } => self.db.cached_table(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
+                    Source::Table { name, .. } => self.db.table_rc(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
                     _ => None,
                 };
                 let (s, mut cols, rowid, alias) = match src {
@@ -916,7 +917,8 @@ impl<'d> Compiler<'d> {
         // An index: `=` on its leading columns, then perhaps a range on the next. Scored as two
         // points for each `=` and one for a range.
         let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
-        for ix in self.db.cached_indexes().iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
+        let schema = self.db.schema();
+        for ix in schema.indexes.iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = &ix.columns else { continue };
             let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
             let mut eq = Vec::new();
@@ -1908,9 +1910,9 @@ impl<'d> Runner<'d> {
                 // Every full index holds one entry per row, and an index is usually far smaller
                 // than its table: count the one with the fewest columns, as SQLite counts its
                 // smallest index.
-                let (root, index) = self
-                    .db
-                    .cached_indexes()
+                let schema = self.db.schema();
+                let (root, index) = schema
+                    .indexes
                     .iter()
                     .filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0)
                     .min_by_key(|x| x.columns.as_ref().map_or(usize::MAX, |c| c.len()))

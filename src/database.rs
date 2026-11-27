@@ -118,8 +118,9 @@ fn recover(storage: &dyn Storage, jpath: Option<&Path>) -> Result<Option<bool>> 
 /// The tables, indexes and views, as sqlite_schema lists them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Schema {
-    pub tables: Vec<Table>,
-    pub indexes: Vec<Index>,
+    /// Behind Rc, so that a plan can hold a table without copying it.
+    pub tables: Vec<Rc<Table>>,
+    pub indexes: Vec<Rc<Index>>,
     pub views: Vec<View>,
     /// Triggers' names and their tables.
     pub triggers: Vec<(String, String)>,
@@ -687,11 +688,11 @@ impl Database {
     }
 
     pub(crate) fn cached_tables(&self) -> Vec<Table> {
-        self.schema.borrow().tables.clone()
+        self.schema.borrow().tables.iter().map(|t| (**t).clone()).collect()
     }
 
     pub(crate) fn cached_indexes(&self) -> Vec<Index> {
-        self.schema.borrow().indexes.clone()
+        self.schema.borrow().indexes.iter().map(|i| (**i).clone()).collect()
     }
 
     pub(crate) fn cached_views(&self) -> Vec<View> {
@@ -699,11 +700,16 @@ impl Database {
     }
 
     pub(crate) fn cached_table(&self, name: &str) -> Option<Table> {
+        self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| (**t).clone())
+    }
+
+    /// A table without copying it.
+    pub(crate) fn table_rc(&self, name: &str) -> Option<Rc<Table>> {
         self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()
     }
 
     pub(crate) fn cached_index(&self, name: &str) -> Option<Index> {
-        self.schema.borrow().indexes.iter().find(|i| i.name.eq_ignore_ascii_case(name)).cloned()
+        self.schema.borrow().indexes.iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| (**i).clone())
     }
 
     /// Every row of a table, in rowid order (primary key order for WITHOUT ROWID), read as they
@@ -932,10 +938,10 @@ fn load_schema(pager: &Pager, header: &Header) -> Result<Schema> {
         };
         let sql = text(4);
         match kind.as_str() {
-            "table" => s.tables.push(schema::table(name, root, sql.unwrap_or_default())),
+            "table" => s.tables.push(Rc::new(schema::table(name, root, sql.unwrap_or_default()))),
             "index" => {
                 let (columns, partial) = sql.as_deref().map(schema::parse_index).unwrap_or((None, false));
-                s.indexes.push(Index { name, table: tbl_name, root, sql, columns, partial })
+                s.indexes.push(Rc::new(Index { name, table: tbl_name, root, sql, columns, partial }))
             }
             "view" => s.views.push(View { name, sql: sql.unwrap_or_default() }),
             "trigger" => s.triggers.push((name, tbl_name)),

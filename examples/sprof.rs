@@ -42,6 +42,8 @@ fn main() {
     let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
     let pages: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2000);
     let sqlite = args.iter().any(|a| a == "--sqlite");
+    let fresh = args.iter().any(|a| a == "--fresh");
+    let k = std::cell::Cell::new(0u64);
     let path = std::env::temp_dir().join("phai-bench-1000000.db");
     let db = phai_database::Database::from_storage(Box::new(phai_database::FileStorage::open_read_only(&path).unwrap()), pages).unwrap();
     db.set_exclusive_locking(true);
@@ -52,6 +54,10 @@ fn main() {
             if sqlite {
                 let mut st = c.prepare(&sql).unwrap();
                 let _ = st.query_map([], |r| Ok(format!("{:?}", r.get_ref(0).unwrap()))).unwrap().count();
+            } else if fresh {
+                // A new text every run: parsed and planned each time.
+                k.set(k.get() + 1);
+                db.query(&format!("{sql} -- {}", k.get()), &[]).unwrap();
             } else {
                 db.query(&sql, &[]).unwrap();
             }
