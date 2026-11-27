@@ -159,13 +159,23 @@ fn sqlite_writer(path: PathBuf, wal: bool, stop: Arc<AtomicBool>, st: Arc<Stats>
 }
 
 fn phai_reader(path: PathBuf, wal: bool, stop: Arc<AtomicBool>, st: Arc<Stats>) {
-    let db = Database::open(&path).unwrap();
+    let path = &path;
+    let db = Database::open(path).unwrap();
     db.set_busy_timeout(10_000);
     while !stop.load(Ordering::Relaxed) {
         let r = db.query(CHECK, &[]).unwrap_or_else(|e| panic!("phai-database reader ({}): {e}", if wal { "WAL" } else { "rollback" }));
         let row = &r.rows[0];
         let (Value::Integer(n), Value::Real(sum), Value::Integer(by_index)) = (&row[0], &row[1], &row[2]) else { panic!("{row:?}") };
-        assert!(*sum == 0.0 && n == by_index, "phai-database read a bad state ({}): {row:?}", if wal { "WAL" } else { "rollback" });
+        if !(*sum == 0.0 && n == by_index) {
+            // Is the file wrong, or only this reader's view of it? Ask fresh connections now.
+            let fresh_sqlite: Option<(i64, f64)> = Connection::open(&path).ok().and_then(|c| c.query_row("SELECT count(*), total(x) FROM t", [], |r| Ok((r.get(0)?, r.get(1)?))).ok());
+            let fresh_phai = Database::open(&path).ok().and_then(|d| d.query("SELECT count(*), total(x) FROM t", &[]).ok()).map(|r| r.rows);
+            let again = db.query(CHECK, &[]).map(|r| r.rows);
+            panic!(
+                "phai-database read a bad state ({}): {row:?}; the same reader again: {again:?}; a fresh SQLite: {fresh_sqlite:?}; a fresh phai-database: {fresh_phai:?}",
+                if wal { "WAL" } else { "rollback" }
+            );
+        }
         st.reads.fetch_add(1, Ordering::Relaxed);
     }
 }

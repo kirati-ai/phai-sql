@@ -355,3 +355,47 @@ fn whole_reals_stored_as_integers() {
         assert_eq!((&o[0], &o[1]), (&Value::Real(t.0), &Value::Real(t.2)));
     }
 }
+
+/// Cells put into freeblocks, into pages defragmented in place, and taken out where they are:
+/// rows that grow and shrink at random on small pages, so that pages fill with freeblocks and
+/// fragments. Every 50 changes the file must pass integrity_check and hold SQLite's rows.
+#[test]
+fn rows_growing_and_shrinking_in_place() {
+    let p = temp("grow-shrink");
+    let q = temp("grow-shrink-sqlite");
+    let c = Connection::open(&q).unwrap();
+    let schema = "PRAGMA page_size = 512; CREATE TABLE g(id INTEGER PRIMARY KEY, k TEXT, v TEXT); CREATE INDEX g_k ON g(k);";
+    c.execute_batch(&format!("PRAGMA journal_mode = DELETE; {schema}")).unwrap();
+    drop(c);
+    {
+        let c = Connection::open(&p).unwrap();
+        c.execute_batch(&format!("PRAGMA journal_mode = DELETE; {schema}")).unwrap();
+    }
+    let db = Database::open_writable(&p).unwrap();
+    let c = Connection::open(&q).unwrap();
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut rnd = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for step in 0..1500 {
+        let id = 1 + rnd(120) as i64;
+        let big = rnd(10) == 0;
+        let len = rnd(if big { 260 } else { 40 }) as usize;
+        let v = "ข".repeat(len);
+        let k = format!("k{}", rnd(50));
+        let sql = match rnd(10) {
+            0..=3 => "INSERT OR REPLACE INTO g(id, k, v) VALUES (?1, ?2, ?3)",
+            4..=7 => "UPDATE g SET v = ?3, k = ?2 WHERE id = ?1",
+            _ => "DELETE FROM g WHERE id = ?1 OR (?2 = 'never' AND ?3 = '')",
+        };
+        db.execute(sql, &[Value::Integer(id), Value::Text(k.clone()), Value::Text(v.clone())]).unwrap();
+        c.execute(sql, rusqlite::params![id, k, v]).unwrap();
+        if step % 50 == 49 {
+            integrity(&p);
+            assert_eq!(contents(&p), contents(&q), "after change {step}");
+        }
+    }
+}
