@@ -116,6 +116,15 @@ enum Hold {
     Write,
 }
 
+/// How hard a checkpoint tries, as SQLite's modes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Mode {
+    Passive,
+    Full,
+    Restart,
+    Truncate,
+}
+
 /// How a try to start writing went.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Start {
@@ -583,29 +592,33 @@ impl Wal {
         if !self.shm.lock_bytes(read_lock(1), (READERS - 1) as u64, true) {
             return Ok(());
         }
-        let r = (|| -> Result<()> {
-            let mut h = self.hdr.expect("a header");
-            h[16..20].copy_from_slice(&0u32.to_le_bytes());
-            let salt1 = u32::from_be_bytes(h[32..36].try_into().expect("4 bytes")).wrapping_add(1);
-            h[32..36].copy_from_slice(&salt1.to_be_bytes());
-            h[36..40].copy_from_slice(&random_u32().to_be_bytes());
-            self.write_header(&mut h)?;
-            self.shm.write_raw(96, &0u32.to_le_bytes())?;
-            self.shm.write_raw(104, &0u32.to_le_bytes())?;
-            for i in 2..READERS {
-                self.shm.write_raw(100 + 4 * i as u64, &NOT_USED.to_le_bytes())?;
-            }
-            self.hdr = Some(h);
-            self.ident = Some(h);
-            self.mx_frame = 0;
-            self.use_wal = false;
-            self.map.clear();
-            self.map_upto = 0;
-            self.map_salts = h[32..40].try_into().expect("8 bytes");
-            Ok(())
-        })();
+        let h = self.hdr.expect("a header");
+        let r = self.restart_header(h);
         self.shm.unlock_bytes(read_lock(1), (READERS - 1) as u64);
         r
+    }
+
+    /// Writes the header of a WAL started over: no frames, salt1 + 1 and a new salt2, nothing
+    /// copied, one read mark at 0. The caller holds READ(1..5), so no reader is in the WAL.
+    fn restart_header(&mut self, mut h: [u8; 48]) -> Result<()> {
+        h[16..20].copy_from_slice(&0u32.to_le_bytes());
+        let salt1 = u32::from_be_bytes(h[32..36].try_into().expect("4 bytes")).wrapping_add(1);
+        h[32..36].copy_from_slice(&salt1.to_be_bytes());
+        h[36..40].copy_from_slice(&random_u32().to_be_bytes());
+        self.write_header(&mut h)?;
+        self.shm.write_raw(96, &0u32.to_le_bytes())?;
+        self.shm.write_raw(104, &0u32.to_le_bytes())?;
+        for i in 2..READERS {
+            self.shm.write_raw(100 + 4 * i as u64, &NOT_USED.to_le_bytes())?;
+        }
+        self.hdr = Some(h);
+        self.ident = Some(h);
+        self.mx_frame = 0;
+        self.use_wal = false;
+        self.map.clear();
+        self.map_upto = 0;
+        self.map_salts = h[32..40].try_into().expect("8 bytes");
+        Ok(())
     }
 
     /// Reads block `ih` of the wal-index (zeros past the end of the -shm).
@@ -803,9 +816,14 @@ impl Wal {
             self.shm.write_raw(96, &0u32.to_le_bytes())?;
         }
         self.write_header(&mut h)?;
-        // This connection's own view: the frames it just wrote.
+        // This connection's own view: the frames it just wrote. The map must first hold every
+        // frame before them: while this read read the file alone (the WAL all copied in), the map
+        // wasn't kept up to date, and frames other programs wrote meanwhile would otherwise be
+        // skipped, leaving older frames of their pages in the map.
         self.open_wal()?;
-        if salts != self.map_salts {
+        if committed > 0 {
+            self.grow_map(salts, committed)?;
+        } else if salts != self.map_salts {
             self.map.clear();
             self.map_salts = salts;
         }
@@ -825,98 +843,171 @@ impl Wal {
 
     // ------------------------------------------------------------ checkpoints
 
-    /// Copies frames into the database file (PASSIVE: waits for nobody): each page's newest frame
-    /// up to the oldest read mark still in use. Gives the frames in the WAL and how many are now
-    /// in the file; None when there is no wal-index to work from. Called with no read in progress.
-    pub(crate) fn checkpoint(&mut self, db: &dyn Storage) -> Result<Option<(u32, u32)>> {
+    /// Takes a lock, waiting while `wait` says to go on waiting.
+    fn lock_waiting(&self, off: u64, len: u64, wait: &mut dyn FnMut() -> bool) -> bool {
+        loop {
+            if self.shm.lock_bytes(off, len, true) {
+                return true;
+            }
+            if !wait() {
+                return false;
+            }
+        }
+    }
+
+    /// Copies frames into the database file. Gives whether it gave up waiting (busy), the
+    /// frames in the WAL and how many are now in the file - after a TRUNCATE, (0, 0) as SQLite
+    /// says; None when there is no wal-index to work from.
+    /// Called with no read in progress.
+    ///
+    /// - **PASSIVE** waits for nobody: as far as no reader still needs.
+    /// - **FULL** waits (through `wait`, the busy timeout) for the writer to finish and holds
+    ///   WRITE so no new one starts, then for every reader of an older snapshot, and copies it
+    ///   all.
+    /// - **RESTART** then also waits until no reader is in the WAL, and starts it over, so the
+    ///   next writer writes from its beginning.
+    /// - **TRUNCATE** does the same and cuts the -wal file to nothing.
+    pub(crate) fn checkpoint(&mut self, db: &dyn Storage, mode: Mode, wait: &mut dyn FnMut() -> bool) -> Result<Option<(bool, u32, u32)>> {
         debug_assert_eq!(self.hold, Hold::Nothing);
         if !self.shm_head()?.1 {
             return Ok(None);
         }
-        if !self.shm.lock_bytes(CKPT_LOCK, 1, true) {
+        let mut never = || false;
+        let wait: &mut dyn FnMut() -> bool = if mode == Mode::Passive { &mut never } else { wait };
+        if !self.lock_waiting(CKPT_LOCK, 1, wait) {
             let (b, _) = self.shm_head()?;
-            return Ok(Some((le(&b, 16), le(&b, 96))));
+            return Ok(Some((mode != Mode::Passive, le(&b, 16), le(&b, 96))));
         }
-        let r = self.checkpoint_locked(db);
+        let mut held_write = false;
+        if mode != Mode::Passive {
+            held_write = self.lock_waiting(WRITE_LOCK, 1, wait);
+        }
+        let r = if mode != Mode::Passive && !held_write {
+            let (b, _) = self.shm_head()?;
+            Ok((true, le(&b, 16), le(&b, 96)))
+        } else {
+            self.checkpoint_locked(db, mode, wait)
+        };
+        if held_write {
+            self.shm.unlock_bytes(WRITE_LOCK, 1);
+        }
         self.shm.unlock_bytes(CKPT_LOCK, 1);
         r.map(Some)
     }
 
-    fn checkpoint_locked(&mut self, db: &dyn Storage) -> Result<(u32, u32)> {
+    fn checkpoint_locked(&mut self, db: &dyn Storage, mode: Mode, wait: &mut dyn FnMut() -> bool) -> Result<(bool, u32, u32)> {
         let (b, built) = self.shm_head()?;
         if !built {
-            return Ok((0, 0));
+            return Ok((false, 0, 0));
         }
         let h: [u8; 48] = b[..48].try_into().expect("48 bytes");
         self.check_page_size(&h)?;
         let (mx, n_page, backfill) = (le(&h, 16), le(&h, 20), le(&b, 96));
-        // No further than any reader still using its mark.
+        let mut busy = false;
+        // No further than any reader still using its mark (FULL and up wait for them).
         let mut safe = mx;
         for i in 1..READERS {
             let y = le(&b, 100 + 4 * i);
             if safe > y {
-                if self.shm.lock_bytes(read_lock(i), 1, true) {
+                if self.lock_waiting(read_lock(i), 1, wait) {
                     let mark = if i == 1 { safe } else { NOT_USED };
                     let w = self.shm.write_raw(100 + 4 * i as u64, &mark.to_le_bytes());
                     self.shm.unlock_bytes(read_lock(i), 1);
                     w?;
                 } else {
                     safe = y;
+                    busy = mode != Mode::Passive;
                 }
             }
         }
-        if backfill >= safe {
-            return Ok((mx, backfill));
+        let mut done = backfill;
+        if backfill < safe {
+            // READ(0) exclusive: nobody is reading the file alone while it changes.
+            if self.lock_waiting(read_lock(0), 1, wait) {
+                let r = self.backfill(db, &h, backfill, safe, mx, n_page);
+                self.shm.unlock_bytes(read_lock(0), 1);
+                done = r?;
+            } else {
+                busy = mode != Mode::Passive;
+            }
         }
-        // READ(0) exclusive: nobody is reading the file alone while it changes.
-        if !self.shm.lock_bytes(read_lock(0), 1, true) {
-            return Ok((mx, backfill));
+        if mode >= Mode::Restart && mx > 0 {
+            if done < mx {
+                busy = true;
+            } else if self.lock_waiting(read_lock(1), (READERS - 1) as u64, wait) {
+                // Nobody reads the WAL now (only the file): start it over.
+                let r = (|| -> Result<()> {
+                    self.restart_header(h)?;
+                    if mode == Mode::Truncate {
+                        self.wal = None;
+                        self.writer()?.set_len(0)?;
+                    }
+                    Ok(())
+                })();
+                self.shm.unlock_bytes(read_lock(1), (READERS - 1) as u64);
+                r?;
+                // SQLite answers RESTART with the frames as they were, TRUNCATE with zeros.
+                return Ok(if mode == Mode::Truncate { (false, 0, 0) } else { (false, mx, done) });
+            } else {
+                busy = true;
+            }
+        } else if mode == Mode::Truncate && mx == 0 {
+            // Already started over: cut whatever an earlier WAL left in the file.
+            if self.lock_waiting(read_lock(1), (READERS - 1) as u64, wait) {
+                let r = self.writer().and_then(|w| Ok(w.set_len(0)?));
+                self.shm.unlock_bytes(read_lock(1), (READERS - 1) as u64);
+                r?;
+            } else {
+                busy = true;
+            }
         }
-        let r = (|| -> Result<(u32, u32)> {
-            let mut newest = BTreeMap::new();
-            let mut cur: Option<Block> = None;
-            for f in backfill + 1..=safe {
-                let (ih, zero) = block_of(f);
-                if cur.as_ref().is_none_or(|b| b.ih != ih) {
-                    cur = Some(self.load_block(ih)?);
-                }
-                let p = cur.as_ref().expect("loaded").pages[(f - zero - 1) as usize];
-                if p == 0 {
-                    return Err(corrupt(format!("frame {f} has no page number in the wal-index")));
-                }
-                newest.insert(p, f);
+        Ok((busy, mx, done))
+    }
+
+    /// Copies each page's newest frame among backfill+1..=safe into the file, the WAL flushed
+    /// first and the file after, and notes how far it got.
+    fn backfill(&mut self, db: &dyn Storage, h: &[u8; 48], backfill: u32, safe: u32, mx: u32, n_page: u32) -> Result<u32> {
+        let mut newest = BTreeMap::new();
+        let mut cur: Option<Block> = None;
+        for f in backfill + 1..=safe {
+            let (ih, zero) = block_of(f);
+            if cur.as_ref().is_none_or(|b| b.ih != ih) {
+                cur = Some(self.load_block(ih)?);
             }
-            if !self.open_wal()? {
-                return Err(corrupt("the wal-index has frames but there is no -wal file"));
+            let p = cur.as_ref().expect("loaded").pages[(f - zero - 1) as usize];
+            if p == 0 {
+                return Err(corrupt(format!("frame {f} has no page number in the wal-index")));
             }
-            // The WAL on the disk before the file changes.
-            self.writer()?.sync()?;
-            let ps = self.page_size;
-            let salts = &h[32..40];
-            let mut frame = vec![0u8; FRAME_HEADER as usize + ps];
-            let w = self.wal.as_ref().expect("opened");
-            for (p, f) in newest {
-                if safe == mx && p > n_page {
-                    continue;
-                }
-                w.read_at(self.frame_at(f), &mut frame).map_err(|e| corrupt(format!("frame {f} can't be read: {e}")))?;
-                if be(&frame, 0) != p || &frame[8..16] != salts {
-                    return Err(corrupt(format!("frame {f} of the -wal file isn't what the wal-index says")));
-                }
-                db.write_at(u64::from(p - 1) * ps as u64, &frame[FRAME_HEADER as usize..])?;
+            newest.insert(p, f);
+        }
+        if !self.open_wal()? {
+            return Err(corrupt("the wal-index has frames but there is no -wal file"));
+        }
+        // The WAL on the disk before the file changes.
+        self.writer()?.sync()?;
+        let ps = self.page_size;
+        let salts = &h[32..40];
+        let mut frame = vec![0u8; FRAME_HEADER as usize + ps];
+        let w = self.wal.as_ref().expect("opened");
+        for (p, f) in newest {
+            if safe == mx && p > n_page {
+                continue;
             }
-            if safe == mx && n_page > 0 {
-                let want = u64::from(n_page) * ps as u64;
-                if db.len()? != want {
-                    db.set_len(want)?;
-                }
+            w.read_at(self.frame_at(f), &mut frame).map_err(|e| corrupt(format!("frame {f} can't be read: {e}")))?;
+            if be(&frame, 0) != p || &frame[8..16] != salts {
+                return Err(corrupt(format!("frame {f} of the -wal file isn't what the wal-index says")));
             }
-            db.sync()?;
-            self.shm.write_raw(96, &safe.to_le_bytes())?;
-            Ok((mx, safe))
-        })();
-        self.shm.unlock_bytes(read_lock(0), 1);
-        r
+            db.write_at(u64::from(p - 1) * ps as u64, &frame[FRAME_HEADER as usize..])?;
+        }
+        if safe == mx && n_page > 0 {
+            let want = u64::from(n_page) * ps as u64;
+            if db.len()? != want {
+                db.set_len(want)?;
+            }
+        }
+        db.sync()?;
+        self.shm.write_raw(96, &safe.to_le_bytes())?;
+        Ok(safe)
     }
 
     /// The last connection closing (it holds EXCLUSIVE on the database file): everything is
@@ -936,7 +1027,7 @@ impl Wal {
                 return Ok(false);
             }
         }
-        if let Some((mx, done)) = self.checkpoint(db)? {
+        if let Some((_, mx, done)) = self.checkpoint(db, Mode::Passive, &mut || false)? {
             if mx == done {
                 self.wal = None;
                 self.wal_w = None;

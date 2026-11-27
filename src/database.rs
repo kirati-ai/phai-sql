@@ -13,6 +13,7 @@ use crate::file::pager::Pager;
 use crate::file::{journal, record};
 use crate::schema::{self, Affinity, Index, Table, View};
 use crate::storage::{Lock, Storage};
+pub use crate::file::wal::Mode as CheckpointMode;
 use crate::value::Value;
 pub use crate::sql::exec::QueryResult;
 
@@ -816,7 +817,7 @@ impl Database {
         // leaves the frames where they are, committed.
         let auto = self.autocheckpoint.get();
         if wal && auto > 0 && !self.explicit.get() && self.readers.get() == 0 && self.pager.wal_frames() >= auto {
-            let _ = self.pager.wal_checkpoint();
+            let _ = self.pager.wal_checkpoint(CheckpointMode::Passive, &mut || false);
         }
         Ok(())
     }
@@ -825,11 +826,23 @@ impl Database {
     /// (SQLite's `PRAGMA wal_checkpoint(PASSIVE)`). Gives the frames in the WAL and how many of
     /// them are now in the file; (0, 0) for a file not in WAL mode.
     pub fn checkpoint(&self) -> Result<(u32, u32)> {
+        let (_, log, done) = self.checkpoint_with(CheckpointMode::Passive)?;
+        Ok((log, done))
+    }
+
+    /// A checkpoint in one of SQLite's modes; FULL, RESTART and TRUNCATE wait up to the busy
+    /// timeout for the writer and the readers they need gone. Gives whether it gave up waiting,
+    /// the frames in the WAL and how many are in the file ((0, 0) after TRUNCATE, and outside
+    /// WAL mode).
+    pub fn checkpoint_with(&self, mode: CheckpointMode) -> Result<(bool, u32, u32)> {
         self.check_writable()?;
         if self.explicit.get() || self.readers.get() > 0 {
             return Err(Error::Sql("cannot checkpoint while a transaction or a read is in progress".into()));
         }
-        Ok(self.pager.wal_checkpoint()?.unwrap_or((0, 0)))
+        let start = Instant::now();
+        let mut tries = 0;
+        let ms = self.busy_ms.get();
+        Ok(self.pager.wal_checkpoint(mode, &mut || wait_more(start, &mut tries, ms))?.unwrap_or((false, 0, 0)))
     }
 
     /// In WAL mode, a checkpoint after a commit leaves the WAL with at least this many frames
@@ -952,20 +965,20 @@ impl Database {
                 Ok(one("journal_mode", Value::Text(self.journal_mode().into())))
             }
             "wal_checkpoint" => {
-                match value.as_deref() {
-                    None | Some("passive") => {}
-                    Some(m @ ("full" | "restart" | "truncate")) => {
-                        return Err(Error::Unsupported(format!("wal_checkpoint({m}), which waits for readers (PASSIVE is done)")))
-                    }
-                    Some(m) => return Err(Error::Sql(format!("unknown checkpoint mode: {m}"))),
-                }
-                let (log, done) = if self.pager.is_wal() {
-                    let (f, d) = self.checkpoint()?;
-                    (i64::from(f), i64::from(d))
-                } else {
-                    (-1, -1)
+                // SQLite takes a mode it doesn't know as PASSIVE.
+                let mode = match value.as_deref() {
+                    Some("full") => CheckpointMode::Full,
+                    Some("restart") => CheckpointMode::Restart,
+                    Some("truncate") => CheckpointMode::Truncate,
+                    _ => CheckpointMode::Passive,
                 };
-                Ok(QueryResult { columns: vec!["busy".into(), "log".into(), "checkpointed".into()], rows: vec![vec![Value::Integer(0), Value::Integer(log), Value::Integer(done)]] })
+                let (busy, log, done) = if self.pager.is_wal() {
+                    let (b, f, d) = self.checkpoint_with(mode)?;
+                    (i64::from(b), i64::from(f), i64::from(d))
+                } else {
+                    (0, -1, -1)
+                };
+                Ok(QueryResult { columns: vec!["busy".into(), "log".into(), "checkpointed".into()], rows: vec![vec![Value::Integer(busy), Value::Integer(log), Value::Integer(done)]] })
             }
             "wal_autocheckpoint" => {
                 if let Some(v) = value.as_deref() {

@@ -380,3 +380,114 @@ fn pragmas_answer_like_sqlite() {
     let m = Database::in_memory().unwrap();
     assert_eq!(text(&m, "PRAGMA journal_mode = WAL"), "memory");
 }
+
+fn ckpt(db: &Database, mode: &str) -> (i64, i64, i64) {
+    let r = db.query(&format!("PRAGMA wal_checkpoint({mode})"), &[]).unwrap();
+    let g = |i: usize| match r.rows[0][i] {
+        Value::Integer(n) => n,
+        ref v => panic!("{v:?}"),
+    };
+    (g(0), g(1), g(2))
+}
+
+fn sqlite_ckpt(c: &Connection, mode: &str) -> (i64, i64, i64) {
+    c.query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+}
+
+/// FULL, RESTART and TRUNCATE checkpoints, answering as SQLite's do: on a file used alone, with
+/// a SQLite reader still on an old snapshot (FULL waits, then says busy), with a reader still in
+/// the WAL (RESTART can't start it over), and SQLite truncating a WAL phai-database wrote.
+#[test]
+fn checkpoint_modes() {
+    // What SQLite answers on a file of its own, for each mode, to compare with.
+    let q = wal_file("ckpt-sqlite", 4096);
+    let s = Connection::open(&q).unwrap();
+    s.execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+    let p = wal_file("ckpt", 4096);
+    let db = Database::open_writable(&p).unwrap();
+    db.set_wal_autocheckpoint(0);
+    db.set_busy_timeout(100);
+    let wal_len = |p: &Path| std::fs::metadata(side(p, "-wal")).map(|m| m.len()).unwrap_or(0);
+    for (m, mode) in ["FULL", "RESTART", "TRUNCATE"].into_iter().enumerate() {
+        for i in 0..5 {
+            s.execute("INSERT INTO t(k, v) VALUES ('s', zeroblob(300))", []).unwrap();
+            let at = 100_000 + m as i64 * 1000 + i * 100;
+            insert(&db, at, at + 20, 300);
+        }
+        let theirs = sqlite_ckpt(&s, mode);
+        let ours = ckpt(&db, mode);
+        assert_eq!(ours.0, theirs.0, "{mode}: busy");
+        // The frame counts differ (different rows go in); the shape of the answer must not.
+        if mode == "TRUNCATE" {
+            assert_eq!(ours, theirs, "{mode}");
+        } else {
+            assert!(ours.1 > 0 && ours.1 == ours.2 && theirs.1 > 0 && theirs.1 == theirs.2, "{mode}: {ours:?} {theirs:?}");
+        }
+        if mode == "TRUNCATE" {
+            assert_eq!((wal_len(&p), wal_len(&q)), (0, 0));
+        }
+    }
+    // After RESTART the next writer writes from the WAL's beginning: it stays small.
+    ckpt(&db, "RESTART");
+    let before = wal_len(&p);
+    insert(&db, 9000, 9001, 10);
+    assert!(wal_len(&p) <= before.max(32 + 5 * 4120), "the WAL wasn't started over");
+
+    // A SQLite reader on an old snapshot: FULL waits for it, gives up, says busy.
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch("BEGIN; SELECT count(*) FROM t;").unwrap();
+    insert(&db, 10_000, 10_050, 300);
+    let (busy, log, done) = ckpt(&db, "FULL");
+    assert!(busy == 1 && done < log, "{busy} {log} {done}");
+    // The reader still sees its snapshot, and the file stays whole.
+    let n: i64 = c.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+    assert_eq!(n as usize + 50, phai_rows(&db).len());
+    c.execute_batch("COMMIT").unwrap();
+    assert_eq!(ckpt(&db, "FULL").0, 0);
+
+    // A reader on the newest snapshot is still in the WAL: RESTART copies everything but can't
+    // start the WAL over.
+    insert(&db, 20_000, 20_010, 300);
+    c.execute_batch("BEGIN; SELECT count(*) FROM t;").unwrap();
+    let (busy, log, done) = ckpt(&db, "RESTART");
+    assert!(busy == 1 && log == done && log > 0, "{busy} {log} {done}");
+    c.execute_batch("COMMIT").unwrap();
+    let (busy, log, done) = ckpt(&db, "RESTART");
+    assert!(busy == 0 && log == done, "{busy} {log} {done}");
+
+    // SQLite truncates the WAL phai-database wrote; phai-database goes on.
+    insert(&db, 30_000, 30_010, 300);
+    assert_eq!(sqlite_ckpt(&c, "TRUNCATE"), (0, 0, 0));
+    assert_eq!(wal_len(&p), 0);
+    insert(&db, 40_000, 40_010, 300);
+    assert_eq!(sqlite_rows(&c), phai_rows(&db));
+    integrity(&c);
+}
+
+/// Found by the soak test. phai-database's map of page to frame wasn't brought up to date while
+/// it read the file alone (the WAL all copied in). A commit of its own then said the map was
+/// complete, skipping the frames SQLite had written meanwhile, and a later read took an older
+/// frame of a page that SQLite had changed: stale pages, then damage.
+#[test]
+fn own_commit_after_reading_the_file_alone() {
+    let p = wal_file("stale-map", 4096);
+    let db = Database::open_writable(&p).unwrap();
+    db.set_wal_autocheckpoint(0);
+    insert(&db, 0, 50, 100);
+    assert_eq!(phai_rows(&db).len(), 50); // the map now holds these frames
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch("PRAGMA wal_autocheckpoint = 0; UPDATE t SET k = 'จาก sqlite' WHERE id < 50;").unwrap();
+    // A SQLite reader on the newest snapshot, begun while the WAL is still ahead of the file, so
+    // it reads through a read mark; it keeps the WAL from starting over.
+    let r = Connection::open(&p).unwrap();
+    r.execute_batch("BEGIN; SELECT count(*) FROM t;").unwrap();
+    let (_, log, done): (i64, i64, i64) = c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap();
+    assert_eq!(log, done, "the WAL should be all in the file");
+    // Everything is in the file: phai-database reads it alone, then commits.
+    insert(&db, 100, 101, 100);
+    r.execute_batch("COMMIT").unwrap();
+    // Another program's commit empties phai-database's cache: pages now come through the map.
+    c.execute_batch("CREATE TABLE other(x); INSERT INTO other VALUES (1);").unwrap();
+    assert_eq!(phai_rows(&db), sqlite_rows(&c));
+    integrity(&c);
+}

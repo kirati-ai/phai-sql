@@ -56,14 +56,47 @@ pub trait Storage {
 
 // The bytes SQLite locks, past 1 GB so they never hold data: PENDING, RESERVED, then a 510-byte
 // range for SHARED.
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 const PENDING_BYTE: u64 = 0x4000_0000;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 const RESERVED_BYTE: u64 = PENDING_BYTE + 1;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 const SHARED_FIRST: u64 = PENDING_BYTE + 2;
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 const SHARED_SIZE: u64 = 510;
+
+/// A lock on unix: read (shared), write (exclusive), or none.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum Fl {
+    Read,
+    Write,
+    Unlock,
+}
+
+/// A byte range locked or unlocked with fcntl, as SQLite's os_unix.c does, on the same bytes.
+/// On Linux and Android these are open-file-description locks: each open file is its own owner,
+/// so two connections in one process exclude each other, closing one doesn't drop the other's
+/// locks, and they still conflict with SQLite's classic POSIX locks. Elsewhere they are classic
+/// POSIX locks, owned by the process: there, one connection per file per process.
+#[cfg(unix)]
+fn unix_lock(file: &std::fs::File, off: u64, len: u64, kind: Fl) -> bool {
+    use std::os::unix::io::AsRawFd;
+    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+    fl.l_type = match kind {
+        Fl::Read => libc::F_RDLCK,
+        Fl::Write => libc::F_WRLCK,
+        Fl::Unlock => libc::F_UNLCK,
+    } as _;
+    fl.l_whence = libc::SEEK_SET as _;
+    fl.l_start = off as libc::off_t;
+    fl.l_len = len as libc::off_t;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let cmd = libc::F_OFD_SETLK;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let cmd = libc::F_SETLK;
+    unsafe { libc::fcntl(file.as_raw_fd(), cmd, &mut fl) != -1 }
+}
 
 /// A byte range locked or unlocked with LockFileEx / UnlockFileEx, as SQLite's os_win.c does.
 #[cfg(windows)]
@@ -164,18 +197,15 @@ impl FileStorage {
     pub(crate) fn lock_bytes(&self, off: u64, len: u64, exclusive: bool) -> bool {
         #[cfg(windows)]
         return win_lock(&self.file, off, len, exclusive);
-        #[cfg(not(windows))]
-        {
-            let _ = (off, len, exclusive);
-            true
-        }
+        #[cfg(unix)]
+        return unix_lock(&self.file, off, len, if exclusive { Fl::Write } else { Fl::Read });
     }
 
     pub(crate) fn unlock_bytes(&self, off: u64, len: u64) {
         #[cfg(windows)]
         win_unlock(&self.file, off, len);
-        #[cfg(not(windows))]
-        let _ = (off, len);
+        #[cfg(unix)]
+        unix_lock(&self.file, off, len, Fl::Unlock);
     }
 
     /// A new file (it must not exist yet).
@@ -308,6 +338,82 @@ impl Storage for FileStorage {
         }
         self.lock.set(level);
         Ok(())
+    }
+
+    /// os_unix.c's steps: SHARED through a *read* lock on PENDING (so readers can start together,
+    /// and a writer holding PENDING keeps them out); EXCLUSIVE turns the read lock on the SHARED
+    /// range into a write lock, which fcntl does in place and leaves as it was when readers are
+    /// still there.
+    #[cfg(unix)]
+    fn lock(&self, level: Lock) -> io::Result<bool> {
+        let f = &self.file;
+        if self.lock.get() == Lock::None && level >= Lock::Shared {
+            if !unix_lock(f, PENDING_BYTE, 1, Fl::Read) {
+                return Ok(false);
+            }
+            let ok = unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Read);
+            unix_lock(f, PENDING_BYTE, 1, Fl::Unlock);
+            if !ok {
+                return Ok(false);
+            }
+            self.lock.set(Lock::Shared);
+        }
+        if self.lock.get() == Lock::Shared && level >= Lock::Reserved {
+            if !unix_lock(f, RESERVED_BYTE, 1, Fl::Write) {
+                return Ok(false);
+            }
+            self.lock.set(Lock::Reserved);
+        }
+        if self.lock.get() == Lock::Reserved && level == Lock::Exclusive {
+            if !self.pending.get() {
+                if !unix_lock(f, PENDING_BYTE, 1, Fl::Write) {
+                    return Ok(false);
+                }
+                self.pending.set(true);
+            }
+            if !unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Write) {
+                return Ok(false);
+            }
+            self.lock.set(Lock::Exclusive);
+        }
+        Ok(true)
+    }
+
+    #[cfg(unix)]
+    fn unlock(&self, level: Lock) -> io::Result<()> {
+        let f = &self.file;
+        let cur = self.lock.get();
+        if level >= cur {
+            return Ok(());
+        }
+        if cur == Lock::Exclusive && level >= Lock::Shared && !unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Read) {
+            return Err(io::Error::other("could not keep a shared lock"));
+        }
+        if cur >= Lock::Reserved && level < Lock::Reserved {
+            unix_lock(f, RESERVED_BYTE, 1, Fl::Unlock);
+        }
+        if level == Lock::None {
+            unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Unlock);
+        }
+        if self.pending.get() {
+            unix_lock(f, PENDING_BYTE, 1, Fl::Unlock);
+            self.pending.set(false);
+        }
+        self.lock.set(level);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn reserved_elsewhere(&self) -> io::Result<bool> {
+        if self.lock.get() >= Lock::Reserved {
+            return Ok(false);
+        }
+        if unix_lock(&self.file, RESERVED_BYTE, 1, Fl::Write) {
+            unix_lock(&self.file, RESERVED_BYTE, 1, Fl::Unlock);
+            Ok(false)
+        } else {
+            Ok(true)
+        }
     }
 
     #[cfg(windows)]

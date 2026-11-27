@@ -221,9 +221,9 @@ impl Pager {
 
     /// A PASSIVE checkpoint: (frames in the WAL, frames in the file); None if not in WAL mode or
     /// there is no wal-index.
-    pub(crate) fn wal_checkpoint(&self) -> Result<Option<(u32, u32)>> {
+    pub(crate) fn wal_checkpoint(&self, mode: crate::file::wal::Mode, wait: &mut dyn FnMut() -> bool) -> Result<Option<(bool, u32, u32)>> {
         match self.wal.borrow_mut().as_mut() {
-            Some(w) => w.checkpoint(&*self.storage),
+            Some(w) => w.checkpoint(&*self.storage, mode, wait),
             None => Ok(None),
         }
     }

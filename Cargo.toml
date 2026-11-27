@@ -17,6 +17,10 @@ path = "src/lib.rs"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
+# The same locks on unix, through fcntl (open-file-description locks on Linux).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # The referee: real SQLite makes the test files and gives the answers ours must match.
 rusqlite = { version = "0.32", features = ["bundled"] }
