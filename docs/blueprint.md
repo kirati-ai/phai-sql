@@ -342,7 +342,7 @@ Done when:
 
 Safe when: the parser is fuzzed as the pages were, and a query plan never reads past a page.
 
-### Stage 3: writing, with the rollback journal
+### Stage 3: writing, with the rollback journal (written 2026-11-27; what is left is in HANDOFF.md)
 
 - `CREATE TABLE`, `CREATE INDEX`, `DROP`, `ALTER TABLE ADD COLUMN` / `RENAME`
 - `INSERT` (with `AUTO_INCREMENT` / `AUTOINCREMENT` and `sqlite_sequence`), `UPDATE`, `DELETE`

@@ -70,6 +70,9 @@ pub struct Table {
     pub unsupported: Option<String>,
     /// For a virtual table, its module (`fts5`, `rtree` ...).
     pub virtual_module: Option<String>,
+    /// The column sets SQLite keeps its own indexes for (`sqlite_autoindex_<table>_<n>`, n from
+    /// 1 in this order): UNIQUE constraints and a PRIMARY KEY that isn't the rowid.
+    pub uniques: Vec<Vec<String>>,
     pub sql: String,
 }
 
@@ -382,6 +385,31 @@ pub(crate) struct Parsed {
     pub pk_on_column: bool,
     pub without_rowid: bool,
     pub strict: bool,
+    /// PRIMARY KEY (true) and UNIQUE constraints in the order written: SQLite makes its own
+    /// indexes for them, numbered in that order.
+    pub uniques: Vec<(Vec<String>, bool)>,
+}
+
+/// The column names in `( a COLLATE x DESC, b ... )` starting at `item[k]` (just after '(').
+fn name_list(item: &[Tok], mut k: usize) -> Result<Vec<(String, bool)>, String> {
+    let mut out = Vec::new();
+    loop {
+        let name = ident(item.get(k)).ok_or("a constraint names no column")?;
+        k += 1;
+        let mut desc = false;
+        while k < item.len() && item[k] != Tok::P(',') && item[k] != Tok::P(')') {
+            if is(item.get(k), "DESC") {
+                desc = true;
+            }
+            k += 1;
+        }
+        out.push((name, desc));
+        if item.get(k) == Some(&Tok::P(',')) {
+            k += 1;
+        } else {
+            return Ok(out);
+        }
+    }
 }
 
 /// The columns of a `CREATE TABLE` statement.
@@ -447,6 +475,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     let mut columns: Vec<Column> = Vec::new();
     let mut column_pk: Vec<(usize, bool)> = Vec::new();
     let mut table_pk: Vec<(String, bool)> = Vec::new();
+    let mut uniques: Vec<(Vec<String>, bool)> = Vec::new();
     for item in &items {
         if item.is_empty() {
             return Err("has an empty item in its column list".into());
@@ -458,24 +487,12 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
                 k += 2;
             }
             if is(item.get(k), "PRIMARY") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
-                k += 3;
-                loop {
-                    let name = ident(item.get(k)).ok_or("a PRIMARY KEY names no column")?;
-                    k += 1;
-                    let mut desc = false;
-                    while k < item.len() && item[k] != Tok::P(',') && item[k] != Tok::P(')') {
-                        if is(item.get(k), "DESC") {
-                            desc = true;
-                        }
-                        k += 1;
-                    }
-                    table_pk.push((name, desc));
-                    if item.get(k) == Some(&Tok::P(',')) {
-                        k += 1;
-                    } else {
-                        break;
-                    }
-                }
+                let names = name_list(item, k + 3)?;
+                uniques.push((names.iter().map(|(n, _)| n.clone()).collect(), true));
+                table_pk.extend(names);
+            } else if is(item.get(k), "UNIQUE") && item.get(k + 1) == Some(&Tok::P('(')) {
+                let names = name_list(item, k + 2)?;
+                uniques.push((names.into_iter().map(|(n, _)| n).collect(), false));
             }
             continue;
         }
@@ -514,6 +531,10 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
                 let desc = is(item.get(k), "DESC");
                 col.primary_key = true;
                 column_pk.push((columns.len(), desc));
+                uniques.push((vec![col.name.clone()], true));
+            } else if is(item.get(k), "UNIQUE") {
+                k += 1;
+                uniques.push((vec![col.name.clone()], false));
             } else if is(item.get(k), "DEFAULT") {
                 k += 1;
                 match default_value(item, &mut k) {
@@ -555,7 +576,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     } else {
         (column_pk, true)
     };
-    Ok(Parsed { columns, pk, pk_on_column, without_rowid, strict })
+    Ok(Parsed { columns, pk, pk_on_column, without_rowid, strict, uniques })
 }
 
 /// A table from its sqlite_schema row.
@@ -570,6 +591,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         storage: Vec::new(),
         unsupported: None,
         virtual_module: None,
+        uniques: Vec::new(),
         sql: sql.clone(),
     };
     if let Ok(toks) = tokenize(&sql) {
@@ -611,6 +633,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         }
         t.storage = (0..p.columns.len()).filter(|&c| p.columns[c].generated != Some(Generated::Virtual)).collect();
     }
+    t.uniques = p.uniques.into_iter().filter(|(_, pk)| !(*pk && (t.rowid_alias.is_some() || t.without_rowid))).map(|(c, _)| c).collect();
     t.columns = p.columns;
     t
 }

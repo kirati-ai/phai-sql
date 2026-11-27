@@ -371,8 +371,8 @@ fn the_phai_mark_and_the_header() {
 
 #[test]
 fn not_a_database() {
-    assert!(matches!(Database::from_storage(Box::new(MemoryStorage { bytes: vec![] }), 100), Err(Error::NotADatabase(_))));
-    assert!(matches!(Database::from_storage(Box::new(MemoryStorage { bytes: b"hello, this is not SQLite at all".repeat(10) }), 100), Err(Error::NotADatabase(_))));
+    assert!(matches!(Database::from_storage(Box::new(MemoryStorage::new(vec![])), 100), Err(Error::NotADatabase(_))));
+    assert!(matches!(Database::from_storage(Box::new(MemoryStorage::new(b"hello, this is not SQLite at all".repeat(10))), 100), Err(Error::NotADatabase(_))));
 }
 
 /// A small fuzz: thousands of damaged copies of a real file must give errors or rows, never a
@@ -400,7 +400,7 @@ fn damaged_files_never_panic() {
             let at = (rand() % bytes.len() as u64) as usize;
             bytes[at] = rand() as u8;
         }
-        let Ok(db) = Database::from_storage(Box::new(MemoryStorage { bytes }), 64) else { continue };
+        let Ok(db) = Database::from_storage(Box::new(MemoryStorage::new(bytes)), 64) else { continue };
         for t in db.tables().iter().map(|t| t.name.clone()).collect::<Vec<_>>() {
             if let Ok(rows) = db.rows(&t) {
                 for r in rows.take(10_000) {

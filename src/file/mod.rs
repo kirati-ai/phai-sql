@@ -4,8 +4,10 @@ pub mod header;
 pub mod varint;
 
 pub(crate) mod btree;
+pub(crate) mod journal;
 pub(crate) mod pager;
 pub(crate) mod record;
+pub(crate) mod write;
 
 /// A big-endian u16 at `at`, or None past the end.
 pub(crate) fn u16_at(b: &[u8], at: usize) -> Option<u16> {

@@ -237,7 +237,7 @@ the fix.
 - **Which spelling a NOCASE group shows.** SQLite leaves the choice of row open, and so does
   phai-database.
 
-### Next
+### Next (reading)
 
 1. GROUP BY and DISTINCT through the spilling sorter, and a run at 100M rows.
 2. sqllogictest (check its licence first), and the rest of stage 1's corpus and `cargo-fuzz`.
@@ -260,3 +260,104 @@ the fix.
 - **`substr()` reads text only up to its first NUL**, as `length()` does.
 - **SQLite's spaces around numbers include the vertical tab** (0x0b), which Rust's
   `is_ascii_whitespace` leaves out.
+
+## 2026-11-27: stage 3 (writing) written
+
+`Database::open_writable(path)`, `Database::create(path)` (a new `.phdb`, marked as Phai's),
+`Database::in_memory()`. `db.execute(sql, params)` runs statements that change the database;
+`query()` stays for reading. Outside BEGIN ... COMMIT each statement is its own transaction.
+
+### What is built
+
+| File | What |
+|---|---|
+| `src/storage.rs` | Files and memory can be written: `write_at`, `set_len`, `sync` |
+| `src/file/pager.rs` | A write transaction: changed pages kept apart until commit, new pages appended (the lock page skipped), a snapshot for rolling back one statement |
+| `src/file/journal.rs` | The rollback journal in SQLite's format: originals written and flushed before the database is touched, checksums, playback of a hot journal |
+| `src/file/write.rs` | B-tree changes: cells with overflow pages, the freelist (trunks and leaves), insert and delete in table and index trees, SQLite-style balancing (a page and up to two siblings redistributed; the root grows and shrinks), freeing a whole tree |
+| `src/file/record.rs` | `encode`: records with the smallest serial types |
+| `src/database.rs` | Opening for writing, plays back a hot journal first; commit (journal, flush, write, flush, delete the journal); rollback; the schema reloaded after DDL |
+| `src/sql/parser.rs` | INSERT [OR ...] / REPLACE, UPDATE [OR ...], DELETE, CREATE TABLE/INDEX/VIEW, DROP, ALTER TABLE ADD COLUMN, BEGIN/COMMIT/END/ROLLBACK, several statements separated by `;` |
+| `src/sql/dml.rs` | The statements (details below) |
+| `src/testing.rs` | Fault injection for the crash test (hidden) |
+
+The statements handle:
+- rowids and INTEGER PRIMARY KEY; AUTOINCREMENT with sqlite_sequence (a rowid OR IGNORE skips
+  is used up, as in SQLite)
+- column affinity on what is stored; DEFAULT (literals and expressions such as
+  CURRENT_TIMESTAMP)
+- NOT NULL, CHECK, UNIQUE (including SQLite's own sqlite_autoindex_* indexes, found by
+  constraint order), STRICT types
+- OR IGNORE and OR REPLACE
+- every index kept on INSERT, UPDATE and DELETE
+- a failed statement leaves no trace
+
+### What is checked
+
+`cargo test --release`: 20 unit, 14 file, 6 SQL, **7 writing**, 1 doc test, all passing.
+
+`tests/write.rs` runs the same statements on a SQLite file and a phai-database file. Both must
+succeed or fail together, the rows must be the same in the end, and phai-database's file must
+pass SQLite's own **`PRAGMA integrity_check`**:
+- **tables, rows and indexes:** 400 rows with Thai text, 3,000-character values and overflow, on
+  1 KB pages; DESC and NOCASE indexes; a UNIQUE pair; UPDATE, DELETE and rowid changes
+- **constraints and conflicts:** NOT NULL, UNIQUE, CHECK, OR IGNORE / OR REPLACE,
+  AUTOINCREMENT, DEFAULT expressions, ADD COLUMN, views, CREATE/DROP, IF [NOT] EXISTS, and the
+  errors in all of them
+- **transactions:** ROLLBACK, a failing statement inside BEGIN, COMMIT
+- **1,500 random inserts, updates and deletes on 512-byte pages** (splits and merges all the
+  time)
+- **changing a file SQLite made**, with its UNIQUE autoindex
+- **a new `.phdb`:** SQLite reads it and sees the Phai mark
+- **the crash test:** a transaction (INSERT ... SELECT, UPDATE, DELETE) is cut at every write
+  it makes, in turn, with the cut write torn in half. After each cut, the file opened again must
+  pass integrity_check and hold exactly the old rows or exactly the new ones. SQLite plays the
+  hot journal back on half the runs and phai-database on the other half. All pass.
+
+The crash test simulates a process killed mid-write, with the cut write torn. It does not
+simulate the OS losing writes that were never flushed (a real power cut). The commit flushes in
+SQLite's order, but that order is only checked by reading the code.
+
+### Speed of writing (examples/bench_write.rs, 100,000 rows, one index)
+
+| What | SQLite ms | phai-database ms |
+|---|---|---|
+| insert all in one transaction | 231 | 14,120 (61×) |
+| update a tenth | 75 | 1,112 (15×) |
+| delete a tenth | 73 | 723 (10×) |
+
+**Correct, but far from the blueprint's 3×.** The reasons are known:
+1. Each `execute` parses and plans the statement again. SQLite reuses a prepared statement:
+   a statement cache, or prepared statements, are needed.
+2. Per row, the table's AUTOINCREMENT and CHECKs are found by tokenizing its CREATE TABLE again:
+   they should be kept with the table.
+3. Every page on the way down is copied apart into a vector per cell (`Tree::read`). The descent
+   should read keys in place, and a cell that fits its page should be inserted in place.
+4. Index comparisons decode both entries into new values: they should compare in place, as
+   reading does.
+
+### Not done yet in stage 3
+
+**SQL:**
+- ALTER TABLE RENAME / DROP COLUMN, VACUUM, SAVEPOINT, upsert (ON CONFLICT), RETURNING,
+  UPDATE ... FROM, CREATE TABLE ... AS, TEMP tables
+- OR FAIL and OR ROLLBACK behave like ABORT
+
+**Tables and indexes it refuses to write rather than get wrong:**
+- WITHOUT ROWID tables
+- tables with triggers, partial indexes or indexes on expressions
+- auto-vacuum files
+
+**Constraints:** foreign keys are not enforced. SQLite doesn't enforce them either unless
+`PRAGMA foreign_keys = ON`, which isn't supported yet.
+
+**Speed and memory:**
+- `CREATE INDEX` inserts entries one by one. The blueprint's bottom-up build would be faster.
+- `DELETE` without WHERE deletes row by row.
+
+**Locks (stage 4):** only one program may write at a time.
+
+**Tests:** sqllogictest; the stage 1 corpus; cargo-fuzz of pages, SQL and journals.
+
+**Studio:** editing `.phdb` in the grid through phai-database (behind a preview switch). This is
+Studio work.

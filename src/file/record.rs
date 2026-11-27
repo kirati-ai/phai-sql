@@ -39,6 +39,75 @@ pub(crate) fn text(b: &[u8], enc: TextEncoding) -> String {
     }
 }
 
+/// The smallest serial type for an integer, and how many bytes it takes.
+fn int_type(i: i64) -> (u64, usize) {
+    if (-128..=127).contains(&i) {
+        (1, 1)
+    } else if (-32768..=32767).contains(&i) {
+        (2, 2)
+    } else if (-8_388_608..=8_388_607).contains(&i) {
+        (3, 3)
+    } else if (-2_147_483_648..=2_147_483_647).contains(&i) {
+        (4, 4)
+    } else if (-(1i64 << 47)..(1i64 << 47)).contains(&i) {
+        (5, 6)
+    } else {
+        (6, 8)
+    }
+}
+
+/// Text in the database's encoding.
+pub(crate) fn text_bytes(s: &str, enc: TextEncoding) -> Vec<u8> {
+    match enc {
+        TextEncoding::Utf8 => s.as_bytes().to_vec(),
+        TextEncoding::Utf16Le => s.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        TextEncoding::Utf16Be => s.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+    }
+}
+
+/// Values as a record. `small_ints`: 0 and 1 may take no bytes (serial types 8 and 9, schema
+/// format 4).
+pub(crate) fn encode(values: &[Value], enc: TextEncoding, small_ints: bool) -> Vec<u8> {
+    let mut types: Vec<u8> = Vec::with_capacity(values.len() + 2);
+    let mut body = Vec::new();
+    for v in values {
+        let t = match v {
+            Value::Null => 0,
+            Value::Integer(0) if small_ints => 8,
+            Value::Integer(1) if small_ints => 9,
+            Value::Integer(i) => {
+                let (t, n) = int_type(*i);
+                body.extend_from_slice(&i.to_be_bytes()[8 - n..]);
+                t
+            }
+            Value::Real(r) => {
+                body.extend_from_slice(&r.to_bits().to_be_bytes());
+                7
+            }
+            Value::Text(s) => {
+                let b = text_bytes(s, enc);
+                let t = 13 + 2 * b.len() as u64;
+                body.extend_from_slice(&b);
+                t
+            }
+            Value::Blob(b) => {
+                body.extend_from_slice(b);
+                12 + 2 * b.len() as u64
+            }
+        };
+        types.extend_from_slice(&varint::write(t));
+    }
+    // The header's size counts its own varint.
+    let mut size = types.len() + 1;
+    while varint::write(size as u64).len() + types.len() != size {
+        size = varint::write(size as u64).len() + types.len();
+    }
+    let mut out = varint::write(size as u64);
+    out.extend_from_slice(&types);
+    out.extend_from_slice(&body);
+    out
+}
+
 /// The values of one record, in the order they are stored.
 pub(crate) fn decode(p: &[u8], enc: TextEncoding) -> Result<Vec<Value>> {
     decode_some(p, enc, None)

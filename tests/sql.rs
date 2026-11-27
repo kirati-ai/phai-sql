@@ -396,9 +396,13 @@ fn parameters() {
 }
 
 #[test]
-fn writing_is_refused_for_now() {
+fn queries_do_not_write_and_read_only_files_refuse() {
     let (_, db) = open();
-    assert!(matches!(db.query("DELETE FROM people", &[]), Err(phai_database::Error::Unsupported(_))));
+    // query() is for reading; a statement that changes the database goes to execute().
+    assert!(matches!(db.query("DELETE FROM people", &[]), Err(phai_database::Error::Sql(_))));
+    // This file was opened with Database::open, for reading only.
+    assert!(matches!(db.execute("DELETE FROM people", &[]), Err(phai_database::Error::Unsupported(_))));
+    assert!(db.read_only_reason().is_some());
 }
 
 /// Sorting through temporary files: with a tiny memory budget the sorter writes runs and merges

@@ -22,6 +22,22 @@ pub fn parse(sql: &str) -> Result<Stmt> {
     Ok(stmt)
 }
 
+/// Every statement in `sql`, separated by `;`.
+pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new() };
+    let mut out = Vec::new();
+    loop {
+        while p.eat_op(";") {}
+        if p.peek().k == K::End {
+            return Ok(out);
+        }
+        out.push(p.statement()?);
+        if !p.is_op(";") && p.peek().k != K::End {
+            return Err(p.syntax());
+        }
+    }
+}
+
 struct Parser<'a> {
     sql: &'a str,
     toks: Vec<Token>,
@@ -143,15 +159,240 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             return Ok(Stmt::ShowColumns(self.name()?));
         }
-        for w in ["INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "BEGIN", "COMMIT", "ROLLBACK", "VACUUM", "PRAGMA", "ATTACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE"] {
-            if self.is_kw(w) {
-                while self.peek().k != K::End {
-                    self.pos += 1;
+        if self.is_kw("INSERT") || self.is_kw("REPLACE") {
+            return self.insert();
+        }
+        if self.eat_kw("UPDATE") {
+            let conflict = self.conflict()?;
+            let table = self.table_name()?;
+            self.expect_kw("SET")?;
+            let mut sets = Vec::new();
+            loop {
+                if self.is_op("(") {
+                    return Err(Error::Unsupported("UPDATE ... SET (a, b) = (...) (a later stage)".into()));
                 }
-                return Ok(Stmt::Write(w.to_string()));
+                let col = self.name()?;
+                self.expect_op("=")?;
+                sets.push((col, self.expr()?));
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            if self.is_kw("FROM") {
+                return Err(Error::Unsupported("UPDATE ... FROM (a later stage)".into()));
+            }
+            let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
+            self.no_returning()?;
+            return Ok(Stmt::Update { conflict, table, sets, filter });
+        }
+        if self.eat_kw("DELETE") {
+            self.expect_kw("FROM")?;
+            let table = self.table_name()?;
+            let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
+            self.no_returning()?;
+            return Ok(Stmt::Delete { table, filter });
+        }
+        if self.is_kw("CREATE") {
+            return self.create();
+        }
+        if self.eat_kw("DROP") {
+            let kind = if self.eat_kw("TABLE") {
+                DropKind::Table
+            } else if self.eat_kw("INDEX") {
+                DropKind::Index
+            } else if self.eat_kw("VIEW") {
+                DropKind::View
+            } else if self.eat_kw("TRIGGER") {
+                DropKind::Trigger
+            } else {
+                return Err(self.syntax());
+            };
+            let if_exists = self.eat_kw("IF");
+            if if_exists {
+                self.expect_kw("EXISTS")?;
+            }
+            let name = self.table_name()?;
+            return Ok(Stmt::Drop { kind, name, if_exists });
+        }
+        if self.eat_kw("ALTER") {
+            self.expect_kw("TABLE")?;
+            let table = self.table_name()?;
+            if self.eat_kw("ADD") {
+                self.eat_kw("COLUMN");
+                let start = self.peek().start;
+                let end = self.skip_statement();
+                return Ok(Stmt::AddColumn { table, column: self.sql[start..end].trim().to_string() });
+            }
+            self.skip_statement();
+            return Ok(Stmt::Other("ALTER TABLE ... RENAME / DROP COLUMN".into()));
+        }
+        if self.eat_kw("BEGIN") {
+            if !(self.eat_kw("DEFERRED") || self.eat_kw("IMMEDIATE")) {
+                self.eat_kw("EXCLUSIVE");
+            }
+            self.eat_kw("TRANSACTION");
+            return Ok(Stmt::Begin);
+        }
+        if self.eat_kw("COMMIT") || self.eat_kw("END") {
+            self.eat_kw("TRANSACTION");
+            return Ok(Stmt::Commit);
+        }
+        if self.eat_kw("ROLLBACK") {
+            self.eat_kw("TRANSACTION");
+            if self.is_kw("TO") {
+                return Err(Error::Unsupported("ROLLBACK TO a savepoint (a later stage)".into()));
+            }
+            return Ok(Stmt::Rollback);
+        }
+        for w in ["VACUUM", "PRAGMA", "ATTACH", "DETACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE"] {
+            if self.is_kw(w) {
+                self.skip_statement();
+                return Ok(Stmt::Other(w.to_string()));
             }
         }
         Err(self.syntax())
+    }
+
+    /// Moves to the end of this statement (a `;` outside parentheses, or the end), giving the
+    /// byte offset where its last token ends.
+    fn skip_statement(&mut self) -> usize {
+        let mut depth = 0i32;
+        let mut end = self.peek().start;
+        while self.peek().k != K::End {
+            if depth == 0 && self.is_op(";") {
+                break;
+            }
+            if self.is_op("(") {
+                depth += 1;
+            } else if self.is_op(")") {
+                depth -= 1;
+            }
+            end = self.peek().end;
+            self.pos += 1;
+        }
+        end
+    }
+
+    /// A table's name, with an optional `main.` before it.
+    fn table_name(&mut self) -> Result<String> {
+        let first = self.name()?;
+        if self.eat_op(".") {
+            if !first.eq_ignore_ascii_case("main") {
+                return Err(Error::Sql(format!("unknown database {first}")));
+            }
+            return self.name();
+        }
+        Ok(first)
+    }
+
+    fn conflict(&mut self) -> Result<Conflict> {
+        if !self.eat_kw("OR") {
+            return Ok(Conflict::Abort);
+        }
+        Ok(if self.eat_kw("REPLACE") {
+            Conflict::Replace
+        } else if self.eat_kw("IGNORE") {
+            Conflict::Ignore
+        } else if self.eat_kw("FAIL") {
+            Conflict::Fail
+        } else if self.eat_kw("ROLLBACK") {
+            Conflict::Rollback
+        } else {
+            self.expect_kw("ABORT")?;
+            Conflict::Abort
+        })
+    }
+
+    fn no_returning(&mut self) -> Result<()> {
+        if self.is_kw("RETURNING") {
+            return Err(Error::Unsupported("RETURNING (a later stage)".into()));
+        }
+        Ok(())
+    }
+
+    fn insert(&mut self) -> Result<Stmt> {
+        let conflict = if self.eat_kw("REPLACE") {
+            Conflict::Replace
+        } else {
+            self.expect_kw("INSERT")?;
+            self.conflict()?
+        };
+        self.expect_kw("INTO")?;
+        let table = self.table_name()?;
+        if self.eat_kw("AS") {
+            self.name()?;
+        }
+        let mut columns = Vec::new();
+        if self.eat_op("(") {
+            loop {
+                columns.push(self.name()?);
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+            self.expect_op(")")?;
+        }
+        let source = if self.eat_kw("DEFAULT") {
+            self.expect_kw("VALUES")?;
+            InsertSource::Defaults
+        } else {
+            InsertSource::Select(self.select()?)
+        };
+        if self.is_kw("ON") {
+            return Err(Error::Unsupported("INSERT ... ON CONFLICT (upsert, a later stage)".into()));
+        }
+        self.no_returning()?;
+        Ok(Stmt::Insert { conflict, table, columns, source })
+    }
+
+    fn create(&mut self) -> Result<Stmt> {
+        self.expect_kw("CREATE")?;
+        if self.is_kw("TEMP") || self.is_kw("TEMPORARY") {
+            return Err(Error::Unsupported("TEMP tables and views (a later stage)".into()));
+        }
+        let unique = self.eat_kw("UNIQUE");
+        let what = if self.eat_kw("TABLE") {
+            "TABLE"
+        } else if self.eat_kw("INDEX") {
+            "INDEX"
+        } else if self.eat_kw("VIEW") && !unique {
+            "VIEW"
+        } else if self.is_kw("VIRTUAL") || self.is_kw("TRIGGER") {
+            let w = self.next().text.to_ascii_uppercase();
+            self.skip_statement();
+            return Ok(Stmt::Other(format!("CREATE {w}")));
+        } else {
+            return Err(self.syntax());
+        };
+        let if_not_exists = self.eat_kw("IF");
+        if if_not_exists {
+            self.expect_kw("NOT")?;
+            self.expect_kw("EXISTS")?;
+        }
+        let start = self.peek().start;
+        let name = self.table_name()?;
+        match what {
+            "TABLE" => {
+                if self.is_kw("AS") {
+                    return Err(Error::Unsupported("CREATE TABLE ... AS SELECT (a later stage)".into()));
+                }
+                let end = self.skip_statement();
+                Ok(Stmt::CreateTable { name, if_not_exists, sql: format!("CREATE TABLE {}", &self.sql[start..end]) })
+            }
+            "INDEX" => {
+                self.expect_kw("ON")?;
+                let table = self.table_name()?;
+                let end = self.skip_statement();
+                let u = if unique { "UNIQUE " } else { "" };
+                Ok(Stmt::CreateIndex { name, table, unique, if_not_exists, sql: format!("CREATE {u}INDEX {}", &self.sql[start..end]) })
+            }
+            _ => {
+                let end = self.skip_statement();
+                let sql = format!("CREATE VIEW {}", &self.sql[start..end]);
+                parse_view(&sql)?;
+                Ok(Stmt::CreateView { name, if_not_exists, sql })
+            }
+        }
     }
 
     fn select(&mut self) -> Result<Select> {

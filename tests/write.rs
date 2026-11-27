@@ -1,0 +1,321 @@
+//! Stage 3's referee: the same statements run by phai-database on one file and by real SQLite on
+//! another must leave the same rows, and every file phai-database writes must pass SQLite's own
+//! `PRAGMA integrity_check`.
+
+use phai_database::{Database, Value};
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags};
+use std::path::{Path, PathBuf};
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join("phai-database-tests");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(format!("{}-w-{name}.db", std::process::id()));
+    for ext in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{ext}", p.display()));
+    }
+    p
+}
+
+fn key(v: ValueRef) -> String {
+    match v {
+        ValueRef::Null => "N".into(),
+        ValueRef::Integer(i) => format!("I:{i}"),
+        ValueRef::Real(r) => format!("R:{r:?}"),
+        ValueRef::Text(t) => format!("T:{}", String::from_utf8_lossy(t)),
+        ValueRef::Blob(b) => format!("B:{}", b.len()),
+    }
+}
+
+/// SQLite's integrity check of a file must say "ok".
+fn integrity(path: &Path) {
+    // Read-write, so that SQLite plays back a hot journal it finds.
+    let c = Connection::open(path).unwrap();
+    let mut st = c.prepare("PRAGMA integrity_check").unwrap();
+    let lines: Vec<String> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    assert_eq!(lines, ["ok"], "integrity_check of {}", path.display());
+}
+
+/// Every table's rows (by rowid) and every index's entry count, read by SQLite.
+fn contents(path: &Path) -> Vec<String> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut out = Vec::new();
+    let tables: Vec<(String, String)> = c.prepare("SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'index', 'view') ORDER BY type, name").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+    for (kind, name) in tables {
+        out.push(format!("{kind} {name}"));
+        if kind != "table" {
+            continue;
+        }
+        let q = format!("SELECT rowid, * FROM \"{name}\" ORDER BY rowid");
+        let mut st = c.prepare(&q).unwrap();
+        let n = st.column_count();
+        for row in st.query_map([], |r| Ok((0..n).map(|i| key(r.get_ref(i).unwrap())).collect::<Vec<_>>().join("|"))).unwrap() {
+            out.push(row.unwrap());
+        }
+    }
+    out
+}
+
+/// Runs each statement on a SQLite file and a phai-database file; both must agree on success or
+/// failure, and in the end on every row.
+fn mirror(name: &str, page_size: u32, statements: &[&str]) -> (PathBuf, PathBuf) {
+    let ours = temp(&format!("{name}-ours"));
+    let theirs = temp(&format!("{name}-theirs"));
+    let c = Connection::open(&theirs).unwrap();
+    c.execute_batch(&format!("PRAGMA page_size = {page_size}; PRAGMA journal_mode = DELETE;")).unwrap();
+    // Our file starts as SQLite's empty file, so both have the same page size.
+    c.execute_batch("CREATE TABLE _seed(x); DROP TABLE _seed;").unwrap();
+    drop(c);
+    std::fs::copy(&theirs, &ours).unwrap();
+    let c = Connection::open(&theirs).unwrap();
+    let db = Database::open_writable(&ours).unwrap();
+    for s in statements {
+        let a = c.execute_batch(s);
+        let b = db.execute(s, &[]);
+        assert_eq!(a.is_ok(), b.is_ok(), "{s}\n  SQLite: {a:?}\n  phai-database: {b:?}");
+    }
+    drop(db);
+    drop(c);
+    integrity(&ours);
+    let (a, b) = (contents(&theirs), contents(&ours));
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        assert_eq!(x, y, "{name}: line {i} differs");
+    }
+    assert_eq!(a.len(), b.len(), "{name}: different number of lines");
+    (ours, theirs)
+}
+
+fn thai(n: usize, seed: usize) -> String {
+    const W: &[&str] = &["สวัสดี", "อันดา", "ร้านค้า", "Phai", "โรงเรียน", "น้ำ", " "];
+    let mut s = String::new();
+    let mut k = seed;
+    while s.chars().count() < n {
+        s.push_str(W[k % W.len()]);
+        k = k.wrapping_mul(31).wrapping_add(7);
+    }
+    s.chars().take(n).collect()
+}
+
+#[test]
+fn a_new_phdb_file() {
+    let p = temp("new");
+    let db = Database::create(&p).unwrap();
+    db.execute("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE, balance REAL DEFAULT 0)", &[]).unwrap();
+    db.execute("INSERT INTO customers(name, phone) VALUES ('อันดา', '0812345678'), ('สมชาย', NULL)", &[]).unwrap();
+    db.execute("INSERT INTO customers(name, phone, balance) VALUES (?, ?, ?)", &[Value::Text("ร้านค้า".into()), Value::Text("021234567".into()), Value::Real(12.5)]).unwrap();
+    let r = db.query("SELECT id, name, phone, balance FROM customers ORDER BY id", &[]).unwrap();
+    assert_eq!(r.rows.len(), 3);
+    assert_eq!(r.rows[0][1], Value::Text("อันดา".into()));
+    assert_eq!(r.rows[1][3], Value::Real(0.0));
+    drop(db);
+    integrity(&p);
+    let c = Connection::open(&p).unwrap();
+    let app: i64 = c.query_row("PRAGMA application_id", [], |r| r.get(0)).unwrap();
+    assert_eq!(app, 0x5048_4149, "marked as Phai's");
+    let n: i64 = c.query_row("SELECT count(*) FROM customers WHERE phone IS NOT NULL", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2);
+}
+
+#[test]
+fn tables_rows_and_indexes_like_sqlite() {
+    let mut s: Vec<String> = vec![
+        "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL, qty INTEGER, note, photo BLOB)".into(),
+        "CREATE INDEX items_name ON items(name)".into(),
+        "CREATE INDEX items_qty ON items(qty DESC, name)".into(),
+        "CREATE TABLE tags(item INTEGER, tag TEXT COLLATE NOCASE, UNIQUE(item, tag))".into(),
+    ];
+    for i in 0..400usize {
+        let len = if i % 37 == 0 { 3000 } else { i % 120 };
+        s.push(format!("INSERT INTO items(name, price, qty, note, photo) VALUES ('{}', {}, {}, {}, randomblob(0))", thai(len, i), i as f64 * 1.5, (i * 7) % 50, if i % 3 == 0 { "NULL".to_string() } else { format!("'{}'", i % 17) }));
+        s.push(format!("INSERT OR IGNORE INTO tags VALUES ({}, '{}')", i % 50, ["New", "new", "Sale", "ลดราคา"][i % 4]));
+    }
+    s.push("UPDATE items SET price = price * 2, name = name || '!' WHERE id % 5 = 0".into());
+    s.push("UPDATE items SET qty = NULL WHERE qty > 40".into());
+    s.push("DELETE FROM items WHERE id % 7 = 0".into());
+    s.push("DELETE FROM tags WHERE tag = 'sale'".into());
+    s.push("INSERT INTO items(id, name) VALUES (1000000, 'far away')".into());
+    s.push("UPDATE items SET id = 2000000 WHERE id = 3".into());
+    let refs: Vec<&str> = s.iter().map(String::as_str).collect();
+    mirror("items", 1024, &refs);
+}
+
+#[test]
+fn constraints_and_conflicts_like_sqlite() {
+    mirror(
+        "constraints",
+        4096,
+        &[
+            "CREATE TABLE u(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, age INTEGER CHECK (age >= 0), code TEXT DEFAULT 'none', made TEXT DEFAULT (upper('x')))",
+            "INSERT INTO u(email, age) VALUES ('a@x', 20), ('b@x', 30)",
+            "INSERT INTO u(email, age) VALUES ('a@x', 40)",
+            "INSERT OR IGNORE INTO u(email, age) VALUES ('a@x', 40)",
+            "INSERT OR REPLACE INTO u(email, age) VALUES ('a@x', 41)",
+            "INSERT INTO u(email, age) VALUES (NULL, 1)",
+            "INSERT INTO u(email, age) VALUES ('c@x', -1)",
+            "INSERT INTO u(email) VALUES ('d@x')",
+            "UPDATE u SET email = 'b@x' WHERE email = 'd@x'",
+            "UPDATE OR IGNORE u SET email = 'b@x' WHERE email = 'd@x'",
+            "UPDATE OR REPLACE u SET email = 'b@x' WHERE email = 'd@x'",
+            "DELETE FROM u WHERE id = (SELECT max(id) FROM u)",
+            "INSERT INTO u(email, age) VALUES ('e@x', 5)",
+            "INSERT INTO u(id, email) VALUES (2, 'dup id')",
+            "INSERT INTO u(id, email) VALUES ('abc', 'bad id')",
+            "INSERT INTO u(id, email) VALUES ('100', 'text id')",
+            "CREATE TABLE t2(a, b NOT NULL DEFAULT 7)",
+            "INSERT INTO t2 DEFAULT VALUES",
+            "INSERT INTO t2(a) SELECT email FROM u",
+            "INSERT INTO t2 VALUES (1)",
+            "ALTER TABLE t2 ADD COLUMN c TEXT DEFAULT 'เพิ่ม'",
+            "INSERT INTO t2(a, c) VALUES ('x', 'y')",
+            "ALTER TABLE t2 ADD COLUMN d NOT NULL",
+            "CREATE VIEW v AS SELECT email FROM u",
+            "CREATE UNIQUE INDEX t2_a ON t2(a)",
+            "DROP VIEW v",
+            "DROP INDEX t2_a",
+            "DROP TABLE t2",
+            "CREATE TABLE IF NOT EXISTS u(x)",
+            "CREATE TABLE u(x)",
+            "DROP TABLE IF EXISTS no_such_table",
+        ],
+    );
+}
+
+#[test]
+fn transactions() {
+    mirror(
+        "txn",
+        4096,
+        &[
+            "CREATE TABLE t(a INTEGER PRIMARY KEY, b)",
+            "BEGIN",
+            "INSERT INTO t(b) VALUES ('one'), ('two')",
+            "ROLLBACK",
+            "BEGIN",
+            "INSERT INTO t(b) VALUES ('three')",
+            "INSERT INTO t(a, b) VALUES (1, 'clash')",
+            "INSERT INTO t(b) VALUES ('four')",
+            "COMMIT",
+            "COMMIT",
+            "BEGIN; INSERT INTO t(b) VALUES ('five'); COMMIT;",
+        ],
+    );
+}
+
+/// Random inserts, updates and deletes on small pages, so pages split and merge all the time;
+/// compared with SQLite and checked with integrity_check.
+#[test]
+fn random_changes_on_small_pages() {
+    let mut seed: u64 = 0x1234_5678_9abc_def1;
+    let mut rnd = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut s: Vec<String> = vec!["CREATE TABLE r(id INTEGER PRIMARY KEY, k TEXT, v BLOB, n INTEGER)".into(), "CREATE INDEX r_k ON r(k)".into(), "CREATE INDEX r_n ON r(n, k)".into()];
+    for _ in 0..1500 {
+        let id = rnd(600) + 1;
+        let len = if rnd(10) == 0 { 400 + rnd(1200) } else { rnd(60) };
+        let text = thai(len as usize, rnd(1000) as usize);
+        s.push(match rnd(5) {
+            0 | 1 => format!("INSERT OR REPLACE INTO r VALUES ({id}, '{text}', zeroblob({}), {})", rnd(900), rnd(30)),
+            2 => format!("UPDATE r SET k = '{text}', n = n + 1 WHERE id = {id}"),
+            3 => format!("DELETE FROM r WHERE id = {id}"),
+            _ => format!("DELETE FROM r WHERE n = {}", rnd(30)),
+        });
+    }
+    s.push("DELETE FROM r WHERE id % 2 = 0".into());
+    let refs: Vec<&str> = s.iter().map(String::as_str).collect();
+    mirror("random", 512, &refs);
+}
+
+/// Writing into a file SQLite made, with its own UNIQUE indexes.
+#[test]
+fn changing_a_file_sqlite_made() {
+    let p = temp("sqlite-made");
+    let q = temp("sqlite-made-ref");
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(
+        "PRAGMA journal_mode = DELETE;
+         CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT, email TEXT UNIQUE, city TEXT);
+         CREATE INDEX people_city ON people(city);",
+    )
+    .unwrap();
+    for i in 0..300 {
+        c.execute("INSERT INTO people(name, email, city) VALUES (?1, ?2, ?3)", rusqlite::params![thai(i % 40, i), format!("p{i}@x"), ["กรุงเทพ", "เชียงใหม่", "Bangkok"][i % 3]]).unwrap();
+    }
+    drop(c);
+    std::fs::copy(&p, &q).unwrap();
+    let changes = [
+        "UPDATE people SET city = 'ขอนแก่น' WHERE id % 4 = 0",
+        "DELETE FROM people WHERE city = 'Bangkok'",
+        "INSERT INTO people(name, email, city) VALUES ('ใหม่', 'new@x', 'ภูเก็ต')",
+        "INSERT INTO people(name, email) VALUES ('dup', 'p1@x')",
+        "CREATE INDEX people_name ON people(name)",
+    ];
+    let db = Database::open_writable(&p).unwrap();
+    let c = Connection::open(&q).unwrap();
+    for s in changes {
+        assert_eq!(db.execute(s, &[]).is_ok(), c.execute_batch(s).is_ok(), "{s}");
+    }
+    drop(db);
+    drop(c);
+    integrity(&p);
+    assert_eq!(contents(&p), contents(&q));
+}
+
+/// The crash test: a transaction is cut off at every write it makes, in turn (the write itself
+/// torn in half). After each cut the file, opened again (which plays the journal back), must pass
+/// integrity_check and hold exactly the rows from before the transaction, or exactly those from
+/// after it.
+#[test]
+fn power_cut_at_every_write() {
+    let base = temp("crash-base");
+    {
+        let db = Database::create(&base).unwrap();
+        db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v BLOB); CREATE INDEX t_k ON t(k);", &[]).unwrap();
+        for i in 0..200 {
+            db.execute("INSERT INTO t(k, v) VALUES (?, zeroblob(?))", &[Value::Text(thai(i % 50, i)), Value::Integer((i * 13 % 700) as i64)]).unwrap();
+        }
+    }
+    let before = contents(&base);
+    let txn = "BEGIN;
+        INSERT INTO t(k, v) SELECT k || 'x', v FROM t WHERE id % 3 = 0;
+        UPDATE t SET k = 'แก้' || k WHERE id % 5 = 0;
+        DELETE FROM t WHERE id % 7 = 0;
+        COMMIT;";
+    // The state after the transaction, made without a cut.
+    let full = temp("crash-full");
+    std::fs::copy(&base, &full).unwrap();
+    Database::open_writable(&full).unwrap().execute(txn, &[]).unwrap();
+    let after = contents(&full);
+    assert_ne!(before, after);
+    let mut cut_at = 0u64;
+    let mut cuts = 0;
+    loop {
+        let p = temp("crash-run");
+        std::fs::copy(&base, &p).unwrap();
+        let db = Database::open_writable(&p).unwrap();
+        phai_database::testing::crash_after(Some(cut_at));
+        let r = db.execute(txn, &[]);
+        let crashed = phai_database::testing::has_crashed();
+        phai_database::testing::crash_after(None);
+        drop(db);
+        if !crashed {
+            r.unwrap();
+            assert_eq!(contents(&p), after);
+            break;
+        }
+        assert!(r.is_err());
+        cuts += 1;
+        // Every other time SQLite does the recovery, else phai-database.
+        if cut_at % 2 == 0 {
+            drop(Database::open_writable(&p).unwrap());
+        }
+        integrity(&p);
+        let got = contents(&p);
+        assert!(got == before || got == after, "cut at write {cut_at}: the file holds neither the old rows nor the new");
+        cut_at += 1;
+    }
+    assert!(cuts > 5, "the transaction was cut only {cuts} times");
+}

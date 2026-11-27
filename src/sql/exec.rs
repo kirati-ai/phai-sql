@@ -255,6 +255,10 @@ struct Cx<'a, 's> {
     expanding: &'a RefCell<Vec<String>>,
 }
 
+pub(crate) fn is_rowid_name_pub(n: &str) -> bool {
+    is_rowid_name(n)
+}
+
 fn is_rowid_name(n: &str) -> bool {
     n.eq_ignore_ascii_case("rowid") || n.eq_ignore_ascii_case("oid") || n.eq_ignore_ascii_case("_rowid_")
 }
@@ -2473,8 +2477,25 @@ fn cmp_keys(a: &[Value], b: &[Value], spec: &[SortSpec]) -> Ordering {
 
 // ---------------------------------------------------------------- the entry point
 
+/// Every row of a SELECT, for the statements that change the database.
+pub(crate) fn select_rows(db: &Database, s: &Select, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+    let mut c = Compiler::new(db);
+    let plan = c.select(s, None)?;
+    let r = Runner::new(db);
+    let mut out = Vec::new();
+    r.run_select(&plan, None, params, &mut |row| {
+        out.push(row);
+        Ok(true)
+    })?;
+    Ok(out)
+}
+
 pub(crate) fn run(db: &Database, sql: &str, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
-    match super::parser::parse(sql)? {
+    run_stmt(db, super::parser::parse(sql)?, params, emit)
+}
+
+pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+    match stmt {
         Stmt::Select(s) => {
             let mut c = Compiler::new(db);
             let plan = c.select(&s, None)?;
@@ -2508,6 +2529,6 @@ pub(crate) fn run(db: &Database, sql: &str, params: &[Value], emit: &mut dyn FnM
             }
             Ok(["Field", "Type", "Null", "Key", "Default", "Extra"].iter().map(|s| s.to_string()).collect())
         }
-        Stmt::Write(w) => Err(Error::Unsupported(format!("{w}: this engine reads only for now; writing comes with stage 3"))),
+        _ => Err(Error::Sql("not a query: use Database::execute for statements that change the database".into())),
     }
 }

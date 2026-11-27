@@ -7,8 +7,8 @@
 //!   system.
 //! - **Page numbers are hashed with one multiplication.**
 
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::ErrorKind;
 use std::rc::Rc;
@@ -42,8 +42,19 @@ impl Hasher for PageHasher {
 pub(crate) struct Pager {
     storage: Box<dyn Storage>,
     page_size: usize,
-    page_count: u32,
+    /// Pages in the database, counting a write transaction's new ones.
+    page_count: Cell<u32>,
+    /// Pages in the file when the write transaction began.
+    orig_count: Cell<u32>,
     cache: RefCell<Cache>,
+    /// The write transaction's pages, as they will be: readers see these first. Nothing reaches
+    /// the file before the commit.
+    dirty: RefCell<BTreeMap<u32, Rc<[u8]>>>,
+}
+
+/// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
+pub(crate) fn lock_page(page_size: usize) -> u32 {
+    (0x4000_0000 / page_size) as u32 + 1
 }
 
 struct Cache {
@@ -79,19 +90,111 @@ impl Pager {
         Pager {
             storage,
             page_size,
-            page_count,
+            page_count: Cell::new(page_count),
+            orig_count: Cell::new(page_count),
             cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity, next_in_order: 0, scratch: Vec::new() }),
+            dirty: RefCell::new(BTreeMap::new()),
         }
     }
 
     pub(crate) fn page_count(&self) -> u32 {
-        self.page_count
+        self.page_count.get()
     }
+
+    pub(crate) fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub(crate) fn storage(&self) -> &dyn Storage {
+        &*self.storage
+    }
+
+    pub(crate) fn orig_count(&self) -> u32 {
+        self.orig_count.get()
+    }
+
+    /// Sets page `n` to `data` within the write transaction.
+    pub(crate) fn put(&self, n: u32, data: Vec<u8>) {
+        debug_assert_eq!(data.len(), self.page_size);
+        self.cache.borrow_mut().pages.remove(&n);
+        self.dirty.borrow_mut().insert(n, Rc::from(data));
+    }
+
+    /// A new page at the end of the file, all zeros (the lock page is skipped).
+    pub(crate) fn append(&self) -> u32 {
+        let mut n = self.page_count.get() + 1;
+        if n == lock_page(self.page_size) {
+            self.put(n, vec![0; self.page_size]);
+            n += 1;
+        }
+        self.page_count.set(n);
+        self.put(n, vec![0; self.page_size]);
+        n
+    }
+
+
+    pub(crate) fn dirty_pages(&self) -> Vec<(u32, Rc<[u8]>)> {
+        self.dirty.borrow().iter().map(|(n, p)| (*n, p.clone())).collect()
+    }
+
+    pub(crate) fn has_changes(&self) -> bool {
+        !self.dirty.borrow().is_empty()
+    }
+
+    /// Page `n` as the file holds it, before this transaction.
+    pub(crate) fn original(&self, n: u32) -> Result<Vec<u8>> {
+        let mut buf = vec![0u8; self.page_size];
+        self.storage.read_at(u64::from(n - 1) * self.page_size as u64, &mut buf)?;
+        Ok(buf)
+    }
+
+    /// The transaction reached the file: its pages become ordinary cached pages.
+    pub(crate) fn committed(&self) {
+        let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+        let mut c = self.cache.borrow_mut();
+        for (n, p) in dirty {
+            if c.pages.len() < c.capacity {
+                c.pages.insert(n, p);
+                c.order.push_back(n);
+            }
+        }
+        self.orig_count.set(self.page_count.get());
+    }
+
+    /// The transaction is dropped: its pages are forgotten.
+    pub(crate) fn rolled_back(&self) {
+        let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+        let mut c = self.cache.borrow_mut();
+        for n in dirty.keys() {
+            c.pages.remove(n);
+        }
+        c.order.retain(|n| !dirty.contains_key(n));
+        self.page_count.set(self.orig_count.get());
+    }
+
+    /// Where the transaction stands, to go back to if one statement in it fails.
+    pub(crate) fn snapshot(&self) -> (BTreeMap<u32, Rc<[u8]>>, u32) {
+        (self.dirty.borrow().clone(), self.page_count.get())
+    }
+
+    pub(crate) fn restore(&self, snap: (BTreeMap<u32, Rc<[u8]>>, u32)) {
+        let mut c = self.cache.borrow_mut();
+        for n in self.dirty.borrow().keys() {
+            c.pages.remove(n);
+        }
+        *self.dirty.borrow_mut() = snap.0;
+        self.page_count.set(snap.1);
+    }
+
 
     /// Page `n`, counting from 1.
     pub(crate) fn page(&self, n: u32) -> Result<Rc<[u8]>> {
-        if n == 0 || n > self.page_count {
-            return Err(corrupt(format!("page {n} is outside the file's {} pages", self.page_count)));
+        let count = self.page_count.get();
+        if n == 0 || n > count {
+            return Err(corrupt(format!("page {n} is outside the file's {count} pages")));
+        }
+        if let Some(p) = self.dirty.borrow().get(&n) {
+            return Ok(p.clone());
         }
         let mut c = self.cache.borrow_mut();
         if let Some(p) = c.pages.get(&n) {
@@ -101,7 +204,8 @@ impl Pager {
         // already here.
         let mut count = 1;
         if n == c.next_in_order {
-            while count < READ_AHEAD && n + count <= self.page_count && !c.pages.contains_key(&(n + count)) {
+            let dirty = self.dirty.borrow();
+            while count < READ_AHEAD && n + count <= self.orig_count.get() && !c.pages.contains_key(&(n + count)) && !dirty.contains_key(&(n + count)) {
                 count += 1;
             }
         }

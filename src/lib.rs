@@ -21,6 +21,8 @@ pub mod file;
 mod schema;
 mod sql;
 mod storage;
+#[doc(hidden)]
+pub mod testing;
 mod value;
 
 pub use database::{Database, IndexEntries, QueryResult, Row, Rows, DEFAULT_CACHE_PAGES, DEFAULT_TEMP_MEMORY};

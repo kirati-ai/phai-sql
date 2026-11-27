@@ -129,6 +129,30 @@ pub struct Select {
     pub offset: Option<Expr>,
 }
 
+/// What INSERT or UPDATE does when a constraint fails (`INSERT OR ...`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conflict {
+    Abort,
+    Fail,
+    Ignore,
+    Replace,
+    Rollback,
+}
+
+#[derive(Clone, Debug)]
+pub enum InsertSource {
+    Select(Select),
+    Defaults,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropKind {
+    Table,
+    Index,
+    View,
+    Trigger,
+}
+
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Select(Select),
@@ -136,6 +160,18 @@ pub enum Stmt {
     ShowTables,
     /// MySQL's SHOW COLUMNS FROM t, DESCRIBE t.
     ShowColumns(String),
-    /// A statement that writes, kept for a clear error until stage 3.
-    Write(String),
+    Insert { conflict: Conflict, table: String, columns: Vec<String>, source: InsertSource },
+    Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, filter: Option<Expr> },
+    Delete { table: String, filter: Option<Expr> },
+    /// `sql` is the statement as sqlite_schema keeps it: "CREATE TABLE name(...)".
+    CreateTable { name: String, if_not_exists: bool, sql: String },
+    CreateIndex { name: String, table: String, unique: bool, if_not_exists: bool, sql: String },
+    CreateView { name: String, if_not_exists: bool, sql: String },
+    Drop { kind: DropKind, name: String, if_exists: bool },
+    AddColumn { table: String, column: String },
+    Begin,
+    Commit,
+    Rollback,
+    /// A statement this stage doesn't do, kept for a clear error.
+    Other(String),
 }

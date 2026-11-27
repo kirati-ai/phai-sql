@@ -1,0 +1,876 @@
+//! Statements that change the database (stage 3): CREATE and DROP of tables, indexes and views,
+//! ALTER TABLE ADD COLUMN, INSERT, UPDATE, DELETE, and BEGIN / COMMIT / ROLLBACK.
+//!
+//! Each statement runs inside the pager's write transaction. Outside BEGIN ... COMMIT it commits
+//! when it ends; a statement that fails leaves no trace (inside BEGIN, the transaction goes back to
+//! where it was before that statement).
+
+use std::cmp::Ordering;
+
+use super::ast::*;
+use super::convert::{apply_affinity, compare, truth, Coll};
+use super::lexer::{tokenize, K};
+use super::parser::parse_all;
+use crate::database::{assemble, Database};
+use crate::error::{Error, Result};
+use crate::file::btree::Scan;
+use crate::file::header::TextEncoding;
+use crate::file::record;
+use crate::file::write::{alloc, Tree};
+use crate::schema::{self, Affinity, Table};
+use crate::value::Value;
+
+fn sql_err(s: impl Into<String>) -> Error {
+    Error::Sql(s.into())
+}
+
+pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
+    let mut changed = 0;
+    for st in parse_all(sql)? {
+        changed = run_one(db, st, params)?;
+    }
+    Ok(changed)
+}
+
+fn run_one(db: &Database, st: Stmt, params: &[Value]) -> Result<usize> {
+    match st {
+        Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) => {
+            super::exec::run_stmt(db, st, params, &mut |_| true)?;
+            Ok(0)
+        }
+        Stmt::Begin => {
+            if db.in_explicit() {
+                return Err(sql_err("cannot start a transaction within a transaction"));
+            }
+            db.check_writable()?;
+            db.set_explicit(true);
+            Ok(0)
+        }
+        Stmt::Commit => {
+            if !db.in_explicit() {
+                return Err(sql_err("cannot commit - no transaction is active"));
+            }
+            db.set_explicit(false);
+            if let Err(e) = db.commit() {
+                let _ = db.rollback();
+                return Err(e);
+            }
+            Ok(0)
+        }
+        Stmt::Rollback => {
+            if !db.in_explicit() {
+                return Err(sql_err("cannot rollback - no transaction is active"));
+            }
+            db.set_explicit(false);
+            db.rollback()?;
+            Ok(0)
+        }
+        Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
+        change => {
+            db.check_writable()?;
+            let snap = db.pager().snapshot();
+            let w = W::new(db);
+            match w.change(change, params) {
+                Ok(n) => {
+                    if !db.in_explicit() {
+                        if let Err(e) = db.commit() {
+                            let _ = db.rollback();
+                            return Err(e);
+                        }
+                    }
+                    Ok(n)
+                }
+                Err(e) => {
+                    if db.in_explicit() {
+                        db.pager().restore(snap);
+                        db.reload_schema()?;
+                    } else {
+                        db.rollback()?;
+                    }
+                    Err(e)
+                }
+            }
+        }
+    }
+}
+
+/// An index of a table, as writing needs it.
+struct Ix {
+    root: u32,
+    cols: Vec<usize>,
+    colls: Vec<Coll>,
+    descs: Vec<bool>,
+    unique: bool,
+}
+
+/// Two index entries in index order: each column with its collation (DESC reversed), then the
+/// rowid.
+fn cmp_entries(a: &[u8], b: &[u8], colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
+    let va = record::decode(a, enc)?;
+    let vb = record::decode(b, enc)?;
+    for i in 0..va.len().max(vb.len()) {
+        let (Some(x), Some(y)) = (va.get(i), vb.get(i)) else { return Ok(va.len().cmp(&vb.len())) };
+        let mut o = compare(x, y, colls.get(i).copied().unwrap_or(Coll::Binary));
+        if descs.get(i).copied().unwrap_or(false) {
+            o = o.reverse();
+        }
+        if o != Ordering::Equal {
+            return Ok(o);
+        }
+    }
+    Ok(Ordering::Equal)
+}
+
+/// The text after a column's DEFAULT in a CREATE TABLE, when it is an expression.
+fn default_sql(table_sql: &str, column: &str) -> Option<String> {
+    let toks = tokenize(table_sql).ok()?;
+    let open = toks.iter().position(|t| t.k == K::Op && t.text == "(")?;
+    let mut depth = 0;
+    let mut item_start = open + 1;
+    let mut i = open + 1;
+    while i < toks.len() {
+        let t = &toks[i];
+        let at_end = t.k == K::Op && ((t.text == "," && depth == 0) || (t.text == ")" && depth == 0));
+        if t.k == K::Op && t.text == "(" {
+            depth += 1;
+        } else if t.k == K::Op && t.text == ")" && depth > 0 {
+            depth -= 1;
+        }
+        if at_end || t.k == K::End {
+            let item = &toks[item_start..i];
+            if item.first().is_some_and(|f| matches!(f.k, K::Word | K::Quoted | K::Str) && f.text.eq_ignore_ascii_case(column)) {
+                let d = item.iter().position(|t| t.k == K::Word && t.text.eq_ignore_ascii_case("DEFAULT"))?;
+                let first = item.get(d + 1)?;
+                let end = if first.k == K::Op && first.text == "(" {
+                    let mut dep = 0;
+                    let mut e = first.end;
+                    for t in &item[d + 1..] {
+                        if t.k == K::Op && t.text == "(" {
+                            dep += 1;
+                        } else if t.k == K::Op && t.text == ")" {
+                            dep -= 1;
+                            if dep == 0 {
+                                e = t.end;
+                                break;
+                            }
+                        }
+                    }
+                    e
+                } else if first.k == K::Op && (first.text == "-" || first.text == "+") {
+                    item.get(d + 2)?.end
+                } else {
+                    first.end
+                };
+                return Some(table_sql[first.start..end].to_string());
+            }
+            if at_end && t.text == ")" {
+                return None;
+            }
+            item_start = i + 1;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The CHECK constraints' expressions in a CREATE TABLE.
+fn checks_of(table_sql: &str) -> Vec<String> {
+    let Ok(toks) = tokenize(table_sql) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if t.k == K::Word && t.text.eq_ignore_ascii_case("CHECK") && toks.get(i + 1).is_some_and(|n| n.k == K::Op && n.text == "(") {
+            let mut depth = 0;
+            for u in &toks[i + 1..] {
+                if u.k == K::Op && u.text == "(" {
+                    depth += 1;
+                } else if u.k == K::Op && u.text == ")" {
+                    depth -= 1;
+                    if depth == 0 {
+                        out.push(table_sql[toks[i + 1].end..u.start].trim().to_string());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn has_word(sql: &str, word: &str) -> bool {
+    tokenize(sql).is_ok_and(|t| t.iter().any(|t| t.k == K::Word && t.text.eq_ignore_ascii_case(word)))
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+struct W<'d> {
+    db: &'d Database,
+    usable: usize,
+    enc: TextEncoding,
+    small_ints: bool,
+}
+
+impl<'d> W<'d> {
+    fn new(db: &'d Database) -> W<'d> {
+        let h = db.header();
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4 }
+    }
+
+    fn tree(&self, root: u32, index: bool) -> Tree<'d> {
+        Tree::new(self.db.pager(), self.usable, root, index)
+    }
+
+    fn encode(&self, values: &[Value]) -> Vec<u8> {
+        record::encode(values, self.enc, self.small_ints)
+    }
+
+    fn change(&self, st: Stmt, params: &[Value]) -> Result<usize> {
+        match st {
+            Stmt::Insert { conflict, table, columns, source } => self.insert(conflict, &table, &columns, source, params),
+            Stmt::Update { conflict, table, sets, filter } => self.update(conflict, &table, sets, filter, params),
+            Stmt::Delete { table, filter } => self.delete(&table, filter, params),
+            Stmt::CreateTable { name, if_not_exists, sql } => self.create_table(&name, if_not_exists, &sql),
+            Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(&name, &table, unique, if_not_exists, &sql),
+            Stmt::CreateView { name, if_not_exists, sql } => {
+                if self.exists(&name) {
+                    return if if_not_exists { Ok(0) } else { Err(sql_err(format!("view {name} already exists"))) };
+                }
+                self.insert_schema_row("view", &name, &name, 0, Some(&sql))?;
+                self.schema_changed()?;
+                Ok(0)
+            }
+            Stmt::Drop { kind, name, if_exists } => self.drop(kind, &name, if_exists),
+            Stmt::AddColumn { table, column } => self.add_column(&table, &column),
+            _ => unreachable!("handled by run_one"),
+        }
+    }
+
+    // ------------------------------------------------------------ the schema
+
+    fn exists(&self, name: &str) -> bool {
+        let s = self.db.schema();
+        s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name))
+    }
+
+    fn schema_changed(&self) -> Result<()> {
+        self.db.bump_schema_cookie()?;
+        self.db.reload_schema()
+    }
+
+    fn insert_schema_row(&self, kind: &str, name: &str, table: &str, root: u32, sql: Option<&str>) -> Result<()> {
+        let t = self.tree(1, false);
+        let rowid = t.max_rowid()?.unwrap_or(0) + 1;
+        let rec = self.encode(&[Value::Text(kind.into()), Value::Text(name.into()), Value::Text(table.into()), Value::Integer(i64::from(root)), sql.map_or(Value::Null, |s| Value::Text(s.into()))]);
+        t.insert_row(rowid, &rec)
+    }
+
+    /// The rowid and values of each sqlite_schema row.
+    fn schema_rows(&self) -> Result<Vec<(i64, Vec<Value>)>> {
+        let mut out = Vec::new();
+        for e in Scan::new(self.db.pager(), self.usable, 1, false) {
+            let e = e?;
+            out.push((e.rowid, record::decode(&e.payload, self.enc)?));
+        }
+        Ok(out)
+    }
+
+    fn delete_schema_rows(&self, keep: impl Fn(&[Value]) -> bool) -> Result<()> {
+        let t = self.tree(1, false);
+        for (rowid, v) in self.schema_rows()? {
+            if !keep(&v) {
+                t.delete_row(rowid)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn create_table(&self, name: &str, if_not_exists: bool, sql: &str) -> Result<usize> {
+        if self.exists(name) {
+            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("table {name} already exists"))) };
+        }
+        if name.to_ascii_lowercase().starts_with("sqlite_") {
+            return Err(sql_err(format!("object name reserved for internal use: {name}")));
+        }
+        let parsed = schema::table(name.to_string(), 0, sql.to_string());
+        if let Some(why) = &parsed.unsupported {
+            if parsed.columns.is_empty() {
+                return Err(sql_err(format!("CREATE TABLE {name}: {why}")));
+            }
+        }
+        let root = alloc(self.db.pager())?;
+        self.tree(root, parsed.without_rowid).init_root(root)?;
+        self.insert_schema_row("table", name, name, root, Some(sql))?;
+        for n in 1..=parsed.uniques.len() {
+            let iroot = alloc(self.db.pager())?;
+            self.tree(iroot, true).init_root(iroot)?;
+            self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{n}"), name, iroot, None)?;
+        }
+        if has_word(sql, "AUTOINCREMENT") && self.db.table("sqlite_sequence").is_none() {
+            let sroot = alloc(self.db.pager())?;
+            self.tree(sroot, false).init_root(sroot)?;
+            self.insert_schema_row("table", "sqlite_sequence", "sqlite_sequence", sroot, Some("CREATE TABLE sqlite_sequence(name,seq)"))?;
+        }
+        self.schema_changed()?;
+        Ok(0)
+    }
+
+    fn create_index(&self, name: &str, table: &str, unique: bool, if_not_exists: bool, sql: &str) -> Result<usize> {
+        if self.exists(name) {
+            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("index {name} already exists"))) };
+        }
+        let t = self.db.table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
+        if t.without_rowid {
+            return Err(Error::Unsupported("indexes on WITHOUT ROWID tables (a later stage)".into()));
+        }
+        let (cols, partial) = schema::parse_index(sql);
+        let Some(cols) = cols else { return Err(Error::Unsupported("indexes on expressions (a later stage)".into())) };
+        if partial {
+            return Err(Error::Unsupported("partial indexes (a later stage)".into()));
+        }
+        let mut ix = Ix { root: 0, cols: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique };
+        for c in &cols {
+            let ci = t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(&c.name)).ok_or_else(|| sql_err(format!("no such column: {}", c.name)))?;
+            ix.cols.push(ci);
+            ix.colls.push(super::convert::Coll::from_name(c.collation.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).ok_or_else(|| sql_err("no such collation sequence"))?);
+            ix.descs.push(c.desc);
+        }
+        ix.root = alloc(self.db.pager())?;
+        self.tree(ix.root, true).init_root(ix.root)?;
+        self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
+        // Fill it from the table's rows.
+        let rows: Vec<(i64, Vec<Value>)> = {
+            let mut v = Vec::new();
+            for e in Scan::new(self.db.pager(), self.usable, t.root, false) {
+                let e = e?;
+                v.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
+            }
+            v
+        };
+        for (rowid, vals) in rows {
+            if unique {
+                let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+                if !self.conflicts(&ix, &key, None)?.is_empty() {
+                    return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(&t, &ix))));
+                }
+            }
+            self.add_entry(&ix, &vals, rowid)?;
+        }
+        self.schema_changed()?;
+        Ok(0)
+    }
+
+    fn drop(&self, kind: DropKind, name: &str, if_exists: bool) -> Result<usize> {
+        let missing = |what: &str| if if_exists { Ok(0) } else { Err(sql_err(format!("no such {what}: {name}"))) };
+        match kind {
+            DropKind::Table => {
+                let Some(t) = self.db.table(name) else { return missing("table") };
+                if t.name.to_ascii_lowercase().starts_with("sqlite_") {
+                    return Err(sql_err(format!("table {} may not be dropped", t.name)));
+                }
+                let s = self.db.schema();
+                for ix in s.indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
+                    self.tree(ix.root, true).free_all()?;
+                }
+                if t.root > 0 {
+                    self.tree(t.root, t.without_rowid).free_all()?;
+                }
+                let tn = t.name.clone();
+                self.delete_schema_rows(|v| !matches!(v.get(2), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)))?;
+                if let Some(seq) = self.db.table("sqlite_sequence") {
+                    let st = self.tree(seq.root, false);
+                    let mut gone = Vec::new();
+                    for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
+                        let e = e?;
+                        if matches!(record::decode(&e.payload, self.enc)?.first(), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)) {
+                            gone.push(e.rowid);
+                        }
+                    }
+                    for r in gone {
+                        st.delete_row(r)?;
+                    }
+                }
+            }
+            DropKind::Index => {
+                let Some(ix) = self.db.index(name) else { return missing("index") };
+                if ix.sql.is_none() {
+                    return Err(sql_err("index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped"));
+                }
+                self.tree(ix.root, true).free_all()?;
+                let n = ix.name.clone();
+                self.delete_schema_rows(|v| !(matches!(v.first(), Some(Value::Text(k)) if k == "index") && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&n))))?;
+            }
+            DropKind::View | DropKind::Trigger => {
+                let k = if kind == DropKind::View { "view" } else { "trigger" };
+                let found = self.schema_rows()?.iter().any(|(_, v)| matches!(v.first(), Some(Value::Text(x)) if x == k) && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(name)));
+                if !found {
+                    return missing(k);
+                }
+                self.delete_schema_rows(|v| !(matches!(v.first(), Some(Value::Text(x)) if x == k) && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(name))))?;
+            }
+        }
+        self.schema_changed()?;
+        Ok(0)
+    }
+
+    fn add_column(&self, table: &str, column: &str) -> Result<usize> {
+        let t = self.db.table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
+        let toks = tokenize(&t.sql)?;
+        let open = toks.iter().position(|x| x.k == K::Op && x.text == "(").ok_or_else(|| sql_err("the table's CREATE TABLE has no column list"))?;
+        let mut depth = 0;
+        let mut close = None;
+        for x in &toks[open..] {
+            if x.k == K::Op && x.text == "(" {
+                depth += 1;
+            } else if x.k == K::Op && x.text == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(x.start);
+                    break;
+                }
+            }
+        }
+        let close = close.ok_or_else(|| sql_err("the table's column list is not closed"))?;
+        let new_sql = format!("{}, {}{}", t.sql[..close].trim_end(), column, &t.sql[close..]);
+        let nt = schema::table(t.name.clone(), t.root, new_sql.clone());
+        let Some(c) = nt.columns.last().filter(|_| nt.columns.len() == t.columns.len() + 1) else {
+            return Err(sql_err(format!("near \"{column}\": syntax error")));
+        };
+        if c.primary_key {
+            return Err(sql_err("Cannot add a PRIMARY KEY column"));
+        }
+        if nt.uniques.len() > t.uniques.len() {
+            return Err(sql_err("Cannot add a UNIQUE column"));
+        }
+        if c.not_null && c.default.is_none() {
+            return Err(sql_err("Cannot add a NOT NULL column with default value NULL"));
+        }
+        if c.default_unreadable {
+            return Err(sql_err("Cannot add a column with non-constant default"));
+        }
+        if t.columns.iter().any(|x| x.name.eq_ignore_ascii_case(&c.name)) {
+            return Err(sql_err(format!("duplicate column name: {}", c.name)));
+        }
+        let st = self.tree(1, false);
+        for (rowid, mut v) in self.schema_rows()? {
+            if matches!(v.first(), Some(Value::Text(k)) if k == "table") && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&t.name)) {
+                v[4] = Value::Text(new_sql.clone());
+                st.insert_row(rowid, &self.encode(&v))?;
+            }
+        }
+        self.schema_changed()?;
+        Ok(0)
+    }
+
+    // ------------------------------------------------------------ rows
+
+    fn writable_table(&self, name: &str) -> Result<Table> {
+        let t = self.db.table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
+        if let Some(why) = &t.unsupported {
+            return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
+        }
+        if t.without_rowid {
+            return Err(Error::Unsupported(format!("writing to WITHOUT ROWID table {} (a later stage)", t.name)));
+        }
+        if self.db.schema().triggers.iter().any(|(_, tb)| tb.eq_ignore_ascii_case(&t.name)) {
+            return Err(Error::Unsupported(format!("table {} has triggers, which this stage doesn't run", t.name)));
+        }
+        Ok(t)
+    }
+
+    fn indexes(&self, t: &Table) -> Result<Vec<Ix>> {
+        let mut out = Vec::new();
+        for ix in self.db.schema().indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
+            if ix.partial {
+                return Err(Error::Unsupported(format!("table {} has a partial index ({}), which this stage doesn't keep", t.name, ix.name)));
+            }
+            let (names, descs, colls_named): (Vec<String>, Vec<bool>, Vec<Option<String>>) = match &ix.columns {
+                Some(cs) => (cs.iter().map(|c| c.name.clone()).collect(), cs.iter().map(|c| c.desc).collect(), cs.iter().map(|c| c.collation.clone()).collect()),
+                None if ix.sql.is_none() => {
+                    let n: usize = ix.name.rsplit('_').next().and_then(|n| n.parse().ok()).ok_or_else(|| Error::Unsupported(format!("index {}", ix.name)))?;
+                    let cols = t.uniques.get(n - 1).cloned().ok_or_else(|| Error::Unsupported(format!("index {}: its columns aren't known", ix.name)))?;
+                    let k = cols.len();
+                    (cols, vec![false; k], vec![None; k])
+                }
+                None => return Err(Error::Unsupported(format!("table {} has an index on an expression ({}), which this stage doesn't keep", t.name, ix.name))),
+            };
+            let mut cols = Vec::new();
+            let mut colls = Vec::new();
+            for (name, cn) in names.iter().zip(&colls_named) {
+                let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)).ok_or_else(|| Error::Unsupported(format!("index {}", ix.name)))?;
+                cols.push(ci);
+                colls.push(Coll::from_name(cn.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).unwrap_or(Coll::Binary));
+            }
+            let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().starts_with("CREATE UNIQUE"));
+            out.push(Ix { root: ix.root, cols, colls, descs, unique });
+        }
+        Ok(out)
+    }
+
+    fn ix_cols(&self, t: &Table, ix: &Ix) -> String {
+        ix.cols.iter().map(|&c| format!("{}.{}", t.name, t.columns[c].name)).collect::<Vec<_>>().join(", ")
+    }
+
+    fn entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Vec<u8> {
+        let mut v: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+        v.push(Value::Integer(rowid));
+        self.encode(&v)
+    }
+
+    fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
+        let e = self.entry(ix, vals, rowid);
+        let enc = self.enc;
+        let cmp = |a: &[u8], b: &[u8]| cmp_entries(a, b, &ix.colls, &ix.descs, enc);
+        self.tree(ix.root, true).insert_entry(&e, &cmp)
+    }
+
+    fn remove_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
+        let e = self.entry(ix, vals, rowid);
+        let enc = self.enc;
+        let cmp = |a: &[u8], b: &[u8]| cmp_entries(a, b, &ix.colls, &ix.descs, enc);
+        self.tree(ix.root, true).delete_entry(&e, &cmp)?;
+        Ok(())
+    }
+
+    /// Rows of a unique index whose key equals `key` (a NULL in it never conflicts).
+    fn conflicts(&self, ix: &Ix, key: &[Value], except: Option<i64>) -> Result<Vec<i64>> {
+        if key.iter().any(|v| matches!(v, Value::Null)) {
+            return Ok(Vec::new());
+        }
+        let enc = self.enc;
+        let prefix = |p: &[u8]| -> Result<Ordering> {
+            let v = record::decode(p, enc)?;
+            for (i, k) in key.iter().enumerate() {
+                let Some(x) = v.get(i) else { return Ok(Ordering::Less) };
+                let mut o = compare(x, k, ix.colls[i]);
+                if ix.descs[i] {
+                    o = o.reverse();
+                }
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
+            Ok(Ordering::Equal)
+        };
+        let mut scan = Scan::new(self.db.pager(), self.usable, ix.root, true);
+        scan.seek_index(&prefix)?;
+        let mut out = Vec::new();
+        for e in scan {
+            let e = e?;
+            if prefix(&e.payload)? != Ordering::Equal {
+                break;
+            }
+            if let Some(Value::Integer(r)) = record::decode(&e.payload, enc)?.last() {
+                if Some(*r) != except {
+                    out.push(*r);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn read_row(&self, t: &Table, rowid: i64) -> Result<Option<Vec<Value>>> {
+        match Scan::new(self.db.pager(), self.usable, t.root, false).lookup(rowid)? {
+            Some(e) => Ok(Some(assemble(t, rowid, record::decode(&e.payload, self.enc)?)?.values)),
+            None => Ok(None),
+        }
+    }
+
+    fn delete_full(&self, t: &Table, ixs: &[Ix], rowid: i64) -> Result<bool> {
+        let Some(vals) = self.read_row(t, rowid)? else { return Ok(false) };
+        for ix in ixs {
+            self.remove_entry(ix, &vals, rowid)?;
+        }
+        self.tree(t.root, false).delete_row(rowid)
+    }
+
+    /// A table's stored record: values in storage order, the rowid column stored as NULL.
+    fn record(&self, t: &Table, vals: &[Value]) -> Vec<u8> {
+        let stored: Vec<Value> = t.storage.iter().map(|&c| if Some(c) == t.rowid_alias { Value::Null } else { vals[c].clone() }).collect();
+        self.encode(&stored)
+    }
+
+    /// Checks a row against NOT NULL, STRICT types and CHECK constraints. Ok(false): skip the row
+    /// (OR IGNORE).
+    fn check_row(&self, t: &Table, vals: &mut [Value], conflict: Conflict) -> Result<bool> {
+        for (i, c) in t.columns.iter().enumerate() {
+            if Some(i) == t.rowid_alias {
+                continue;
+            }
+            if c.not_null && matches!(vals[i], Value::Null) {
+                match conflict {
+                    Conflict::Ignore => return Ok(false),
+                    Conflict::Replace if c.default.as_ref().is_some_and(|d| !matches!(d, Value::Null)) => vals[i] = c.default.clone().expect("checked"),
+                    _ => return Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, c.name))),
+                }
+            }
+            if t.strict && !matches!(vals[i], Value::Null) {
+                let want = c.decl_type.to_ascii_uppercase();
+                let ok = match want.as_str() {
+                    "INT" | "INTEGER" => matches!(vals[i], Value::Integer(_)),
+                    "REAL" => matches!(vals[i], Value::Real(_)),
+                    "TEXT" => matches!(vals[i], Value::Text(_)),
+                    "BLOB" => matches!(vals[i], Value::Blob(_)),
+                    _ => true,
+                };
+                if !ok {
+                    let have = match vals[i] {
+                        Value::Integer(_) => "INTEGER",
+                        Value::Real(_) => "REAL",
+                        Value::Text(_) => "TEXT",
+                        Value::Blob(_) => "BLOB",
+                        Value::Null => "NULL",
+                    };
+                    return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, c.name)));
+                }
+            }
+        }
+        let checks = checks_of(&t.sql);
+        if !checks.is_empty() {
+            let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
+            for ck in checks {
+                let q = format!("SELECT ({ck}) FROM (SELECT {})", cols.join(", "));
+                let r = self.db.query(&q, vals)?;
+                let v = r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null);
+                if truth(&v) == Some(false) {
+                    if conflict == Conflict::Ignore {
+                        return Ok(false);
+                    }
+                    return Err(sql_err(format!("CHECK constraint failed: {ck}")));
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Handles UNIQUE and rowid conflicts for a row about to be written. Ok(false): skip it.
+    fn resolve_conflicts(&self, t: &Table, ixs: &[Ix], vals: &[Value], rowid: i64, own: Option<i64>, conflict: Conflict) -> Result<bool> {
+        let mut victims: Vec<i64> = Vec::new();
+        if Some(rowid) != own && self.read_row(t, rowid)?.is_some() {
+            let what = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
+            match conflict {
+                Conflict::Ignore => return Ok(false),
+                Conflict::Replace => victims.push(rowid),
+                _ => return Err(sql_err(format!("UNIQUE constraint failed: {}.{what}", t.name))),
+            }
+        }
+        for ix in ixs.iter().filter(|i| i.unique) {
+            let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+            let hits = self.conflicts(ix, &key, own)?;
+            if !hits.is_empty() {
+                match conflict {
+                    Conflict::Ignore => return Ok(false),
+                    Conflict::Replace => victims.extend(hits),
+                    _ => return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix)))),
+                }
+            }
+        }
+        victims.sort_unstable();
+        victims.dedup();
+        for v in victims {
+            self.delete_full(t, ixs, v)?;
+        }
+        Ok(true)
+    }
+
+    fn next_rowid(&self, t: &Table, autoinc: bool) -> Result<i64> {
+        let max = self.tree(t.root, false).max_rowid()?.unwrap_or(0);
+        let seq = if autoinc { self.sequence(&t.name)?.map_or(0, |(_, s)| s) } else { 0 };
+        let m = max.max(seq);
+        if m == i64::MAX {
+            return Err(sql_err("database or disk is full (no rowid left)"));
+        }
+        Ok(m + 1)
+    }
+
+    /// sqlite_sequence's row for a table: its rowid there and the sequence.
+    fn sequence(&self, table: &str) -> Result<Option<(i64, i64)>> {
+        let Some(seq) = self.db.table("sqlite_sequence") else { return Ok(None) };
+        for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
+            let e = e?;
+            let v = record::decode(&e.payload, self.enc)?;
+            if matches!(v.first(), Some(Value::Text(x)) if x.eq_ignore_ascii_case(table)) {
+                let s = match v.get(1) {
+                    Some(Value::Integer(i)) => *i,
+                    _ => 0,
+                };
+                return Ok(Some((e.rowid, s)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn set_sequence(&self, table: &str, value: i64) -> Result<()> {
+        let Some(seq) = self.db.table("sqlite_sequence") else { return Ok(()) };
+        let st = self.tree(seq.root, false);
+        match self.sequence(table)? {
+            Some((_, s)) if s >= value => Ok(()),
+            Some((rowid, _)) => st.insert_row(rowid, &self.encode(&[Value::Text(table.into()), Value::Integer(value)])),
+            None => {
+                let r = st.max_rowid()?.unwrap_or(0) + 1;
+                st.insert_row(r, &self.encode(&[Value::Text(table.into()), Value::Integer(value)]))
+            }
+        }
+    }
+
+    fn default_of(&self, t: &Table, i: usize) -> Result<Value> {
+        let c = &t.columns[i];
+        if !c.default_unreadable {
+            return Ok(c.default.clone().unwrap_or(Value::Null));
+        }
+        let expr = default_sql(&t.sql, &c.name).ok_or_else(|| Error::Unsupported(format!("the DEFAULT of {}.{}", t.name, c.name)))?;
+        let r = self.db.query(&format!("SELECT {expr}"), &[])?;
+        Ok(apply_affinity(r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null), c.affinity))
+    }
+
+    fn insert(&self, conflict: Conflict, table: &str, columns: &[String], source: InsertSource, params: &[Value]) -> Result<usize> {
+        let t = self.writable_table(table)?;
+        let map: Vec<usize> = if columns.is_empty() {
+            (0..t.columns.len()).collect()
+        } else {
+            columns
+                .iter()
+                .map(|n| {
+                    t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(n)).or_else(|| if super::exec::is_rowid_name_pub(n) { t.rowid_alias } else { None }).ok_or_else(|| sql_err(format!("table {} has no column named {n}", t.name)))
+                })
+                .collect::<Result<_>>()?
+        };
+        let rows: Vec<Vec<Value>> = match source {
+            InsertSource::Defaults => vec![Vec::new()],
+            InsertSource::Select(s) => super::exec::select_rows(self.db, &s, params)?,
+        };
+        let ixs = self.indexes(&t)?;
+        let autoinc = has_word(&t.sql, "AUTOINCREMENT");
+        let mut n = 0;
+        for r in rows {
+            if !r.is_empty() && r.len() != map.len() {
+                return Err(sql_err(if columns.is_empty() {
+                    format!("table {} has {} columns but {} values were supplied", t.name, t.columns.len(), r.len())
+                } else {
+                    format!("{} values for {} columns", r.len(), map.len())
+                }));
+            }
+            let mut vals: Vec<Value> = Vec::with_capacity(t.columns.len());
+            for i in 0..t.columns.len() {
+                vals.push(match map.iter().position(|&m| m == i) {
+                    Some(k) if !r.is_empty() => r[k].clone(),
+                    _ => self.default_of(&t, i)?,
+                });
+            }
+            // The rowid: the INTEGER PRIMARY KEY's value, or the next one.
+            let rowid = match t.rowid_alias.map(|a| vals[a].clone()) {
+                Some(Value::Null) | None => self.next_rowid(&t, autoinc)?,
+                Some(v) => match apply_affinity(v, Affinity::Integer) {
+                    Value::Integer(i) => i,
+                    _ => return Err(sql_err("datatype mismatch")),
+                },
+            };
+            for (i, c) in t.columns.iter().enumerate() {
+                if Some(i) == t.rowid_alias {
+                    vals[i] = Value::Integer(rowid);
+                } else {
+                    vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
+                }
+            }
+            // With AUTOINCREMENT a rowid once handed out is used up, even by a row that OR IGNORE
+            // then skips (as in SQLite).
+            if autoinc {
+                self.set_sequence(&t.name, rowid)?;
+            }
+            if !self.check_row(&t, &mut vals, conflict)? {
+                continue;
+            }
+            if !self.resolve_conflicts(&t, &ixs, &vals, rowid, None, conflict)? {
+                continue;
+            }
+            self.tree(t.root, false).insert_row(rowid, &self.record(&t, &vals))?;
+            for ix in &ixs {
+                self.add_entry(ix, &vals, rowid)?;
+            }
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// The rowids (and, for UPDATE, the new values) of the rows a WHERE picks, all read before
+    /// any is changed.
+    fn pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+        let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
+        let mut cols = vec![ResultCol::Expr(Expr::Col { table: None, name: rid.into() }, None, rid.into())];
+        cols.extend(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())));
+        let sel = Select {
+            with: Vec::new(),
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            rest: Vec::new(),
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+        };
+        super::exec::select_rows(self.db, &sel, params)
+    }
+
+    fn delete(&self, table: &str, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        let t = self.writable_table(table)?;
+        let ixs = self.indexes(&t)?;
+        let mut n = 0;
+        for r in self.pick(&t, Vec::new(), filter, params)? {
+            if let Some(Value::Integer(rowid)) = r.first() {
+                if self.delete_full(&t, &ixs, *rowid)? {
+                    n += 1;
+                }
+            }
+        }
+        Ok(n)
+    }
+
+    fn update(&self, conflict: Conflict, table: &str, sets: Vec<(String, Expr)>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        let t = self.writable_table(table)?;
+        let ixs = self.indexes(&t)?;
+        let mut targets = Vec::new();
+        let mut exprs = Vec::new();
+        for (name, e) in sets {
+            let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&name)).or_else(|| if super::exec::is_rowid_name_pub(&name) { t.rowid_alias } else { None }).ok_or_else(|| sql_err(format!("no such column: {name}")))?;
+            targets.push(ci);
+            exprs.push(e);
+        }
+        let mut n = 0;
+        for r in self.pick(&t, exprs, filter, params)? {
+            let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
+            let Some(old) = self.read_row(&t, old_id)? else { continue };
+            let mut vals = old.clone();
+            for (k, &ci) in targets.iter().enumerate() {
+                vals[ci] = r[k + 1].clone();
+            }
+            let new_id = match t.rowid_alias {
+                Some(a) if targets.contains(&a) => match apply_affinity(vals[a].clone(), Affinity::Integer) {
+                    Value::Integer(i) => i,
+                    Value::Null => self.next_rowid(&t, false)?,
+                    _ => return Err(sql_err("datatype mismatch")),
+                },
+                _ => old_id,
+            };
+            for (i, c) in t.columns.iter().enumerate() {
+                vals[i] = if Some(i) == t.rowid_alias { Value::Integer(new_id) } else { apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity) };
+            }
+            if !self.check_row(&t, &mut vals, conflict)? {
+                continue;
+            }
+            if !self.resolve_conflicts(&t, &ixs, &vals, new_id, Some(old_id), conflict)? {
+                continue;
+            }
+            for ix in &ixs {
+                self.remove_entry(ix, &old, old_id)?;
+            }
+            let tree = self.tree(t.root, false);
+            if new_id != old_id {
+                tree.delete_row(old_id)?;
+            }
+            tree.insert_row(new_id, &self.record(&t, &vals))?;
+            for ix in &ixs {
+                self.add_entry(ix, &vals, new_id)?;
+            }
+            n += 1;
+        }
+        Ok(n)
+    }
+}
