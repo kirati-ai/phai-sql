@@ -23,7 +23,7 @@ mod sql;
 mod storage;
 mod value;
 
-pub use database::{Database, IndexEntries, QueryResult, Row, Rows, DEFAULT_CACHE_PAGES};
+pub use database::{Database, IndexEntries, QueryResult, Row, Rows, DEFAULT_CACHE_PAGES, DEFAULT_TEMP_MEMORY};
 pub use error::{Error, Result};
 pub use file::header::{Header, TextEncoding, PHAI_APPLICATION_ID};
 pub use schema::{affinity_of, Affinity, Column, Generated, Index, IndexColumn, Table, View};

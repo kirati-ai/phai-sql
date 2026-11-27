@@ -12,8 +12,49 @@ fn time<T>(f: impl FnOnce() -> T) -> (T, f64) {
     (r, t.elapsed().as_secs_f64() * 1000.0)
 }
 
+/// The process's peak working set, in MB.
+#[cfg(windows)]
+fn peak_mb() -> f64 {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb);
+    }
+    c.PeakWorkingSetSize as f64 / 1_048_576.0
+}
+
+#[cfg(not(windows))]
+fn peak_mb() -> f64 {
+    0.0
+}
+
 fn main() {
     let rows: i64 = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(1_000_000);
+    if std::env::args().any(|a| a == "--mem") {
+        // phai-database alone, so the peak is its own: the heaviest reads, streamed.
+        let path = std::env::temp_dir().join(format!("phai-bench-{rows}.db"));
+        let db = Database::open(&path).expect("run without --mem first to make the file");
+        println!("{rows} rows, phai-database only; peak working set after each:");
+        for (what, sql) in [
+            ("open", "SELECT 1"),
+            ("count(*)", "SELECT count(*) FROM items"),
+            ("sum and avg over all", "SELECT sum(price), avg(price) FROM items"),
+            ("group by month", "SELECT substr(day, 1, 7), count(*), sum(price) FROM items GROUP BY 1"),
+            ("sort without an index, top 10", "SELECT id, price FROM items ORDER BY price DESC, id LIMIT 10"),
+            ("sort ALL rows without an index (streamed)", "SELECT id, name, price FROM items ORDER BY price, id"),
+        ] {
+            let t = Instant::now();
+            let mut n = 0u64;
+            db.query_each(sql, &[], &mut |_| {
+                n += 1;
+                true
+            })
+            .unwrap();
+            println!("{what:<44} {n:>10} rows {:>9.0} ms   peak {:>7.1} MB", t.elapsed().as_secs_f64() * 1000.0, peak_mb());
+        }
+        return;
+    }
     let path = std::env::temp_dir().join(format!("phai-bench-{rows}.db"));
     if !path.exists() {
         println!("making {rows} rows in {} ...", path.display());

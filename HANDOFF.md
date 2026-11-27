@@ -169,27 +169,47 @@ The first version (2026-11-27 morning) was 5-8× slower than SQLite on full scan
 | GROUP BY month over all rows | 520 | 722 (1.4×) |
 | a sort without an index, top 10 | 85 | 240 (2.8×) |
 
-10,000,000 rows (a 1 GB-class file), after covering-index reads were added: an index that holds
-every column a query reads is read without visiting the table.
+10,000,000 rows (a 1 GB-class file), after the rest of the speed work. The speed work:
+- **Covering-index reads:** an index holding every column a query reads is read without visiting
+  the table.
+- **Index entries compared in place** (`record::each_raw`), without building values.
+- **Conditions a seek enforces exactly are dropped from the checks:** `=`, `<`, `<=`, `>` and
+  `>=` on the seek's columns, with strict bounds and NULLs handled by the seek.
 
 | Query | SQLite ms | phai-database ms |
 |---|---|---|
-| look up by id | 0.17 | 0.03 (5× faster) |
-| look up by an indexed name | 0.12 | 0.03 |
-| first screen of 50 rows | 0.18 | 0.04 |
-| jump to the middle (id range), 50 rows | 0.15 | 0.05 |
-| count of names in an index range | 5.9 | 31.6 (5.4×) |
-| count(*) | 171 | 361 (2.1×) |
-| sum and avg over all rows | 937 | 1,442 (1.5×) |
-| a filter without an index | 690 | 1,822 (2.6×) |
-| GROUP BY month over all rows | 5,806 | 7,339 (1.3×) |
-| a sort without an index, top 10 | 854 | 2,425 (2.8×) |
+| look up by id | 0.07 | 0.01 (5× faster) |
+| look up by an indexed name | 0.07 | 0.01 |
+| first screen of 50 rows | 0.14 | 0.04 |
+| jump to the middle (id range), 50 rows | 0.36 | 0.09 |
+| count of names in an index range | 5.9 | 12.6 (2.1×; it was 143× before covering reads) |
+| count(*) | 146 | 302 (2.1×) |
+| sum and avg over all rows | 773 | 1,236 (1.6×) |
+| a filter without an index | 708 | 1,796 (2.5×) |
+| GROUP BY month over all rows | 5,813 | 7,622 (1.3×) |
+| a sort without an index, top 10 | 879 | 2,432 (2.8×) |
 
-What a data grid needs (lookups, a screen, a jump) is faster than SQLite at both sizes.
-**Everything is within the blueprint's 3× except the index-range count (5.4×).** Before covering
-reads it was 143×. What's left: each entry's text is built as a String to be compared, where
-SQLite compares the record's bytes. Comparing values in the record without building them is the
-next step there. Peak memory has not been measured yet.
+**Every query is within the blueprint's 3× of SQLite, and what a data grid needs is faster than
+SQLite.**
+
+**Peak memory** (`bench_db 10000000 --mem`, phai-database alone, peak working set): about
+14 MB for count, sum/avg, GROUP BY and a top-10 sort over 10M rows. That is the 8 MB page cache
+and little else: memory follows the budget, not the table.
+
+A full sort of all 10M rows, streamed with `query_each`, goes through **`src/sql/spill.rs`**:
+- rows are held up to `temp_memory` (64 MB by default; `Database::set_temp_memory`)
+- then sorted and written to a temporary file as a run
+- at the end the runs are merged, with ties kept in arrival order
+- the files are removed when done (a test checks)
+- they aren't encrypted yet; that comes with stage 4.5
+- **10M rows sorted in 16 s with a peak of 94 MB**, within the blueprint's 64 MB budget + 8 MB cache + 32 MB. The first estimate of a row's cost let it reach 120 MB; now fixed.
+
+**A correctness hole found and fixed during the speed work.** An index seek was used even when the
+comparison applies an affinity to the indexed column's own value. Example: a column without
+affinity holding '5', compared with an INTEGER column, where SQLite turns '5' into 5. The index
+holds '5' among the text, so the seek missed it: 0 rows instead of SQLite's 105. Such terms no
+longer steer seeks. The test that shows it is in tests/sql.rs, and it fails on the code before
+the fix.
 
 ### Not done yet in stage 2
 
@@ -207,8 +227,10 @@ next step there. Peak memory has not been measured yet.
 - `ANALYZE` statistics
 
 **Memory:**
-- sorts, groups and DISTINCT hold their rows in memory. The blueprint's spilling to disk
-  (`temp_memory`) is still to come, before 10-million-row sorts are safe.
+- ORDER BY spills to disk. GROUP BY and DISTINCT still hold their groups in memory: fine for
+  the 12 groups of a month report, not for millions of distinct keys. They should become
+  sort-then-group through the same sorter.
+- compounds (UNION and so on) hold their rows in memory.
 
 **Tests:**
 - sqllogictest. First check its licence.
@@ -226,8 +248,7 @@ next step there. Peak memory has not been measured yet.
 
 ### Next
 
-1. Spill sorts, groups and DISTINCT to disk past `temp_memory`, and measure peak memory at 10M
-   and 100M rows.
+1. GROUP BY and DISTINCT through the spilling sorter, and a run at 100M rows.
 2. sqllogictest (check its licence first), and the rest of stage 1's corpus and `cargo-fuzz`.
 3. Then stage 3, writing: the B-tree insert and balance, the rollback journal, the crash test.
 

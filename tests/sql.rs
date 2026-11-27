@@ -23,6 +23,7 @@ fn shop() -> &'static PathBuf {
              CREATE TABLE empty(a, b);
              CREATE INDEX people_city ON people(city);
              CREATE INDEX people_name ON people(name);
+             CREATE INDEX people_note ON people(note);
              CREATE INDEX orders_person ON orders(person_id);
              CREATE INDEX orders_day_qty ON orders(day, qty);
              CREATE VIEW big_orders AS SELECT o.id, p.name, o.amount FROM orders o JOIN people p ON p.id = o.person_id WHERE o.amount > 500;
@@ -183,6 +184,23 @@ fn curated_queries() {
         "SELECT id FROM people p WHERE EXISTS (SELECT 1 FROM orders o WHERE o.person_id = p.id AND o.amount > 990) ORDER BY id",
         "SELECT id FROM people p WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.person_id = p.id) ORDER BY id",
         "SELECT id, (SELECT count(*) FROM orders o WHERE o.person_id = p.id) AS n FROM people p WHERE id < 30 ORDER BY id",
+        // A seek must not be used when the comparison changes the indexed value (note has no
+        // affinity; compared with an INTEGER column, '5' becomes 5)
+        "SELECT p.id, o.id FROM orders o JOIN people p ON p.note = o.qty WHERE o.id < 40 ORDER BY 1, 2",
+        "SELECT p.id, o.id FROM orders o JOIN people p ON o.qty = p.note WHERE o.id < 40 ORDER BY 1, 2",
+        "SELECT id FROM people WHERE note = 5 ORDER BY id",
+        "SELECT id FROM people WHERE note = '5' ORDER BY id",
+        "SELECT id, note FROM people WHERE note > 3 AND note < 8 ORDER BY id",
+        "SELECT id, note FROM people WHERE note >= 'abc' ORDER BY id",
+        // Exact ranges: strict and inclusive bounds, NULLs left out, counted from the index
+        "SELECT count(*) FROM orders WHERE day >= '2026-03' AND day < '2026-04'",
+        "SELECT count(*) FROM orders WHERE day > '2026-03-03' AND day <= '2026-05-05'",
+        "SELECT count(*) FROM people WHERE city < 'ข'",
+        "SELECT count(*) FROM people WHERE city <= 'Bangkok'",
+        "SELECT count(*) FROM people WHERE name > 'b'",
+        "SELECT count(*), min(name), max(name) FROM people WHERE name >= 'anda' AND name <= 'anda5'",
+        "SELECT count(*) FROM orders WHERE day = '2026-03-03' AND qty > 1",
+        "SELECT count(*) FROM orders WHERE day = '2026-03-03' AND qty < 1",
         // Range seeks on an index, LIKE's quick shapes, top N
         "SELECT id, city FROM people WHERE city > 'ข' ORDER BY id",
         "SELECT id, city FROM people WHERE city >= 'B' AND city < 'b' ORDER BY id",
@@ -373,4 +391,28 @@ fn parameters() {
 fn writing_is_refused_for_now() {
     let (_, db) = open();
     assert!(matches!(db.query("DELETE FROM people", &[]), Err(phai_database::Error::Unsupported(_))));
+}
+
+/// Sorting through temporary files: with a tiny memory budget the sorter writes runs and merges
+/// them, and the answers must still be SQLite's.
+#[test]
+fn sorts_that_spill_to_disk() {
+    let (c, db) = open();
+    db.set_temp_memory(1); // raised to the 64 KB minimum: several runs for 900 orders
+    let queries = [
+        "SELECT * FROM orders ORDER BY amount, id",
+        "SELECT * FROM orders ORDER BY day DESC, qty, id",
+        "SELECT o.id, p.name, o.amount FROM orders o JOIN people p ON p.id = o.person_id ORDER BY p.name COLLATE BINARY, o.id",
+        "SELECT * FROM orders ORDER BY code, id DESC LIMIT 20000 OFFSET 5",
+        "SELECT person_id, count(*) FROM orders GROUP BY person_id ORDER BY 2 DESC, 1",
+    ];
+    let mut failures = Vec::new();
+    for q in queries {
+        if let Err(e) = check(&c, &db, q) {
+            failures.push(e);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let leftovers = std::fs::read_dir(std::env::temp_dir()).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with(&format!("phai-sort-{}-", std::process::id()))).count();
+    assert_eq!(leftovers, 0, "temporary sort files left behind");
 }

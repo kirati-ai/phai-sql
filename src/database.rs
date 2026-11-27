@@ -10,6 +10,9 @@ use crate::storage::Storage;
 use crate::value::Value;
 pub use crate::sql::exec::QueryResult;
 
+/// Bytes a sort holds in memory by default before spilling to disk: 64 MB.
+pub const DEFAULT_TEMP_MEMORY: usize = 64 << 20;
+
 /// Pages kept in memory by default: 2,000 (8 MB with 4 KB pages), whatever the file's size.
 pub const DEFAULT_CACHE_PAGES: usize = 2000;
 
@@ -18,6 +21,8 @@ pub const DEFAULT_CACHE_PAGES: usize = 2000;
 const JOURNAL_MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
 
 pub struct Database {
+    /// Bytes a sort may hold in memory before it writes runs to a temporary file.
+    temp_memory: std::cell::Cell<usize>,
     pager: Pager,
     header: Header,
     tables: Vec<Table>,
@@ -105,7 +110,7 @@ impl Database {
                 _ => {} // triggers: nothing to read in stage 1
             }
         }
-        Ok(Database { pager, header, tables, indexes, views })
+        Ok(Database { temp_memory: std::cell::Cell::new(DEFAULT_TEMP_MEMORY), pager, header, tables, indexes, views })
     }
 
     pub fn header(&self) -> &Header {
@@ -114,6 +119,15 @@ impl Database {
 
     pub(crate) fn pager(&self) -> &Pager {
         &self.pager
+    }
+
+    /// How many bytes a sort may hold in memory before it writes to a temporary file.
+    pub fn set_temp_memory(&self, bytes: usize) {
+        self.temp_memory.set(bytes);
+    }
+
+    pub fn temp_memory(&self) -> usize {
+        self.temp_memory.get()
     }
 
     /// Runs a SELECT (or MySQL's SHOW TABLES / SHOW COLUMNS / DESCRIBE) and gives all its rows.

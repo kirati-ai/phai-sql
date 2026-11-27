@@ -64,6 +64,45 @@ pub(crate) fn decode_some(p: &[u8], enc: TextEncoding, wanted: Option<&[bool]>) 
     Ok(out)
 }
 
+/// A value seen in place in a record, without building it.
+pub(crate) enum Raw<'a> {
+    Null,
+    Int(i64),
+    Real(f64),
+    Text(&'a [u8]),
+    Blob(&'a [u8]),
+}
+
+/// Reads a record's values in place, handing each to `f` (which returns false to stop).
+pub(crate) fn each_raw<'a>(p: &'a [u8], mut f: impl FnMut(usize, Raw<'a>) -> bool) -> Result<usize> {
+    let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
+    let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
+    let mut at = n;
+    let mut body = size;
+    let mut k = 0;
+    while at < size {
+        let (t, used) = varint::read(&p[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
+        at += used;
+        let end = body.checked_add(body_len(t)?).filter(|&e| e <= p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
+        let b = &p[body..end];
+        let v = match t {
+            0 => Raw::Null,
+            1..=6 => Raw::Int(int(b)),
+            7 => Raw::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
+            8 => Raw::Int(0),
+            9 => Raw::Int(1),
+            t if t % 2 == 0 => Raw::Blob(b),
+            _ => Raw::Text(b),
+        };
+        if !f(k, v) {
+            return Ok(k + 1);
+        }
+        body = end;
+        k += 1;
+    }
+    Ok(k)
+}
+
 /// Reads a record in one pass, handing each value with its position to `f` (which returns
 /// false to stop). Values `wanted` marks false are skipped, not built. Gives how many values the
 /// record holds (or how many were read before stopping).

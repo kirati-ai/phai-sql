@@ -145,8 +145,9 @@ enum Access {
         colls: Vec<Coll>,
         descs: Vec<bool>,
         eq: Vec<(CE, Option<Affinity>)>,
-        lo: Option<(CE, Option<Affinity>)>,
-        hi: Option<(CE, Option<Affinity>)>,
+        /// Lower and upper bounds on the next column, with whether each is strict.
+        lo: Option<(CE, Option<Affinity>, bool)>,
+        hi: Option<(CE, Option<Affinity>, bool)>,
         /// The table column of each value in an entry (before the rowid).
         cols: Vec<usize>,
         /// The entry holds every column the query reads: no visit to the table.
@@ -765,13 +766,17 @@ impl<'d> Compiler<'d> {
         let mut levels = Vec::new();
         for (i, ((src, left, _), (on, filters))) in drafts.into_iter().zip(on_at.into_iter().zip(filters_at)).enumerate() {
             let info = &scope.srcs[i];
-            let access = match &src {
+            let (access, enforced) = match &src {
                 Src::Table(t) if !t.without_rowid => {
                     let usable: Vec<&CE> = if left { on.iter().collect() } else { on.iter().chain(filters.iter()).collect() };
                     self.access(t, info, i, &usable, &level_of, last)?
                 }
-                _ => Access::Scan,
+                _ => (Access::Scan, Vec::new()),
             };
+            // Conditions the way in already enforces exactly aren't checked again.
+            let (mut on, mut filters) = (on, filters);
+            on.retain(|c| !enforced.contains(&(c as *const CE)));
+            filters.retain(|c| !enforced.contains(&(c as *const CE)));
             let real_cols = match &src {
                 Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
                 Src::Sub(_) => Vec::new(),
@@ -803,7 +808,10 @@ impl<'d> Compiler<'d> {
                         }
                     }
                     Access::Index { eq, lo, hi, .. } => {
-                        for (e, _) in eq.iter().chain(lo).chain(hi) {
+                        for (e, _) in eq {
+                            mark(e);
+                        }
+                        for (e, _, _) in lo.iter().chain(hi) {
                             mark(e);
                         }
                     }
@@ -852,11 +860,20 @@ impl<'d> Compiler<'d> {
         Ok((plan, names, affs, colls, used))
     }
 
-    /// The best way into a table at join level `i`, from the conditions usable there.
-    fn access(&self, t: &Table, info: &SrcInfo, i: usize, conds: &[&CE], level_of: &dyn Fn(usize) -> usize, last: usize) -> Result<Access> {
+    /// The best way into a table at join level `i`, from the conditions usable there, with the
+    /// conditions the way in enforces exactly (they needn't be checked again).
+    fn access(&self, t: &Table, info: &SrcInfo, i: usize, conds: &[&CE], level_of: &dyn Fn(usize) -> usize, last: usize) -> Result<(Access, Vec<*const CE>)> {
+        struct Term<'c> {
+            slot: usize,
+            op: BinOp,
+            key: &'c CE,
+            cmp: Cmp,
+            col_left: bool,
+            cond: *const CE,
+        }
         // `col op key` where the key reads only earlier levels.
-        let mut terms: Vec<(usize, BinOp, &CE, Cmp, bool)> = Vec::new(); // (column slot, op, key, cmp, column on the left)
-        for c in conds {
+        let mut terms: Vec<Term> = Vec::new();
+        for &c in conds {
             let CE::Bin(op, a, b, cmp) = c else { continue };
             if !matches!(op, BinOp::Eq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
                 continue;
@@ -867,7 +884,7 @@ impl<'d> Compiler<'d> {
                 _ => None,
             };
             if let (Some(slot), true) = (mine(a), earlier(b)) {
-                terms.push((slot, *op, b, *cmp, true));
+                terms.push(Term { slot, op: *op, key: b, cmp: *cmp, col_left: true, cond: c as *const CE });
             } else if let (Some(slot), true) = (mine(b), earlier(a)) {
                 let flipped = match op {
                     BinOp::Lt => BinOp::Gt,
@@ -876,43 +893,54 @@ impl<'d> Compiler<'d> {
                     BinOp::Ge => BinOp::Le,
                     o => *o,
                 };
-                terms.push((slot, flipped, a, *cmp, false));
+                terms.push(Term { slot, op: flipped, key: a, cmp: *cmp, col_left: false, cond: c as *const CE });
             }
         }
+        // An index is in the order of the stored values, so a term can steer a seek only when the
+        // column's value is compared as stored - no affinity applied to the column's side.
+        terms.retain(|tm| (if tm.col_left { tm.cmp.l } else { tm.cmp.r }).is_none());
+        let key_aff = |tm: &Term| if tm.col_left { tm.cmp.r } else { tm.cmp.l };
         let is_rowid = |slot: usize| slot == 0 || t.rowid_alias.is_some_and(|a| slot == a + 1);
-        // rowid = key
-        if let Some((_, _, key, ..)) = terms.iter().find(|(s, op, ..)| is_rowid(*s) && *op == BinOp::Eq) {
-            return Ok(Access::Rowid { eq: Some(clone_key(key)?), lo: None, hi: None });
+        // rowid = key: exact.
+        if let Some(tm) = terms.iter().find(|tm| is_rowid(tm.slot) && tm.op == BinOp::Eq) {
+            return Ok((Access::Rowid { eq: Some(clone_key(tm.key)?), lo: None, hi: None }, vec![tm.cond]));
         }
-        // rowid ranges
-        let rlo = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Gt | BinOp::Ge));
-        let rhi = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Lt | BinOp::Le));
+        let rlo = terms.iter().find(|tm| is_rowid(tm.slot) && matches!(tm.op, BinOp::Gt | BinOp::Ge));
+        let rhi = terms.iter().find(|tm| is_rowid(tm.slot) && matches!(tm.op, BinOp::Lt | BinOp::Le));
         // An index: `=` on its leading columns, then perhaps a range on the next. Scored as two
         // points for each `=` and one for a range.
-        let mut best: Option<(usize, Access)> = None;
+        let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
         for ix in self.db.indexes().iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = &ix.columns else { continue };
+            let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
             let mut eq = Vec::new();
             let mut colls = Vec::new();
             let mut descs = Vec::new();
             let (mut lo, mut hi) = (None, None);
-            let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
+            let mut used = Vec::new();
             for ic in icols {
                 let Some(ci) = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name)) else { break };
                 let coll = coll_of(&ic.collation.clone().or(t.columns[ci].collation.clone()))?.unwrap_or(Coll::Binary);
-                let usable = |op: &BinOp| terms.iter().find(|(s, o, _, cmp, _)| *s == ci + 1 && o == op && cmp.coll == coll);
-                if let Some((_, _, key, cmp, col_left)) = usable(&BinOp::Eq) {
-                    eq.push((clone_key(key)?, if *col_left { cmp.r } else { cmp.l }));
+                let usable = |op: BinOp| terms.iter().find(|tm| tm.slot == ci + 1 && tm.op == op && tm.cmp.coll == coll);
+                if let Some(tm) = usable(BinOp::Eq) {
+                    eq.push((clone_key(tm.key)?, key_aff(tm)));
+                    used.push(tm.cond);
                     colls.push(coll);
                     descs.push(ic.desc);
                     continue;
                 }
                 if !ic.desc {
-                    let l = usable(&BinOp::Gt).or_else(|| usable(&BinOp::Ge));
-                    let h = usable(&BinOp::Lt).or_else(|| usable(&BinOp::Le));
+                    let l = usable(BinOp::Gt).map(|tm| (tm, true)).or_else(|| usable(BinOp::Ge).map(|tm| (tm, false)));
+                    let h = usable(BinOp::Lt).map(|tm| (tm, true)).or_else(|| usable(BinOp::Le).map(|tm| (tm, false)));
                     if l.is_some() || h.is_some() {
-                        lo = l.map(|(_, _, k, cmp, left)| Ok::<_, Error>((clone_key(k)?, if *left { cmp.r } else { cmp.l }))).transpose()?;
-                        hi = h.map(|(_, _, k, cmp, left)| Ok::<_, Error>((clone_key(k)?, if *left { cmp.r } else { cmp.l }))).transpose()?;
+                        if let Some((tm, excl)) = l {
+                            lo = Some((clone_key(tm.key)?, key_aff(tm), excl));
+                            used.push(tm.cond);
+                        }
+                        if let Some((tm, excl)) = h {
+                            hi = Some((clone_key(tm.key)?, key_aff(tm), excl));
+                            used.push(tm.cond);
+                        }
                         colls.push(coll);
                         descs.push(false);
                     }
@@ -920,18 +948,18 @@ impl<'d> Compiler<'d> {
                 break;
             }
             let score = eq.len() * 2 + usize::from(lo.is_some() || hi.is_some());
-            if score > 0 && best.as_ref().is_none_or(|(n, _)| score > *n) {
-                best = Some((score, Access::Index { root: ix.root, colls, descs, eq, lo, hi, cols: all_cols.unwrap_or_default(), covering: false }));
+            if score > 0 && best.as_ref().is_none_or(|(n, ..)| score > *n) {
+                best = Some((score, Access::Index { root: ix.root, colls, descs, eq, lo, hi, cols: all_cols.unwrap_or_default(), covering: false }, used));
             }
         }
         match best {
-            Some((score, a)) if score >= 2 || (rlo.is_none() && rhi.is_none()) => return Ok(a),
+            Some((score, a, used)) if score >= 2 || (rlo.is_none() && rhi.is_none()) => return Ok((a, used)),
             _ => {}
         }
         if rlo.is_some() || rhi.is_some() {
-            return Ok(Access::Rowid { eq: None, lo: rlo.map(|x| clone_key(x.2)).transpose()?, hi: rhi.map(|x| clone_key(x.2)).transpose()? });
+            return Ok((Access::Rowid { eq: None, lo: rlo.map(|tm| clone_key(tm.key)).transpose()?, hi: rhi.map(|tm| clone_key(tm.key)).transpose()? }, Vec::new()));
         }
-        Ok(Access::Scan)
+        Ok((Access::Scan, Vec::new()))
     }
 
     fn resolve(&self, table: Option<&str>, name: &str, cx: &Cx) -> Result<Res> {
@@ -1610,6 +1638,8 @@ impl<'d> Runner<'d> {
             // With a LIMIT, only the first offset + limit rows in order are ever needed: keep
             // twice that many and cut back to them whenever the buffer fills.
             let keep = limit.map(|l| (l + offset) as usize);
+            let by_keys = |a: &[Value], b: &[Value]| cmp_keys(a, b, &p.sort);
+            let mut sorter = super::spill::Sorter::new(self.db.temp_memory(), &by_keys);
             self.run_core(core, outer, params, &mut |row, keys| {
                 match keep {
                     // Top N: the rows kept in order; a row that can't be among the first N is
@@ -1626,17 +1656,14 @@ impl<'d> Runner<'d> {
                         let at = rows.partition_point(|(x, _)| cmp_keys(x, &keys, &p.sort) != Ordering::Greater);
                         rows.insert(at, (keys, row));
                     }
-                    Some(k) => {
-                        rows.push((keys, row));
-                        if rows.len() >= 2 * k {
-                            sort_rows(&mut rows, &p.sort);
-                            rows.truncate(k);
-                        }
-                    }
-                    None => rows.push((keys, row)),
+                    _ => sorter.push(keys, row)?,
                 }
                 Ok(true)
             })?;
+            if keep.is_none_or(|k| k > 10_000) {
+                // A big sort: through the sorter, which spills to disk past temp_memory.
+                return sorter.finish(&mut |r| push(r, emit));
+            }
             sort_rows(&mut rows, &p.sort);
             for (_, r) in rows {
                 if !push(r, emit)? {
@@ -1980,82 +2007,92 @@ impl<'d> Runner<'d> {
                         for (k, aff) in eq {
                             key.push(conv(key_env_eval(k, row)?, *aff));
                         }
-                        let lo_v = match lo {
-                            Some((k, aff)) => Some(conv(key_env_eval(k, row)?, *aff)),
-                            None => None,
+                        let bound = |b: &Option<(CE, Option<Affinity>, bool)>, row: &Vec<Value>| -> Result<Option<(Value, bool)>> {
+                            Ok(match b {
+                                Some((k, aff, excl)) => Some((conv(key_env_eval(k, row)?, *aff), *excl)),
+                                None => None,
+                            })
                         };
-                        let hi_v = match hi {
-                            Some((k, aff)) => Some(conv(key_env_eval(k, row)?, *aff)),
-                            None => None,
-                        };
-                        let null = |v: &Option<Value>| matches!(v, Some(Value::Null));
+                        let lo_v = bound(lo, row)?;
+                        let hi_v = bound(hi, row)?;
+                        let null = |v: &Option<(Value, bool)>| matches!(v, Some((Value::Null, _)));
                         if !key.iter().any(|v| matches!(v, Value::Null)) && !null(&lo_v) && !null(&hi_v) {
-                            // The first values of an index entry against `key`, in index order.
+                            let n = key.len();
+                            let ranged = lo_v.is_some() || hi_v.is_some();
+                            // The first values of an index entry against `key`, in index order,
+                            // compared in the record without building them.
                             let prefix = |payload: &[u8], key: &[Value]| -> Result<Ordering> {
                                 let mut o = Ordering::Equal;
                                 let mut seen = 0;
-                                record::decode_each(
-                                    payload,
-                                    enc,
-                                    |j, v| {
-                                        seen = j + 1;
-                                        let mut c = compare(&v, &key[j], colls[j]);
-                                        if descs[j] {
-                                            c = c.reverse();
-                                        }
-                                        o = c;
-                                        c == Ordering::Equal && j + 1 < key.len()
-                                    },
-                                    None,
-                                )?;
+                                record::each_raw(payload, |j, v| {
+                                    seen = j + 1;
+                                    let mut c = compare_raw(&v, &key[j], colls[j], enc);
+                                    if descs[j] {
+                                        c = c.reverse();
+                                    }
+                                    o = c;
+                                    c == Ordering::Equal && j + 1 < key.len()
+                                })?;
                                 if seen < key.len() && o == Ordering::Equal {
                                     return Ok(Ordering::Less);
                                 }
                                 Ok(o)
                             };
-                            let n = key.len();
                             let mut start = key.clone();
-                            if let Some(l) = &lo_v {
+                            if let Some((l, _)) = &lo_v {
                                 start.push(l.clone());
                             }
                             let mut scan = Scan::new(self.db.pager(), usable, *root, true);
                             if !start.is_empty() {
                                 scan.seek_index(&|p| prefix(p, &start))?;
                             }
+                            let want = |col: usize| lv.wanted.as_ref().is_none_or(|w| w.get(col).copied().unwrap_or(true));
+                            let base = lv.offset + 1;
                             let mut table = Scan::new(self.db.pager(), usable, t.root, false);
                             for e in scan {
                                 let e = e?;
                                 if n > 0 && prefix(&e.payload, &key)? != Ordering::Equal {
                                     break;
                                 }
+                                // The range column: skip what a strict or NULL bound leaves
+                                // out, stop past the upper bound. The range is then exact.
                                 let mut id = None;
+                                let mut skip = false;
                                 let mut past = false;
-                                let base = lv.offset + 1;
-                                record::decode_each(
-                                    &e.payload,
-                                    enc,
-                                    |j, v| {
-                                        if j == n {
-                                            if let Some(h) = &hi_v {
-                                                if compare(&v, h, colls[n]) == Ordering::Greater {
-                                                    past = true;
-                                                    return false;
-                                                }
+                                record::each_raw(&e.payload, |j, v| {
+                                    if j == n && ranged {
+                                        if matches!(v, record::Raw::Null) {
+                                            skip = true;
+                                            return false;
+                                        }
+                                        if let Some((l, true)) = &lo_v {
+                                            if compare_raw(&v, l, colls[n], enc) != Ordering::Greater {
+                                                skip = true;
+                                                return false;
                                             }
                                         }
-                                        if j < cols.len() {
-                                            if *covering {
-                                                row[base + cols[j]] = v;
+                                        if let Some((h, excl)) = &hi_v {
+                                            let c = compare_raw(&v, h, colls[n], enc);
+                                            if c == Ordering::Greater || (*excl && c == Ordering::Equal) {
+                                                past = true;
+                                                return false;
                                             }
-                                        } else if let Value::Integer(r) = v {
-                                            id = Some(r);
                                         }
-                                        true
-                                    },
-                                    None,
-                                )?;
+                                    }
+                                    if j < cols.len() {
+                                        if *covering && want(cols[j]) {
+                                            row[base + cols[j]] = raw_value(&v, enc);
+                                        }
+                                    } else if let record::Raw::Int(r) = v {
+                                        id = Some(r);
+                                    }
+                                    true
+                                })?;
                                 if past {
                                     break;
+                                }
+                                if skip {
+                                    continue;
                                 }
                                 let Some(id) = id else { continue };
                                 if *covering {
@@ -2177,6 +2214,35 @@ fn and3(x: Option<bool>, y: Option<bool>) -> Option<bool> {
         (Some(false), _) | (_, Some(false)) => Some(false),
         (Some(true), Some(true)) => Some(true),
         _ => None,
+    }
+}
+
+/// A value read in place from a record, against a value, in SQLite's order.
+fn compare_raw(a: &record::Raw, b: &Value, coll: Coll, enc: crate::file::header::TextEncoding) -> Ordering {
+    use record::Raw;
+    match (a, b) {
+        (Raw::Int(x), Value::Integer(y)) => x.cmp(y),
+        (Raw::Int(x), Value::Real(y)) => super::convert::int_real(*x, *y),
+        (Raw::Real(x), Value::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (Raw::Real(x), Value::Integer(y)) => super::convert::int_real(*y, *x).reverse(),
+        (Raw::Text(t), Value::Text(y)) => match (enc, std::str::from_utf8(t)) {
+            (crate::file::header::TextEncoding::Utf8, Ok(s)) => coll.compare(s, y),
+            _ => coll.compare(&record::text(t, enc), y),
+        },
+        (Raw::Blob(x), Value::Blob(y)) => (*x).cmp(y.as_slice()),
+        _ => compare(&raw_value(a, enc), b, coll),
+    }
+}
+
+/// A value read in place, built.
+fn raw_value(v: &record::Raw, enc: crate::file::header::TextEncoding) -> Value {
+    use record::Raw;
+    match v {
+        Raw::Null => Value::Null,
+        Raw::Int(i) => Value::Integer(*i),
+        Raw::Real(r) => Value::Real(*r),
+        Raw::Text(t) => Value::Text(record::text(t, enc)),
+        Raw::Blob(b) => Value::Blob(b.to_vec()),
     }
 }
 

@@ -8,3 +8,4 @@ pub(crate) mod exec;
 pub(crate) mod func;
 pub(crate) mod lexer;
 pub(crate) mod parser;
+pub(crate) mod spill;
