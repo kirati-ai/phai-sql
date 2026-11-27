@@ -943,7 +943,15 @@ impl Wal {
             } else if self.lock_waiting(read_lock(1), (READERS - 1) as u64, wait) {
                 // Nobody reads the WAL now (only the file): start it over.
                 let r = (|| -> Result<()> {
+                    // The header taken over only if it is the one this connection's cache was
+                    // built from; if another program committed since, the next read must start
+                    // afresh (found by review: else a stale cache was taken for current).
+                    let current = self.ident == Some(h);
                     self.restart_header(h)?;
+                    if !current {
+                        self.ident = None;
+                        self.hdr = None;
+                    }
                     if mode == Mode::Truncate {
                         self.wal = None;
                         self.writer()?.set_len(0)?;

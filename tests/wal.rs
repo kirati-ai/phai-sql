@@ -491,3 +491,26 @@ fn own_commit_after_reading_the_file_alone() {
     assert_eq!(phai_rows(&db), sqlite_rows(&c));
     integrity(&c);
 }
+
+/// Found by review, the likely cause of the soak test's one failure: a RESTART or TRUNCATE
+/// checkpoint took the -shm's newest header as this connection's own, though its cache was older
+/// (SQLite had committed in between), so the next read kept stale pages and a write built on them
+/// lost SQLite's change.
+#[test]
+fn checkpoint_restart_after_another_programs_commit() {
+    for mode in [phai_database::CheckpointMode::Restart, phai_database::CheckpointMode::Truncate] {
+        let p = wal_file(&format!("ckpt-stale-{mode:?}"), 4096);
+        let s = Connection::open(&p).unwrap();
+        s.execute_batch("PRAGMA wal_autocheckpoint = 0; INSERT INTO t(id, k, v) VALUES (1, 'a', x'00'), (2, 'b', x'00');").unwrap();
+        let a = Database::open_writable(&p).unwrap();
+        a.set_wal_autocheckpoint(0);
+        assert_eq!(phai_rows(&a)[0].1, "a"); // the cache holds page 2 as it is now
+        s.execute_batch("UPDATE t SET k = 'จาก sqlite' WHERE id = 1").unwrap();
+        let (busy, _, _) = a.checkpoint_with(mode).unwrap();
+        assert!(!busy);
+        assert_eq!(phai_rows(&a)[0].1, "จาก sqlite", "{mode:?}: read a stale page after the checkpoint");
+        a.execute("UPDATE t SET v = x'01' WHERE id = 2", &[]).unwrap();
+        assert_eq!(sqlite_rows(&s)[0].1, "จาก sqlite", "{mode:?}: SQLite's change was lost");
+        integrity(&s);
+    }
+}
