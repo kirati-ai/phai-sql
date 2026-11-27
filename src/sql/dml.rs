@@ -81,8 +81,14 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
         Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
         change => {
             db.check_writable()?;
-            db.pager().begin_statement();
             let w = W::new(db);
+            // A one-row INSERT checks every constraint before it writes anything, so if it fails it
+            // has changed nothing and needs no record for undoing it - unless AUTOINCREMENT moved
+            // the sequence first. Anything else keeps one.
+            let undoable = !w.single_row_insert(change, params);
+            if undoable {
+                db.pager().begin_statement();
+            }
             let r = w.change(change, params);
             match r {
                 Ok(n) => {
@@ -96,9 +102,15 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
                     Ok(n)
                 }
                 Err(e) => {
-                    if db.in_explicit() {
+                    if db.in_explicit() && undoable {
                         db.pager().undo_statement();
                         db.reload_schema()?;
+                    } else if db.in_explicit() && matches!(e, Error::Sql(_)) {
+                        // A constraint failed before anything was written.
+                    } else if db.in_explicit() {
+                        // Something else failed mid-write: the whole transaction goes.
+                        db.set_explicit(false);
+                        db.rollback()?;
                     } else {
                         db.rollback()?;
                     }
@@ -298,6 +310,12 @@ impl<'d> W<'d> {
 
     fn encode(&self, values: &[Value]) -> Vec<u8> {
         record::encode(values, self.enc, self.small_ints)
+    }
+
+    /// Whether this is an INSERT of one row of plain values into a table without AUTOINCREMENT.
+    fn single_row_insert(&self, st: &Stmt, params: &[Value]) -> bool {
+        let Stmt::Insert { table, source: InsertSource::Select(s), .. } = st else { return false };
+        matches!(plain_values(s, params), Some(rows) if rows.len() == 1) && self.info(table).is_ok_and(|i| !i.autoinc)
     }
 
     fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
@@ -733,9 +751,10 @@ impl<'d> W<'d> {
     }
 
     /// Handles UNIQUE and rowid conflicts for a row about to be written. Ok(false): skip it.
-    fn resolve_conflicts(&self, t: &Table, ixs: &[Ix], vals: &[Value], rowid: i64, own: Option<i64>, conflict: Conflict) -> Result<bool> {
+    fn resolve_conflicts(&self, t: &Table, ixs: &[Ix], vals: &[Value], rowid: i64, own: Option<i64>, conflict: Conflict, fresh: bool) -> Result<bool> {
         let mut victims: Vec<i64> = Vec::new();
-        if Some(rowid) != own && self.read_row(t, rowid)?.is_some() {
+        // A rowid just made as the largest plus one can't be taken.
+        if !fresh && Some(rowid) != own && self.read_row(t, rowid)?.is_some() {
             let what = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
             match conflict {
                 Conflict::Ignore => return Ok(false),
@@ -851,6 +870,7 @@ impl<'d> W<'d> {
                 });
             }
             // The rowid: the INTEGER PRIMARY KEY's value, or the next one.
+            let fresh = matches!(t.rowid_alias.map(|a| &vals[a]), Some(Value::Null) | None);
             let rowid = match t.rowid_alias.map(|a| vals[a].clone()) {
                 Some(Value::Null) | None => self.next_rowid(t, autoinc)?,
                 Some(v) => match apply_affinity(v, Affinity::Integer) {
@@ -873,7 +893,7 @@ impl<'d> W<'d> {
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
-            if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict)? {
+            if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict, fresh)? {
                 continue;
             }
             self.tree(t.root, false).insert_row(rowid, &self.record(t, &vals))?;
@@ -948,7 +968,7 @@ impl<'d> W<'d> {
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
-            if !self.resolve_conflicts(t, ixs, &vals, new_id, Some(old_id), conflict)? {
+            if !self.resolve_conflicts(t, ixs, &vals, new_id, Some(old_id), conflict, false)? {
                 continue;
             }
             for ix in ixs {

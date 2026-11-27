@@ -127,6 +127,27 @@ impl Pager {
         }
     }
 
+    /// Changes page `n` within the write transaction. A page this transaction already changed (and,
+    /// inside a statement that may be undone, already saved for that) is changed where it is, when
+    /// nobody else holds it; otherwise it is copied first.
+    pub(crate) fn modify(&self, n: u32, f: impl FnOnce(&mut [u8])) -> Result<()> {
+        {
+            let undo = self.undo.borrow();
+            let saved = undo.as_ref().is_none_or(|(pages, _)| pages.contains_key(&n));
+            if saved {
+                let mut dirty = self.dirty.borrow_mut();
+                if let Some(buf) = dirty.get_mut(&n).and_then(Rc::get_mut) {
+                    f(buf);
+                    return Ok(());
+                }
+            }
+        }
+        let mut v = self.page(n)?.to_vec();
+        f(&mut v);
+        self.put(n, v);
+        Ok(())
+    }
+
     /// A new page at the end of the file, all zeros (the lock page is skipped).
     pub(crate) fn append(&self) -> u32 {
         let mut n = self.page_count.get() + 1;

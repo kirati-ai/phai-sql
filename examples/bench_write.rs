@@ -63,4 +63,6 @@ fn main() {
     let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
     let n: i64 = c.query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap();
     println!("phai-database's file: integrity_check {ok}, {n} rows");
+    let size = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
+    println!("file sizes: SQLite {:.1} MB, phai-database {:.1} MB", size(&a), size(&b));
 }

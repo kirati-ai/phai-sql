@@ -611,15 +611,16 @@ impl<'a> Tree<'a> {
         if content < ptr_end + 2 + space || content > self.usable {
             return Ok(false);
         }
-        let mut b = page.to_vec();
+        drop(page);
         let start = content - space;
-        b[start..start + cell.len()].copy_from_slice(cell);
         let at = hdr + hsize + 2 * i;
-        b.copy_within(at..ptr_end, at + 2);
-        b[at..at + 2].copy_from_slice(&(start as u16).to_be_bytes());
-        b[hdr + 3..hdr + 5].copy_from_slice(&((n + 1) as u16).to_be_bytes());
-        b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
-        self.pager.put(pgno, b);
+        self.pager.modify(pgno, |b| {
+            b[start..start + cell.len()].copy_from_slice(cell);
+            b.copy_within(at..ptr_end, at + 2);
+            b[at..at + 2].copy_from_slice(&(start as u16).to_be_bytes());
+            b[hdr + 3..hdr + 5].copy_from_slice(&((n + 1) as u16).to_be_bytes());
+            b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+        })?;
         Ok(true)
     }
 
@@ -906,8 +907,11 @@ impl<'a> Tree<'a> {
         let (mut plan, mut div_at) = cut(&sizes, room, promote, None)?;
         if !appending && plan.len() > 1 {
             let total: usize = sizes.iter().sum();
-            let even = cut(&sizes, room, promote, Some(total / plan.len() + 1))?;
-            if even.0.len() == plan.len() {
+            // When the pages would come out more than about two thirds full, one more page leaves
+            // each some room, so the next inserts don't balance them again at once.
+            let k = if total * 3 > plan.len() * room * 2 { plan.len() + 1 } else { plan.len() };
+            let even = cut(&sizes, room, promote, Some(total / k + 1))?;
+            if even.0.len() == k || even.0.len() == plan.len() {
                 (plan, div_at) = even;
             }
         }
@@ -954,6 +958,31 @@ impl<'a> Tree<'a> {
             self.write(&Node { pgno: pages[g], leaf, cells: std::mem::take(cells), right })?;
         }
         // The parent: its children lo..=hi become `pages`, its dividers lo..hi become `new_divs`.
+        // Usually only the cells around the window change; the others stay as they are.
+        if !pages.is_empty() {
+            let n = parent.cells.len();
+            let g = pages.len();
+            let mut cells: Vec<Cell> = Vec::with_capacity(n + g);
+            cells.extend(parent.cells.drain(..lo));
+            let mut rest = parent.cells.split_off(hi.min(n) - lo);
+            for (k, d) in new_divs.into_iter().enumerate() {
+                let mut c = pages[k].to_be_bytes().to_vec();
+                c.extend_from_slice(&d);
+                cells.push(Cell::Own(c));
+            }
+            if hi < n {
+                // The old cell at `hi` kept its divider; its child is now the last new page.
+                let old = rest.remove(0);
+                let mut c = pages[g - 1].to_be_bytes().to_vec();
+                c.extend_from_slice(&old[4..]);
+                cells.push(Cell::Own(c));
+            } else {
+                parent.right = pages[g - 1];
+            }
+            cells.extend(rest);
+            parent.cells = cells;
+            return self.settle(parent, path);
+        }
         let mut kids: Vec<u32> = (0..kids_n).map(|k| Self::child(&parent, k)).collect();
         let mut pdivs: Vec<Vec<u8>> = parent.cells.iter().map(|c| c[4..].to_vec()).collect();
         if pages.is_empty() {

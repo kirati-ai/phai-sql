@@ -339,25 +339,37 @@ The first version was 61× SQLite on inserts. The same day:
   AUTOINCREMENT and CHECKs are worked out once per schema (`Database::memo`). `VALUES` of
   literals and parameters are filled in without planning a SELECT.
 
-Three runs on this computer (SQLite's own times vary from about 200 to 350 ms here):
+Then, to get inserts under 3×:
+- **A one-row INSERT keeps no undo record.** Every constraint is checked before it writes
+  anything, so if it fails it has changed nothing. Tables with AUTOINCREMENT still keep one,
+  because the sequence moves first. An I/O error mid-write inside BEGIN rolls back the whole
+  transaction.
+- **Pages this transaction already changed are changed where they are** (`Pager::modify`), with
+  no copy, when nobody else holds them.
+- **A rowid made as the largest plus one isn't checked for a clash.**
+- **Balancing rebuilds only the parent's cells around the siblings it changed.** Before, it
+  rebuilt all of them, about 300 small allocations each time.
+- **When the redistributed pages would come out more than about two thirds full, balancing adds
+  one more page.** Random index inserts then don't balance the same pages again a few inserts
+  later. Measured: index balancing went from 339 ms to 23 ms over 100,000 inserts.
+
+Three runs on this computer (SQLite's own times vary from about 290 to 370 ms here):
 
 | What | SQLite ms | phai-database ms |
 |---|---|---|
-| insert all in one transaction | 298-350 | 1,229-1,313 (3.7-4.1×) |
-| update a tenth | 97-118 | 265-307 (2.6-2.8×) |
-| delete a tenth | 86-127 | 102-127 (0.9-1.3×) |
+| insert all in one transaction | 294-369 | 771-901 (**2.4-2.9×**) |
+| update a tenth | 91-142 | 218-319 (1.5-2.6×) |
+| delete a tenth | 107-203 | 90-128 (0.6-1.2×, sometimes faster than SQLite) |
 
-**Updates and deletes are within the blueprint's 3×; inserts are not yet (about 4×).** A
-measurement (`examples/profile_insert.rs`) breaks an insert down:
-- **with no index:** about 5 µs
-- **with one index:** about 14 µs, almost all of it rebalancing index leaves. About 8% of
-  random index inserts need a balance. Each balance still reads the three siblings and the parent
-  whole and writes them back.
+**Inserts, updates and deletes are all within the blueprint's 3×.**
 
-Next for speed:
-- **a balance that edits pages in place**, as SQLite's does, instead of whole nodes
-- **a plan kept for UPDATE and DELETE statements**, which still plan their WHERE each time
-  (about 7-10 µs)
+The price: pages keep more room, so **the file is larger**. 90,000 rows with one index take
+7.3 MB, against SQLite's 5.7 MB (+28%). VACUUM, not written yet, would pack them.
+
+Next, if more speed is wanted:
+- **A plan kept for UPDATE and DELETE statements,** which still plan their WHERE each time
+  (about 6 µs).
+- **A balance that edits pages in place**, as SQLite's does.
 
 ### Not done yet in stage 3
 
