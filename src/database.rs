@@ -208,6 +208,142 @@ impl Database {
         Database::build(Box::new(crate::storage::FileStorage::open_read_write(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()), Some(key))
     }
 
+    /// Copies the whole database into a new file at `dest` (which must not exist), encrypted with
+    /// `key` or plain without one, as SQLCipher's sqlcipher_export does: each table made with its
+    /// own CREATE statement and its rows copied with their rowids, then the indexes and views,
+    /// the AUTOINCREMENT counters and the header's user_version and application_id. Tables
+    /// phai-database can't write yet (WITHOUT ROWID, virtual) and triggers are refused rather
+    /// than left out.
+    #[cfg(any(windows, unix))]
+    pub fn export_to(&self, dest: impl AsRef<std::path::Path>, key: Option<&Key>) -> Result<()> {
+        let schema = {
+            let _read = self.begin_read()?;
+            self.schema()
+        };
+        if let Some((name, _)) = schema.triggers.first() {
+            return Err(Error::Unsupported(format!("copying a database with triggers ({name}): triggers aren't kept yet")));
+        }
+        for t in schema.tables.iter() {
+            if let Some(why) = &t.unsupported {
+                return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
+            }
+            if t.without_rowid {
+                return Err(Error::Unsupported(format!("copying WITHOUT ROWID table {} (a later stage)", t.name)));
+            }
+        }
+        let header = self.header();
+        let out = match key {
+            Some(k) => Database::create_encrypted(dest.as_ref(), k)?,
+            None => Database::create(dest.as_ref())?,
+        };
+        let q = |n: &str| format!("\"{}\"", n.replace('"', "\"\""));
+        out.execute("BEGIN", &[])?;
+        let r = (|| -> Result<()> {
+            for t in schema.tables.iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")) {
+                out.execute(&t.sql, &[])?;
+                let cols: Vec<&str> = t.columns.iter().filter(|c| c.generated.is_none()).map(|c| c.name.as_str()).collect();
+                let names: Vec<String> = cols.iter().map(|c| q(c)).collect();
+                let insert = format!("INSERT INTO {}(rowid, {}) VALUES (?{})", q(&t.name), names.join(", "), ", ?".repeat(cols.len()));
+                let select = format!("SELECT rowid, {} FROM {}", names.join(", "), q(&t.name));
+                let mut err = None;
+                self.query_each(&select, &[], &mut |row| match out.execute(&insert, row) {
+                    Ok(_) => true,
+                    Err(e) => {
+                        err = Some(e);
+                        false
+                    }
+                })?;
+                if let Some(e) = err {
+                    return Err(e);
+                }
+            }
+            for ix in schema.indexes.iter() {
+                if let Some(sql) = &ix.sql {
+                    out.execute(sql, &[])?;
+                }
+            }
+            for v in schema.views.iter() {
+                out.execute(&v.sql, &[])?;
+            }
+            if self.cached_table("sqlite_sequence").is_some() {
+                for row in self.query("SELECT name, seq FROM sqlite_sequence", &[])?.rows {
+                    out.execute("UPDATE sqlite_sequence SET seq = ?2 WHERE name = ?1", &row)?;
+                }
+            }
+            // The header's numbers for programs: user_version and application_id.
+            let (uv, app) = (header.user_version, header.application_id);
+            out.pager.modify(1, |p| {
+                p[60..64].copy_from_slice(&uv.to_be_bytes());
+                if app != 0 {
+                    p[68..72].copy_from_slice(&app.to_be_bytes());
+                }
+            })?;
+            Ok(())
+        })();
+        match r {
+            Ok(()) => out.execute("COMMIT", &[]).map(|_| ()),
+            Err(e) => {
+                let _ = out.execute("ROLLBACK", &[]);
+                drop(out);
+                let _ = std::fs::remove_file(dest.as_ref());
+                Err(e)
+            }
+        }
+    }
+
+    /// Encrypts a plain file where it is: exported into a new encrypted file, which then replaces
+    /// it (a power cut leaves the old file or the new one). The file must be free (EXCLUSIVE).
+    #[cfg(any(windows, unix))]
+    pub fn encrypt_file(path: impl AsRef<std::path::Path>, key: &Key) -> Result<()> {
+        Self::convert_file(path.as_ref(), None, Some(key))
+    }
+
+    /// Decrypts an encrypted file where it is, the same way.
+    #[cfg(any(windows, unix))]
+    pub fn decrypt_file(path: impl AsRef<std::path::Path>, key: &Key) -> Result<()> {
+        Self::convert_file(path.as_ref(), Some(key), None)
+    }
+
+    #[cfg(any(windows, unix))]
+    fn convert_file(path: &std::path::Path, from: Option<&Key>, to: Option<&Key>) -> Result<()> {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".convert");
+        let tmp = PathBuf::from(tmp);
+        let _ = std::fs::remove_file(&tmp);
+        {
+            let db = match from {
+                Some(k) => Database::open_writable_encrypted(path, k)?,
+                None => Database::open_writable(path)?,
+            };
+            if db.pager.is_wal() {
+                let (busy, log, done) = db.checkpoint_with(CheckpointMode::Truncate)?;
+                if busy || log != done {
+                    return Err(Error::Busy("the WAL could not all be copied into the file first".into()));
+                }
+            }
+            // Nobody else may have it open while it is copied and swapped.
+            let s = db.pager.storage();
+            if !s.lock(Lock::Exclusive)? {
+                let _ = s.unlock(Lock::None);
+                return Err(Error::Busy("other programs have the file open".into()));
+            }
+            db.held.set(Lock::Exclusive);
+            let wal = db.pager.is_wal();
+            s.unlock(Lock::Shared)?;
+            db.held.set(Lock::Shared);
+            db.export_to(&tmp, to)?;
+            if wal {
+                let t = match to {
+                    Some(k) => Database::open_writable_encrypted(&tmp, k)?,
+                    None => Database::open_writable(&tmp)?,
+                };
+                t.execute("PRAGMA journal_mode = WAL", &[])?;
+            }
+        }
+        retry_io(|| std::fs::rename(&tmp, path))?;
+        Ok(())
+    }
+
     /// Writes the whole encrypted file again under a new key (a new salt too), as after removing
     /// a person who could have kept the old file key. The WAL is copied in first, and the file must
     /// be free: no other connection (EXCLUSIVE). The pages go to a new file, flushed, which then

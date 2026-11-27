@@ -135,6 +135,10 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
     }
 }
 
+/// In an INSERT's column map: the rowid itself, named rowid/oid/_rowid_ in a table that has no
+/// INTEGER PRIMARY KEY.
+const ROWID_COL: usize = usize::MAX;
+
 /// An index of a table, as writing needs it.
 struct Ix {
     root: u32,
@@ -921,7 +925,13 @@ impl<'d> W<'d> {
             columns
                 .iter()
                 .map(|n| {
-                    t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(n)).or_else(|| if super::exec::is_rowid_name_pub(n) { t.rowid_alias } else { None }).ok_or_else(|| sql_err(format!("table {} has no column named {n}", t.name)))
+                    // rowid / oid / _rowid_ that no column is named: the rowid itself, given
+                    // (ROWID_COL), as SQLite allows.
+                    t.columns
+                        .iter()
+                        .position(|c| c.name.eq_ignore_ascii_case(n))
+                        .or_else(|| if super::exec::is_rowid_name_pub(n) { Some(t.rowid_alias.unwrap_or(ROWID_COL)) } else { None })
+                        .ok_or_else(|| sql_err(format!("table {} has no column named {n}", t.name)))
                 })
                 .collect::<Result<_>>()?
         };
@@ -946,7 +956,8 @@ impl<'d> W<'d> {
                         None => self.default_of(t, i)?,
                     });
                 }
-                return Ok(self.insert_values(&info, conflict, vals)? as usize);
+                let explicit = map.iter().position(|&m| m == ROWID_COL).and_then(|k| plain_value(&row[k], params));
+                return Ok(self.insert_values(&info, conflict, vals, explicit)? as usize);
             }
         }
         let rows: Vec<Vec<Value>> = match source {
@@ -968,7 +979,8 @@ impl<'d> W<'d> {
                     _ => self.default_of(t, i)?,
                 });
             }
-            if self.insert_values(&info, conflict, vals)? {
+            let explicit = map.iter().position(|&m| m == ROWID_COL).filter(|_| !r.is_empty()).map(|k| std::mem::replace(&mut r[k], Value::Null));
+            if self.insert_values(&info, conflict, vals, explicit)? {
                 n += 1;
             }
         }
@@ -977,14 +989,15 @@ impl<'d> W<'d> {
 
     /// One row's values in table order, put in: the rowid, affinities, constraints, the row and
     /// its index entries. False: OR IGNORE (or a CHECK under it) skipped it.
-    fn insert_values(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>) -> Result<bool> {
+    fn insert_values(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>, explicit_rowid: Option<Value>) -> Result<bool> {
         let t = &info.t;
         let ixs = &info.ixs;
         let autoinc = info.autoinc;
         {
             // The rowid: the INTEGER PRIMARY KEY's value, or the next one.
-            let fresh = matches!(t.rowid_alias.map(|a| &vals[a]), Some(Value::Null) | None);
-            let rowid = match t.rowid_alias.map(|a| vals[a].clone()) {
+            let given = t.rowid_alias.map(|a| vals[a].clone()).or(explicit_rowid);
+            let fresh = matches!(given, Some(Value::Null) | None);
+            let rowid = match given {
                 Some(Value::Null) | None => self.next_rowid(t, autoinc)?,
                 Some(v) => match apply_affinity(v, Affinity::Integer) {
                     Value::Integer(i) => i,

@@ -923,9 +923,18 @@ measuring, or the old benchmark runs.
   byte in -keys, re-key) and 4 SQLCipher tests. 81 tests pass in all.
 
 ### Still open in stage 4.5
-- **Encrypt or decrypt an existing plain file, and change the password of a password-only
-  file.** The reserved bytes change, so every page is laid out again. The way: copy the whole
-  database into a new file, as sqlcipher_export does, then swap.
+- ~~Encrypt or decrypt an existing file~~: done.
+  - `Database::export_to(dest, key)` copies everything into a new file, as sqlcipher_export
+    does: tables with their own CREATE statements and their rows with their rowids, then the
+    indexes, the views, the AUTOINCREMENT counters, user_version and application_id.
+  - `Database::encrypt_file` / `decrypt_file` export into `<db>.convert`, then rename it over the
+    file. The WAL is copied in first, and the file must be free.
+  - Triggers, WITHOUT ROWID and virtual tables are refused rather than dropped.
+  - To make the copy possible, INSERT now takes an explicit `rowid`/`oid`/`_rowid_` in a table
+    with no INTEGER PRIMARY KEY, as SQLite does.
+  - A password-only file changes its password with `rekey_file(old, Key::Password(new))`.
+  - Tests: `tests/encrypt.rs` `encrypt_and_decrypt_an_existing_file`, and the converted file
+    opening in SQLCipher (`tests/sqlcipher.rs`). 83 tests pass.
 - **The crash test and the soak test, encrypted:** stops during a commit, a re-key and a slot
   save.
 - **`last used` in the slots** is not kept (it would mean writing -keys on every unlock).

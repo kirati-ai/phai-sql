@@ -68,3 +68,49 @@ fn encrypted_wal_mode() {
     let db = Database::open_encrypted(&p, &key).unwrap();
     assert_eq!(db.query("SELECT count(*) FROM t", &[]).unwrap().rows[0][0], Value::Integer(301));
 }
+
+/// A plain file encrypted where it is, then decrypted again: every row, index, view, AUTOINCREMENT
+/// counter and the header's user_version survive, and SQLite reads the decrypted file.
+#[test]
+fn encrypt_and_decrypt_an_existing_file() {
+    let p = temp("convert");
+    {
+        let c = rusqlite::Connection::open(&p).unwrap();
+        c.execute_batch(
+            "PRAGMA user_version = 42;
+             CREATE TABLE a(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, v REAL, b BLOB);
+             CREATE INDEX a_v ON a(v);
+             CREATE TABLE plain(x, y);
+             CREATE VIEW big AS SELECT name FROM a WHERE v > 10;
+             WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 800)
+               INSERT INTO a(name, v, b) SELECT 'ชื่อ' || i, i / 4.0, zeroblob(i % 300) FROM c;
+             DELETE FROM a WHERE id > 790;
+             INSERT INTO plain VALUES (NULL, 'x'), (1.5, x'00ff');",
+        )
+        .unwrap();
+    }
+    let rows = |db: &Database| db.query("SELECT id, name, v, length(b) FROM a ORDER BY id", &[]).unwrap().rows;
+    let before = rows(&Database::open(&p).unwrap());
+    let key = Key::Password("convert-me".into());
+    Database::encrypt_file(&p, &key).unwrap();
+    assert!(!std::fs::read(&p).unwrap().starts_with(b"SQLite format 3"));
+    assert!(Database::open(&p).is_err());
+    {
+        let db = Database::open_writable_encrypted(&p, &key).unwrap();
+        assert_eq!(rows(&db), before);
+        assert_eq!(db.header().user_version, 42);
+        assert_eq!(db.query("SELECT count(*) FROM big", &[]).unwrap().rows[0][0], Value::Integer(750));
+        // The counter went on from 800, not from the largest id left (790).
+        db.execute("INSERT INTO a(name) VALUES ('ใหม่')", &[]).unwrap();
+        assert_eq!(db.query("SELECT max(id) FROM a", &[]).unwrap().rows[0][0], Value::Integer(801));
+        assert!(db.execute("INSERT INTO a(name) VALUES ('ชื่อ5')", &[]).is_err(), "UNIQUE kept");
+    }
+    Database::decrypt_file(&p, &key).unwrap();
+    let c = rusqlite::Connection::open(&p).unwrap();
+    let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+    assert_eq!(ok, "ok");
+    let n: i64 = c.query_row("SELECT count(*) FROM a", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 791);
+    let uv: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(uv, 42);
+}

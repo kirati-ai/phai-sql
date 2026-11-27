@@ -174,3 +174,21 @@ fn a_rekeyed_file_opens_in_sqlcipher_with_the_new_key_only() {
     assert_eq!(theirs, ["300", "ok"]);
     assert!(sqlcipher(&exe, &p, "'old-pass'", &["SELECT count(*) FROM t"]).is_err());
 }
+
+#[test]
+fn a_plain_file_encrypted_here_opens_in_sqlcipher() {
+    let Some(exe) = probe_exe() else { return };
+    let p = temp("converted");
+    {
+        let db = Database::create(&p).unwrap();
+        db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, price REAL); CREATE INDEX t_name ON t(name); CREATE TABLE n(x);", &[]).unwrap();
+        for i in 0..400 {
+            db.execute("INSERT INTO t(name, price) VALUES (?, ?)", &[Value::Text(format!("c{i}")), Value::Real(i as f64 / 8.0)]).unwrap();
+            db.execute("INSERT INTO n VALUES (?)", &[Value::Integer(i)]).unwrap();
+        }
+    }
+    let mine = ours(&Database::open(&p).unwrap(), SUMMARY);
+    Database::encrypt_file(&p, &Key::Password("now-secret".into())).unwrap();
+    let theirs = sqlcipher(&exe, &p, "'now-secret'", &[SUMMARY, "SELECT count(*), sum(x) FROM n", "PRAGMA cipher_integrity_check", "PRAGMA integrity_check"]).unwrap();
+    assert_eq!(theirs, [mine[0].clone(), "400|79800".to_string(), "ok".to_string()]);
+}
