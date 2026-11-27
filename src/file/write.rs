@@ -675,9 +675,20 @@ impl<'a> Tree<'a> {
 
     /// Inserts a table row, replacing one with the same rowid.
     pub(crate) fn insert_row(&self, rowid: i64, record: &[u8]) -> Result<()> {
+        let cell = self.make_cell(Some(rowid), record)?;
+        self.insert_row_cell(rowid, cell)
+    }
+
+    /// insert_row with the cell already made by record::encode_cell (`at`: where the record
+    /// starts in it): used whole when it fits its page, else made again with overflow pages.
+    pub(crate) fn insert_row_encoded(&self, rowid: i64, cell: Vec<u8>, at: usize) -> Result<()> {
+        let cell = if cell.len() - at <= self.usable - 35 { cell } else { self.make_cell(Some(rowid), &cell[at..])? };
+        self.insert_row_cell(rowid, cell)
+    }
+
+    fn insert_row_cell(&self, rowid: i64, cell: Vec<u8>) -> Result<()> {
         let key = Key::Rowid(rowid);
         let (path, leaf_pg, i, hit, _) = self.locate(&key, None)?;
-        let cell = self.make_cell(Some(rowid), record)?;
         if !hit && self.insert_in_place(leaf_pg, i, &cell)? {
             return Ok(());
         }
@@ -714,12 +725,22 @@ impl<'a> Tree<'a> {
 
     /// Inserts an index entry (its payload ends with the rowid, so entries are unique).
     pub(crate) fn insert_entry(&self, entry: &[u8], cmp: Cmp) -> Result<()> {
+        self.insert_entry_encoded(None, entry, cmp)
+    }
+
+    /// insert_entry with the cell possibly made already by record::encode_cell (`cell` and
+    /// where the entry starts in it): used whole when it fits its page.
+    pub(crate) fn insert_entry_encoded(&self, cell: Option<&[u8]>, entry: &[u8], cmp: Cmp) -> Result<()> {
         let key = Key::Entry(entry);
         let (path, leaf_pg, i, hit, _) = self.locate(&key, Some(cmp))?;
         if hit {
             return Ok(()); // already there
         }
-        let cell = self.make_cell(None, entry)?;
+        let max_local = (self.usable - 12) * 64 / 255 - 23;
+        let cell = match cell {
+            Some(c) if entry.len() <= max_local => c.to_vec(),
+            _ => self.make_cell(None, entry)?,
+        };
         if self.insert_in_place(leaf_pg, i, &cell)? {
             return Ok(());
         }

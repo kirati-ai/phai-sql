@@ -170,6 +170,46 @@ fn cmp_entries(a: &[u8], b: &[u8], colls: &[Coll], descs: &[bool], enc: TextEnco
     }
 }
 
+/// A cell's record against an entry parsed once (SQLite's UnpackedRecord), in index order.
+fn cmp_unpacked(a: &[u8], probe: &[record::Raw], colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
+    let mut ia = record::RawIter::new(a)?;
+    for (i, y) in probe.iter().enumerate() {
+        let Some(x) = ia.next() else { return Ok(Ordering::Less) };
+        let mut o = raw_cmp(&x?, y, colls.get(i).copied().unwrap_or(Coll::Binary), enc);
+        if descs.get(i).copied().unwrap_or(false) {
+            o = o.reverse();
+        }
+        if o != Ordering::Equal {
+            return Ok(o);
+        }
+    }
+    Ok(if ia.next().is_some() { Ordering::Greater } else { Ordering::Equal })
+}
+
+/// A value of a plain VALUES row: a literal, a parameter, or a negated number.
+fn plain_value(e: &Expr, params: &[Value]) -> Option<Value> {
+    Some(match e {
+        Expr::Lit(v) => v.clone(),
+        Expr::Param(n) => params.get(*n).cloned().unwrap_or(Value::Null),
+        Expr::Unary(UnOp::Neg, inner) => match &**inner {
+            Expr::Lit(Value::Integer(i)) => Value::Integer(i.checked_neg()?),
+            Expr::Lit(Value::Real(r)) => Value::Real(-r),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// The one row of an INSERT ... VALUES of plain values, if that is what it is.
+fn single_plain_row(s: &Select) -> Option<&Vec<Expr>> {
+    if !s.with.is_empty() || !s.rest.is_empty() || !s.order.is_empty() || s.limit.is_some() {
+        return None;
+    }
+    let Core::Values(rows) = &s.first else { return None };
+    let [row] = rows.as_slice() else { return None };
+    row.iter().all(|e| plain_value(e, &[]).is_some()).then_some(row)
+}
+
 /// Two values seen in place in records, in SQLite's order.
 fn raw_cmp(a: &record::Raw, b: &record::Raw, coll: Coll, enc: TextEncoding) -> Ordering {
     use record::Raw;
@@ -207,19 +247,7 @@ fn plain_values(s: &Select, params: &[Value]) -> Option<Vec<Vec<Value>>> {
         return None;
     }
     let Core::Values(rows) = &s.first else { return None };
-    let one = |e: &Expr| -> Option<Value> {
-        Some(match e {
-            Expr::Lit(v) => v.clone(),
-            Expr::Param(n) => params.get(*n).cloned().unwrap_or(Value::Null),
-            Expr::Unary(UnOp::Neg, inner) => match &**inner {
-                Expr::Lit(Value::Integer(i)) => Value::Integer(i.checked_neg()?),
-                Expr::Lit(Value::Real(r)) => Value::Real(-r),
-                _ => return None,
-            },
-            _ => return None,
-        })
-    };
-    rows.iter().map(|r| r.iter().map(one).collect()).collect()
+    rows.iter().map(|r| r.iter().map(|e| plain_value(e, params)).collect()).collect()
 }
 
 /// The text after a column's DEFAULT in a CREATE TABLE, when it is an expression.
@@ -648,10 +676,17 @@ impl<'d> W<'d> {
     }
 
     fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
-        let e = self.entry(ix, vals, rowid);
+        // The entry made inside its cell's bytes, and parsed once for the many comparisons on
+        // the way down (each then reads only the cell's side).
+        let r = Value::Integer(rowid);
+        let k = ix.cols.len();
+        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None);
+        let e = &cell[at..];
+        let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
         let enc = self.enc;
-        let cmp = |a: &[u8], b: &[u8]| cmp_entries(a, b, &ix.colls, &ix.descs, enc);
-        self.tree(ix.root, true).insert_entry(&e, &cmp)
+        let ep = e.as_ptr();
+        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+        self.tree(ix.root, true).insert_entry_encoded(Some(&cell), e, &cmp)
     }
 
     fn remove_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
@@ -875,6 +910,30 @@ impl<'d> W<'d> {
                 })
                 .collect::<Result<_>>()?
         };
+        let count_err = |got: usize| {
+            sql_err(if columns.is_empty() {
+                format!("table {} has {} columns but {} values were supplied", t.name, t.columns.len(), got)
+            } else {
+                format!("{got} values for {} columns", map.len())
+            })
+        };
+        // One row of plain values (the usual INSERT, run again and again with parameters): its
+        // values go straight into the row, with no list of rows made first.
+        if let InsertSource::Select(s) = source {
+            if let Some(row) = single_plain_row(s) {
+                if row.len() != map.len() {
+                    return Err(count_err(row.len()));
+                }
+                let mut vals: Vec<Value> = Vec::with_capacity(t.columns.len());
+                for i in 0..t.columns.len() {
+                    vals.push(match map.iter().position(|&m| m == i) {
+                        Some(k) => plain_value(&row[k], params).unwrap_or(Value::Null),
+                        None => self.default_of(t, i)?,
+                    });
+                }
+                return Ok(self.insert_values(&info, conflict, vals)? as usize);
+            }
+        }
         let rows: Vec<Vec<Value>> = match source {
             InsertSource::Defaults => vec![Vec::new()],
             InsertSource::Select(s) => match plain_values(s, params) {
@@ -882,24 +941,32 @@ impl<'d> W<'d> {
                 None => super::exec::select_rows(self.db, s, params)?,
             },
         };
-        let ixs = &info.ixs;
-        let autoinc = info.autoinc;
         let mut n = 0;
-        for r in rows {
+        for mut r in rows {
             if !r.is_empty() && r.len() != map.len() {
-                return Err(sql_err(if columns.is_empty() {
-                    format!("table {} has {} columns but {} values were supplied", t.name, t.columns.len(), r.len())
-                } else {
-                    format!("{} values for {} columns", r.len(), map.len())
-                }));
+                return Err(count_err(r.len()));
             }
             let mut vals: Vec<Value> = Vec::with_capacity(t.columns.len());
             for i in 0..t.columns.len() {
                 vals.push(match map.iter().position(|&m| m == i) {
-                    Some(k) if !r.is_empty() => r[k].clone(),
+                    Some(k) if !r.is_empty() => std::mem::replace(&mut r[k], Value::Null),
                     _ => self.default_of(t, i)?,
                 });
             }
+            if self.insert_values(&info, conflict, vals)? {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// One row's values in table order, put in: the rowid, affinities, constraints, the row and
+    /// its index entries. False: OR IGNORE (or a CHECK under it) skipped it.
+    fn insert_values(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>) -> Result<bool> {
+        let t = &info.t;
+        let ixs = &info.ixs;
+        let autoinc = info.autoinc;
+        {
             // The rowid: the INTEGER PRIMARY KEY's value, or the next one.
             let fresh = matches!(t.rowid_alias.map(|a| &vals[a]), Some(Value::Null) | None);
             let rowid = match t.rowid_alias.map(|a| vals[a].clone()) {
@@ -922,18 +989,28 @@ impl<'d> W<'d> {
                 self.set_sequence(&t.name, rowid)?;
             }
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
-                continue;
+                return Ok(false);
             }
             if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict, fresh)? {
-                continue;
+                return Ok(false);
             }
-            self.tree(t.root, false).insert_row(rowid, &self.record(t, &vals))?;
+            const NULL: Value = Value::Null;
+            let (cell, at) = record::encode_cell(
+                t.storage.len(),
+                |i| {
+                    let c = t.storage[i];
+                    if Some(c) == t.rowid_alias { &NULL } else { &vals[c] }
+                },
+                self.enc,
+                self.small_ints,
+                Some(rowid),
+            );
+            self.tree(t.root, false).insert_row_encoded(rowid, cell, at)?;
             for ix in ixs {
                 self.add_entry(ix, &vals, rowid)?;
             }
-            n += 1;
         }
-        Ok(n)
+        Ok(true)
     }
 
     /// The rowids (and, for UPDATE, the new values) of the rows a WHERE picks, all read before

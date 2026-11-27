@@ -74,6 +74,17 @@ pub(crate) fn encode(values: &[Value], enc: TextEncoding, small_ints: bool) -> V
 /// Like `encode`, with the values given by position, so callers needn't gather them into a
 /// vector first: two passes over them (sizes, then bytes) into one buffer of the right size.
 pub(crate) fn encode_with<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool) -> Vec<u8> {
+    encode_into(n, get, enc, small_ints, None).0
+}
+
+/// The record already inside a B-tree cell's bytes: the payload's length (and for a table, the
+/// rowid) as varints, then the record - one buffer, no copy. Gives the buffer and where the
+/// record starts in it. Whether the cell fits its page whole is the caller's to check.
+pub(crate) fn encode_cell<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, rowid: Option<i64>) -> (Vec<u8>, usize) {
+    encode_into(n, get, enc, small_ints, Some(rowid))
+}
+
+fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, cell: Option<Option<i64>>) -> (Vec<u8>, usize) {
     let text_len = |s: &str| if enc == TextEncoding::Utf8 { s.len() } else { 2 * s.encode_utf16().count() };
     let serial = |v: &Value| -> (u64, usize) {
         match v {
@@ -100,7 +111,14 @@ pub(crate) fn encode_with<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: T
     while varint::len(size as u64) + types != size {
         size = varint::len(size as u64) + types;
     }
-    let mut out = Vec::with_capacity(size + body);
+    let mut out = Vec::with_capacity(size + body + 18);
+    if let Some(rowid) = cell {
+        varint::push(&mut out, (size + body) as u64);
+        if let Some(r) = rowid {
+            varint::push(&mut out, r as u64);
+        }
+    }
+    let start = out.len();
     varint::push(&mut out, size as u64);
     for i in 0..n {
         varint::push(&mut out, serial(get(i)).0);
@@ -119,7 +137,7 @@ pub(crate) fn encode_with<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: T
             Value::Blob(b) => out.extend_from_slice(b),
         }
     }
-    out
+    (out, start)
 }
 
 /// The values of one record, in the order they are stored.

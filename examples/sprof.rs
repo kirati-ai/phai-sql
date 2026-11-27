@@ -49,7 +49,31 @@ fn main() {
     db.set_exclusive_locking(true);
     let c = rusqlite::Connection::open(&path).unwrap();
     c.execute_batch("PRAGMA locking_mode = EXCLUSIVE").unwrap();
+    // --insert: the SQL is an INSERT with two parameters (name, price), run n times in one
+    // transaction on a fresh copy of the bench table.
+    let insert = args.iter().any(|a| a == "--insert");
+    let wdb = if insert {
+        let p = std::env::temp_dir().join("phai-sprof-insert.db");
+        let _ = std::fs::remove_file(&p);
+        let w = phai_database::Database::create(&p).unwrap();
+        w.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL); CREATE INDEX items_name ON items(name);", &[]).unwrap();
+        Some(w)
+    } else {
+        None
+    };
+    let words = ["ข้าว", "น้ำ", "ปลา", "ผัก", "ไก่", "หมู", "ไข่", "นม"];
     let run = |n: usize| {
+        if let Some(w) = &wdb {
+            w.execute("BEGIN", &[]).unwrap();
+            for i in 0..n as i64 {
+                let k = k.get() as i64 * 1_000_000 + i;
+                let name = format!("{}{}", words[(k % 8) as usize], (k * 7919) % 100_000);
+                w.execute(&sql, &[phai_database::Value::Text(name), phai_database::Value::Real(k as f64 / 4.0)]).unwrap();
+            }
+            w.execute("COMMIT", &[]).unwrap();
+            k.set(k.get() + 1);
+            return;
+        }
         for _ in 0..n {
             if sqlite {
                 let mut st = c.prepare(&sql).unwrap();

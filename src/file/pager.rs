@@ -8,7 +8,7 @@
 //! - **Page numbers are hashed with one multiplication.**
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::ErrorKind;
 use std::rc::Rc;
@@ -49,7 +49,7 @@ pub(crate) struct Pager {
     cache: RefCell<Cache>,
     /// The write transaction's pages, as they will be: readers see these first. Nothing reaches
     /// the file before the commit.
-    dirty: RefCell<BTreeMap<u32, Rc<[u8]>>>,
+    dirty: RefCell<HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>>,
     /// While a statement runs inside a transaction: each page it changed, as it was before the
     /// statement (None: not changed in this transaction before), and the page count then.
     undo: RefCell<Option<(HashMap<u32, Option<Rc<[u8]>>, BuildHasherDefault<PageHasher>>, u32)>>,
@@ -98,7 +98,7 @@ impl Pager {
             page_count: Cell::new(page_count),
             orig_count: Cell::new(page_count),
             cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity, next_in_order: 0, scratch: Vec::new() }),
-            dirty: RefCell::new(BTreeMap::new()),
+            dirty: RefCell::new(HashMap::default()),
             undo: RefCell::new(None),
             wal: RefCell::new(None),
         }
@@ -261,8 +261,11 @@ impl Pager {
         self.orig_count.set(count);
     }
 
+    /// The transaction's pages, in page order (kept in a hash map for speed, sorted here once).
     pub(crate) fn dirty_pages(&self) -> Vec<(u32, Rc<[u8]>)> {
-        self.dirty.borrow().iter().map(|(n, p)| (*n, p.clone())).collect()
+        let mut v: Vec<(u32, Rc<[u8]>)> = self.dirty.borrow().iter().map(|(n, p)| (*n, p.clone())).collect();
+        v.sort_unstable_by_key(|(n, _)| *n);
+        v
     }
 
     pub(crate) fn has_changes(&self) -> bool {
