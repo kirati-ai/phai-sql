@@ -962,3 +962,28 @@ measuring, or the old benchmark runs.
     too, since their values were written without being computed.
   - A dialect contract is to be written before stage 5.
 - 84 tests pass.
+
+## Rename to phai-sql: two steps left for the owner
+
+The crate, code, tests, docs and Studio's docs are renamed (commits 68d59f0 here, 5d0d93a in
+Studio). Two steps couldn't be done from inside the session that had the folder open:
+
+1. **The folder.** Close every program using it (Claude sessions, editors, terminals in it),
+   then run in PowerShell:
+   ```powershell
+   Rename-Item D:\Project.Rust\phai-database phai-sql
+   ```
+2. **The GitHub repo.** At https://github.com/kirati-ai/phai-database go to Settings, set
+   Repository name to `phai-sql`, then Rename. GitHub redirects the old address, so pushing
+   keeps working either way. Then point the local copy at the new name:
+   ```powershell
+   git -C D:\Project.Rust\phai-sql remote set-url origin https://github.com/kirati-ai/phai-sql.git
+   ```
+
+**State at the time:**
+- Local `main` is ahead of GitHub. The last push was abc146b. Push only when the owner says so.
+- After the two steps, check:
+  - `git remote -v` names phai-sql;
+  - `cargo test --offline --release` passes (84 tests);
+  - this file is at `D:\Project.Rust\phai-sql\HANDOFF.md`.
+- Once that's done, delete this section.
