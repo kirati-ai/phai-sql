@@ -1,5 +1,6 @@
 //! How fast phai-database reads compared with SQLite on the same file:
-//! `cargo run --release --example bench_db -- [rows, default 1000000]`
+//! `cargo run --release --example bench_db -- [rows, default 1000000] [--exclusive] [--mem]`
+//! (`--exclusive`: both keep their locks between statements.)
 //! The table: id INTEGER PRIMARY KEY, a Thai name (indexed), a price, a date.
 
 use phai_database::{Database, Value};
@@ -30,7 +31,7 @@ fn peak_mb() -> f64 {
 }
 
 fn main() {
-    let rows: i64 = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(1_000_000);
+    let rows: i64 = std::env::args().skip(1).find_map(|n| n.parse().ok()).unwrap_or(1_000_000);
     if std::env::args().any(|a| a == "--mem") {
         // phai-database alone, so the peak is its own: the heaviest reads, streamed.
         let path = std::env::temp_dir().join(format!("phai-bench-{rows}.db"));
@@ -73,6 +74,13 @@ fn main() {
     }
     let c = Connection::open(&path).unwrap();
     let db = Database::open(&path).unwrap();
+    // --exclusive: both keep their locks between statements (locking_mode = EXCLUSIVE), as a
+    // program that has the file to itself may.
+    if std::env::args().any(|a| a == "--exclusive") {
+        c.execute_batch("PRAGMA locking_mode = EXCLUSIVE").unwrap();
+        db.set_exclusive_locking(true);
+        println!("both in exclusive locking mode");
+    }
     let mid = rows / 2;
     let probes: Vec<(&str, String)> = vec![
         ("look up by id", format!("SELECT * FROM items WHERE id = {mid}")),

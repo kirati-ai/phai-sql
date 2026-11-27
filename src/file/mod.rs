@@ -7,6 +7,7 @@ pub(crate) mod btree;
 pub(crate) mod journal;
 pub(crate) mod pager;
 pub(crate) mod record;
+pub(crate) mod wal;
 pub(crate) mod write;
 
 /// A big-endian u16 at `at`, or None past the end.

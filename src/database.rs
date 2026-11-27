@@ -2,8 +2,9 @@
 //! transactions that reach the file through a rollback journal.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use crate::error::{corrupt, Error, Result};
 use crate::file::btree::Scan;
@@ -11,7 +12,7 @@ use crate::file::header::{Header, TextEncoding, MAGIC, PHAI_APPLICATION_ID};
 use crate::file::pager::Pager;
 use crate::file::{journal, record};
 use crate::schema::{self, Affinity, Index, Table, View};
-use crate::storage::Storage;
+use crate::storage::{Lock, Storage};
 use crate::value::Value;
 pub use crate::sql::exec::QueryResult;
 
@@ -24,6 +25,96 @@ pub const DEFAULT_CACHE_PAGES: usize = 2000;
 /// The SQLite version number phai-database writes into the header of files it changes (offset
 /// 96). It is the file format's version, which phai-database follows.
 const WRITER_VERSION: u32 = 3_046_001;
+
+/// How long a statement waits by default for another program's lock before it gives up with
+/// [`Error::Busy`]: 5 seconds.
+pub const DEFAULT_BUSY_TIMEOUT_MS: u64 = 5000;
+
+/// The waits between tries for a lock, as SQLite's busy handler waits, in milliseconds.
+const DELAYS: [u64; 12] = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100];
+
+/// Waits a little before the next try for a lock; false once `timeout_ms` has gone by.
+fn wait_more(start: Instant, tries: &mut usize, timeout_ms: u64) -> bool {
+    let spent = start.elapsed().as_millis() as u64;
+    if spent >= timeout_ms {
+        return false;
+    }
+    let d = DELAYS[(*tries).min(DELAYS.len() - 1)].min(timeout_ms - spent);
+    *tries += 1;
+    std::thread::sleep(Duration::from_millis(d.max(1)));
+    true
+}
+
+/// A file operation tried again for a while when it fails the way Windows fails while a virus
+/// scanner or the search indexer has the file open for a moment (access denied, sharing or lock
+/// violation), as SQLite's os_win.c does.
+fn retry_io<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 0u64;
+    loop {
+        match f() {
+            Err(e) if tries < 10 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25 * tries));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Deletes a journal; one that is already gone is fine.
+fn remove_journal(path: &Path) -> std::io::Result<()> {
+    retry_io(|| match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    })
+}
+
+const WAL_READ_ONLY: &str = "it is in WAL mode, which phai-database reads but doesn't write yet";
+
+fn busy() -> Error {
+    Error::Busy("another program is using the file".into())
+}
+
+/// Rolls back a transaction another program left cut off (a hot journal), as SQLite does on its
+/// next read. Called holding SHARED. Ok(true): played back (the lock is SHARED again); Ok(false):
+/// nothing to do; None: someone else holds a lock in the way, so try again later.
+fn recover(storage: &dyn Storage, jpath: Option<&Path>) -> Result<Option<bool>> {
+    let Some(jpath) = jpath else { return Ok(Some(false)) };
+    let hot = |s: &dyn Storage| -> Result<bool> {
+        // Almost always there is no journal: that is answered without opening anything.
+        if !crate::storage::file_len(jpath).is_some_and(|l| l > 0) {
+            return Ok(false);
+        }
+        let Ok(j) = crate::storage::FileStorage::open_read_only(jpath) else { return Ok(false) };
+        // A journal is only hot when no one is in the middle of writing: its writer holds RESERVED.
+        Ok(journal::is_hot(&j) && !s.reserved_elsewhere()?)
+    };
+    if !hot(storage)? {
+        return Ok(Some(false));
+    }
+    if !storage.writable() {
+        return Err(Error::Unsupported(
+            "a transaction was cut off (a hot journal is beside it). Open it for writing, or with SQLite, to roll the transaction back".into(),
+        ));
+    }
+    if !storage.lock(Lock::Exclusive)? {
+        storage.unlock(Lock::Shared)?;
+        return Ok(None);
+    }
+    let r = (|| -> Result<bool> {
+        // Someone may have rolled it back between the look and the lock.
+        let Ok(j) = crate::storage::FileStorage::open_read_only(jpath) else { return Ok(false) };
+        if !journal::is_hot(&j) {
+            return Ok(false);
+        }
+        journal::play_back(&j, storage)?;
+        drop(j);
+        remove_journal(jpath)?;
+        Ok(true)
+    })();
+    storage.unlock(Lock::Shared)?;
+    r.map(Some)
+}
 
 /// The tables, indexes and views, as sqlite_schema lists them.
 #[derive(Clone, Debug, Default)]
@@ -41,12 +132,26 @@ pub struct Database {
     pager: Pager,
     header: RefCell<Header>,
     schema: RefCell<Rc<Schema>>,
-    /// The rollback journal's path, for a file opened for writing.
+    /// The file's path, and its rollback journal's (none for storage that isn't a file).
+    path: Option<PathBuf>,
     journal: Option<PathBuf>,
     /// Why this database can't be written, if it can't.
     read_only: Option<String>,
     /// Inside BEGIN ... COMMIT.
     explicit: Cell<bool>,
+    /// The lock this connection holds on the file.
+    held: Cell<Lock>,
+    /// Reads in progress (a query running, a Rows not yet dropped): SHARED stays while any is.
+    readers: Cell<u32>,
+    /// How long to wait for another program's lock.
+    busy_ms: Cell<u64>,
+    /// Locks are kept once taken (SQLite's locking_mode = EXCLUSIVE).
+    keep_locks: Cell<bool>,
+    /// Bytes 24..44 of the header when this connection last read the file: the change counter,
+    /// the size, the freelist and the schema cookie. Another program's commit changes them.
+    seen: Cell<[u8; 20]>,
+    /// The cache can't be trusted (a commit failed halfway): read everything again.
+    stale: Cell<bool>,
     /// Statements already parsed, by their text.
     pub(crate) parsed: RefCell<std::collections::HashMap<String, Rc<Vec<crate::sql::ast::Stmt>>>>,
     /// What writing needs to know about each table, worked out once (cleared when the schema
@@ -73,56 +178,25 @@ fn side(path: &std::path::Path, ext: &str) -> PathBuf {
 impl Database {
     /// Opens a SQLite or `.phdb` file for reading.
     ///
-    /// Refused, with the reason: a file whose newest changes are still in its `-wal` file (stage 4
-    /// reads those), and a file with a hot journal (a transaction that was cut off; opening it
-    /// for writing rolls that back).
+    /// A file in WAL mode is read with the changes still in its `-wal` file, while other programs
+    /// go on using it. Refused, with the reason: a file with a hot journal (a transaction that was
+    /// cut off; opening it for writing rolls that back).
     #[cfg(any(windows, unix))]
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Database> {
         let path = path.as_ref();
-        Self::refuse_wal(path)?;
-        if let Ok(j) = crate::storage::FileStorage::open_read_only(&side(path, "-journal")) {
-            if journal::is_hot(&j) {
-                return Err(Error::Unsupported(
-                    "a transaction was cut off (a hot journal is beside it). Open it for writing, or with SQLite, to roll the transaction back".into(),
-                ));
-            }
-        }
-        Database::from_storage(Box::new(crate::storage::FileStorage::open_read_only(path)?), DEFAULT_CACHE_PAGES)
-    }
-
-    #[cfg(any(windows, unix))]
-    fn refuse_wal(path: &std::path::Path) -> Result<()> {
-        if std::fs::metadata(side(path, "-wal")).is_ok_and(|m| m.len() > 0) {
-            return Err(Error::Unsupported(
-                "the newest changes are still in the -wal file beside it (WAL mode, read from stage 4). Close the program using it, or open it once with SQLite, so they are written into the file".into(),
-            ));
-        }
-        Ok(())
+        Database::build(Box::new(crate::storage::FileStorage::open_read_only(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()))
     }
 
     /// Opens a SQLite or `.phdb` file for reading and writing. A transaction that was cut off
     /// (a hot journal beside the file) is rolled back first, as SQLite does.
     ///
-    /// No locks are taken yet (stage 4): only one program may write to the file at a time.
+    /// Other programs - SQLite among them - may use the file at the same time: phai-database takes
+    /// the same locks SQLite takes, so readers see whole transactions and one program writes at a
+    /// time.
     #[cfg(any(windows, unix))]
     pub fn open_writable(path: impl AsRef<std::path::Path>) -> Result<Database> {
         let path = path.as_ref();
-        Self::refuse_wal(path)?;
-        let storage = crate::storage::FileStorage::open_read_write(path)?;
-        let jpath = side(path, "-journal");
-        if let Ok(j) = crate::storage::FileStorage::open_read_only(&jpath) {
-            if journal::is_hot(&j) {
-                journal::play_back(&j, &storage)?;
-                drop(j);
-                std::fs::remove_file(&jpath)?;
-            } else if j.len().unwrap_or(0) == 0 {
-                drop(j);
-                let _ = std::fs::remove_file(&jpath);
-            }
-        }
-        let mut db = Database::from_storage(Box::new(storage), DEFAULT_CACHE_PAGES)?;
-        db.journal = Some(jpath);
-        Ok(db)
+        Database::build(Box::new(crate::storage::FileStorage::open_read_write(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()))
     }
 
     /// Makes a new, empty `.phdb` (a SQLite 3 file marked as Phai's) and opens it for writing.
@@ -144,13 +218,49 @@ impl Database {
 
     /// Opens a database on any storage, with a cache of `cache_pages` pages.
     pub fn from_storage(storage: Box<dyn Storage>, cache_pages: usize) -> Result<Database> {
+        Database::build(storage, cache_pages, None)
+    }
+
+    /// Opens a database holding SHARED while it reads the header and the schema, after rolling
+    /// back a cut-off transaction.
+    fn build(storage: Box<dyn Storage>, cache_pages: usize, path: Option<PathBuf>) -> Result<Database> {
+        #[cfg(any(windows, unix))]
+        let jpath = path.as_deref().map(|p| side(p, "-journal"));
+        #[cfg(not(any(windows, unix)))]
+        let jpath: Option<PathBuf> = None;
+        let start = Instant::now();
+        let mut tries = 0;
+        loop {
+            if storage.lock(Lock::Shared)? {
+                match recover(&*storage, jpath.as_deref()) {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {}
+                    Err(e) => {
+                        storage.unlock(Lock::None)?;
+                        return Err(e);
+                    }
+                }
+                storage.unlock(Lock::None)?;
+            }
+            if !wait_more(start, &mut tries, DEFAULT_BUSY_TIMEOUT_MS) {
+                return Err(busy());
+            }
+        }
+        // read_open gives the storage back on failure only by dropping it, which unlocks.
+        let db = Database::read_open(storage, cache_pages, path, jpath)?;
+        db.held.set(Lock::Shared);
+        db.unlock_if_idle();
+        Ok(db)
+    }
+
+    fn read_open(storage: Box<dyn Storage>, cache_pages: usize, path: Option<PathBuf>, journal: Option<PathBuf>) -> Result<Database> {
         let len = storage.len()?;
         if len < 100 {
             return Err(Error::NotADatabase(format!("it is {len} bytes, shorter than a SQLite header")));
         }
         let mut h = [0u8; 100];
         storage.read_at(0, &mut h)?;
-        let header = Header::parse(&h)?;
+        let mut header = Header::parse(&h)?;
         let file_pages = u32::try_from(len / u64::from(header.page_size)).map_err(|_| corrupt("more pages than a SQLite file can have"))?;
         if file_pages == 0 {
             return Err(corrupt("the file is shorter than one page"));
@@ -161,27 +271,53 @@ impl Database {
         } else if header.largest_root != 0 {
             Some("it uses auto-vacuum, whose pointer-map pages phai-database doesn't keep yet".to_string())
         } else if header.wal() {
-            Some("it is in WAL mode (written from stage 4)".to_string())
+            Some(WAL_READ_ONLY.to_string())
         } else {
             None
         };
         let pager = Pager::new(storage, header.page_size as usize, page_count, cache_pages);
+        if let (true, Some(p)) = (header.wal(), &path) {
+            // WAL mode: the newest pages are in the -wal. Read through a snapshot of it.
+            pager.set_wal(crate::file::wal::Wal::open(p, header.page_size as usize)?);
+            let start = Instant::now();
+            let mut tries = 0;
+            while !pager.wal_begin_read()? {
+                if !wait_more(start, &mut tries, DEFAULT_BUSY_TIMEOUT_MS) {
+                    return Err(busy());
+                }
+            }
+            pager.reset(pager.wal_page_count().unwrap_or(page_count));
+            header = Header::parse(pager.page(1)?[..100].try_into().expect("100 bytes"))?;
+        }
         let schema = load_schema(&pager, &header)?;
         Ok(Database {
             temp_memory: Cell::new(DEFAULT_TEMP_MEMORY),
             pager,
             header: RefCell::new(header),
             schema: RefCell::new(Rc::new(schema)),
-            journal: None,
+            path,
+            journal,
             read_only,
             explicit: Cell::new(false),
+            held: Cell::new(Lock::None),
+            readers: Cell::new(0),
+            busy_ms: Cell::new(DEFAULT_BUSY_TIMEOUT_MS),
+            keep_locks: Cell::new(false),
+            seen: Cell::new(h[24..44].try_into().expect("20 bytes")),
+            stale: Cell::new(false),
             parsed: RefCell::new(std::collections::HashMap::new()),
             memo: RefCell::new(std::collections::HashMap::new()),
         })
     }
 
+    /// The file's header, read again if another program changed the file.
     pub fn header(&self) -> Header {
+        self.refresh_quietly();
         self.header.borrow().clone()
+    }
+
+    pub(crate) fn cached_header(&self) -> std::cell::Ref<'_, Header> {
+        self.header.borrow()
     }
 
     pub(crate) fn pager(&self) -> &Pager {
@@ -201,9 +337,222 @@ impl Database {
         self.temp_memory.get()
     }
 
+    /// How long a statement waits for another program's lock before it fails with
+    /// [`Error::Busy`] (SQLite's busy timeout). 0: don't wait.
+    pub fn set_busy_timeout(&self, ms: u64) {
+        self.busy_ms.set(ms);
+    }
+
+    pub fn busy_timeout(&self) -> u64 {
+        self.busy_ms.get()
+    }
+
+    /// For a program that has the file to itself (SQLite's `PRAGMA locking_mode = EXCLUSIVE`):
+    /// the first read takes SHARED and the first write EXCLUSIVE, and they are kept until this is
+    /// turned off or the database is closed. Other programs may read until the first write, and
+    /// can't afterwards. Each statement then skips taking the lock, looking for a hot journal
+    /// (about 20 us on Windows) and checking the header, which is most of a lookup's time.
+    pub fn set_exclusive_locking(&self, on: bool) {
+        self.keep_locks.set(on);
+        if !on {
+            self.unlock_if_idle();
+        }
+    }
+
+    // ------------------------------------------------------------ locks
+
+    /// Starts a read: SHARED is taken (waiting for a writer that is committing) unless this
+    /// connection holds a lock already, and what another program changed since the last read is
+    /// noticed. The guard ends the read.
+    pub(crate) fn begin_read(&self) -> Result<ReadGuard<'_>> {
+        if !self.reading() {
+            self.take_shared(true)?;
+        }
+        self.readers.set(self.readers.get() + 1);
+        Ok(ReadGuard { db: self })
+    }
+
+    /// For the accessors that can't fail: notices other programs' changes if the file is free
+    /// right now, else keeps what it knows.
+    fn refresh_quietly(&self) {
+        if !self.reading() && self.take_shared(false).is_ok() {
+            self.unlock_if_idle();
+        }
+    }
+
+    /// A read can go on as it is: SHARED held, and in WAL mode a read lock in the -shm too.
+    fn reading(&self) -> bool {
+        self.held.get() >= Lock::Shared && (!self.pager.is_wal() || self.pager.wal_reading())
+    }
+
+    /// Takes SHARED, rolls back a cut-off transaction, and reads the header again.
+    fn take_shared(&self, wait: bool) -> Result<()> {
+        let s = self.pager.storage();
+        let start = Instant::now();
+        let mut tries = 0;
+        let timeout = if wait { self.busy_ms.get() } else { 0 };
+        let had = self.held.get();
+        if had == Lock::None {
+            loop {
+                if s.lock(Lock::Shared)? {
+                    match recover(s, self.journal.as_deref()) {
+                        Ok(Some(played)) => {
+                            if played {
+                                self.stale.set(true);
+                            }
+                            break;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            s.unlock(Lock::None)?;
+                            return Err(e);
+                        }
+                    }
+                    s.unlock(Lock::None)?;
+                }
+                if !wait_more(start, &mut tries, timeout) {
+                    return Err(busy());
+                }
+            }
+            self.held.set(Lock::Shared);
+        }
+        let r = self.notice_changes(start, &mut tries, timeout);
+        if r.is_err() {
+            self.pager.wal_end_read();
+            if had == Lock::None && !self.pager.is_wal() {
+                self.held.set(Lock::None);
+                s.unlock(Lock::None)?;
+            }
+        }
+        r
+    }
+
+    /// Holding SHARED: in WAL mode takes a read lock in the -shm as well (going into WAL mode if
+    /// another program switched the file to it). Then compares what the file holds with what this
+    /// connection last saw - the header's change counter in rollback mode, the wal-index in WAL
+    /// mode - and if another program committed, the cached pages go and the header (and, if its
+    /// cookie moved, the schema) is read again.
+    fn notice_changes(&self, start: Instant, tries: &mut usize, timeout: u64) -> Result<()> {
+        let s = self.pager.storage();
+        let ps = self.pager.page_size();
+        let file_count = |h: &Header| -> Result<u32> { Ok(if h.page_count_valid() { h.page_count } else { (s.len()? / ps as u64) as u32 }) };
+        if !self.pager.is_wal() {
+            let mut h = [0u8; 100];
+            s.read_at(0, &mut h)?;
+            let now: [u8; 20] = h[24..44].try_into().expect("20 bytes");
+            if now == self.seen.get() && !self.stale.get() {
+                return Ok(());
+            }
+            let header = Header::parse(&h)?;
+            if header.page_size as usize != ps {
+                return Err(Error::Unsupported("another program changed the file's page size (VACUUM): open it again".into()));
+            }
+            match (&self.path, header.wal()) {
+                (Some(p), true) => {
+                    // Another program switched the file to WAL mode.
+                    self.pager.set_wal(crate::file::wal::Wal::open(p, ps)?);
+                    self.stale.set(true);
+                }
+                _ => {
+                    self.pager.reset(file_count(&header)?);
+                    self.apply_header(header)?;
+                    self.seen.set(now);
+                    return Ok(());
+                }
+            }
+        }
+        while !self.pager.wal_begin_read()? {
+            if !wait_more(start, tries, timeout) {
+                return Err(busy());
+            }
+        }
+        if !self.pager.wal_changed() && !self.stale.get() {
+            return Ok(());
+        }
+        let count = match self.pager.wal_page_count() {
+            Some(n) => n,
+            None => {
+                let mut h = [0u8; 100];
+                s.read_at(0, &mut h)?;
+                file_count(&Header::parse(&h)?)?
+            }
+        };
+        self.pager.reset(count);
+        let header = Header::parse(self.pager.page(1)?[..100].try_into().expect("100 bytes"))?;
+        if header.page_size as usize != ps {
+            return Err(Error::Unsupported("another program changed the file's page size (VACUUM): open it again".into()));
+        }
+        self.apply_header(header)
+    }
+
+    /// A header read again: kept, and the schema read again if its cookie moved.
+    fn apply_header(&self, header: Header) -> Result<()> {
+        let cookie_moved = header.schema_cookie != self.header.borrow().schema_cookie || self.stale.get();
+        *self.header.borrow_mut() = header;
+        if cookie_moved {
+            let h = self.header.borrow().clone();
+            *self.schema.borrow_mut() = Rc::new(load_schema(&self.pager, &h)?);
+            self.memo.borrow_mut().clear();
+        }
+        self.stale.set(false);
+        Ok(())
+    }
+
+    /// Takes RESERVED before a statement changes anything: one writer at a time, readers still
+    /// welcome.
+    pub(crate) fn begin_write(&self) -> Result<()> {
+        let s = self.pager.storage();
+        match self.held.get() {
+            Lock::Reserved | Lock::Exclusive => return Ok(()),
+            Lock::Shared => {
+                // Already reading in this transaction. Waiting here could wait forever on a writer
+                // that waits for this read to end, so (as SQLite does) it fails at once.
+                if s.lock(Lock::Reserved)? {
+                    self.held.set(Lock::Reserved);
+                    return Ok(());
+                }
+                return Err(Error::Busy("another program is writing; end this transaction and try again".into()));
+            }
+            Lock::None => {}
+        }
+        let start = Instant::now();
+        let mut tries = 0;
+        loop {
+            self.take_shared(true)?;
+            if s.lock(Lock::Reserved)? {
+                self.held.set(Lock::Reserved);
+                return Ok(());
+            }
+            s.unlock(Lock::None)?;
+            self.held.set(Lock::None);
+            if !wait_more(start, &mut tries, self.busy_ms.get()) {
+                return Err(busy());
+            }
+        }
+    }
+
+    /// Lowers the lock as far as what is still going on allows: nothing outside a transaction
+    /// with no read in progress, SHARED while a read is. In WAL mode SHARED stays while the file is
+    /// open, as SQLite's connections keep it (so the last one closing knows it is the last), and
+    /// the read lock in the -shm goes when no read is in progress.
+    pub(crate) fn unlock_if_idle(&self) {
+        if self.explicit.get() || self.keep_locks.get() {
+            return;
+        }
+        if self.readers.get() == 0 {
+            self.pager.wal_end_read();
+        }
+        let to = if self.readers.get() > 0 || self.pager.is_wal() { Lock::Shared } else { Lock::None };
+        if self.held.get() > to {
+            let _ = self.pager.storage().unlock(to);
+            self.held.set(to);
+        }
+    }
+
     /// Runs a SELECT (or MySQL's SHOW TABLES / SHOW COLUMNS / DESCRIBE) and gives all its rows.
     /// `params` fill `?`, `?N`, `:name`, `@name` and `$name` in order.
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<QueryResult> {
+        let _read = self.begin_read()?;
         let mut rows = Vec::new();
         let columns = crate::sql::exec::run(self, sql, params, &mut |r| {
             rows.push(r.to_vec());
@@ -215,6 +564,7 @@ impl Database {
     /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
     /// columns' names.
     pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+        let _read = self.begin_read()?;
         crate::sql::exec::run(self, sql, params, f)
     }
 
@@ -232,52 +582,84 @@ impl Database {
 
     /// The tables, in the order sqlite_schema lists them (virtual ones included, marked
     /// unsupported).
+    /// (These five read the schema again first if another program changed it.)
     pub fn tables(&self) -> Vec<Table> {
-        self.schema.borrow().tables.clone()
+        self.refresh_quietly();
+        self.cached_tables()
     }
 
     pub fn indexes(&self) -> Vec<Index> {
-        self.schema.borrow().indexes.clone()
+        self.refresh_quietly();
+        self.cached_indexes()
     }
 
     pub fn views(&self) -> Vec<View> {
-        self.schema.borrow().views.clone()
+        self.refresh_quietly();
+        self.cached_views()
     }
 
     /// A table by name, ignoring ASCII case as SQLite does.
     pub fn table(&self, name: &str) -> Option<Table> {
-        self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()
+        self.refresh_quietly();
+        self.cached_table(name)
     }
 
     pub fn index(&self, name: &str) -> Option<Index> {
+        self.refresh_quietly();
+        self.cached_index(name)
+    }
+
+    pub(crate) fn cached_tables(&self) -> Vec<Table> {
+        self.schema.borrow().tables.clone()
+    }
+
+    pub(crate) fn cached_indexes(&self) -> Vec<Index> {
+        self.schema.borrow().indexes.clone()
+    }
+
+    pub(crate) fn cached_views(&self) -> Vec<View> {
+        self.schema.borrow().views.clone()
+    }
+
+    pub(crate) fn cached_table(&self, name: &str) -> Option<Table> {
+        self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()
+    }
+
+    pub(crate) fn cached_index(&self, name: &str) -> Option<Index> {
         self.schema.borrow().indexes.iter().find(|i| i.name.eq_ignore_ascii_case(name)).cloned()
     }
 
     /// Every row of a table, in rowid order (primary key order for WITHOUT ROWID), read as they
-    /// are needed.
+    /// are needed. The file stays locked for reading (SHARED) until the Rows is dropped.
     pub fn rows(&self, table: &str) -> Result<Rows<'_>> {
-        let t = self.table(table).ok_or_else(|| Error::NoSuchTable(table.into()))?;
+        let read = self.begin_read()?;
+        let t = self.cached_table(table).ok_or_else(|| Error::NoSuchTable(table.into()))?;
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
-        let h = self.header();
-        Ok(Rows { scan: Scan::new(&self.pager, h.usable_size() as usize, t.root, t.without_rowid), table: t, enc: h.text_encoding })
+        let (usable, enc) = (self.header.borrow().usable_size() as usize, self.header.borrow().text_encoding);
+        Ok(Rows { scan: Scan::new(&self.pager, usable, t.root, t.without_rowid), table: t, enc, _read: read })
     }
 
     /// Every entry of an index in key order, as stored: the indexed values, then the rowid (or
-    /// the primary key for a WITHOUT ROWID table). No affinity is applied.
+    /// the primary key for a WITHOUT ROWID table). No affinity is applied. The file stays locked
+    /// for reading until it is dropped.
     pub fn index_entries(&self, index: &str) -> Result<IndexEntries<'_>> {
-        let i = self.index(index).ok_or_else(|| Error::NoSuchTable(index.into()))?;
+        let read = self.begin_read()?;
+        let i = self.cached_index(index).ok_or_else(|| Error::NoSuchTable(index.into()))?;
         if i.root == 0 {
             return Err(Error::Unsupported(format!("index {} has no pages", i.name)));
         }
-        let h = self.header();
-        Ok(IndexEntries { scan: Scan::new(&self.pager, h.usable_size() as usize, i.root, true), enc: h.text_encoding })
+        let (usable, enc) = (self.header.borrow().usable_size() as usize, self.header.borrow().text_encoding);
+        Ok(IndexEntries { scan: Scan::new(&self.pager, usable, i.root, true), enc, _read: read })
     }
 
     // ------------------------------------------------------------ writing
 
     pub(crate) fn check_writable(&self) -> Result<()> {
+        if self.pager.is_wal() && self.read_only.is_none() {
+            return Err(Error::Unsupported(format!("this database can't be written: {WAL_READ_ONLY}")));
+        }
         match &self.read_only {
             Some(why) => Err(Error::Unsupported(format!("this database can't be written: {why}"))),
             None => Ok(()),
@@ -315,8 +697,19 @@ impl Database {
     /// pages into the file and flushed, the journal deleted.
     pub(crate) fn commit(&self) -> Result<()> {
         if !self.pager.has_changes() {
+            self.unlock_if_idle();
             return Ok(());
         }
+        // Readers must be gone before the file changes under them: PENDING keeps new ones out
+        // while those already reading finish.
+        let start = Instant::now();
+        let mut tries = 0;
+        while !self.pager.storage().lock(Lock::Exclusive)? {
+            if !wait_more(start, &mut tries, self.busy_ms.get()) {
+                return Err(Error::Busy("other programs are still reading the file".into()));
+            }
+        }
+        self.held.set(Lock::Exclusive);
         // The header: the change counter, the size, and the version that wrote it.
         let mut p1 = self.pager.page(1)?.to_vec();
         let counter = u32::from_be_bytes(p1[24..28].try_into().expect("4 bytes")).wrapping_add(1);
@@ -329,11 +722,14 @@ impl Database {
         let orig = self.pager.orig_count();
         let dirty = self.pager.dirty_pages();
         let db = self.pager.storage();
+        // From here a failure may leave the file half written (its journal hot): read it all
+        // again next time.
+        self.stale.set(true);
         if let Some(jpath) = &self.journal {
             let originals = dirty.iter().filter(|(n, _)| *n <= orig).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
-            let j = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath)?;
+            let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
             drop(j);
-            let jf = crate::storage::FileStorage::open_read_write(jpath)?;
+            let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
             journal::write(&jf, ps, orig, &originals)?;
             drop(jf);
         }
@@ -347,17 +743,24 @@ impl Database {
         db.sync()?;
         if let Some(jpath) = &self.journal {
             crate::testing::before_other()?;
-            std::fs::remove_file(jpath)?;
+            remove_journal(jpath)?;
         }
         self.pager.committed();
-        *self.header.borrow_mut() = Header::parse(self.pager.page(1)?[..100].try_into().expect("100 bytes"))?;
+        let p1 = self.pager.page(1)?;
+        self.seen.set(p1[24..44].try_into().expect("20 bytes"));
+        self.stale.set(false);
+        *self.header.borrow_mut() = Header::parse(p1[..100].try_into().expect("100 bytes"))?;
+        self.unlock_if_idle();
         Ok(())
     }
 
-    /// Drops the transaction's changes.
+    /// Drops the transaction's changes and, outside BEGIN ... COMMIT, its locks.
     pub(crate) fn rollback(&self) -> Result<()> {
         self.pager.rolled_back();
-        self.reload_schema()
+        // After a commit that failed halfway, the file is read again on the next read instead.
+        let r = if self.stale.get() { Ok(()) } else { self.reload_schema() };
+        self.unlock_if_idle();
+        r
     }
 }
 
@@ -419,11 +822,24 @@ fn load_schema(pager: &Pager, header: &Header) -> Result<Schema> {
     Ok(s)
 }
 
+/// A read in progress: while any is, the connection keeps SHARED.
+pub(crate) struct ReadGuard<'a> {
+    db: &'a Database,
+}
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        self.db.readers.set(self.db.readers.get() - 1);
+        self.db.unlock_if_idle();
+    }
+}
+
 /// The rows of one table.
 pub struct Rows<'a> {
     scan: Scan<'a>,
     table: Table,
     enc: TextEncoding,
+    _read: ReadGuard<'a>,
 }
 
 impl Iterator for Rows<'_> {
@@ -471,6 +887,7 @@ pub(crate) fn assemble(t: &Table, rowid: i64, mut stored: Vec<Value>) -> Result<
 pub struct IndexEntries<'a> {
     scan: Scan<'a>,
     enc: TextEncoding,
+    _read: ReadGuard<'a>,
 }
 
 impl Iterator for IndexEntries<'_> {

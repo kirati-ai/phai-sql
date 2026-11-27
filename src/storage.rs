@@ -1,8 +1,21 @@
 //! What the pages are read from and written to: a file, or bytes in memory (tests, fuzzing,
-//! later the browser's OPFS). Locks between programs come with stage 4.
+//! later the browser's OPFS). Files take the locks SQLite takes, so other programs can use them at
+//! the same time.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
+
+/// SQLite's locks on a database file (sqlite.org/lockingv3.html), in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lock {
+    None,
+    /// Reading: any number may hold it.
+    Shared,
+    /// About to write: one at a time, readers still welcome.
+    Reserved,
+    /// Writing the file: no one else.
+    Exclusive,
+}
 
 fn read_only() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "opened for reading only")
@@ -26,6 +39,74 @@ pub trait Storage {
     fn writable(&self) -> bool {
         false
     }
+    /// Tries once to raise this handle's lock to `level`. False: another program holds a lock
+    /// in the way (busy).
+    fn lock(&self, _level: Lock) -> io::Result<bool> {
+        Ok(true)
+    }
+    /// Lowers this handle's lock to `level`.
+    fn unlock(&self, _level: Lock) -> io::Result<()> {
+        Ok(())
+    }
+    /// Whether another program holds the RESERVED lock (a hot journal is only hot without one).
+    fn reserved_elsewhere(&self) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+// The bytes SQLite locks, past 1 GB so they never hold data: PENDING, RESERVED, then a 510-byte
+// range for SHARED.
+#[cfg(windows)]
+const PENDING_BYTE: u64 = 0x4000_0000;
+#[cfg(windows)]
+const RESERVED_BYTE: u64 = PENDING_BYTE + 1;
+#[cfg(windows)]
+const SHARED_FIRST: u64 = PENDING_BYTE + 2;
+#[cfg(windows)]
+const SHARED_SIZE: u64 = 510;
+
+/// A byte range locked or unlocked with LockFileEx / UnlockFileEx, as SQLite's os_win.c does.
+#[cfg(windows)]
+fn win_lock(file: &std::fs::File, off: u64, len: u64, exclusive: bool) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+    ov.Anonymous.Anonymous.Offset = off as u32;
+    ov.Anonymous.Anonymous.OffsetHigh = (off >> 32) as u32;
+    let flags = LOCKFILE_FAIL_IMMEDIATELY | if exclusive { LOCKFILE_EXCLUSIVE_LOCK } else { 0 };
+    unsafe { LockFileEx(file.as_raw_handle() as _, flags, 0, len as u32, (len >> 32) as u32, &mut ov) != 0 }
+}
+
+#[cfg(windows)]
+fn win_unlock(file: &std::fs::File, off: u64, len: u64) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+    ov.Anonymous.Anonymous.Offset = off as u32;
+    ov.Anonymous.Anonymous.OffsetHigh = (off >> 32) as u32;
+    unsafe {
+        UnlockFileEx(file.as_raw_handle() as _, 0, len as u32, (len >> 32) as u32, &mut ov);
+    }
+}
+
+/// The length of a file, or None if there is none: asked of the file system without opening the
+/// file (GetFileAttributesExW, as SQLite's xAccess), which is what makes looking for a hot journal
+/// before every read cheap.
+#[cfg(windows)]
+pub(crate) fn file_len(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut data: WIN32_FILE_ATTRIBUTE_DATA = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, &mut data as *mut _ as *mut _) };
+    (ok != 0).then(|| (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow))
+}
+
+#[cfg(unix)]
+pub(crate) fn file_len(path: &std::path::Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|m| m.len())
 }
 
 /// A file on disk.
@@ -33,21 +114,65 @@ pub trait Storage {
 pub struct FileStorage {
     file: std::fs::File,
     writable: bool,
+    lock: Cell<Lock>,
+    /// Holding PENDING: on the way to EXCLUSIVE, new readers kept out.
+    pending: Cell<bool>,
 }
 
 #[cfg(any(windows, unix))]
 impl FileStorage {
     pub fn open_read_only(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::File::open(path)?, writable: false })
+        Ok(FileStorage { file: std::fs::File::open(path)?, writable: false, lock: Cell::new(Lock::None), pending: Cell::new(false) })
     }
 
     pub fn open_read_write(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).open(path)?, writable: true })
+        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+    }
+
+    /// The -shm file of a database in WAL mode: read and written, made if it isn't there.
+    pub(crate) fn open_shared_memory(path: &std::path::Path) -> io::Result<FileStorage> {
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+        Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+    }
+
+    /// Empties the file (the -shm, when this is the first connection).
+    pub(crate) fn clear(&self) -> io::Result<()> {
+        self.file.set_len(0)
+    }
+
+    /// Writes without the crash-test hooks (the -shm's read marks).
+    pub(crate) fn write_raw(&self, offset: u64, buf: &[u8]) -> io::Result<()> {
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_write(&self.file, buf, offset)?;
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::write_at(&self.file, buf, offset)?;
+        if n != buf.len() {
+            return Err(io::Error::other("short write"));
+        }
+        Ok(())
+    }
+
+    /// Tries once to lock bytes of the file (the -shm's locks), shared or exclusive.
+    pub(crate) fn lock_bytes(&self, off: u64, len: u64, exclusive: bool) -> bool {
+        #[cfg(windows)]
+        return win_lock(&self.file, off, len, exclusive);
+        #[cfg(not(windows))]
+        {
+            let _ = (off, len, exclusive);
+            true
+        }
+    }
+
+    pub(crate) fn unlock_bytes(&self, off: u64, len: u64) {
+        #[cfg(windows)]
+        win_unlock(&self.file, off, len);
+        #[cfg(not(windows))]
+        let _ = (off, len);
     }
 
     /// A new file (it must not exist yet).
     pub fn create_new(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?, writable: true })
+        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
     }
 }
 
@@ -106,6 +231,95 @@ impl Storage for FileStorage {
 
     fn writable(&self) -> bool {
         self.writable
+    }
+
+    #[cfg(windows)]
+    fn lock(&self, level: Lock) -> io::Result<bool> {
+        let f = &self.file;
+        if self.lock.get() == Lock::None && level >= Lock::Shared {
+            // SHARED: through PENDING, so a writer waiting for EXCLUSIVE keeps new readers out.
+            if !win_lock(f, PENDING_BYTE, 1, true) {
+                return Ok(false);
+            }
+            let ok = win_lock(f, SHARED_FIRST, SHARED_SIZE, false);
+            win_unlock(f, PENDING_BYTE, 1);
+            if !ok {
+                return Ok(false);
+            }
+            self.lock.set(Lock::Shared);
+        }
+        if self.lock.get() == Lock::Shared && level >= Lock::Reserved {
+            if !win_lock(f, RESERVED_BYTE, 1, true) {
+                return Ok(false);
+            }
+            self.lock.set(Lock::Reserved);
+        }
+        if self.lock.get() == Lock::Reserved && level == Lock::Exclusive {
+            if !self.pending.get() {
+                if !win_lock(f, PENDING_BYTE, 1, true) {
+                    return Ok(false);
+                }
+                self.pending.set(true);
+            }
+            // Trade the shared hold for the whole range, exclusive; if readers are still there,
+            // take the shared one back and try again later (PENDING stays, new readers wait).
+            win_unlock(f, SHARED_FIRST, SHARED_SIZE);
+            if !win_lock(f, SHARED_FIRST, SHARED_SIZE, true) {
+                if !win_lock(f, SHARED_FIRST, SHARED_SIZE, false) {
+                    return Err(io::Error::other("lost the shared lock"));
+                }
+                return Ok(false);
+            }
+            self.lock.set(Lock::Exclusive);
+        }
+        Ok(true)
+    }
+
+    #[cfg(windows)]
+    fn unlock(&self, level: Lock) -> io::Result<()> {
+        let f = &self.file;
+        let cur = self.lock.get();
+        if level >= cur {
+            return Ok(());
+        }
+        if cur == Lock::Exclusive {
+            win_unlock(f, SHARED_FIRST, SHARED_SIZE);
+            if level >= Lock::Shared && !win_lock(f, SHARED_FIRST, SHARED_SIZE, false) {
+                return Err(io::Error::other("could not keep a shared lock"));
+            }
+        }
+        if cur >= Lock::Reserved && level < Lock::Reserved {
+            win_unlock(f, RESERVED_BYTE, 1);
+        }
+        if level == Lock::None && cur >= Lock::Shared && cur != Lock::Exclusive {
+            win_unlock(f, SHARED_FIRST, SHARED_SIZE);
+        }
+        if self.pending.get() {
+            win_unlock(f, PENDING_BYTE, 1);
+            self.pending.set(false);
+        }
+        self.lock.set(level);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn reserved_elsewhere(&self) -> io::Result<bool> {
+        if self.lock.get() >= Lock::Reserved {
+            return Ok(false);
+        }
+        if win_lock(&self.file, RESERVED_BYTE, 1, true) {
+            win_unlock(&self.file, RESERVED_BYTE, 1);
+            Ok(false)
+        } else {
+            Ok(true)
+        }
+    }
+}
+
+#[cfg(any(windows, unix))]
+impl Drop for FileStorage {
+    fn drop(&mut self) {
+        let _ = self.unlock(Lock::None);
     }
 }
 

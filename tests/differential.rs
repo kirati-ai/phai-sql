@@ -323,21 +323,48 @@ fn a_big_blob_on_a_long_overflow_chain() {
 }
 
 #[test]
-fn wal_files_with_pending_changes_are_refused() {
+fn wal_files_are_read_with_their_pending_changes() {
     let p = temp("wal");
     let c = Connection::open(&p).unwrap();
-    c.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t(x); INSERT INTO t VALUES ('ยังอยู่ใน wal');").unwrap();
+    c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t(x); INSERT INTO t VALUES ('ยังอยู่ใน wal');").unwrap();
     // The connection is open, so the changes are still in the -wal file.
-    match Database::open(&p) {
-        Err(Error::Unsupported(why)) => assert!(why.contains("-wal"), "{why}"),
-        Err(e) => panic!("{e}"),
-        Ok(_) => panic!("a file with pending WAL changes was opened"),
-    }
-    // The last connection closing writes them into the file and removes the -wal.
-    drop(c);
     let db = Database::open(&p).unwrap();
     assert!(db.header().wal());
+    assert_eq!(db.query("SELECT x FROM t", &[]).unwrap().rows, vec![vec![Value::Text("ยังอยู่ใน wal".into())]]);
     assert_eq!(compare(&p), 1);
+    // More frames, a new table, then a checkpoint that copies them into the file: each is seen.
+    c.execute_batch("INSERT INTO t SELECT x || '!' FROM t; CREATE TABLE u(y); INSERT INTO u VALUES (1);").unwrap();
+    assert_eq!(db.query("SELECT count(*) FROM t", &[]).unwrap().rows[0][0], Value::Integer(2));
+    assert!(db.table("u").is_some());
+    c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO u VALUES (2);").unwrap();
+    assert_eq!(db.query("SELECT sum(y) FROM u", &[]).unwrap().rows[0][0], Value::Integer(3));
+    assert_eq!(compare(&p), 2);
+    assert!(db.execute("INSERT INTO u VALUES (3)", &[]).is_err(), "WAL mode isn't written yet");
+
+    // A copy of the file and its -wal with no -shm (nobody has built the wal-index): phai-database
+    // finds the committed frames by their checksums.
+    let q = temp("wal-copy");
+    c.execute_batch("INSERT INTO u VALUES (4)").unwrap();
+    std::fs::copy(&p, &q).unwrap();
+    std::fs::copy(format!("{}-wal", p.display()), format!("{}-wal", q.display())).unwrap();
+    let copy = Database::open(&q).unwrap();
+    assert_eq!(copy.query("SELECT sum(y) FROM u", &[]).unwrap().rows[0][0], Value::Integer(7));
+    drop(copy);
+    assert_eq!(compare(&q), 2);
+    drop(db);
+    drop(c);
+}
+
+#[test]
+fn a_file_switched_to_wal_while_open() {
+    let p = temp("to-wal");
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);").unwrap();
+    let db = Database::open(&p).unwrap();
+    assert_eq!(db.query("SELECT sum(x) FROM t", &[]).unwrap().rows[0][0], Value::Integer(1));
+    c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; INSERT INTO t VALUES (2);").unwrap();
+    assert_eq!(db.query("SELECT sum(x) FROM t", &[]).unwrap().rows[0][0], Value::Integer(3));
+    assert!(db.header().wal());
 }
 
 #[test]
@@ -420,4 +447,24 @@ fn damaged_files_never_panic() {
             }
         }
     }
+}
+
+/// phai-database opens a WAL file first (no wal-index yet), then SQLite builds the index over an
+/// empty WAL and writes: both orders of arriving work.
+#[test]
+fn wal_index_built_after_phai_database_opened() {
+    let p = temp("wal-late");
+    {
+        let c = Connection::open(&p).unwrap();
+        c.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t(x); INSERT INTO t VALUES (1);").unwrap();
+    }
+    let db = Database::open(&p).unwrap();
+    assert_eq!(db.query("SELECT sum(x) FROM t", &[]).unwrap().rows[0][0], Value::Integer(1));
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+    let n: i64 = c.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(db.query("SELECT sum(x) FROM t", &[]).unwrap().rows[0][0], Value::Integer(1));
+    c.execute_batch("INSERT INTO t VALUES (2)").unwrap();
+    assert_eq!(db.query("SELECT sum(x) FROM t", &[]).unwrap().rows[0][0], Value::Integer(3));
 }

@@ -477,14 +477,14 @@ impl<'d> Compiler<'d> {
                 .collect();
             return Ok((Src::Sub(plan), cols, false));
         }
-        if let Some(t) = self.db.table(name) {
+        if let Some(t) = self.db.cached_table(name) {
             if let Some(why) = &t.unsupported {
                 return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
             }
             let cols = t.columns.iter().map(|c| Ok(ColInfo { name: c.name.clone(), aff: Some(c.affinity), coll: coll_of(&c.collation)?, hidden: false })).collect::<Result<Vec<_>>>()?;
             return Ok((Src::Table(Rc::new(t.clone())), cols, !t.without_rowid));
         }
-        if let Some(v) = self.db.views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
+        if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
             let (vcols, sel) = super::parser::parse_view(&v.sql)?;
             let _ = parent;
             let plan = self.select(&sel, None)?;
@@ -556,7 +556,7 @@ impl<'d> Compiler<'d> {
             let all: Vec<(&Source, Option<&Join>)> = std::iter::once((&f.first, None)).chain(f.joins.iter().map(|j| (&j.src, Some(j)))).collect();
             for (src, join) in all {
                 let alias_col = match src {
-                    Source::Table { name, .. } => self.db.table(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
+                    Source::Table { name, .. } => self.db.cached_table(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
                     _ => None,
                 };
                 let (s, mut cols, rowid, alias) = match src {
@@ -914,7 +914,7 @@ impl<'d> Compiler<'d> {
         // An index: `=` on its leading columns, then perhaps a range on the next. Scored as two
         // points for each `=` and one for a range.
         let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
-        for ix in self.db.indexes().iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
+        for ix in self.db.cached_indexes().iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = &ix.columns else { continue };
             let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
             let mut eq = Vec::new();
@@ -1851,7 +1851,7 @@ impl<'d> Runner<'d> {
             && c.aggs[0].args.is_empty();
         if count_only {
             if let Src::Table(t) = &c.levels[0].src {
-                let n = Scan::new(self.db.pager(), self.db.header().usable_size() as usize, t.root, t.without_rowid).count_entries()?;
+                let n = Scan::new(self.db.pager(), self.db.cached_header().usable_size() as usize, t.root, t.without_rowid).count_entries()?;
                 let mut g = new_group(vec![Value::Null; c.width]);
                 g.states[0] = AggState::Count(n as i64);
                 groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
@@ -1974,8 +1974,8 @@ impl<'d> Runner<'d> {
                 }
             }
             Src::Table(t) => {
-                let usable = self.db.header().usable_size() as usize;
-                let enc = self.db.header().text_encoding;
+                let usable = self.db.cached_header().usable_size() as usize;
+                let enc = self.db.cached_header().text_encoding;
                 // A stored row written straight into this level's slots: no vectors in between.
                 let fill = |e: &crate::file::btree::Entry, row: &mut Vec<Value>| -> Result<()> {
                     let base = lv.offset + 1;
@@ -2504,7 +2504,7 @@ pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut d
             Ok(plan.names.clone())
         }
         Stmt::ShowTables => {
-            for t in db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")) {
+            for t in db.cached_tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")) {
                 if !emit(&[Value::Text(t.name.clone())]) {
                     break;
                 }
@@ -2512,7 +2512,7 @@ pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut d
             Ok(vec!["Tables_in_main".into()])
         }
         Stmt::ShowColumns(name) => {
-            let t = db.table(&name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
+            let t = db.cached_table(&name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
             for (i, col) in t.columns.iter().enumerate() {
                 let default = col.default.as_ref().map_or(Value::Null, |v| Value::Text(v.to_string()));
                 let row = [

@@ -53,6 +53,8 @@ pub(crate) struct Pager {
     /// While a statement runs inside a transaction: each page it changed, as it was before the
     /// statement (None: not changed in this transaction before), and the page count then.
     undo: RefCell<Option<(HashMap<u32, Option<Rc<[u8]>>, BuildHasherDefault<PageHasher>>, u32)>>,
+    /// In WAL mode: the -wal and -shm files, and the read's snapshot of them.
+    wal: RefCell<Option<crate::file::wal::Wal>>,
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -98,6 +100,7 @@ impl Pager {
             cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity, next_in_order: 0, scratch: Vec::new() }),
             dirty: RefCell::new(BTreeMap::new()),
             undo: RefCell::new(None),
+            wal: RefCell::new(None),
         }
     }
 
@@ -160,6 +163,53 @@ impl Pager {
         n
     }
 
+
+    pub(crate) fn set_wal(&self, w: crate::file::wal::Wal) {
+        *self.wal.borrow_mut() = Some(w);
+    }
+
+    pub(crate) fn is_wal(&self) -> bool {
+        self.wal.borrow().is_some()
+    }
+
+    /// Starts a read of the WAL: false if a lock is in the way for a moment.
+    pub(crate) fn wal_begin_read(&self) -> Result<bool> {
+        match self.wal.borrow_mut().as_mut() {
+            Some(w) if !w.reading() => w.begin_read(),
+            _ => Ok(true),
+        }
+    }
+
+    pub(crate) fn wal_end_read(&self) {
+        if let Some(w) = self.wal.borrow_mut().as_mut() {
+            w.end_read();
+        }
+    }
+
+    pub(crate) fn wal_reading(&self) -> bool {
+        self.wal.borrow().as_ref().is_some_and(|w| w.reading())
+    }
+
+    /// Whether the WAL read sees something the previous one didn't.
+    pub(crate) fn wal_changed(&self) -> bool {
+        self.wal.borrow().as_ref().is_some_and(|w| w.changed())
+    }
+
+    pub(crate) fn wal_page_count(&self) -> Option<u32> {
+        self.wal.borrow().as_ref().and_then(|w| w.page_count())
+    }
+
+    /// Another program changed the file: every cached page goes, and the file now has `count`
+    /// pages.
+    pub(crate) fn reset(&self, count: u32) {
+        debug_assert!(self.dirty.borrow().is_empty());
+        let mut c = self.cache.borrow_mut();
+        c.pages.clear();
+        c.order.clear();
+        c.next_in_order = 0;
+        self.page_count.set(count);
+        self.orig_count.set(count);
+    }
 
     pub(crate) fn dirty_pages(&self) -> Vec<(u32, Rc<[u8]>)> {
         self.dirty.borrow().iter().map(|(n, p)| (*n, p.clone())).collect()
@@ -242,12 +292,27 @@ impl Pager {
         if let Some(p) = c.pages.get(&n) {
             return Ok(p.clone());
         }
+        let wal = self.wal.borrow();
+        if let Some(w) = wal.as_ref() {
+            if let Some(at) = w.frame_of(n) {
+                let mut buf = match c.make_room(self.page_size) {
+                    Some(b) => b,
+                    None => Rc::from(vec![0u8; self.page_size]),
+                };
+                w.read_page(at, Rc::get_mut(&mut buf).expect("unique"))?;
+                c.pages.insert(n, buf.clone());
+                c.order.push_back(n);
+                c.next_in_order = 0;
+                return Ok(buf);
+            }
+        }
+        let in_wal = |p: u32| wal.as_ref().is_some_and(|w| w.frame_of(p).is_some());
         // How many pages to read: more when reading goes forward in order, up to a page that is
         // already here.
         let mut count = 1;
         if n == c.next_in_order {
             let dirty = self.dirty.borrow();
-            while count < READ_AHEAD && n + count <= self.orig_count.get() && !c.pages.contains_key(&(n + count)) && !dirty.contains_key(&(n + count)) {
+            while count < READ_AHEAD && n + count <= self.orig_count.get() && !c.pages.contains_key(&(n + count)) && !dirty.contains_key(&(n + count)) && !in_wal(n + count) {
                 count += 1;
             }
         }
@@ -267,6 +332,7 @@ impl Pager {
             // A read ahead that ran past the end: read just the one page.
             c.next_in_order = 0;
             drop(c);
+            drop(wal);
             return self.page(n);
         }
         let mut first = None;

@@ -48,6 +48,7 @@ pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usiz
 fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
     match st {
         Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) => {
+            let _read = db.begin_read()?;
             super::exec::run_stmt(db, st.clone(), params, &mut |_| true)?;
             Ok(0)
         }
@@ -65,6 +66,11 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             }
             db.set_explicit(false);
             if let Err(e) = db.commit() {
+                if matches!(e, Error::Busy(_)) {
+                    // Nothing was written: the transaction stays, and COMMIT can be tried again.
+                    db.set_explicit(true);
+                    return Err(e);
+                }
                 let _ = db.rollback();
                 return Err(e);
             }
@@ -81,6 +87,10 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
         Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
         change => {
             db.check_writable()?;
+            if let Err(e) = db.begin_write() {
+                db.unlock_if_idle();
+                return Err(e);
+            }
             let w = W::new(db);
             // A one-row INSERT checks every constraint before it writes anything, so if it fails it
             // has changed nothing and needs no record for undoing it - unless AUTOINCREMENT moved
@@ -300,7 +310,7 @@ struct W<'d> {
 
 impl<'d> W<'d> {
     fn new(db: &'d Database) -> W<'d> {
-        let h = db.header();
+        let h = db.cached_header();
         W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4 }
     }
 
@@ -399,7 +409,7 @@ impl<'d> W<'d> {
             self.tree(iroot, true).init_root(iroot)?;
             self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{n}"), name, iroot, None)?;
         }
-        if has_word(sql, "AUTOINCREMENT") && self.db.table("sqlite_sequence").is_none() {
+        if has_word(sql, "AUTOINCREMENT") && self.db.cached_table("sqlite_sequence").is_none() {
             let sroot = alloc(self.db.pager())?;
             self.tree(sroot, false).init_root(sroot)?;
             self.insert_schema_row("table", "sqlite_sequence", "sqlite_sequence", sroot, Some("CREATE TABLE sqlite_sequence(name,seq)"))?;
@@ -412,7 +422,7 @@ impl<'d> W<'d> {
         if self.exists(name) {
             return if if_not_exists { Ok(0) } else { Err(sql_err(format!("index {name} already exists"))) };
         }
-        let t = self.db.table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
+        let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
         if t.without_rowid {
             return Err(Error::Unsupported("indexes on WITHOUT ROWID tables (a later stage)".into()));
         }
@@ -457,7 +467,7 @@ impl<'d> W<'d> {
         let missing = |what: &str| if if_exists { Ok(0) } else { Err(sql_err(format!("no such {what}: {name}"))) };
         match kind {
             DropKind::Table => {
-                let Some(t) = self.db.table(name) else { return missing("table") };
+                let Some(t) = self.db.cached_table(name) else { return missing("table") };
                 if t.name.to_ascii_lowercase().starts_with("sqlite_") {
                     return Err(sql_err(format!("table {} may not be dropped", t.name)));
                 }
@@ -470,7 +480,7 @@ impl<'d> W<'d> {
                 }
                 let tn = t.name.clone();
                 self.delete_schema_rows(|v| !matches!(v.get(2), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)))?;
-                if let Some(seq) = self.db.table("sqlite_sequence") {
+                if let Some(seq) = self.db.cached_table("sqlite_sequence") {
                     let st = self.tree(seq.root, false);
                     let mut gone = Vec::new();
                     for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
@@ -485,7 +495,7 @@ impl<'d> W<'d> {
                 }
             }
             DropKind::Index => {
-                let Some(ix) = self.db.index(name) else { return missing("index") };
+                let Some(ix) = self.db.cached_index(name) else { return missing("index") };
                 if ix.sql.is_none() {
                     return Err(sql_err("index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped"));
                 }
@@ -507,7 +517,7 @@ impl<'d> W<'d> {
     }
 
     fn add_column(&self, table: &str, column: &str) -> Result<usize> {
-        let t = self.db.table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
+        let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
         let toks = tokenize(&t.sql)?;
         let open = toks.iter().position(|x| x.k == K::Op && x.text == "(").ok_or_else(|| sql_err("the table's CREATE TABLE has no column list"))?;
         let mut depth = 0;
@@ -572,7 +582,7 @@ impl<'d> W<'d> {
     }
 
     fn writable_table(&self, name: &str) -> Result<Table> {
-        let t = self.db.table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
+        let t = self.db.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
@@ -793,7 +803,7 @@ impl<'d> W<'d> {
 
     /// sqlite_sequence's row for a table: its rowid there and the sequence.
     fn sequence(&self, table: &str) -> Result<Option<(i64, i64)>> {
-        let Some(seq) = self.db.table("sqlite_sequence") else { return Ok(None) };
+        let Some(seq) = self.db.cached_table("sqlite_sequence") else { return Ok(None) };
         for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
             let e = e?;
             let v = record::decode(&e.payload, self.enc)?;
@@ -809,7 +819,7 @@ impl<'d> W<'d> {
     }
 
     fn set_sequence(&self, table: &str, value: i64) -> Result<()> {
-        let Some(seq) = self.db.table("sqlite_sequence") else { return Ok(()) };
+        let Some(seq) = self.db.cached_table("sqlite_sequence") else { return Ok(()) };
         let st = self.tree(seq.root, false);
         match self.sequence(table)? {
             Some((_, s)) if s >= value => Ok(()),

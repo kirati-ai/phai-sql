@@ -25,11 +25,11 @@ mod storage;
 pub mod testing;
 mod value;
 
-pub use database::{Database, IndexEntries, QueryResult, Row, Rows, DEFAULT_CACHE_PAGES, DEFAULT_TEMP_MEMORY};
+pub use database::{Database, IndexEntries, QueryResult, Row, Rows, DEFAULT_BUSY_TIMEOUT_MS, DEFAULT_CACHE_PAGES, DEFAULT_TEMP_MEMORY};
 pub use error::{Error, Result};
 pub use file::header::{Header, TextEncoding, PHAI_APPLICATION_ID};
 pub use schema::{affinity_of, Affinity, Column, Generated, Index, IndexColumn, Table, View};
 #[cfg(any(windows, unix))]
 pub use storage::FileStorage;
-pub use storage::{MemoryStorage, Storage};
+pub use storage::{Lock, MemoryStorage, Storage};
 pub use value::Value;

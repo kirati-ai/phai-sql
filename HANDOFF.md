@@ -44,7 +44,7 @@ What reading does, as SQLite does:
   - quoted Thai names, comments, views, triggers, AUTOINCREMENT
   - stored generated columns (read) and virtual ones (refused)
   - a 1.5 MB BLOB on a 512-byte-page chain
-  - pending-WAL files refused, then read after checkpointing
+  - pending-WAL files refused, then read after checkpointing (stage 4 reads them as they are)
   - FTS5 virtual tables listed but refused, their shadow tables read
   - the Phai mark
   - 3,000 randomly damaged copies of a file that must never panic
@@ -59,8 +59,7 @@ What reading does, as SQLite does:
 - **Files from DB Browser for SQLite, Python and an Android app** in the test corpus. So far they
   come from rusqlite and from Visual Studio.
 - **Real fuzzing with `cargo-fuzz`** for hours, beyond the 3,000 mutations in the tests.
-- **No locks are taken.** Reading a file while another program writes to it may give an
-  inconsistent read. Locks come with stage 4, as the blueprint says.
+- ~~No locks are taken.~~ Done in stage 4: SQLite's locks, in rollback and WAL mode.
 - **The cache evicts the oldest page, not the least recently used.** That is correct, only
   slower on big files; replace it with a clock or LRU when measuring with `bench_db`.
 
@@ -390,9 +389,96 @@ Next, if more speed is wanted:
 - `CREATE INDEX` inserts entries one by one. The blueprint's bottom-up build would be faster.
 - `DELETE` without WHERE deletes row by row.
 
-**Locks (stage 4):** only one program may write at a time.
+**Locks:** done in stage 4.
 
 **Tests:** sqllogictest; the stage 1 corpus; cargo-fuzz of pages, SQL and journals.
 
 **Studio:** editing `.phdb` in the grid through phai-database (behind a preview switch). This is
 Studio work.
+
+## 2026-11-27: stage 4 started - other programs on the same file
+
+SQLite and phai-database can now use one file at the same time. Two parts are written: the
+locks SQLite takes in rollback mode, and reading WAL files. Writing in WAL mode and checkpoints
+are not written yet.
+
+### What is built
+
+| File | What it does |
+|---|---|
+| `src/storage.rs` | `Lock` (None, Shared, Reserved, Exclusive) and `Storage::lock` / `unlock` / `reserved_elsewhere`. On Windows, `FileStorage` takes SQLite's byte-range locks: PENDING at 1 GB, RESERVED after it, then 510 bytes for SHARED, through LockFileEx and the same steps as os_win.c. On unix they do nothing yet. |
+| `src/database.rs` | Every read takes SHARED (`begin_read` gives a guard; `Rows` and `IndexEntries` hold one until they are dropped). Before a read it looks for a hot journal: one is hot only if nobody holds RESERVED, and it is then rolled back under EXCLUSIVE. It then compares header bytes 24..44 with the last read and, if another program committed, clears the cache and reads the header again (and the schema, if its cookie moved). Writes take RESERVED at their first statement. COMMIT takes EXCLUSIVE first: PENDING keeps new readers out while the current ones finish. `set_busy_timeout` (default 5 s; SQLite's delays 1, 2, 5 … 100 ms). `Error::Busy`. `set_exclusive_locking` (SQLite's locking_mode = EXCLUSIVE). `tables()`, `table()` and the other accessors notice other programs' changes too, if the file is free at that moment. |
+| `src/file/wal.rs` | Reads WAL mode, written from fileformat2.html §4 and walformat.html. It opens the `-shm`, takes DMS shared (the first connection clears the -shm), and takes a read lock as SQLite's readers do: READ(0) when everything is already copied into the file, otherwise a read mark at the end of the WAL (set if none is there), then checks that nothing moved. It keeps its own map of page to frame from the frames' headers, grown as the WAL grows and started over when the salts change. With no wal-index built, it holds WRITE and scans the -wal by checksums, continuing from the last scan. |
+| `src/file/pager.rs` | Pages come from the WAL frame when the snapshot has one. Read-ahead stops at such a page. `reset()` clears the cache after another program's commit. |
+
+Retries: on Windows, deleting or making a journal is tried again for up to about 1.4 s when it
+fails because a virus scanner or the search indexer has the file open for a moment (error 5, 32,
+33), as SQLite does. One run of the concurrency test in 28 failed before this was added.
+
+### How the rules match SQLite's
+
+- In a transaction that has already read, asking for RESERVED fails at once instead of waiting:
+  a writer waiting for this read to end would wait forever.
+- When a statement outside BEGIN can't get RESERVED, it lets go of everything, waits, and tries
+  again.
+- A COMMIT that gets BUSY writes nothing, and the transaction stays open so COMMIT can be tried
+  again. Outside BEGIN, the statement is rolled back.
+- In WAL mode, SHARED on the database file stays while the file is open, so the last SQLite
+  connection to close doesn't delete the -wal under us. The -shm read lock goes when no read is
+  in progress.
+- When another program switches the file to WAL mode while we have it open, we notice and go on
+  in WAL mode.
+- WAL files can't be written yet: `execute` says why.
+
+### What is checked (tests/concurrency.rs, and three WAL tests in tests/differential.rs)
+
+- **Locks as SQLite takes them.** SQLite holds RESERVED: we read the committed rows, and our
+  write is BUSY. SQLite holds EXCLUSIVE: our read is BUSY. A `Rows` of ours is open: SQLite's
+  commit is BUSY. We are writing inside BEGIN: SQLite reads, and can't BEGIN IMMEDIATE. A SQLite
+  reader in the middle of a statement: our COMMIT is BUSY, and works once the reader is gone.
+  SQLite's new table is seen.
+- **SQLite and phai-database writing at once.** One SQLite writer and one phai-database writer,
+  150 transactions each, every one keeping the count even and the sum at 0. A SQLite reader and
+  a phai-database reader check that after every read; SQLite's reader also runs quick_check.
+  Every row arrives, integrity_check is ok, and the test passed 40+ runs in a row (4 at once
+  too).
+- **A live journal is left alone.** SQLite is mid-transaction with its journal on disk: we don't
+  roll it back.
+- **WAL reads while SQLite writes.** 1,500 SQLite transactions, with a checkpoint every 8 pages
+  and a RESTART every 50 (so the WAL starts over again and again), while two phai-database
+  readers check every snapshot: thousands of reads, never half a transaction.
+- **WAL files:** read with their pending frames, through a checkpoint (TRUNCATE), and from a
+  copy with no -shm (by checksums). A file switched to WAL while we have it open. phai-database
+  opening first, with SQLite building the index afterwards over an empty WAL: such an index
+  stores page size 0, which our first version took for a change of page size. The test catches
+  that.
+
+### What the locks cost
+
+A statement that reads in normal locking now takes SHARED and lets it go (3.6 µs), reads the
+header (1.8 µs) and looks for a hot journal (about 20 µs on this computer: Windows answers a
+question about a file name slowly, even when the file isn't there). SQLite pays the same costs:
+
+| 1M rows, ms | SQLite | phai-database |
+|---|---|---|
+| look up by id (normal locking) | 0.06–0.11 | 0.05–0.07 |
+| look up by id, both in exclusive locking (`bench_db -- --exclusive`) | 0.005 | 0.01 |
+| look up by an indexed name, exclusive locking | 0.003 | 0.01 |
+
+The stage 2 table above ("5× faster") compared our lock-free reads with SQLite's locked ones.
+With both taking locks, lookups are about as fast as SQLite's. With both in exclusive locking,
+SQLite's lookups are 2–3× faster. Scans haven't changed.
+
+### Not done yet in stage 4
+
+- **Writing in WAL mode:** frames, commit frames, the wal-index's hash tables kept for other
+  readers, and checkpoints (passive, full, restart, truncate). Until then a WAL file opens read-only.
+- **Locks on unix** (fcntl, the same bytes). They do nothing there yet.
+- **The blueprint's "done when":** an hour of random work, both directions, in WAL mode too. What
+  runs today is seconds per test.
+- **"Safe when":** the crash test in WAL mode, with stops during checkpoints.
+- **Reading a WAL -shm opened read-only** (SQLite's "unreliable shm" case). A -shm that can't be
+  opened for writing is refused with the reason.
+- **Lookups:** taking the lock costs more than the lookup. Exclusive locking is the answer for a
+  program that has the file to itself. Studio's grid could hold one read for a whole screen
+  instead of one per statement.

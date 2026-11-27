@@ -13,6 +13,10 @@ path = "src/lib.rs"
 
 [dependencies]
 
+# File locks as SQLite takes them, so SQLite and phai-database can use one file at once.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
 [dev-dependencies]
 # The referee: real SQLite makes the test files and gives the answers ours must match.
 rusqlite = { version = "0.32", features = ["bundled"] }

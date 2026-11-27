@@ -14,6 +14,8 @@ pub enum Error {
     Unsupported(String),
     /// No table or index of that name.
     NoSuchTable(String),
+    /// Another program held a lock for longer than the busy timeout ("database is locked").
+    Busy(String),
     /// A statement that is wrong: a syntax error, an unknown column or function, a misused
     /// aggregate. The text is worded as SQLite words it.
     Sql(String),
@@ -30,6 +32,7 @@ impl fmt::Display for Error {
             Error::Unsupported(why) => write!(f, "not supported yet: {why}"),
             Error::NoSuchTable(name) => write!(f, "no table or index named {name}"),
             Error::Sql(why) => write!(f, "{why}"),
+            Error::Busy(why) => write!(f, "database is locked: {why}"),
         }
     }
 }
