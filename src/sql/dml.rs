@@ -329,7 +329,15 @@ impl<'d> W<'d> {
     /// Whether this is an INSERT of one row of plain values into a table without AUTOINCREMENT.
     fn single_row_insert(&self, st: &Stmt, params: &[Value]) -> bool {
         let Stmt::Insert { table, source: InsertSource::Select(s), .. } = st else { return false };
-        matches!(plain_values(s, params), Some(rows) if rows.len() == 1) && self.info(table).is_ok_and(|i| !i.autoinc)
+        // Literals and parameters only: what plain_values takes, without making the values here
+        // only to throw them away.
+        let _ = params;
+        let one_row = s.with.is_empty()
+            && s.rest.is_empty()
+            && s.order.is_empty()
+            && s.limit.is_none()
+            && matches!(&s.first, Core::Values(rows) if rows.len() == 1 && rows[0].iter().all(|e| matches!(e, Expr::Lit(_) | Expr::Param(_))));
+        one_row && self.info(table).is_ok_and(|i| !i.autoinc)
     }
 
     fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
@@ -572,8 +580,9 @@ impl<'d> W<'d> {
     // ------------------------------------------------------------ rows
 
     fn info(&self, name: &str) -> Result<std::rc::Rc<Info>> {
-        let key = name.to_ascii_lowercase();
-        if let Some(i) = self.db.memo.borrow().get(&key).cloned() {
+        // Lower-cased only when it has capitals: no new string for every statement otherwise.
+        let key: std::borrow::Cow<str> = if name.bytes().any(|b| b.is_ascii_uppercase()) { name.to_ascii_lowercase().into() } else { name.into() };
+        if let Some(i) = self.db.memo.borrow().get(key.as_ref()).cloned() {
             if let Ok(i) = i.downcast::<Info>() {
                 return Ok(i);
             }
@@ -581,7 +590,7 @@ impl<'d> W<'d> {
         let t = self.writable_table(name)?;
         let ixs = self.indexes(&t)?;
         let info = std::rc::Rc::new(Info { autoinc: has_word(&t.sql, "AUTOINCREMENT"), checks: checks_of(&t.sql), ixs, t });
-        self.db.memo.borrow_mut().insert(key, info.clone());
+        self.db.memo.borrow_mut().insert(key.into_owned(), info.clone());
         Ok(info)
     }
 
@@ -633,9 +642,9 @@ impl<'d> W<'d> {
     }
 
     fn entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Vec<u8> {
-        let mut v: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
-        v.push(Value::Integer(rowid));
-        self.encode(&v)
+        let r = Value::Integer(rowid);
+        let k = ix.cols.len();
+        record::encode_with(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints)
     }
 
     fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
@@ -707,8 +716,16 @@ impl<'d> W<'d> {
 
     /// A table's stored record: values in storage order, the rowid column stored as NULL.
     fn record(&self, t: &Table, vals: &[Value]) -> Vec<u8> {
-        let stored: Vec<Value> = t.storage.iter().map(|&c| if Some(c) == t.rowid_alias { Value::Null } else { vals[c].clone() }).collect();
-        self.encode(&stored)
+        const NULL: Value = Value::Null;
+        record::encode_with(
+            t.storage.len(),
+            |i| {
+                let c = t.storage[i];
+                if Some(c) == t.rowid_alias { &NULL } else { &vals[c] }
+            },
+            self.enc,
+            self.small_ints,
+        )
     }
 
     /// Checks a row against NOT NULL, STRICT types and CHECK constraints. Ok(false): skip the row

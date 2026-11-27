@@ -115,13 +115,15 @@ enum CE {
     Is(Box<CE>, Box<CE>, bool, Cmp),
     Between(Box<CE>, Box<CE>, Box<CE>, bool, Cmp, Cmp),
     InList(Box<CE>, Vec<(CE, Cmp)>, bool),
-    InSub(Box<CE>, Rc<SelPlan>, bool, Cmp, RefCell<Option<Rc<Vec<Value>>>>),
+    /// The last field keeps an uncorrelated subquery's result, with the run that made it: a kept
+    /// plan is run again later, when that result may no longer hold.
+    InSub(Box<CE>, Rc<SelPlan>, bool, Cmp, RefCell<Option<(u64, Rc<Vec<Value>>)>>),
     Like { e: Box<CE>, pat: Box<CE>, esc: Option<Box<CE>>, not: bool, glob: bool },
     Case { base: Option<Box<CE>>, whens: Vec<(CE, CE, Cmp)>, otherwise: Option<Box<CE>> },
     Cast(Box<CE>, String),
     Func(String, Vec<CE>),
-    Exists(Rc<SelPlan>, RefCell<Option<bool>>),
-    Scalar(Rc<SelPlan>, RefCell<Option<Value>>),
+    Exists(Rc<SelPlan>, RefCell<Option<(u64, bool)>>),
+    Scalar(Rc<SelPlan>, RefCell<Option<(u64, Value)>>),
 }
 
 struct AggSpec {
@@ -1307,7 +1309,11 @@ type Emit<'e> = dyn FnMut(Vec<Value>) -> Result<bool> + 'e;
 
 pub(crate) struct Runner<'d> {
     db: &'d Database,
+    /// This run's number: subquery results kept in the plan count only when made in this run.
+    run: u64,
 }
+
+static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn rowid_key(v: Value) -> Option<i64> {
     match apply_affinity(v, Affinity::Numeric) {
@@ -1319,7 +1325,7 @@ fn rowid_key(v: Value) -> Option<i64> {
 
 impl<'d> Runner<'d> {
     pub(crate) fn new(db: &'d Database) -> Runner<'d> {
-        Runner { db }
+        Runner { db, run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
@@ -1401,7 +1407,7 @@ impl<'d> Runner<'d> {
             }
             CE::InSub(x, plan, not, cmp, cache) => {
                 let v = self.eval(x, env)?;
-                let cached = cache.borrow().clone();
+                let cached = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, c)| c.clone());
                 let vals = match cached {
                     Some(c) => c,
                     None => {
@@ -1412,7 +1418,7 @@ impl<'d> Runner<'d> {
                         })?;
                         let out = Rc::new(out);
                         if !plan.correlated {
-                            *cache.borrow_mut() = Some(out.clone());
+                            *cache.borrow_mut() = Some((self.run, out.clone()));
                         }
                         out
                     }
@@ -1519,8 +1525,10 @@ impl<'d> Runner<'d> {
                 func::call(name, &vals)?
             }
             CE::Exists(plan, cache) => {
-                if let Some(b) = *cache.borrow() {
-                    return Ok(Value::Integer(b as i64));
+                if let Some((run, b)) = *cache.borrow() {
+                    if run == self.run {
+                        return Ok(Value::Integer(b as i64));
+                    }
                 }
                 let mut any = false;
                 self.run_select(plan, Some(env), env.params, &mut |_| {
@@ -1528,12 +1536,12 @@ impl<'d> Runner<'d> {
                     Ok(false)
                 })?;
                 if !plan.correlated {
-                    *cache.borrow_mut() = Some(any);
+                    *cache.borrow_mut() = Some((self.run, any));
                 }
                 Value::Integer(any as i64)
             }
             CE::Scalar(plan, cache) => {
-                if let Some(v) = cache.borrow().clone() {
+                if let Some(v) = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, v)| v.clone()) {
                     return Ok(v);
                 }
                 let mut first = Value::Null;
@@ -1542,7 +1550,7 @@ impl<'d> Runner<'d> {
                     Ok(false)
                 })?;
                 if !plan.correlated {
-                    *cache.borrow_mut() = Some(first.clone());
+                    *cache.borrow_mut() = Some((self.run, first.clone()));
                 }
                 first
             }
@@ -1851,7 +1859,17 @@ impl<'d> Runner<'d> {
             && c.aggs[0].args.is_empty();
         if count_only {
             if let Src::Table(t) = &c.levels[0].src {
-                let n = Scan::new(self.db.pager(), self.db.cached_header().usable_size() as usize, t.root, t.without_rowid).count_entries()?;
+                // Every full index holds one entry per row, and an index is usually far smaller
+                // than its table: count the one with the fewest columns, as SQLite counts its
+                // smallest index.
+                let (root, index) = self
+                    .db
+                    .cached_indexes()
+                    .iter()
+                    .filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0)
+                    .min_by_key(|x| x.columns.as_ref().map_or(usize::MAX, |c| c.len()))
+                    .map_or((t.root, t.without_rowid), |x| (x.root, true));
+                let n = Scan::new(self.db.pager(), self.db.cached_header().usable_size() as usize, root, index).count_entries()?;
                 let mut g = new_group(vec![Value::Null; c.width]);
                 g.states[0] = AggState::Count(n as i64);
                 groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
@@ -1977,11 +1995,11 @@ impl<'d> Runner<'d> {
                 let usable = self.db.cached_header().usable_size() as usize;
                 let enc = self.db.cached_header().text_encoding;
                 // A stored row written straight into this level's slots: no vectors in between.
-                let fill = |e: &crate::file::btree::Entry, row: &mut Vec<Value>| -> Result<()> {
+                let fill = |rowid: i64, payload: &[u8], row: &mut Vec<Value>| -> Result<()> {
                     let base = lv.offset + 1;
-                    row[lv.offset] = if t.without_rowid { Value::Null } else { Value::Integer(e.rowid) };
+                    row[lv.offset] = if t.without_rowid { Value::Null } else { Value::Integer(rowid) };
                     let wanted = lv.wanted.as_deref();
-                    let n = record::each_raw(&e.payload, |k, v| {
+                    let n = record::each_raw(payload, |k, v| {
                         if wanted.is_none_or(|w| w.get(k).copied().unwrap_or(true)) {
                             if let Some(&col) = t.storage.get(k) {
                                 put_raw(&mut row[base + col], v, enc);
@@ -2001,7 +2019,7 @@ impl<'d> Runner<'d> {
                     }
                     if let Some(a) = t.rowid_alias {
                         if matches!(row[base + a], Value::Null) {
-                            row[base + a] = Value::Integer(e.rowid);
+                            row[base + a] = Value::Integer(rowid);
                         }
                     }
                     for &col in &lv.real_cols {
@@ -2016,9 +2034,19 @@ impl<'d> Runner<'d> {
                     self.eval(e, &env)
                 };
                 match &lv.access {
+                    Access::Scan if !t.without_rowid => {
+                        let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
+                        while let Some((rowid, payload)) = scan.next_row()? {
+                            fill(rowid, payload, row)?;
+                            if !each(row, &mut matched)? {
+                                return Ok(false);
+                            }
+                        }
+                    }
                     Access::Scan => {
                         for e in Scan::new(self.db.pager(), usable, t.root, t.without_rowid) {
-                            fill(&e?, row)?;
+                            let e = e?;
+                            fill(e.rowid, &e.payload, row)?;
                             if !each(row, &mut matched)? {
                                 return Ok(false);
                             }
@@ -2027,7 +2055,7 @@ impl<'d> Runner<'d> {
                     Access::Rowid { eq: Some(k), .. } => {
                         if let Some(id) = rowid_key(key_env_eval(k, row)?) {
                             if let Some(e) = Scan::new(self.db.pager(), usable, t.root, false).lookup(id)? {
-                                fill(&e, row)?;
+                                fill(e.rowid, &e.payload, row)?;
                                 if !each(row, &mut matched)? {
                                     return Ok(false);
                                 }
@@ -2056,7 +2084,7 @@ impl<'d> Runner<'d> {
                             if hi_v.is_some_and(|h| (e.rowid as f64) > h) {
                                 break;
                             }
-                            fill(&e, row)?;
+                            fill(e.rowid, &e.payload, row)?;
                             if !each(row, &mut matched)? {
                                 return Ok(false);
                             }
@@ -2172,7 +2200,7 @@ impl<'d> Runner<'d> {
                                     continue;
                                 }
                                 if let Some(te) = table.lookup(id)? {
-                                    fill(&te, row)?;
+                                    fill(te.rowid, &te.payload, row)?;
                                     if !each(row, &mut matched)? {
                                         return Ok(false);
                                     }
@@ -2488,6 +2516,17 @@ pub(crate) fn select_rows(db: &Database, s: &Select, params: &[Value]) -> Result
         Ok(true)
     })?;
     Ok(out)
+}
+
+/// A SELECT compiled, to be kept and run again (a prepared statement).
+pub(crate) fn compile_select(db: &Database, s: &Select) -> Result<Rc<SelPlan>> {
+    Compiler::new(db).select(s, None)
+}
+
+/// Runs a compiled SELECT; gives its columns' names.
+pub(crate) fn run_plan(db: &Database, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+    Runner::new(db).run_select(plan, None, params, &mut |row| Ok(emit(&row)))?;
+    Ok(plan.names.clone())
 }
 
 pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {

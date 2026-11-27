@@ -1,8 +1,19 @@
 //! SQLite's variable-length integers: 1 to 9 bytes, big-endian. The first eight bytes give 7 bits
 //! each, with the high bit set when another byte follows; a ninth byte gives all 8 bits.
 
-/// The value and how many bytes it took, or None if `buf` ends first.
+/// The value and how many bytes it took, or None if `buf` ends first. Most varints in a file are
+/// one byte (record header sizes, serial types, small payload sizes), so that case is checked
+/// first and inlined, as SQLite's getVarint32 does; the rest goes the long way.
+#[inline]
 pub fn read(buf: &[u8]) -> Option<(u64, usize)> {
+    match buf.first() {
+        Some(&b) if b < 0x80 => Some((u64::from(b), 1)),
+        _ => read_long(buf),
+    }
+}
+
+#[inline(never)]
+fn read_long(buf: &[u8]) -> Option<(u64, usize)> {
     let mut v: u64 = 0;
     for i in 0..8 {
         let b = *buf.get(i)?;
@@ -15,28 +26,48 @@ pub fn read(buf: &[u8]) -> Option<(u64, usize)> {
     Some(((v << 8) | u64::from(b), 9))
 }
 
-/// `v` written as a varint (the shortest form). Stage 1 only reads; the writer and the tests use
-/// this.
-pub fn write(v: u64) -> Vec<u8> {
+/// How many bytes `v` takes as a varint.
+#[inline]
+pub fn len(v: u64) -> usize {
     if v > 0x00ff_ffff_ffff_ffff {
+        9
+    } else {
+        ((64 - v.leading_zeros() as usize).max(1) + 6) / 7
+    }
+}
+
+/// Appends `v` as a varint (the shortest form), with no allocation of its own.
+#[inline]
+pub fn push(out: &mut Vec<u8>, v: u64) {
+    if v < 0x80 {
+        out.push(v as u8);
+        return;
+    }
+    let mut b = [0u8; 9];
+    let n = len(v);
+    if n == 9 {
         // Nine bytes: eight of 7 bits, then the low 8 bits whole.
-        let mut out = vec![0u8; 9];
-        out[8] = v as u8;
+        b[8] = v as u8;
         let mut rest = v >> 8;
         for i in (0..8).rev() {
-            out[i] = (rest as u8 & 0x7f) | 0x80;
+            b[i] = (rest as u8 & 0x7f) | 0x80;
             rest >>= 7;
         }
-        return out;
+    } else {
+        let mut rest = v;
+        for i in (0..n).rev() {
+            b[i] = (rest as u8 & 0x7f) | if i + 1 == n { 0 } else { 0x80 };
+            rest >>= 7;
+        }
     }
-    let mut groups = vec![(v & 0x7f) as u8];
-    let mut rest = v >> 7;
-    while rest > 0 {
-        groups.push((rest & 0x7f) as u8 | 0x80);
-        rest >>= 7;
-    }
-    groups.reverse();
-    groups
+    out.extend_from_slice(&b[..n]);
+}
+
+/// `v` written as a varint (the shortest form).
+pub fn write(v: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9);
+    push(&mut out, v);
+    out
 }
 
 #[cfg(test)]

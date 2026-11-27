@@ -374,9 +374,10 @@ impl<'a> Tree<'a> {
     /// what doesn't fit.
     pub(crate) fn make_cell(&self, rowid: Option<i64>, payload: &[u8]) -> Result<Vec<u8>> {
         let p = payload.len();
-        let mut c = varint::write(p as u64);
+        let mut c = Vec::with_capacity(p.min(self.usable) + 18);
+        varint::push(&mut c, p as u64);
         if let Some(r) = rowid {
-            c.extend_from_slice(&varint::write(r as u64));
+            varint::push(&mut c, r as u64);
         }
         let local = local_size(p, self.usable, !self.index);
         c.extend_from_slice(&payload[..local]);
@@ -713,7 +714,7 @@ impl<'a> Tree<'a> {
 
     /// Inserts an index entry (its payload ends with the rowid, so entries are unique).
     pub(crate) fn insert_entry(&self, entry: &[u8], cmp: Cmp) -> Result<()> {
-        let key = Key::Entry(entry.to_vec());
+        let key = Key::Entry(entry);
         let (path, leaf_pg, i, hit, _) = self.locate(&key, Some(cmp))?;
         if hit {
             return Ok(()); // already there
@@ -759,7 +760,7 @@ impl<'a> Tree<'a> {
 
     /// Deletes an index entry. Gives whether it was there.
     pub(crate) fn delete_entry(&self, entry: &[u8], cmp: Cmp) -> Result<bool> {
-        let key = Key::Entry(entry.to_vec());
+        let key = Key::Entry(entry);
         {
             let (path, pg, i, hit, leaf) = self.locate(&key, Some(cmp))?;
             if !hit {
@@ -1039,7 +1040,7 @@ impl<'a> Tree<'a> {
     }
 }
 
-enum Key {
+enum Key<'k> {
     Rowid(i64),
-    Entry(Vec<u8>),
+    Entry(&'k [u8]),
 }

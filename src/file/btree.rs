@@ -81,11 +81,13 @@ pub(crate) struct Scan<'a> {
     /// Pages entered so far: a correct tree enters each page once, so more than the file has
     /// means a loop.
     entered: u32,
+    /// The record of the last overflowing row next_row gave.
+    overflow: Vec<u8>,
 }
 
 impl<'a> Scan<'a> {
     pub(crate) fn new(pager: &'a Pager, usable: usize, root: u32, index: bool) -> Scan<'a> {
-        Scan { pager, usable, index, root, stack: Vec::new(), started: false, failed: false, entered: 0 }
+        Scan { pager, usable, index, root, stack: Vec::new(), started: false, failed: false, entered: 0, overflow: Vec::new() }
     }
 
     fn enter(&mut self, pgno: u32) -> Result<()> {
@@ -266,15 +268,69 @@ impl<'a> Scan<'a> {
                 n += f.cells as u64;
             }
             if !f.leaf {
-                for i in 0..f.cells {
+                // Pushed right to left, so they come off left to right: in file order for a tree
+                // built by appends, which lets the pager read ahead.
+                todo.push(u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered"));
+                for i in (0..f.cells).rev() {
                     let off = f.cell_offset(i)?;
                     todo.push(u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?);
                 }
-                todo.push(u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered"));
             }
         }
         self.stack.clear();
         Ok(n)
+    }
+
+    /// The next row of a table B-tree, without building an Entry or touching a reference count:
+    /// its rowid and its record, borrowed from the page - or, for a row that overflows, from a
+    /// buffer the Scan keeps.
+    pub(crate) fn next_row(&mut self) -> Result<Option<(i64, &[u8])>> {
+        debug_assert!(!self.index);
+        if !self.started {
+            self.started = true;
+            self.enter(self.root)?;
+        }
+        loop {
+            let Some(f) = self.stack.last_mut() else { return Ok(None) };
+            if f.leaf {
+                if f.next < f.cells {
+                    let off = f.cell_offset(f.next)?;
+                    f.next += 1;
+                    let page: &[u8] = &f.page;
+                    let short = || corrupt("a cell is cut short");
+                    let (p, n1) = varint::read(page.get(off..).unwrap_or(&[])).ok_or_else(short)?;
+                    let (rowid, n2) = varint::read(page.get(off + n1..).unwrap_or(&[])).ok_or_else(short)?;
+                    let start = off + n1 + n2;
+                    if p as usize <= self.usable - 35 {
+                        let end = start + p as usize;
+                        if end > page.len() {
+                            return Err(corrupt("a payload runs past its page"));
+                        }
+                        let page: &[u8] = &self.stack.last().expect("on a leaf").page;
+                        return Ok(Some((rowid as i64, &page[start..end])));
+                    }
+                    let page = f.page.clone();
+                    self.overflow = match self.payload(&page, start, p, true)? {
+                        Payload::Owned(v) => v,
+                        Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+                    };
+                    return Ok(Some((rowid as i64, &self.overflow)));
+                }
+                self.stack.pop();
+                continue;
+            }
+            let child = if f.next < f.cells {
+                let off = f.cell_offset(f.next)?;
+                u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+            } else if f.next == f.cells {
+                u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+            } else {
+                self.stack.pop();
+                continue;
+            };
+            f.next += 1;
+            self.enter(child)?;
+        }
     }
 
     /// The row with this rowid, if there is one.

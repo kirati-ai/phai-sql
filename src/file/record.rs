@@ -68,43 +68,57 @@ pub(crate) fn text_bytes(s: &str, enc: TextEncoding) -> Vec<u8> {
 /// Values as a record. `small_ints`: 0 and 1 may take no bytes (serial types 8 and 9, schema
 /// format 4).
 pub(crate) fn encode(values: &[Value], enc: TextEncoding, small_ints: bool) -> Vec<u8> {
-    let mut types: Vec<u8> = Vec::with_capacity(values.len() + 2);
-    let mut body = Vec::new();
-    for v in values {
-        let t = match v {
-            Value::Null => 0,
-            Value::Integer(0) if small_ints => 8,
-            Value::Integer(1) if small_ints => 9,
-            Value::Integer(i) => {
-                let (t, n) = int_type(*i);
-                body.extend_from_slice(&i.to_be_bytes()[8 - n..]);
-                t
-            }
-            Value::Real(r) => {
-                body.extend_from_slice(&r.to_bits().to_be_bytes());
-                7
-            }
+    encode_with(values.len(), |i| &values[i], enc, small_ints)
+}
+
+/// Like `encode`, with the values given by position, so callers needn't gather them into a
+/// vector first: two passes over them (sizes, then bytes) into one buffer of the right size.
+pub(crate) fn encode_with<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool) -> Vec<u8> {
+    let text_len = |s: &str| if enc == TextEncoding::Utf8 { s.len() } else { 2 * s.encode_utf16().count() };
+    let serial = |v: &Value| -> (u64, usize) {
+        match v {
+            Value::Null => (0, 0),
+            Value::Integer(0) if small_ints => (8, 0),
+            Value::Integer(1) if small_ints => (9, 0),
+            Value::Integer(i) => int_type(*i),
+            Value::Real(_) => (7, 8),
             Value::Text(s) => {
-                let b = text_bytes(s, enc);
-                let t = 13 + 2 * b.len() as u64;
-                body.extend_from_slice(&b);
-                t
+                let l = text_len(s);
+                (13 + 2 * l as u64, l)
             }
-            Value::Blob(b) => {
-                body.extend_from_slice(b);
-                12 + 2 * b.len() as u64
-            }
-        };
-        types.extend_from_slice(&varint::write(t));
+            Value::Blob(b) => (12 + 2 * b.len() as u64, b.len()),
+        }
+    };
+    let (mut types, mut body) = (0, 0);
+    for i in 0..n {
+        let (t, b) = serial(get(i));
+        types += varint::len(t);
+        body += b;
     }
     // The header's size counts its own varint.
-    let mut size = types.len() + 1;
-    while varint::write(size as u64).len() + types.len() != size {
-        size = varint::write(size as u64).len() + types.len();
+    let mut size = types + 1;
+    while varint::len(size as u64) + types != size {
+        size = varint::len(size as u64) + types;
     }
-    let mut out = varint::write(size as u64);
-    out.extend_from_slice(&types);
-    out.extend_from_slice(&body);
+    let mut out = Vec::with_capacity(size + body);
+    varint::push(&mut out, size as u64);
+    for i in 0..n {
+        varint::push(&mut out, serial(get(i)).0);
+    }
+    for i in 0..n {
+        match get(i) {
+            Value::Null => {}
+            Value::Integer(0 | 1) if small_ints => {}
+            Value::Integer(x) => {
+                let (_, k) = int_type(*x);
+                out.extend_from_slice(&x.to_be_bytes()[8 - k..]);
+            }
+            Value::Real(r) => out.extend_from_slice(&r.to_bits().to_be_bytes()),
+            Value::Text(s) if enc == TextEncoding::Utf8 => out.extend_from_slice(s.as_bytes()),
+            Value::Text(s) => out.extend_from_slice(&text_bytes(s, enc)),
+            Value::Blob(b) => out.extend_from_slice(b),
+        }
+    }
     out
 }
 

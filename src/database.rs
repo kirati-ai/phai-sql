@@ -155,6 +155,9 @@ pub struct Database {
     stale: Cell<bool>,
     /// Statements already parsed, by their text.
     pub(crate) parsed: RefCell<std::collections::HashMap<String, Rc<Vec<crate::sql::ast::Stmt>>>>,
+    /// SELECTs compiled, by their text, with the schema cookie they were compiled against
+    /// (prepared statements, kept without being asked). Cleared whenever the schema is read again.
+    plans: RefCell<std::collections::HashMap<String, (u32, Rc<crate::sql::exec::SelPlan>)>>,
     /// What writing needs to know about each table, worked out once (cleared when the schema
     /// changes).
     pub(crate) memo: RefCell<std::collections::HashMap<String, Rc<dyn std::any::Any>>>,
@@ -306,6 +309,7 @@ impl Database {
             seen: Cell::new(h[24..44].try_into().expect("20 bytes")),
             stale: Cell::new(false),
             parsed: RefCell::new(std::collections::HashMap::new()),
+            plans: RefCell::new(std::collections::HashMap::new()),
             memo: RefCell::new(std::collections::HashMap::new()),
         })
     }
@@ -493,6 +497,7 @@ impl Database {
             let h = self.header.borrow().clone();
             *self.schema.borrow_mut() = Rc::new(load_schema(&self.pager, &h)?);
             self.memo.borrow_mut().clear();
+            self.plans.borrow_mut().clear();
         }
         self.stale.set(false);
         Ok(())
@@ -605,7 +610,27 @@ impl Database {
     /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
     /// columns' names.
     pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+        // A SELECT run before goes straight to its kept plan: no parsing, no planning.
+        if self.plans.borrow().contains_key(sql) {
+            let _read = self.begin_read()?;
+            let cookie = self.header.borrow().schema_cookie;
+            let kept = self.plans.borrow().get(sql).filter(|(c, _)| *c == cookie).map(|(_, p)| p.clone());
+            if let Some(plan) = kept {
+                return crate::sql::exec::run_plan(self, &plan, params, f);
+            }
+        }
         let stmt = crate::sql::parser::parse(sql)?;
+        if let crate::sql::ast::Stmt::Select(s) = &stmt {
+            let _read = self.begin_read()?;
+            let plan = crate::sql::exec::compile_select(self, s)?;
+            let mut plans = self.plans.borrow_mut();
+            if plans.len() >= 256 {
+                plans.clear();
+            }
+            plans.insert(sql.to_string(), (self.header.borrow().schema_cookie, plan.clone()));
+            drop(plans);
+            return crate::sql::exec::run_plan(self, &plan, params, f);
+        }
         if let crate::sql::ast::Stmt::Pragma { name, value } = &stmt {
             // A pragma may change how the file is opened (journal_mode): no read around it.
             let r = self.pragma(name, value.as_deref())?;
@@ -730,6 +755,7 @@ impl Database {
         *self.header.borrow_mut() = h;
         *self.schema.borrow_mut() = Rc::new(s);
         self.memo.borrow_mut().clear();
+        self.plans.borrow_mut().clear();
         Ok(())
     }
 
