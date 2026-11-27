@@ -47,6 +47,11 @@ pub struct Database {
     read_only: Option<String>,
     /// Inside BEGIN ... COMMIT.
     explicit: Cell<bool>,
+    /// Statements already parsed, by their text.
+    pub(crate) parsed: RefCell<std::collections::HashMap<String, Rc<Vec<crate::sql::ast::Stmt>>>>,
+    /// What writing needs to know about each table, worked out once (cleared when the schema
+    /// changes).
+    pub(crate) memo: RefCell<std::collections::HashMap<String, Rc<dyn std::any::Any>>>,
 }
 
 /// One row of a table.
@@ -170,6 +175,8 @@ impl Database {
             journal: None,
             read_only,
             explicit: Cell::new(false),
+            parsed: RefCell::new(std::collections::HashMap::new()),
+            memo: RefCell::new(std::collections::HashMap::new()),
         })
     }
 
@@ -291,6 +298,7 @@ impl Database {
         let s = load_schema(&self.pager, &h)?;
         *self.header.borrow_mut() = h;
         *self.schema.borrow_mut() = Rc::new(s);
+        self.memo.borrow_mut().clear();
         Ok(())
     }
 

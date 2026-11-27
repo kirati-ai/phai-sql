@@ -25,17 +25,30 @@ fn sql_err(s: impl Into<String>) -> Error {
 }
 
 pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
+    let cached = db.parsed.borrow().get(sql).cloned();
+    let stmts = match cached {
+        Some(s) => s,
+        None => {
+            let s = std::rc::Rc::new(parse_all(sql)?);
+            let mut p = db.parsed.borrow_mut();
+            if p.len() >= 256 {
+                p.clear();
+            }
+            p.insert(sql.to_string(), s.clone());
+            s
+        }
+    };
     let mut changed = 0;
-    for st in parse_all(sql)? {
+    for st in stmts.iter() {
         changed = run_one(db, st, params)?;
     }
     Ok(changed)
 }
 
-fn run_one(db: &Database, st: Stmt, params: &[Value]) -> Result<usize> {
+fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
     match st {
         Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) => {
-            super::exec::run_stmt(db, st, params, &mut |_| true)?;
+            super::exec::run_stmt(db, st.clone(), params, &mut |_| true)?;
             Ok(0)
         }
         Stmt::Begin => {
@@ -68,10 +81,12 @@ fn run_one(db: &Database, st: Stmt, params: &[Value]) -> Result<usize> {
         Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
         change => {
             db.check_writable()?;
-            let snap = db.pager().snapshot();
+            db.pager().begin_statement();
             let w = W::new(db);
-            match w.change(change, params) {
+            let r = w.change(change, params);
+            match r {
                 Ok(n) => {
+                    db.pager().end_statement();
                     if !db.in_explicit() {
                         if let Err(e) = db.commit() {
                             let _ = db.rollback();
@@ -82,7 +97,7 @@ fn run_one(db: &Database, st: Stmt, params: &[Value]) -> Result<usize> {
                 }
                 Err(e) => {
                     if db.in_explicit() {
-                        db.pager().restore(snap);
+                        db.pager().undo_statement();
                         db.reload_schema()?;
                     } else {
                         db.rollback()?;
@@ -106,19 +121,79 @@ struct Ix {
 /// Two index entries in index order: each column with its collation (DESC reversed), then the
 /// rowid.
 fn cmp_entries(a: &[u8], b: &[u8], colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
-    let va = record::decode(a, enc)?;
-    let vb = record::decode(b, enc)?;
-    for i in 0..va.len().max(vb.len()) {
-        let (Some(x), Some(y)) = (va.get(i), vb.get(i)) else { return Ok(va.len().cmp(&vb.len())) };
-        let mut o = compare(x, y, colls.get(i).copied().unwrap_or(Coll::Binary));
-        if descs.get(i).copied().unwrap_or(false) {
-            o = o.reverse();
+    // The two records side by side, compared where they are.
+    let mut ia = record::RawIter::new(a)?;
+    let mut ib = record::RawIter::new(b)?;
+    let mut i = 0;
+    loop {
+        match (ia.next(), ib.next()) {
+            (None, None) => return Ok(Ordering::Equal),
+            (None, Some(_)) => return Ok(Ordering::Less),
+            (Some(_), None) => return Ok(Ordering::Greater),
+            (Some(x), Some(y)) => {
+                let mut o = raw_cmp(&x?, &y?, colls.get(i).copied().unwrap_or(Coll::Binary), enc);
+                if descs.get(i).copied().unwrap_or(false) {
+                    o = o.reverse();
+                }
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
         }
-        if o != Ordering::Equal {
-            return Ok(o);
-        }
+        i += 1;
     }
-    Ok(Ordering::Equal)
+}
+
+/// Two values seen in place in records, in SQLite's order.
+fn raw_cmp(a: &record::Raw, b: &record::Raw, coll: Coll, enc: TextEncoding) -> Ordering {
+    use record::Raw;
+    let rank = |v: &Raw| match v {
+        Raw::Null => 0,
+        Raw::Int(_) | Raw::Real(_) => 1,
+        Raw::Text(_) => 2,
+        Raw::Blob(_) => 3,
+    };
+    match (a, b) {
+        (Raw::Int(x), Raw::Int(y)) => x.cmp(y),
+        (Raw::Int(x), Raw::Real(y)) => super::convert::int_real(*x, *y),
+        (Raw::Real(x), Raw::Int(y)) => super::convert::int_real(*y, *x).reverse(),
+        (Raw::Real(x), Raw::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+        (Raw::Text(x), Raw::Text(y)) => match enc {
+            TextEncoding::Utf8 => coll.compare_bytes(x, y),
+            _ => coll.compare(&record::text(x, enc), &record::text(y, enc)),
+        },
+        (Raw::Blob(x), Raw::Blob(y)) => x.cmp(y),
+        _ => rank(a).cmp(&rank(b)),
+    }
+}
+
+/// What writing to a table needs, worked out once per schema.
+struct Info {
+    t: Table,
+    ixs: Vec<Ix>,
+    autoinc: bool,
+    checks: Vec<String>,
+}
+
+/// VALUES rows of literals and parameters, filled in without planning a SELECT.
+fn plain_values(s: &Select, params: &[Value]) -> Option<Vec<Vec<Value>>> {
+    if !s.with.is_empty() || !s.rest.is_empty() || !s.order.is_empty() || s.limit.is_some() {
+        return None;
+    }
+    let Core::Values(rows) = &s.first else { return None };
+    let one = |e: &Expr| -> Option<Value> {
+        Some(match e {
+            Expr::Lit(v) => v.clone(),
+            Expr::Param(n) => params.get(*n).cloned().unwrap_or(Value::Null),
+            Expr::Unary(UnOp::Neg, inner) => match &**inner {
+                Expr::Lit(Value::Integer(i)) => Value::Integer(i.checked_neg()?),
+                Expr::Lit(Value::Real(r)) => Value::Real(-r),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    };
+    rows.iter().map(|r| r.iter().map(one).collect()).collect()
 }
 
 /// The text after a column's DEFAULT in a CREATE TABLE, when it is an expression.
@@ -225,23 +300,23 @@ impl<'d> W<'d> {
         record::encode(values, self.enc, self.small_ints)
     }
 
-    fn change(&self, st: Stmt, params: &[Value]) -> Result<usize> {
+    fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
         match st {
-            Stmt::Insert { conflict, table, columns, source } => self.insert(conflict, &table, &columns, source, params),
-            Stmt::Update { conflict, table, sets, filter } => self.update(conflict, &table, sets, filter, params),
-            Stmt::Delete { table, filter } => self.delete(&table, filter, params),
-            Stmt::CreateTable { name, if_not_exists, sql } => self.create_table(&name, if_not_exists, &sql),
-            Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(&name, &table, unique, if_not_exists, &sql),
+            Stmt::Insert { conflict, table, columns, source } => self.insert(*conflict, table, columns, source, params),
+            Stmt::Update { conflict, table, sets, filter } => self.update(*conflict, table, sets.clone(), filter.clone(), params),
+            Stmt::Delete { table, filter } => self.delete(table, filter.clone(), params),
+            Stmt::CreateTable { name, if_not_exists, sql } => self.create_table(name, *if_not_exists, sql),
+            Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
             Stmt::CreateView { name, if_not_exists, sql } => {
-                if self.exists(&name) {
-                    return if if_not_exists { Ok(0) } else { Err(sql_err(format!("view {name} already exists"))) };
+                if self.exists(name) {
+                    return if *if_not_exists { Ok(0) } else { Err(sql_err(format!("view {name} already exists"))) };
                 }
-                self.insert_schema_row("view", &name, &name, 0, Some(&sql))?;
+                self.insert_schema_row("view", name, name, 0, Some(sql))?;
                 self.schema_changed()?;
                 Ok(0)
             }
-            Stmt::Drop { kind, name, if_exists } => self.drop(kind, &name, if_exists),
-            Stmt::AddColumn { table, column } => self.add_column(&table, &column),
+            Stmt::Drop { kind, name, if_exists } => self.drop(*kind, name, *if_exists),
+            Stmt::AddColumn { table, column } => self.add_column(table, column),
             _ => unreachable!("handled by run_one"),
         }
     }
@@ -464,6 +539,20 @@ impl<'d> W<'d> {
 
     // ------------------------------------------------------------ rows
 
+    fn info(&self, name: &str) -> Result<std::rc::Rc<Info>> {
+        let key = name.to_ascii_lowercase();
+        if let Some(i) = self.db.memo.borrow().get(&key).cloned() {
+            if let Ok(i) = i.downcast::<Info>() {
+                return Ok(i);
+            }
+        }
+        let t = self.writable_table(name)?;
+        let ixs = self.indexes(&t)?;
+        let info = std::rc::Rc::new(Info { autoinc: has_word(&t.sql, "AUTOINCREMENT"), checks: checks_of(&t.sql), ixs, t });
+        self.db.memo.borrow_mut().insert(key, info.clone());
+        Ok(info)
+    }
+
     fn writable_table(&self, name: &str) -> Result<Table> {
         let t = self.db.table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
         if let Some(why) = &t.unsupported {
@@ -592,7 +681,7 @@ impl<'d> W<'d> {
 
     /// Checks a row against NOT NULL, STRICT types and CHECK constraints. Ok(false): skip the row
     /// (OR IGNORE).
-    fn check_row(&self, t: &Table, vals: &mut [Value], conflict: Conflict) -> Result<bool> {
+    fn check_row(&self, t: &Table, checks: &[String], vals: &mut [Value], conflict: Conflict) -> Result<bool> {
         for (i, c) in t.columns.iter().enumerate() {
             if Some(i) == t.rowid_alias {
                 continue;
@@ -625,11 +714,11 @@ impl<'d> W<'d> {
                 }
             }
         }
-        let checks = checks_of(&t.sql);
         if !checks.is_empty() {
             let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
             for ck in checks {
                 let q = format!("SELECT ({ck}) FROM (SELECT {})", cols.join(", "));
+                let ck = ck.as_str();
                 let r = self.db.query(&q, vals)?;
                 let v = r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null);
                 if truth(&v) == Some(false) {
@@ -723,8 +812,9 @@ impl<'d> W<'d> {
         Ok(apply_affinity(r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null), c.affinity))
     }
 
-    fn insert(&self, conflict: Conflict, table: &str, columns: &[String], source: InsertSource, params: &[Value]) -> Result<usize> {
-        let t = self.writable_table(table)?;
+    fn insert(&self, conflict: Conflict, table: &str, columns: &[String], source: &InsertSource, params: &[Value]) -> Result<usize> {
+        let info = self.info(table)?;
+        let t = &info.t;
         let map: Vec<usize> = if columns.is_empty() {
             (0..t.columns.len()).collect()
         } else {
@@ -737,10 +827,13 @@ impl<'d> W<'d> {
         };
         let rows: Vec<Vec<Value>> = match source {
             InsertSource::Defaults => vec![Vec::new()],
-            InsertSource::Select(s) => super::exec::select_rows(self.db, &s, params)?,
+            InsertSource::Select(s) => match plain_values(s, params) {
+                Some(rows) => rows,
+                None => super::exec::select_rows(self.db, s, params)?,
+            },
         };
-        let ixs = self.indexes(&t)?;
-        let autoinc = has_word(&t.sql, "AUTOINCREMENT");
+        let ixs = &info.ixs;
+        let autoinc = info.autoinc;
         let mut n = 0;
         for r in rows {
             if !r.is_empty() && r.len() != map.len() {
@@ -754,12 +847,12 @@ impl<'d> W<'d> {
             for i in 0..t.columns.len() {
                 vals.push(match map.iter().position(|&m| m == i) {
                     Some(k) if !r.is_empty() => r[k].clone(),
-                    _ => self.default_of(&t, i)?,
+                    _ => self.default_of(t, i)?,
                 });
             }
             // The rowid: the INTEGER PRIMARY KEY's value, or the next one.
             let rowid = match t.rowid_alias.map(|a| vals[a].clone()) {
-                Some(Value::Null) | None => self.next_rowid(&t, autoinc)?,
+                Some(Value::Null) | None => self.next_rowid(t, autoinc)?,
                 Some(v) => match apply_affinity(v, Affinity::Integer) {
                     Value::Integer(i) => i,
                     _ => return Err(sql_err("datatype mismatch")),
@@ -777,14 +870,14 @@ impl<'d> W<'d> {
             if autoinc {
                 self.set_sequence(&t.name, rowid)?;
             }
-            if !self.check_row(&t, &mut vals, conflict)? {
+            if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
-            if !self.resolve_conflicts(&t, &ixs, &vals, rowid, None, conflict)? {
+            if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict)? {
                 continue;
             }
-            self.tree(t.root, false).insert_row(rowid, &self.record(&t, &vals))?;
-            for ix in &ixs {
+            self.tree(t.root, false).insert_row(rowid, &self.record(t, &vals))?;
+            for ix in ixs {
                 self.add_entry(ix, &vals, rowid)?;
             }
             n += 1;
@@ -810,12 +903,12 @@ impl<'d> W<'d> {
     }
 
     fn delete(&self, table: &str, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
-        let t = self.writable_table(table)?;
-        let ixs = self.indexes(&t)?;
+        let info = self.info(table)?;
+        let (t, ixs) = (&info.t, &info.ixs);
         let mut n = 0;
-        for r in self.pick(&t, Vec::new(), filter, params)? {
+        for r in self.pick(t, Vec::new(), filter, params)? {
             if let Some(Value::Integer(rowid)) = r.first() {
-                if self.delete_full(&t, &ixs, *rowid)? {
+                if self.delete_full(t, ixs, *rowid)? {
                     n += 1;
                 }
             }
@@ -824,8 +917,8 @@ impl<'d> W<'d> {
     }
 
     fn update(&self, conflict: Conflict, table: &str, sets: Vec<(String, Expr)>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
-        let t = self.writable_table(table)?;
-        let ixs = self.indexes(&t)?;
+        let info = self.info(table)?;
+        let (t, ixs) = (&info.t, &info.ixs);
         let mut targets = Vec::new();
         let mut exprs = Vec::new();
         for (name, e) in sets {
@@ -834,9 +927,9 @@ impl<'d> W<'d> {
             exprs.push(e);
         }
         let mut n = 0;
-        for r in self.pick(&t, exprs, filter, params)? {
+        for r in self.pick(t, exprs, filter, params)? {
             let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
-            let Some(old) = self.read_row(&t, old_id)? else { continue };
+            let Some(old) = self.read_row(t, old_id)? else { continue };
             let mut vals = old.clone();
             for (k, &ci) in targets.iter().enumerate() {
                 vals[ci] = r[k + 1].clone();
@@ -844,7 +937,7 @@ impl<'d> W<'d> {
             let new_id = match t.rowid_alias {
                 Some(a) if targets.contains(&a) => match apply_affinity(vals[a].clone(), Affinity::Integer) {
                     Value::Integer(i) => i,
-                    Value::Null => self.next_rowid(&t, false)?,
+                    Value::Null => self.next_rowid(t, false)?,
                     _ => return Err(sql_err("datatype mismatch")),
                 },
                 _ => old_id,
@@ -852,21 +945,21 @@ impl<'d> W<'d> {
             for (i, c) in t.columns.iter().enumerate() {
                 vals[i] = if Some(i) == t.rowid_alias { Value::Integer(new_id) } else { apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity) };
             }
-            if !self.check_row(&t, &mut vals, conflict)? {
+            if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
-            if !self.resolve_conflicts(&t, &ixs, &vals, new_id, Some(old_id), conflict)? {
+            if !self.resolve_conflicts(t, ixs, &vals, new_id, Some(old_id), conflict)? {
                 continue;
             }
-            for ix in &ixs {
+            for ix in ixs {
                 self.remove_entry(ix, &old, old_id)?;
             }
             let tree = self.tree(t.root, false);
             if new_id != old_id {
                 tree.delete_row(old_id)?;
             }
-            tree.insert_row(new_id, &self.record(&t, &vals))?;
-            for ix in &ixs {
+            tree.insert_row(new_id, &self.record(t, &vals))?;
+            for ix in ixs {
                 self.add_entry(ix, &vals, new_id)?;
             }
             n += 1;

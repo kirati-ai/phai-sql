@@ -7,6 +7,7 @@
 //! commit.
 
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use super::btree::local_size;
 use super::pager::Pager;
@@ -87,13 +88,157 @@ pub(crate) fn free(pager: &Pager, usable: usize, pgno: u32) -> Result<()> {
     Ok(())
 }
 
+/// Plans how cells of these sizes go into pages of at most `room` bytes, each filled up to
+/// `target` (default: as full as it goes). With `promote`, the cell after each page goes to the
+/// parent instead of a page. Gives each page's range of cells and the promoted cells' places.
+#[allow(clippy::type_complexity)]
+fn cut(sizes: &[usize], room: usize, promote: bool, target: Option<usize>) -> Result<(Vec<(usize, usize)>, Vec<usize>)> {
+    let fill = target.unwrap_or(room).min(room);
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    let mut divs: Vec<usize> = Vec::new();
+    let mut start = 0;
+    let mut used = 0;
+    let mut i = 0;
+    while i < sizes.len() {
+        let size = sizes[i];
+        if i > start && (used + size > room || used >= fill) {
+            groups.push((start, i));
+            used = 0;
+            if promote {
+                divs.push(i);
+                i += 1;
+                start = i;
+                continue;
+            }
+            start = i;
+        }
+        used += size;
+        i += 1;
+    }
+    if start < sizes.len() {
+        groups.push((start, sizes.len()));
+    } else if promote && divs.len() == groups.len() && !divs.is_empty() {
+        // The last cell went up as a divider with nothing after it: it becomes the last page,
+        // and the cell before it goes up instead.
+        let d = divs.pop().expect("one");
+        let last = groups.last_mut().expect("one");
+        if last.1 - last.0 < 2 {
+            return Err(corrupt("internal: a page left empty in balancing"));
+        }
+        last.1 -= 1;
+        divs.push(last.1);
+        groups.push((d, d + 1));
+    }
+    if groups.iter().any(|&(a, b)| sizes[a..b].iter().sum::<usize>() > room) {
+        return Err(corrupt("internal: a page over full in balancing"));
+    }
+    Ok((groups, divs))
+}
+
+/// Gives `len` bytes at `off` back to a page, as SQLite's freeSpace() does: as a freeblock in the
+/// list kept in order of place, merged with a neighbour it touches or nearly touches (the bytes
+/// between were fragments), or added to the free gap if it is at the start of the content area.
+/// False if the page's free space doesn't add up (the caller then rewrites the page whole).
+fn free_space(b: &mut [u8], hdr: usize, off: usize, len: usize, content: usize, usable: usize) -> bool {
+    let rd = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
+    let mut start = off;
+    let mut end = off + len;
+    if end > usable {
+        return false;
+    }
+    // The freeblock before the new one (or the header's pointer) and the one after it.
+    let mut prev = hdr + 1;
+    let mut cur = rd(b, prev);
+    let mut hops = 0;
+    while cur != 0 && cur < start {
+        hops += 1;
+        if hops > usable / 4 || cur + 4 > usable {
+            return false;
+        }
+        prev = cur;
+        cur = rd(b, cur);
+    }
+    let mut frag = 0;
+    // Joined to the next freeblock if it starts within 3 bytes of the end.
+    if cur != 0 {
+        if cur < end || cur + 4 > usable {
+            return false;
+        }
+        if cur <= end + 3 {
+            frag += cur - end;
+            end = cur + rd(b, cur + 2);
+            cur = rd(b, cur);
+        }
+    }
+    // Joined to the previous freeblock if it ends within 3 bytes of the start.
+    let mut merged_prev = false;
+    if prev > hdr + 1 {
+        let prev_end = prev + rd(b, prev + 2);
+        if prev_end > start {
+            return false;
+        }
+        if prev_end + 3 >= start {
+            frag += start - prev_end;
+            start = prev;
+            merged_prev = true;
+        }
+    }
+    let have = usize::from(b[hdr + 7]);
+    if frag > have {
+        return false;
+    }
+    b[hdr + 7] = (have - frag) as u8;
+    if start == content {
+        // At the start of the content area: the free gap grows instead.
+        if merged_prev {
+            return false;
+        }
+        b[prev..prev + 2].copy_from_slice(&(cur as u16).to_be_bytes());
+        b[start..end].fill(0);
+        let c = if end == 65536 { 0 } else { end as u16 };
+        b[hdr + 5..hdr + 7].copy_from_slice(&c.to_be_bytes());
+        return true;
+    }
+    b[start + 4..end].fill(0);
+    b[start..start + 2].copy_from_slice(&(cur as u16).to_be_bytes());
+    b[start + 2..start + 4].copy_from_slice(&((end - start) as u16).to_be_bytes());
+    if !merged_prev {
+        b[prev..prev + 2].copy_from_slice(&(start as u16).to_be_bytes());
+    }
+    true
+}
+
 // ---------------------------------------------------------------- nodes
+
+/// A cell's bytes: still in the page it was read from (no copy), or newly made.
+#[derive(Clone, Debug)]
+pub(crate) enum Cell {
+    Ref(Rc<[u8]>, usize, usize),
+    Own(Vec<u8>),
+}
+
+impl std::ops::Deref for Cell {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Cell::Ref(p, a, b) => &p[*a..*b],
+            Cell::Own(v) => v,
+        }
+    }
+}
+
+impl From<Vec<u8>> for Cell {
+    fn from(v: Vec<u8>) -> Cell {
+        Cell::Own(v)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Node {
     pub pgno: u32,
     pub leaf: bool,
-    pub cells: Vec<Vec<u8>>,
+    pub cells: Vec<Cell>,
     pub right: u32,
 }
 
@@ -171,7 +316,7 @@ impl<'a> Tree<'a> {
         for i in 0..n {
             let off = usize::from(u16_at(&page, hdr + hsize + 2 * i).ok_or_else(|| corrupt("a cell pointer is cut short"))?);
             let len = self.cell_len(&page, off, leaf)?;
-            cells.push(page[off..off + len].to_vec());
+            cells.push(Cell::Ref(page.clone(), off, off + len));
         }
         Ok(Node { pgno, leaf, cells, right })
     }
@@ -180,8 +325,9 @@ impl<'a> Tree<'a> {
         self.usable - Self::hdr(pgno) - if leaf { 8 } else { 12 }
     }
 
-    fn used(cells: &[Vec<u8>]) -> usize {
-        cells.iter().map(|c| c.len() + 2).sum()
+    /// The room cells take: each its bytes (at least 4, as SQLite counts them) and a pointer.
+    fn used(cells: &[Cell]) -> usize {
+        cells.iter().map(|c| c.len().max(4) + 2).sum()
     }
 
     fn fits(&self, n: &Node) -> bool {
@@ -202,7 +348,7 @@ impl<'a> Tree<'a> {
         let hsize = if n.leaf { 8 } else { 12 };
         let mut end = self.usable;
         for (i, c) in n.cells.iter().enumerate() {
-            end -= c.len();
+            end -= c.len().max(4);
             b[end..end + c.len()].copy_from_slice(c);
             b[hdr + hsize + 2 * i..hdr + hsize + 2 * i + 2].copy_from_slice(&(end as u16).to_be_bytes());
         }
@@ -373,15 +519,152 @@ impl<'a> Tree<'a> {
         Ok((lo, hit))
     }
 
+    // ------------------------------------------------------------ in place
+    //
+    // Walking down, and changing a leaf when the change fits it, without taking pages apart:
+    // keys are read where they are, a cell goes into the page's free gap, a removed cell's room
+    // becomes a freeblock. Splits and merges still go through `settle` and `balance`.
+
+    /// The page header's place, whether it is a leaf, its cell count and the header's size.
+    fn head(page: &[u8], pgno: u32) -> Result<(usize, bool, usize, usize)> {
+        let hdr = Self::hdr(pgno);
+        let leaf = matches!(page.get(hdr), Some(13 | 10));
+        let n = usize::from(u16_at(page, hdr + 3).ok_or_else(|| corrupt("a page header is cut short"))?);
+        Ok((hdr, leaf, n, if leaf { 8 } else { 12 }))
+    }
+
+    fn cell_at(page: &[u8], hdr: usize, hsize: usize, i: usize) -> Result<usize> {
+        let off = usize::from(u16_at(page, hdr + hsize + 2 * i).ok_or_else(|| corrupt("a cell pointer is cut short"))?);
+        if off >= page.len() {
+            return Err(corrupt("a cell pointer points past the page"));
+        }
+        Ok(off)
+    }
+
+    /// A table cell's rowid (leaf) or key (interior), read in place.
+    fn key_at(page: &[u8], off: usize, leaf: bool) -> Result<i64> {
+        let short = || corrupt("a cell is cut short");
+        let at = if leaf { off + varint::read(&page[off..]).ok_or_else(short)?.1 } else { off + 4 };
+        Ok(varint::read(page.get(at..).unwrap_or(&[])).ok_or_else(short)?.0 as i64)
+    }
+
+    /// A cell against the key being looked for.
+    fn cmp_at(&self, page: &[u8], off: usize, leaf: bool, key: &Key, cmp: Option<Cmp>) -> Result<Ordering> {
+        match key {
+            Key::Rowid(r) => Ok(Self::key_at(page, off, leaf)?.cmp(r)),
+            Key::Entry(p) => {
+                let cmp = cmp.expect("an index has a comparison");
+                let short = || corrupt("a cell is cut short");
+                let mut at = off + if leaf { 0 } else { 4 };
+                let (size, n) = varint::read(page.get(at..).unwrap_or(&[])).ok_or_else(short)?;
+                at += n;
+                let size = size as usize;
+                let local = local_size(size, self.usable, false);
+                if local == size {
+                    cmp(page.get(at..at + local).ok_or_else(short)?, p)
+                } else {
+                    cmp(&self.payload(&page[off..], leaf)?, p)
+                }
+            }
+        }
+    }
+
+    /// Walks from the root to where `key` belongs: the interior pages passed (with the child
+    /// taken), the page it ends on, the position there, and whether that position holds the key
+    /// (for an index, possibly on an interior page).
+    fn locate(&self, key: &Key, cmp: Option<Cmp>) -> Result<(Vec<(u32, usize)>, u32, usize, bool, bool)> {
+        let mut path = Vec::new();
+        let mut pg = self.root;
+        for _ in 0..64 {
+            let page = self.pager.page(pg)?;
+            let (hdr, leaf, n, hsize) = Self::head(&page, pg)?;
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if self.cmp_at(&page, Self::cell_at(&page, hdr, hsize, mid)?, leaf, key, cmp)? == Ordering::Less {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let hit = lo < n && (leaf || self.index) && self.cmp_at(&page, Self::cell_at(&page, hdr, hsize, lo)?, leaf, key, cmp)? == Ordering::Equal;
+            if leaf || hit {
+                return Ok((path, pg, lo, hit, leaf));
+            }
+            let child = if lo < n { be32(&page, Self::cell_at(&page, hdr, hsize, lo)?) } else { be32(&page, hdr + 8) };
+            path.push((pg, lo));
+            pg = child;
+        }
+        Err(corrupt("a B-tree is deeper than any real one"))
+    }
+
+    /// Puts a cell into a leaf's free gap. False if it doesn't fit there.
+    fn insert_in_place(&self, pgno: u32, i: usize, cell: &[u8]) -> Result<bool> {
+        let page = self.pager.page(pgno)?;
+        let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
+        let content = match usize::from(u16_at(&page, hdr + 5).expect("a header")) {
+            0 => 65536,
+            c => c,
+        };
+        let ptr_end = hdr + hsize + 2 * n;
+        let space = cell.len().max(4);
+        if content < ptr_end + 2 + space || content > self.usable {
+            return Ok(false);
+        }
+        let mut b = page.to_vec();
+        let start = content - space;
+        b[start..start + cell.len()].copy_from_slice(cell);
+        let at = hdr + hsize + 2 * i;
+        b.copy_within(at..ptr_end, at + 2);
+        b[at..at + 2].copy_from_slice(&(start as u16).to_be_bytes());
+        b[hdr + 3..hdr + 5].copy_from_slice(&((n + 1) as u16).to_be_bytes());
+        b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+        self.pager.put(pgno, b);
+        Ok(true)
+    }
+
+    /// Takes a cell out of a leaf, its room given back to the page. False when that would empty a
+    /// page that isn't the root, or the page is too fragmented: then `settle` does it.
+    fn delete_in_place(&self, pgno: u32, i: usize, root: bool) -> Result<bool> {
+        let page = self.pager.page(pgno)?;
+        let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
+        if n == 1 && !root {
+            return Ok(false);
+        }
+        let off = Self::cell_at(&page, hdr, hsize, i)?;
+        let len = self.cell_len(&page, off, true)?;
+        let content = match usize::from(u16_at(&page, hdr + 5).expect("a header")) {
+            0 => 65536,
+            c => c,
+        };
+        let mut b = page.to_vec();
+        let at = hdr + hsize + 2 * i;
+        let ptr_end = hdr + hsize + 2 * n;
+        b.copy_within(at + 2..ptr_end, at);
+        b[ptr_end - 2..ptr_end].fill(0);
+        b[hdr + 3..hdr + 5].copy_from_slice(&((n - 1) as u16).to_be_bytes());
+        if !free_space(&mut b, hdr, off, len.max(4), content, self.usable) {
+            return Ok(false);
+        }
+        self.pager.put(pgno, b);
+        Ok(true)
+    }
+
+    /// The nodes along a path, read whole, for `settle`.
+    fn nodes(&self, path: &[(u32, usize)]) -> Result<Vec<(Node, usize)>> {
+        path.iter().map(|&(pg, k)| Ok((self.read(pg)?, k))).collect()
+    }
+
     /// The largest rowid in the table, if it has rows.
     pub(crate) fn max_rowid(&self) -> Result<Option<i64>> {
         let mut pg = self.root;
         for _ in 0..64 {
-            let n = self.read(pg)?;
-            if n.leaf {
-                return Ok(n.cells.last().map(|c| Self::rowid_of(c, true)));
+            let page = self.pager.page(pg)?;
+            let (hdr, leaf, n, hsize) = Self::head(&page, pg)?;
+            if leaf {
+                return if n == 0 { Ok(None) } else { Self::key_at(&page, Self::cell_at(&page, hdr, hsize, n - 1)?, true).map(Some) };
             }
-            pg = n.right;
+            pg = be32(&page, hdr + 8);
         }
         Err(corrupt("a B-tree is deeper than any real one"))
     }
@@ -390,46 +673,102 @@ impl<'a> Tree<'a> {
 
     /// Inserts a table row, replacing one with the same rowid.
     pub(crate) fn insert_row(&self, rowid: i64, record: &[u8]) -> Result<()> {
-        let (path, mut leaf, _) = self.descend(&Key::Rowid(rowid), None)?;
-        let (i, hit) = self.position(&leaf, &Key::Rowid(rowid), None)?;
+        let key = Key::Rowid(rowid);
+        let (path, leaf_pg, i, hit, _) = self.locate(&key, None)?;
         let cell = self.make_cell(Some(rowid), record)?;
+        if !hit && self.insert_in_place(leaf_pg, i, &cell)? {
+            return Ok(());
+        }
         if hit {
-            let old = std::mem::replace(&mut leaf.cells[i], cell);
+            // The old row out (its overflow pages freed), then the new one in, both in place when
+            // they fit.
+            let old = {
+                let page = self.pager.page(leaf_pg)?;
+                let (hdr, _, _, hsize) = Self::head(&page, leaf_pg)?;
+                let off = Self::cell_at(&page, hdr, hsize, i)?;
+                page[off..off + self.cell_len(&page, off, true)?].to_vec()
+            };
+            if self.delete_in_place(leaf_pg, i, path.is_empty())? {
+                self.free_overflow(&old, true)?;
+                if self.insert_in_place(leaf_pg, i, &cell)? {
+                    return Ok(());
+                }
+                let nodes = self.nodes(&path)?;
+                let mut leaf = self.read(leaf_pg)?;
+                leaf.cells.insert(i, cell.into());
+                return self.settle(leaf, nodes);
+            }
+        }
+        let nodes = self.nodes(&path)?;
+        let mut leaf = self.read(leaf_pg)?;
+        if hit {
+            let old = std::mem::replace(&mut leaf.cells[i], cell.into());
             self.free_overflow(&old, true)?;
         } else {
-            leaf.cells.insert(i, cell);
+            leaf.cells.insert(i, cell.into());
         }
-        self.settle(leaf, path)
+        self.settle(leaf, nodes)
     }
 
     /// Inserts an index entry (its payload ends with the rowid, so entries are unique).
     pub(crate) fn insert_entry(&self, entry: &[u8], cmp: Cmp) -> Result<()> {
         let key = Key::Entry(entry.to_vec());
-        let (path, mut leaf, hit) = self.descend(&key, Some(cmp))?;
-        if hit.is_some() {
+        let (path, leaf_pg, i, hit, _) = self.locate(&key, Some(cmp))?;
+        if hit {
             return Ok(()); // already there
         }
-        let (i, _) = self.position(&leaf, &key, Some(cmp))?;
-        leaf.cells.insert(i, self.make_cell(None, entry)?);
-        self.settle(leaf, path)
+        let cell = self.make_cell(None, entry)?;
+        if self.insert_in_place(leaf_pg, i, &cell)? {
+            return Ok(());
+        }
+        let nodes = self.nodes(&path)?;
+        let mut leaf = self.read(leaf_pg)?;
+        leaf.cells.insert(i, cell.into());
+        self.settle(leaf, nodes)
+    }
+
+    /// Takes the cell at `i` out of leaf `leaf_pg`, its overflow pages freed.
+    fn remove_leaf_cell(&self, path: Vec<(u32, usize)>, leaf_pg: u32, i: usize) -> Result<()> {
+        {
+            let page = self.pager.page(leaf_pg)?;
+            let (hdr, _, _, hsize) = Self::head(&page, leaf_pg)?;
+            let off = Self::cell_at(&page, hdr, hsize, i)?;
+            let len = self.cell_len(&page, off, true)?;
+            let cell = page[off..off + len].to_vec();
+            self.free_overflow(&cell, true)?;
+        }
+        if self.delete_in_place(leaf_pg, i, path.is_empty())? {
+            return Ok(());
+        }
+        let nodes = self.nodes(&path)?;
+        let mut leaf = self.read(leaf_pg)?;
+        leaf.cells.remove(i);
+        self.settle(leaf, nodes)
     }
 
     /// Deletes a table row. Gives whether it was there.
     pub(crate) fn delete_row(&self, rowid: i64) -> Result<bool> {
-        let (path, mut leaf, _) = self.descend(&Key::Rowid(rowid), None)?;
-        let (i, hit) = self.position(&leaf, &Key::Rowid(rowid), None)?;
+        let (path, leaf_pg, i, hit, _) = self.locate(&Key::Rowid(rowid), None)?;
         if !hit {
             return Ok(false);
         }
-        let old = leaf.cells.remove(i);
-        self.free_overflow(&old, true)?;
-        self.settle(leaf, path)?;
+        self.remove_leaf_cell(path, leaf_pg, i)?;
         Ok(true)
     }
 
     /// Deletes an index entry. Gives whether it was there.
     pub(crate) fn delete_entry(&self, entry: &[u8], cmp: Cmp) -> Result<bool> {
         let key = Key::Entry(entry.to_vec());
+        {
+            let (path, pg, i, hit, leaf) = self.locate(&key, Some(cmp))?;
+            if !hit {
+                return Ok(false);
+            }
+            if leaf {
+                self.remove_leaf_cell(path, pg, i)?;
+                return Ok(true);
+            }
+        }
         for _ in 0..64 {
             let (path, mut node, hit) = self.descend(&key, Some(cmp))?;
             let Some(i) = hit else { return Ok(false) };
@@ -467,7 +806,7 @@ impl<'a> Tree<'a> {
             let old = std::mem::replace(&mut node.cells[i], {
                 let mut c = child.to_be_bytes().to_vec();
                 c.extend_from_slice(&self.make_cell(None, &pred)?);
-                c
+                Cell::Own(c)
             });
             self.free_overflow(&old, false)?;
             self.settle(node, path)?;
@@ -524,66 +863,67 @@ impl<'a> Tree<'a> {
             lo = hi.saturating_sub(2);
         }
         let leaf = node.leaf;
+        let node_pgno = node.pgno;
+        let _ = node_pgno;
         // Gather the siblings' cells, with the dividers between them where they carry entries.
-        let mut all: Vec<Vec<u8>> = Vec::new();
+        let mut all: Vec<Cell> = Vec::new();
         let mut old_pages = Vec::new();
         let mut last_right = 0;
+        let mut node = Some(node);
         for k in lo..=hi {
-            let sib = if k == idx { node.clone() } else { self.read(Self::child(&parent, k))? };
+            let sib = if k == idx { node.take().expect("once") } else { self.read(Self::child(&parent, k))? };
             if sib.leaf != leaf {
                 return Err(corrupt("siblings of different kinds"));
             }
             old_pages.push(sib.pgno);
-            all.extend(sib.cells.iter().cloned());
+            let sib_right = sib.right;
+            all.extend(sib.cells);
             if k < hi {
                 let div = &parent.cells[k];
                 match (self.index, leaf) {
                     (false, true) => {}
                     (false, false) | (true, false) => {
-                        let mut c = sib.right.to_be_bytes().to_vec();
+                        let mut c = sib_right.to_be_bytes().to_vec();
                         c.extend_from_slice(&div[4..]);
-                        all.push(c);
+                        all.push(Cell::Own(c));
                     }
-                    (true, true) => all.push(div[4..].to_vec()),
+                    (true, true) => all.push(Cell::Own(div[4..].to_vec())),
                 }
             } else {
-                last_right = sib.right;
+                last_right = sib_right;
             }
         }
         // Cut into pages. A table leaf divides by key; every other kind gives up one cell between
         // pages to the parent.
         let promote = self.index || !leaf;
         let room = self.room(2, leaf); // siblings are never page 1
-        let mut groups: Vec<Vec<Vec<u8>>> = Vec::new();
-        let mut divs: Vec<Vec<u8>> = Vec::new(); // promoted cells (child level format)
-        let mut cur: Vec<Vec<u8>> = Vec::new();
-        let mut cur_used = 0;
-        let mut iter = all.into_iter().peekable();
-        while let Some(c) = iter.next() {
-            if cur_used + c.len() + 2 > room && !cur.is_empty() {
-                groups.push(std::mem::take(&mut cur));
-                cur_used = 0;
-                if promote {
-                    divs.push(c);
-                    continue;
-                }
+        // Rows appended at the right end of a table fill pages to the brim (the left page stays
+        // full, the new one starts with the newest rows), as SQLite's quick balance does. Anywhere
+        // else the cells are spread evenly, so each page keeps room and the next insert there
+        // doesn't split it again.
+        let appending = !self.index && leaf && hi == kids_n - 1;
+        let sizes: Vec<usize> = all.iter().map(|c| c.len().max(4) + 2).collect();
+        let (mut plan, mut div_at) = cut(&sizes, room, promote, None)?;
+        if !appending && plan.len() > 1 {
+            let total: usize = sizes.iter().sum();
+            let even = cut(&sizes, room, promote, Some(total / plan.len() + 1))?;
+            if even.0.len() == plan.len() {
+                (plan, div_at) = even;
             }
-            cur_used += c.len() + 2;
-            cur.push(c);
-            let _ = iter.peek();
         }
-        if !cur.is_empty() {
-            groups.push(cur);
-        } else if promote && divs.len() == groups.len() && !divs.is_empty() {
-            // The last cell went up as a divider with nothing after it: it becomes the last page,
-            // and the cell before it goes up instead.
-            let d = divs.pop().expect("one");
-            let before = groups.last_mut().and_then(Vec::pop).ok_or_else(|| corrupt("internal: nothing to divide"))?;
-            if groups.last().is_some_and(Vec::is_empty) {
-                return Err(corrupt("internal: a page left empty in balancing"));
+        // The cells moved into their pages and the promoted ones.
+        let mut groups: Vec<Vec<Cell>> = plan.iter().map(|&(a, b)| Vec::with_capacity(b - a)).collect();
+        let mut divs: Vec<Cell> = Vec::with_capacity(div_at.len());
+        let mut g = 0;
+        for (i, c) in all.into_iter().enumerate() {
+            while g < plan.len() && i >= plan[g].1 {
+                g += 1;
             }
-            divs.push(before);
-            groups.push(vec![d]);
+            if g < plan.len() && i >= plan[g].0 {
+                groups[g].push(c);
+            } else {
+                divs.push(c);
+            }
         }
         // Pages: the old ones first, new ones if needed, leftovers freed.
         let mut pages = Vec::new();
@@ -595,22 +935,23 @@ impl<'a> Tree<'a> {
         }
         // Write the pages and make the parent's dividers.
         let mut new_divs: Vec<Vec<u8>> = Vec::new(); // parent cells without the child pointer
-        for (g, cells) in groups.iter().enumerate() {
+        let ngroups = groups.len();
+        for (g, cells) in groups.iter_mut().enumerate() {
             let right = if leaf {
                 0
-            } else if g + 1 < groups.len() {
+            } else if g + 1 < ngroups {
                 be32(&divs[g], 0)
             } else {
                 last_right
             };
-            if g + 1 < groups.len() {
+            if g + 1 < ngroups {
                 new_divs.push(match (self.index, leaf) {
                     (false, true) => varint::write(Self::rowid_of(cells.last().expect("a cell"), true) as u64),
                     (false, false) | (true, false) => divs[g][4..].to_vec(),
-                    (true, true) => divs[g].clone(),
+                    (true, true) => divs[g].to_vec(),
                 });
             }
-            self.write(&Node { pgno: pages[g], leaf, cells: cells.clone(), right })?;
+            self.write(&Node { pgno: pages[g], leaf, cells: std::mem::take(cells), right })?;
         }
         // The parent: its children lo..=hi become `pages`, its dividers lo..hi become `new_divs`.
         let mut kids: Vec<u32> = (0..kids_n).map(|k| Self::child(&parent, k)).collect();
@@ -637,7 +978,7 @@ impl<'a> Tree<'a> {
             .map(|(j, d)| {
                 let mut c = kids[j].to_be_bytes().to_vec();
                 c.extend_from_slice(&d);
-                c
+                Cell::Own(c)
             })
             .collect();
         self.settle(parent, path)

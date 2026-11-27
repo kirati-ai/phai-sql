@@ -320,21 +320,44 @@ SQLite's order, but that order is only checked by reading the code.
 
 ### Speed of writing (examples/bench_write.rs, 100,000 rows, one index)
 
+The first version was 61× SQLite on inserts. The same day:
+- **A failed statement inside BEGIN** is undone from the pages it changed. Before, a copy of the
+  whole transaction was taken before every statement, which grew with the transaction.
+- **The walk down reads keys in place** (`Tree::locate`). A cell that fits its leaf goes into the
+  free gap, a removed cell's room becomes a freeblock, and a replaced row is changed in place.
+  Freeblocks follow SQLite's freeSpace(): kept in order, merged with neighbours within 3 bytes,
+  and added to the gap at the start of the content area. Every cell takes at least 4 bytes, as
+  SQLite counts them.
+- **Balancing spreads cells evenly** over the pages it makes. Before, it filled each page to the
+  brim, so the next insert split it again. Appends at the right end of a table still fill pages
+  full, as SQLite's quick balance does.
+- **Balancing plans by sizes and moves cells;** cells point into the page they came from
+  (`Cell::Ref`), so nothing is copied before a page is written.
+- **Index entries are compared side by side in place** (`record::RawIter`), with text compared
+  as bytes (`Coll::compare_bytes`).
+- **Each statement is parsed once and kept**, and run by reference. Each table's indexes,
+  AUTOINCREMENT and CHECKs are worked out once per schema (`Database::memo`). `VALUES` of
+  literals and parameters are filled in without planning a SELECT.
+
+Three runs on this computer (SQLite's own times vary from about 200 to 350 ms here):
+
 | What | SQLite ms | phai-database ms |
 |---|---|---|
-| insert all in one transaction | 231 | 14,120 (61×) |
-| update a tenth | 75 | 1,112 (15×) |
-| delete a tenth | 73 | 723 (10×) |
+| insert all in one transaction | 298-350 | 1,229-1,313 (3.7-4.1×) |
+| update a tenth | 97-118 | 265-307 (2.6-2.8×) |
+| delete a tenth | 86-127 | 102-127 (0.9-1.3×) |
 
-**Correct, but far from the blueprint's 3×.** The reasons are known:
-1. Each `execute` parses and plans the statement again. SQLite reuses a prepared statement:
-   a statement cache, or prepared statements, are needed.
-2. Per row, the table's AUTOINCREMENT and CHECKs are found by tokenizing its CREATE TABLE again:
-   they should be kept with the table.
-3. Every page on the way down is copied apart into a vector per cell (`Tree::read`). The descent
-   should read keys in place, and a cell that fits its page should be inserted in place.
-4. Index comparisons decode both entries into new values: they should compare in place, as
-   reading does.
+**Updates and deletes are within the blueprint's 3×; inserts are not yet (about 4×).** A
+measurement (`examples/profile_insert.rs`) breaks an insert down:
+- **with no index:** about 5 µs
+- **with one index:** about 14 µs, almost all of it rebalancing index leaves. About 8% of
+  random index inserts need a balance. Each balance still reads the three siblings and the parent
+  whole and writes them back.
+
+Next for speed:
+- **a balance that edits pages in place**, as SQLite's does, instead of whole nodes
+- **a plan kept for UPDATE and DELETE statements**, which still plan their WHERE each time
+  (about 7-10 µs)
 
 ### Not done yet in stage 3
 

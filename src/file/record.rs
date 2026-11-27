@@ -142,6 +142,56 @@ pub(crate) enum Raw<'a> {
     Blob(&'a [u8]),
 }
 
+/// A record's values read in place one after another, without collecting them.
+pub(crate) struct RawIter<'a> {
+    p: &'a [u8],
+    at: usize,
+    end: usize,
+    body: usize,
+}
+
+impl<'a> RawIter<'a> {
+    pub(crate) fn new(p: &'a [u8]) -> Result<RawIter<'a>> {
+        let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
+        let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
+        Ok(RawIter { p, at: n, end: size, body: size })
+    }
+}
+
+impl<'a> Iterator for RawIter<'a> {
+    type Item = Result<Raw<'a>>;
+
+    fn next(&mut self) -> Option<Result<Raw<'a>>> {
+        if self.at >= self.end {
+            return None;
+        }
+        let step = || -> Result<(u64, usize, usize)> {
+            let (t, used) = varint::read(&self.p[self.at..self.end]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
+            let end = self.body.checked_add(body_len(t)?).filter(|&e| e <= self.p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
+            Ok((t, used, end))
+        };
+        let (t, used, end) = match step() {
+            Ok(x) => x,
+            Err(e) => {
+                self.at = self.end;
+                return Some(Err(e));
+            }
+        };
+        let b = &self.p[self.body..end];
+        self.at += used;
+        self.body = end;
+        Some(Ok(match t {
+            0 => Raw::Null,
+            1..=6 => Raw::Int(int(b)),
+            7 => Raw::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
+            8 => Raw::Int(0),
+            9 => Raw::Int(1),
+            t if t % 2 == 0 => Raw::Blob(b),
+            _ => Raw::Text(b),
+        }))
+    }
+}
+
 /// Reads a record's values in place, handing each to `f` (which returns false to stop).
 pub(crate) fn each_raw<'a>(p: &'a [u8], mut f: impl FnMut(usize, Raw<'a>) -> bool) -> Result<usize> {
     let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;

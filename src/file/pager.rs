@@ -50,6 +50,9 @@ pub(crate) struct Pager {
     /// The write transaction's pages, as they will be: readers see these first. Nothing reaches
     /// the file before the commit.
     dirty: RefCell<BTreeMap<u32, Rc<[u8]>>>,
+    /// While a statement runs inside a transaction: each page it changed, as it was before the
+    /// statement (None: not changed in this transaction before), and the page count then.
+    undo: RefCell<Option<(HashMap<u32, Option<Rc<[u8]>>, BuildHasherDefault<PageHasher>>, u32)>>,
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -94,6 +97,7 @@ impl Pager {
             orig_count: Cell::new(page_count),
             cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity, next_in_order: 0, scratch: Vec::new() }),
             dirty: RefCell::new(BTreeMap::new()),
+            undo: RefCell::new(None),
         }
     }
 
@@ -117,7 +121,10 @@ impl Pager {
     pub(crate) fn put(&self, n: u32, data: Vec<u8>) {
         debug_assert_eq!(data.len(), self.page_size);
         self.cache.borrow_mut().pages.remove(&n);
-        self.dirty.borrow_mut().insert(n, Rc::from(data));
+        let before = self.dirty.borrow_mut().insert(n, Rc::from(data));
+        if let Some((pages, _)) = self.undo.borrow_mut().as_mut() {
+            pages.entry(n).or_insert(before);
+        }
     }
 
     /// A new page at the end of the file, all zeros (the lock page is skipped).
@@ -172,20 +179,34 @@ impl Pager {
         self.page_count.set(self.orig_count.get());
     }
 
-    /// Where the transaction stands, to go back to if one statement in it fails.
-    pub(crate) fn snapshot(&self) -> (BTreeMap<u32, Rc<[u8]>>, u32) {
-        (self.dirty.borrow().clone(), self.page_count.get())
+    /// Starts remembering what this statement changes, so it alone can be undone.
+    pub(crate) fn begin_statement(&self) {
+        *self.undo.borrow_mut() = Some((HashMap::default(), self.page_count.get()));
     }
 
-    pub(crate) fn restore(&self, snap: (BTreeMap<u32, Rc<[u8]>>, u32)) {
+    /// The statement succeeded: forget how to undo it.
+    pub(crate) fn end_statement(&self) {
+        *self.undo.borrow_mut() = None;
+    }
+
+    /// The statement failed: every page it changed goes back to what it was before it.
+    pub(crate) fn undo_statement(&self) {
+        let Some((pages, count)) = self.undo.borrow_mut().take() else { return };
+        let mut dirty = self.dirty.borrow_mut();
         let mut c = self.cache.borrow_mut();
-        for n in self.dirty.borrow().keys() {
-            c.pages.remove(n);
+        for (n, before) in pages {
+            c.pages.remove(&n);
+            match before {
+                Some(p) => {
+                    dirty.insert(n, p);
+                }
+                None => {
+                    dirty.remove(&n);
+                }
+            }
         }
-        *self.dirty.borrow_mut() = snap.0;
-        self.page_count.set(snap.1);
+        self.page_count.set(count);
     }
-
 
     /// Page `n`, counting from 1.
     pub(crate) fn page(&self, n: u32) -> Result<Rc<[u8]>> {

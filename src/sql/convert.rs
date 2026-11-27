@@ -24,6 +24,19 @@ impl Coll {
         }
     }
 
+    /// UTF-8 text compared as bytes: BINARY is byte order, NOCASE folds ASCII letters, RTRIM drops
+    /// trailing spaces - all byte-wise, so no check of the UTF-8 is needed.
+    pub fn compare_bytes(self, a: &[u8], b: &[u8]) -> Ordering {
+        match self {
+            Coll::Binary => a.cmp(b),
+            Coll::NoCase => a.iter().map(u8::to_ascii_lowercase).cmp(b.iter().map(u8::to_ascii_lowercase)),
+            Coll::RTrim => {
+                let t = |s: &[u8]| s.len() - s.iter().rev().take_while(|&&c| c == b' ').count();
+                a[..t(a)].cmp(&b[..t(b)])
+            }
+        }
+    }
+
     pub fn compare(self, a: &str, b: &str) -> Ordering {
         match self {
             Coll::Binary => a.as_bytes().cmp(b.as_bytes()),
