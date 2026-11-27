@@ -109,10 +109,6 @@ impl Codec {
         Ok(s)
     }
 
-    pub(crate) fn salt(&self) -> [u8; SALT] {
-        self.salt
-    }
-
     fn mac(&self, pgno: u32, data_and_iv: &[u8]) -> Hmac<Sha512> {
         let mut m = <Hmac<Sha512> as Mac>::new_from_slice(&self.hmac_key).expect("any key length");
         m.update(data_and_iv);

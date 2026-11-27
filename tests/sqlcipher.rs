@@ -154,3 +154,23 @@ fn encrypted_wal_files_both_ways() {
     drop(db);
     assert_eq!(sqlcipher(&exe, &p, &pragma, &[SUMMARY, "PRAGMA integrity_check"]).unwrap(), [mine[0].clone(), "ok".to_string()]);
 }
+
+#[test]
+fn a_rekeyed_file_opens_in_sqlcipher_with_the_new_key_only() {
+    let Some(exe) = probe_exe() else { return };
+    let p = temp("rekeyed");
+    let old = Key::Password("old-pass".into());
+    {
+        let db = Database::create_encrypted(&p, &old).unwrap();
+        db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, price REAL);", &[]).unwrap();
+        for i in 0..300 {
+            db.execute("INSERT INTO t(name, price) VALUES (?, ?)", &[Value::Text(format!("r{i}")), Value::Real(i as f64)]).unwrap();
+        }
+    }
+    let new = Key::Raw([0x77; 32]);
+    Database::rekey_file(&p, &old, &new).unwrap();
+    let pragma = format!("\"x'{}'\"", "77".repeat(32));
+    let theirs = sqlcipher(&exe, &p, &pragma, &["SELECT count(*) FROM t", "PRAGMA cipher_integrity_check", "PRAGMA integrity_check"]).unwrap();
+    assert_eq!(theirs, ["300", "ok"]);
+    assert!(sqlcipher(&exe, &p, "'old-pass'", &["SELECT count(*) FROM t"]).is_err());
+}

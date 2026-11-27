@@ -208,6 +208,57 @@ impl Database {
         Database::build(Box::new(crate::storage::FileStorage::open_read_write(path)?), DEFAULT_CACHE_PAGES, Some(path.to_path_buf()), Some(key))
     }
 
+    /// Writes the whole encrypted file again under a new key (a new salt too), as after removing
+    /// a person who could have kept the old file key. The WAL is copied in first, and the file must
+    /// be free: no other connection (EXCLUSIVE). The pages go to a new file, flushed, which then
+    /// replaces the old one, so a power cut leaves the old file or the new one, never half.
+    #[cfg(any(windows, unix))]
+    pub fn rekey_file(path: impl AsRef<std::path::Path>, old: &Key, new: &Key) -> Result<()> {
+        use crate::file::crypt::Codec;
+        let path = path.as_ref();
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".rekey");
+        let tmp = PathBuf::from(tmp);
+        {
+            let db = Database::open_writable_encrypted(path, old)?;
+            if db.pager.is_wal() {
+                let (busy, log, done) = db.checkpoint_with(CheckpointMode::Truncate)?;
+                if busy || log != done {
+                    return Err(Error::Busy("the WAL could not all be copied into the file first".into()));
+                }
+            }
+            let s = db.pager.storage();
+            let start = Instant::now();
+            let mut tries = 0;
+            while !s.lock(Lock::Exclusive)? {
+                if !wait_more(start, &mut tries, db.busy_ms.get()) {
+                    let _ = s.unlock(Lock::None);
+                    return Err(Error::Busy("other programs have the file open".into()));
+                }
+            }
+            db.held.set(Lock::Exclusive);
+            let old_codec = db.pager.codec().ok_or_else(|| Error::Sql("the file isn't encrypted".into()))?;
+            let ps = db.pager.page_size();
+            let new_codec = Codec::new(new, Codec::new_salt()?, ps);
+            let pages = (s.len()? / ps as u64) as u32;
+            let out = crate::storage::FileStorage::open_or_create(&tmp)?;
+            out.set_len(0)?;
+            let (mut raw, mut plain) = (vec![0u8; ps], vec![0u8; ps]);
+            for n in 1..=pages {
+                s.read_at(u64::from(n - 1) * ps as u64, &mut raw)?;
+                if n == crate::file::pager::lock_page(ps) {
+                    out.write_at(u64::from(n - 1) * ps as u64, &raw)?;
+                    continue;
+                }
+                old_codec.decrypt(n, &raw, &mut plain)?;
+                out.write_at(u64::from(n - 1) * ps as u64, &new_codec.encrypted(n, &plain)?)?;
+            }
+            out.sync()?;
+        }
+        retry_io(|| std::fs::rename(&tmp, path))?;
+        Ok(())
+    }
+
     /// Makes a new, empty encrypted `.phdb` (a SQLCipher 4 file: 4 KB pages, 80 bytes kept on each
     /// page for its IV and HMAC, a random salt) and opens it for writing. The file must not exist.
     #[cfg(any(windows, unix))]

@@ -378,7 +378,7 @@ Done when:
 
 Safe when: the crash test of stage 3 passes in WAL mode, with stops during checkpoints too.
 
-### Stage 4.5: encryption (begun 2026-11-27: the page codec and encrypted open/create; SQLCipher check and key slots next, see HANDOFF.md)
+### Stage 4.5: encryption (2026-11-27: the page codec checked against SQLCipher 4.6.1 both ways, key slots, re-key; encrypting an existing file and the encrypted crash test left, see HANDOFF.md)
 
 The SQLCipher 4 page codec, in `crypt.rs`:
 - AES-256-CBC for each page, with a random IV

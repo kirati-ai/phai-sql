@@ -892,3 +892,46 @@ measuring, or the old benchmark runs.
   - Cryptography comes from RustCrypto only.
   - Every file written must pass SQLite's integrity_check.
 - **Nothing has been pushed today.** All the work is in local commits on `main`.
+
+## 2026-11-27, later still: stage 4.5 checked against SQLCipher, key slots, re-key
+
+- **Checked against SQLCipher 4.6.1 itself:** `tests/sqlcipher.rs`, run through
+  `tests/sqlcipher/probe.c`.
+  - The probe is a 32-bit C program built for x86 by `tests/sqlcipher/build_probe.bat` into
+    `target/sqlcipher/`. It drives DB Browser for SQLite's `sqlcipher.dll`.
+  - Checked: our files open in SQLCipher (password and raw key) and pass `cipher_integrity_check`
+    and `integrity_check`; SQLCipher's files open here; both write in turn, in rollback and WAL
+    mode; a wrong key is refused by both; a re-keyed file opens with the new key only.
+  - The tests skip where the DLL or Visual Studio's x86 compiler is missing.
+- **Key slots** (`src/keyslots.rs`, `KeySlots`), in `<db>-keys`:
+  - Slot kinds: password (Argon2id 64 MB × 3, then AES-256-GCM, with kind and name bound in), the
+    recovery key (64 hex digits shown once), and a Windows user (DPAPI).
+  - An HMAC-SHA512 over the whole file, keyed from the file key, checked on every unlock.
+  - Saved through a temporary file, flushed, then renamed.
+  - API: `create`, `load`, `unlock_password`, `unlock_recovery`, `unlock_windows_user`,
+    `add_password`, `add_windows_user`, `remove`, `list`, `replace_after_rekey`.
+- **`Database::rekey_file(path, old, new)`:**
+  1. Copies the WAL in (TRUNCATE).
+  2. Needs EXCLUSIVE, so no other connection may be open.
+  3. Decrypts and re-encrypts every page with a new salt into `<db>.rekey`, flushed.
+  4. Renames that over the file.
+
+  After a re-key the slots start again: `replace_after_rekey` makes the doer's password slot and
+  a new recovery key, and everyone else is added again. Their old slots locked the old key, and
+  re-locking them would need their passwords.
+- **Tests:** `tests/keyslots.rs` (unlock by every kind, add/remove, a wrong file key, a changed
+  byte in -keys, re-key) and 4 SQLCipher tests. 81 tests pass in all.
+
+### Still open in stage 4.5
+- **Encrypt or decrypt an existing plain file, and change the password of a password-only
+  file.** The reserved bytes change, so every page is laid out again. The way: copy the whole
+  database into a new file, as sqlcipher_export does, then swap.
+- **The crash test and the soak test, encrypted:** stops during a commit, a re-key and a slot
+  save.
+- **`last used` in the slots** is not kept (it would mean writing -keys on every unlock).
+- **The race in `rekey_file`:** between closing the file and the rename, another program could
+  open it. Rename while still holding the file once Windows allows replacing an open file
+  (FILE_RENAME_FLAG_POSIX_SEMANTICS), or document it.
+- **The two 60-minute soaks on the fixed build** were still running when this was written.
+  Their output is in the session's scratchpad (`soak-F1.txt`, `soak-F2.txt`). If they're lost,
+  run them again.
