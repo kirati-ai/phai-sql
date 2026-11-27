@@ -651,9 +651,16 @@ impl Wal {
     /// Puts frame `f` (holding page `pgno`) into the wal-index: its page number, then its hash
     /// slot. `committed` is where the WAL ended before this transaction: entries past it, left by
     /// a transaction that never committed, are cleared first.
+    /// Changes the block in memory only; the caller writes each block it touched once, with
+    /// `write_block`, after all its frames (one write for page numbers, one for the hash slots,
+    /// instead of two small writes per frame). Rewriting the entries other readers use with the
+    /// same bytes changes nothing for them, and they look at no entry past the old end.
     fn index_frame(&self, cur: &mut Option<Block>, f: u32, pgno: u32, committed: u32) -> Result<()> {
         let (ih, zero) = block_of(f);
         if cur.as_ref().is_none_or(|b| b.ih != ih) {
+            if let Some(done) = cur.take() {
+                self.write_block(&done)?;
+            }
             *cur = Some(self.load_block(ih)?);
         }
         let b = cur.as_mut().expect("loaded");
@@ -661,7 +668,6 @@ impl Wal {
         if idx == 1 {
             b.pages.iter_mut().for_each(|p| *p = 0);
             b.hash.iter_mut().for_each(|h| *h = 0);
-            self.write_block(b)?;
         } else if b.pages[idx - 1] != 0 {
             let limit = committed.saturating_sub(zero);
             for h in &mut b.hash {
@@ -672,16 +678,13 @@ impl Wal {
             for p in &mut b.pages[limit as usize..] {
                 *p = 0;
             }
-            self.write_block(b)?;
         }
         b.pages[idx - 1] = pgno;
-        self.shm.write_raw(pages_at(ih) + 4 * (idx as u64 - 1), &pgno.to_le_bytes())?;
         let mut key = hash_key(pgno);
         while b.hash[key] != 0 {
             key = (key + 1) & (NSLOT - 1);
         }
         b.hash[key] = idx as u16;
-        self.shm.write_raw(u64::from(ih) * BLOCK + HASH_AT + 2 * key as u64, &(idx as u16).to_le_bytes())?;
         Ok(())
     }
 
@@ -804,6 +807,9 @@ impl Wal {
         let mut cur = None;
         for (k, (pgno, _)) in pages.iter().enumerate() {
             self.index_frame(&mut cur, committed + 1 + k as u32, *pgno, committed)?;
+        }
+        if let Some(done) = cur.take() {
+            self.write_block(&done)?;
         }
         let mx = committed + pages.len() as u32;
         h[13] = big as u8;
