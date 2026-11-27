@@ -944,3 +944,19 @@ measuring, or the old benchmark runs.
 - **The two 60-minute soaks on the fixed build** were still running when this was written.
   Their output is in the session's scratchpad (`soak-F1.txt`, `soak-F2.txt`). If they're lost,
   run them again.
+
+## 2026-11-27, last of the day
+
+- **The WAL fix is confirmed.** Two 60-minute soaks on the fixed build both passed, with
+  checkpoints 5× as often as usual, in both modes. integrity_check is ok and both sums are 0.
+  The build before the fix failed the same soak (a reader saw a sum that wasn't 0, and SQLite's
+  reader saw it too, so the file itself was briefly wrong).
+- **An outside review of the blueprint** marked it down on scope, on two design holes, and on
+  MySQL-over-SQLite differences. The answers are in docs/blueprint.md, "A review of this
+  blueprint":
+  - Stages 5, 6 and WebAssembly are later work.
+  - The masking rule is tightened: a labelled column may only appear bare in the select list.
+  - Tables with triggers were already refused. Tables with generated columns are now refused
+    too, since their values were written without being computed.
+  - A dialect contract is to be written before stage 5.
+- 84 tests pass.

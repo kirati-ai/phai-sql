@@ -297,6 +297,68 @@ measured against SQLite on the same computer and written down here:
 | `COUNT(*)` | within 2× of SQLite |
 | Peak memory over the whole run | under the cache budget + 32 MB, at 10M and at 100M rows alike |
 
+## A review of this blueprint (2026-11-27) and what was decided
+
+An outside review marked the plan down on three points. Each is answered here, and each answer
+binds the stages below.
+
+**1. The scope is too big.** True of the plan as written: stages 1 to 4.5 alone are the size of
+a team's year, and the MySQL server, phpMyAdmin and WebAssembly come after them.
+- **The core is now stages 1 to 4.5.** They are largely built and checked, each against SQLite
+  or SQLCipher themselves (see HANDOFF.md).
+- **Stages 5 and 6 and the WebAssembly build are later work.** They start only when someone
+  asks for them, and each needs its own "done when" first. Nothing in the core waits on them.
+
+**2. Two holes in the design.**
+- **Masking leaked through expressions.** The rule only kept labelled columns out of `WHERE`,
+  `ORDER BY`, `GROUP BY` and joins. But `substr(phone, 1, 3)`, `length(phone)`,
+  `phone || ''`, `CASE WHEN phone LIKE '081%' …`, or an aggregate over the column, would show
+  the real value piece by piece.
+- **The rule now:** for a connection with the role `ai` or `guest`, a labelled column may
+  appear **only bare in the select list**, where its masked value is what comes back.
+  - It may not appear inside any expression, function, cast, aggregate, `CASE`, subquery,
+    `WHERE`, `HAVING`, `ORDER BY`, `GROUP BY`, `JOIN … ON`, `DISTINCT` or set operation.
+  - The planner checks this when the statement is compiled, and refuses the whole statement,
+    naming the column.
+  - The owner's per-column exact-match exception stays, with its rate limit.
+  - The test: every function and operator in the engine applied to a labelled column must be
+    refused for `ai`.
+- **Writing to a table with triggers would have left data wrong without a word.** In the code
+  this was already refused from stage 3: a table with triggers can't be written ("this stage
+  doesn't run triggers"), and `export_to` refuses a database with triggers.
+  - The review found the same class of hole elsewhere: **tables with generated columns** were
+    written without computing those columns. They are now refused too (tests/write.rs
+    `tables_it_cannot_keep_right_are_refused`).
+- **The rule:** whatever phai-database can't keep exactly as SQLite would, it refuses, and says
+  why. It never writes it differently.
+- **Still open, documented rather than refused:** foreign keys. SQLite enforces them only
+  when a connection turns `PRAGMA foreign_keys` on, and phai-database doesn't enforce them yet.
+  A program that relies on `ON DELETE CASCADE` through its own SQLite connection will see
+  phai-database's deletes not cascade.
+
+**3. MySQL's SQL over SQLite's behaviour.** The plan didn't say how the differences are
+handled. Before stage 5 starts, a **dialect contract** is written: one table, with each
+difference and its decision.
+- **The decisions:**
+  - **emulate:** behave as MySQL does;
+  - **refuse:** error with the reason;
+  - **SQLite's way, documented:** the server says so in its guide and in a warning.
+- **The cases known so far:**
+
+| Difference | MySQL | SQLite / phai-database | Decision to make |
+|---|---|---|---|
+| `VARCHAR(n)` too long | strict mode: error; else truncated | stored whole | emulate strict mode (error), or refuse non-strict |
+| Comparing text | default collation is case- and accent-insensitive (`utf8mb4_0900_ai_ci`) | `BINARY` (case-sensitive) unless `NOCASE`, ASCII only | the server's default collation per database; Thai and accents need a collation of our own |
+| `''` and NULL, `0000-00-00` dates | allowed in some modes | no date type | refuse invalid dates; dates stored as ISO text |
+| Integer division, `/` | `/` gives a decimal, `DIV` an integer | integer `/` integer is integer | emulate in the MySQL front end |
+| Types (`INT` overflow, `TINYINT(1)`, `ENUM`, `UNSIGNED`) | checked and clamped | type affinity, no checks | CHECK constraints made from the MySQL type, or STRICT tables |
+| `AUTO_INCREMENT` after a delete or a failed insert | never reuses, gaps | the same with AUTOINCREMENT | create tables with AUTOINCREMENT |
+| Loose `GROUP BY` | refused with ONLY_FULL_GROUP_BY | allowed (bare columns) | refuse, as MySQL 8 does by default |
+| Quoting (`` ` ``, `"`) | backticks for names | both | accept both |
+
+- **The rule:** none of these may be silently different. Each test sends the same statement to
+  real MySQL-protocol clients and checks the documented result.
+
 ## Stages
 
 Each stage works on its own and is used before the next starts. The rules for large tables

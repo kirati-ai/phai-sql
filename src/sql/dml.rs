@@ -640,6 +640,11 @@ impl<'d> W<'d> {
         if self.db.schema().triggers.iter().any(|(_, tb)| tb.eq_ignore_ascii_case(&t.name)) {
             return Err(Error::Unsupported(format!("table {} has triggers, which this stage doesn't run", t.name)));
         }
+        // A generated column's value isn't computed here yet: writing would leave it wrong without
+        // a word, so the table is refused, like one with triggers.
+        if let Some(c) = t.columns.iter().find(|c| c.generated.is_some()) {
+            return Err(Error::Unsupported(format!("table {} has a generated column ({}), which this stage doesn't compute", t.name, c.name)));
+        }
         Ok(t)
     }
 

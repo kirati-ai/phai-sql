@@ -399,3 +399,26 @@ fn rows_growing_and_shrinking_in_place() {
         }
     }
 }
+
+/// What phai-database can't keep right it refuses to write, rather than leave wrong without a
+/// word: tables with triggers, and tables with generated columns (values not computed yet).
+#[test]
+fn tables_it_cannot_keep_right_are_refused() {
+    let p = temp("refused");
+    {
+        let c = Connection::open(&p).unwrap();
+        c.execute_batch(
+            "CREATE TABLE a(x, y); CREATE TABLE log(m); CREATE TRIGGER a_ins AFTER INSERT ON a BEGIN INSERT INTO log VALUES ('added'); END;
+             CREATE TABLE g(price REAL, qty INTEGER, total REAL GENERATED ALWAYS AS (price * qty) STORED);
+             CREATE TABLE ok(x);",
+        )
+        .unwrap();
+    }
+    let db = Database::open_writable(&p).unwrap();
+    for sql in ["INSERT INTO a VALUES (1, 2)", "UPDATE a SET x = 1", "DELETE FROM a", "INSERT INTO g(price, qty) VALUES (2.5, 4)", "UPDATE g SET qty = 1"] {
+        assert!(matches!(db.execute(sql, &[]), Err(phai_database::Error::Unsupported(_))), "{sql} wasn't refused");
+    }
+    db.execute("INSERT INTO ok VALUES (1)", &[]).unwrap();
+    drop(db);
+    integrity(&p);
+}
