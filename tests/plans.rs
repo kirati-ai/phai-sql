@@ -105,3 +105,51 @@ fn kept_plans_answer_like_fresh_ones() {
     db.execute("ALTER TABLE t ADD COLUMN y DEFAULT 'd'", &[]).unwrap();
     check("t with a new column");
 }
+
+/// `column op literal` is checked on the stored record before a row is filled: the answers must
+/// stay SQLite's at the edges - mixed types, NULLs, NOCASE, a column added later (not in older
+/// records), the rowid column, the right side of a LEFT JOIN.
+#[test]
+fn conditions_checked_on_the_record() {
+    let p = temp("prefilter");
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, r REAL, i INTEGER, s TEXT, n TEXT COLLATE NOCASE, b BLOB, any);
+         INSERT INTO t(r, i, s, n, b, any) VALUES
+           (1.5, 1, 'a', 'Abc', x'01', 1), (2, 2, 'B', 'abc', x'02', '2'), (NULL, NULL, NULL, NULL, NULL, NULL),
+           (2.0, 3, '10', 'ABD', x'0102', 2.5), (-1, -5, 'ข้าว', 'b', x'', 'x'), (1e300, 9223372036854775807, '', 'Z', NULL, x'00');
+         ALTER TABLE t ADD COLUMN late INTEGER DEFAULT 7;
+         INSERT INTO t(r, i, s, late) VALUES (3, 4, 'c', 1);
+         CREATE TABLE u(tid INTEGER, w TEXT); INSERT INTO u VALUES (1, 'x'), (2, NULL), (9, 'y');",
+    )
+    .unwrap();
+    drop(c);
+    let db = Database::open(&p).unwrap();
+    let c = Connection::open(&p).unwrap();
+    for q in [
+        "SELECT id FROM t WHERE r > 1.5 ORDER BY id",
+        "SELECT id FROM t WHERE r = 2 ORDER BY id",
+        "SELECT id FROM t WHERE 2 = r ORDER BY id",
+        "SELECT id FROM t WHERE r >= '2' ORDER BY id",
+        "SELECT id FROM t WHERE i < 2.5 ORDER BY id",
+        "SELECT id FROM t WHERE i <> 3 ORDER BY id",
+        "SELECT id FROM t WHERE i > 9223372036854775806 ORDER BY id",
+        "SELECT id FROM t WHERE s > 'B' ORDER BY id",
+        "SELECT id FROM t WHERE s < 5 ORDER BY id",
+        "SELECT id FROM t WHERE s = '10' ORDER BY id",
+        "SELECT id FROM t WHERE n = 'abc' ORDER BY id",
+        "SELECT id FROM t WHERE n > 'abc' ORDER BY id",
+        "SELECT id FROM t WHERE b > x'01' ORDER BY id",
+        "SELECT id FROM t WHERE any > 1 ORDER BY id",
+        "SELECT id FROM t WHERE any = '2' ORDER BY id",
+        "SELECT id FROM t WHERE late = 7 ORDER BY id",
+        "SELECT id FROM t WHERE late < 5 ORDER BY id",
+        "SELECT id FROM t WHERE id > 3 ORDER BY id",
+        "SELECT id FROM t WHERE r > 1 AND s <> 'a' ORDER BY id",
+        "SELECT t.id, u.w FROM u LEFT JOIN t ON t.id = u.tid WHERE t.r > 1 ORDER BY u.tid",
+        "SELECT u.tid, t.id FROM u LEFT JOIN t ON t.id = u.tid AND t.r > 1 ORDER BY u.tid",
+        "SELECT count(*) FROM t WHERE r > 1e299",
+    ] {
+        assert_eq!(phai_rows(&db, q, &[]), sqlite_rows(&c, q, &[]), "{q}");
+    }
+}

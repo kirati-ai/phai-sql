@@ -1047,12 +1047,23 @@ impl<'d> Compiler<'d> {
                 let ta = self.expr(a, cx)?;
                 let tb = self.expr(b, cx)?;
                 let coll = pick_coll(&ta, &tb);
-                let cmp = cmp_for(ta.aff, tb.aff, coll);
+                let mut cmp = cmp_for(ta.aff, tb.aff, coll);
                 // A written COLLATE in either operand carries through (left first); a column's
                 // own collation does not.
 
                 let carried = explicit(&ta).or(explicit(&tb)).map(|c| (c, true));
-                Typed { e: CE::Bin(*op, Box::new(ta.e), Box::new(tb.e), cmp), aff: None, coll: carried, name: None }
+                let (mut ea, mut eb) = (ta.e, tb.e);
+                // A literal compared with a column takes the column's affinity once, here, instead
+                // of on every row (`price > 2000` against a REAL column compares with 2000.0).
+                if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+                    for (e, side) in [(&mut ea, &mut cmp.l), (&mut eb, &mut cmp.r)] {
+                        if let (CE::Lit(v), Some(a)) = (&*e, *side) {
+                            *e = CE::Lit(apply_affinity(v.clone(), a));
+                            *side = None;
+                        }
+                    }
+                }
+                Typed { e: CE::Bin(*op, Box::new(ea), Box::new(eb), cmp), aff: None, coll: carried, name: None }
             }
             Expr::Is { l, r, not } => {
                 let ta = self.expr(l, cx)?;
@@ -1605,6 +1616,10 @@ impl<'d> Runner<'d> {
         let x = self.eval_cow(a, env)?;
         let y = self.eval_cow(b, env)?;
         if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+            // Most comparisons need no affinity (a literal's was applied when compiled).
+            if cmp.l.is_none() && cmp.r.is_none() {
+                return Ok(bool_v(cmp_op(op, &x, &y, cmp.coll)));
+            }
             return Ok(bool_v(cmp_op(op, &conv_cow(x, cmp.l), &conv_cow(y, cmp.r), cmp.coll)));
         }
         if matches!(*x, Value::Null) || matches!(*y, Value::Null) {
@@ -2075,8 +2090,68 @@ impl<'d> Runner<'d> {
                 };
                 match &lv.access {
                     Access::Scan if !t.without_rowid => {
+                        // WHERE terms of the form `column op literal` (no affinity left to apply)
+                        // are checked on the stored record first, and a row they turn away isn't
+                        // filled at all - what SQLite gets from reading columns lazily. Not on the
+                        // right side of a LEFT JOIN, where WHERE mustn't decide what matched.
+                        let pre: Vec<(usize, BinOp, &Value, Coll)> = if lv.left {
+                            Vec::new()
+                        } else {
+                            lv.filters
+                                .iter()
+                                .filter_map(|f| {
+                                    let CE::Bin(op, a, b, cmp) = f else { return None };
+                                    if !matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) || cmp.l.is_some() || cmp.r.is_some() {
+                                        return None;
+                                    }
+                                    let (idx, lit, op) = match (&**a, &**b) {
+                                        (CE::Col { depth: 0, idx }, CE::Lit(v)) => (*idx, v, *op),
+                                        (CE::Lit(v), CE::Col { depth: 0, idx }) => (*idx, v, flip_op(*op)),
+                                        _ => return None,
+                                    };
+                                    if idx <= lv.offset || idx > lv.offset + t.columns.len() || matches!(lit, Value::Null) {
+                                        return None;
+                                    }
+                                    let col = idx - lv.offset - 1;
+                                    if Some(col) == t.rowid_alias {
+                                        return None;
+                                    }
+                                    let k = t.storage.iter().position(|&c| c == col)?;
+                                    Some((k, op, lit, cmp.coll))
+                                })
+                                .collect()
+                        };
+                        let last_pre = pre.iter().map(|p| p.0).max();
                         let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
                         while let Some((rowid, payload)) = scan.next_row()? {
+                            if let Some(last) = last_pre {
+                                let mut pass = true;
+                                record::each_raw(payload, |k, v| {
+                                    for &(pk, op, lit, coll) in &pre {
+                                        if pk == k {
+                                            let ok = !matches!(v, record::Raw::Null) && {
+                                                let o = compare_raw(&v, lit, coll, enc);
+                                                match op {
+                                                    BinOp::Eq => o == Ordering::Equal,
+                                                    BinOp::Ne => o != Ordering::Equal,
+                                                    BinOp::Lt => o == Ordering::Less,
+                                                    BinOp::Le => o != Ordering::Greater,
+                                                    BinOp::Gt => o == Ordering::Greater,
+                                                    _ => o != Ordering::Less,
+                                                }
+                                            };
+                                            if !ok {
+                                                pass = false;
+                                                return false;
+                                            }
+                                        }
+                                    }
+                                    k < last
+                                })?;
+                                if !pass {
+                                    continue;
+                                }
+                            }
                             fill(rowid, payload, row)?;
                             if !each(row, &mut matched)? {
                                 return Ok(false);
@@ -2372,6 +2447,17 @@ fn compare_raw(a: &record::Raw, b: &Value, coll: Coll, enc: crate::file::header:
         (Raw::Text(t), Value::Text(y)) => coll.compare(&record::text(t, enc), y),
         (Raw::Blob(x), Value::Blob(y)) => (*x).cmp(y.as_slice()),
         _ => compare(&raw_value(a, enc), b, coll),
+    }
+}
+
+/// `a op b` written as `b op' a`.
+fn flip_op(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        o => o,
     }
 }
 
