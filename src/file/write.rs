@@ -184,15 +184,13 @@ fn free_space(b: &mut [u8], hdr: usize, off: usize, len: usize, content: usize, 
         }
     }
     let have = usize::from(b[hdr + 7]);
-    if frag > have {
+    if frag > have || (start == content && merged_prev) {
         return false;
     }
+    // Nothing has been changed before this point: a false above leaves the page as it was.
     b[hdr + 7] = (have - frag) as u8;
     if start == content {
         // At the start of the content area: the free gap grows instead.
-        if merged_prev {
-            return false;
-        }
         b[prev..prev + 2].copy_from_slice(&(cur as u16).to_be_bytes());
         b[start..end].fill(0);
         let c = if end == 65536 { 0 } else { end as u16 };
@@ -599,28 +597,105 @@ impl<'a> Tree<'a> {
         Err(corrupt("a B-tree is deeper than any real one"))
     }
 
-    /// Puts a cell into a leaf's free gap. False if it doesn't fit there.
+    /// Puts a cell into a leaf where it is, as SQLite's allocateSpace does: into the free gap, else
+    /// into a freeblock big enough, else into the gap after the page is defragmented in place.
+    /// False only when the page hasn't the room at all (then `settle` balances it).
     fn insert_in_place(&self, pgno: u32, i: usize, cell: &[u8]) -> Result<bool> {
         let page = self.pager.page(pgno)?;
         let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
-        let content = match usize::from(u16_at(&page, hdr + 5).expect("a header")) {
+        let rd = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
+        let content = match rd(&page, hdr + 5) {
             0 => 65536,
             c => c,
         };
         let ptr_end = hdr + hsize + 2 * n;
         let space = cell.len().max(4);
-        if content < ptr_end + 2 + space || content > self.usable {
+        if content > self.usable || content < ptr_end {
             return Ok(false);
         }
-        drop(page);
-        let start = content - space;
         let at = hdr + hsize + 2 * i;
-        self.pager.modify(pgno, |b| {
+        // Writes the cell at `start` and its pointer at `at`; `content` is the new content start.
+        let put = |b: &mut [u8], start: usize, content: usize| {
             b[start..start + cell.len()].copy_from_slice(cell);
             b.copy_within(at..ptr_end, at + 2);
             b[at..at + 2].copy_from_slice(&(start as u16).to_be_bytes());
             b[hdr + 3..hdr + 5].copy_from_slice(&((n + 1) as u16).to_be_bytes());
-            b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+            b[hdr + 5..hdr + 7].copy_from_slice(&(content as u16).to_be_bytes());
+        };
+        // 1. The free gap between the pointers and the cells.
+        if content >= ptr_end + 2 + space {
+            drop(page);
+            let start = content - space;
+            self.pager.modify(pgno, |b| put(b, start, start))?;
+            return Ok(true);
+        }
+        // The freeblocks, checked as they are walked (a damaged chain means: leave it to settle).
+        let mut blocks = 0usize;
+        let mut found = None;
+        let (mut prev, mut fb) = (hdr + 1, rd(&page, hdr + 1));
+        let mut guard = 0;
+        while fb != 0 {
+            guard += 1;
+            if fb < ptr_end || fb + 4 > self.usable || guard > 2000 {
+                return Ok(false);
+            }
+            let (next, size) = (rd(&page, fb), rd(&page, fb + 2));
+            if size < 4 || fb + size > self.usable || (next != 0 && next <= fb + size) {
+                return Ok(false);
+            }
+            if found.is_none() && size >= space {
+                found = Some((prev, fb, next, size));
+            }
+            blocks += size;
+            prev = fb;
+            fb = next;
+        }
+        let frag = usize::from(page[hdr + 7]);
+        // 2. A freeblock big enough (the pointer array still grows by two bytes into the gap).
+        if let (Some((prev, fb, next, size)), true) = (found, content >= ptr_end + 2) {
+            let left = size - space;
+            if left >= 4 || frag + left <= 60 {
+                drop(page);
+                self.pager.modify(pgno, |b| {
+                    let start = if left >= 4 {
+                        b[fb + 2..fb + 4].copy_from_slice(&(left as u16).to_be_bytes());
+                        fb + left
+                    } else {
+                        // The whole block, its last few bytes left as a fragment.
+                        b[prev..prev + 2].copy_from_slice(&(next as u16).to_be_bytes());
+                        b[hdr + 7] = (frag + left) as u8;
+                        fb
+                    };
+                    put(b, start, content);
+                })?;
+                return Ok(true);
+            }
+        }
+        // 3. Room enough in all: the cells moved together at the end of the page, then the gap.
+        if (content - ptr_end) + blocks + frag < space + 2 {
+            return Ok(false);
+        }
+        let mut cells = Vec::with_capacity(n);
+        for k in 0..n {
+            let off = Self::cell_at(&page, hdr, hsize, k)?;
+            cells.push((off, self.cell_len(&page, off, true)?));
+        }
+        let old = page.to_vec();
+        drop(page);
+        let usable = self.usable;
+        self.pager.modify(pgno, |b| {
+            let mut top = usable;
+            for (k, &(off, len)) in cells.iter().enumerate() {
+                top -= len.max(4);
+                b[top..top + len].copy_from_slice(&old[off..off + len]);
+                let p = hdr + hsize + 2 * k;
+                b[p..p + 2].copy_from_slice(&(top as u16).to_be_bytes());
+            }
+            b[hdr + 1..hdr + 3].fill(0);
+            b[hdr + 7] = 0;
+            b[ptr_end..top].fill(0);
+            let start = top - space;
+            put(b, start, start);
         })?;
         Ok(true)
     }
@@ -639,17 +714,22 @@ impl<'a> Tree<'a> {
             0 => 65536,
             c => c,
         };
-        let mut b = page.to_vec();
+        drop(page);
         let at = hdr + hsize + 2 * i;
         let ptr_end = hdr + hsize + 2 * n;
-        b.copy_within(at + 2..ptr_end, at);
-        b[ptr_end - 2..ptr_end].fill(0);
-        b[hdr + 3..hdr + 5].copy_from_slice(&((n - 1) as u16).to_be_bytes());
-        if !free_space(&mut b, hdr, off, len.max(4), content, self.usable) {
-            return Ok(false);
-        }
-        self.pager.put(pgno, b);
-        Ok(true)
+        let usable = self.usable;
+        // Changed where it is: the cell's room freed first (free_space changes nothing when it
+        // fails), then the pointers closed up.
+        let mut done = false;
+        self.pager.modify(pgno, |b| {
+            if free_space(b, hdr, off, len.max(4), content, usable) {
+                b.copy_within(at + 2..ptr_end, at);
+                b[ptr_end - 2..ptr_end].fill(0);
+                b[hdr + 3..hdr + 5].copy_from_slice(&((n - 1) as u16).to_be_bytes());
+                done = true;
+            }
+        })?;
+        Ok(done)
     }
 
     /// The nodes along a path, read whole, for `settle`.

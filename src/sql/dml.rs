@@ -691,8 +691,11 @@ impl<'d> W<'d> {
 
     fn remove_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
         let e = self.entry(ix, vals, rowid);
+        // Parsed once, as for add_entry.
+        let probe: Vec<record::Raw> = record::RawIter::new(&e)?.collect::<Result<_>>()?;
         let enc = self.enc;
-        let cmp = |a: &[u8], b: &[u8]| cmp_entries(a, b, &ix.colls, &ix.descs, enc);
+        let ep = e.as_ptr();
+        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
         self.tree(ix.root, true).delete_entry(&e, &cmp)?;
         Ok(())
     }
@@ -743,16 +746,22 @@ impl<'d> W<'d> {
 
     fn delete_full(&self, t: &Table, ixs: &[Ix], rowid: i64) -> Result<bool> {
         let Some(vals) = self.read_row(t, rowid)? else { return Ok(false) };
+        self.delete_with(t, ixs, rowid, &vals)
+    }
+
+    /// Deletes a row whose values are known (its index entries go with it).
+    fn delete_with(&self, t: &Table, ixs: &[Ix], rowid: i64, vals: &[Value]) -> Result<bool> {
         for ix in ixs {
             self.remove_entry(ix, &vals, rowid)?;
         }
         self.tree(t.root, false).delete_row(rowid)
     }
 
-    /// A table's stored record: values in storage order, the rowid column stored as NULL.
-    fn record(&self, t: &Table, vals: &[Value]) -> Vec<u8> {
+    /// A table's stored record (values in storage order, the rowid column stored as NULL), made
+    /// inside its leaf cell's bytes; gives the cell and where the record starts in it.
+    fn record_cell(&self, t: &Table, vals: &[Value], rowid: i64) -> (Vec<u8>, usize) {
         const NULL: Value = Value::Null;
-        record::encode_with(
+        record::encode_cell(
             t.storage.len(),
             |i| {
                 let c = t.storage[i];
@@ -760,6 +769,7 @@ impl<'d> W<'d> {
             },
             self.enc,
             self.small_ints,
+            Some(rowid),
         )
     }
 
@@ -994,17 +1004,7 @@ impl<'d> W<'d> {
             if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict, fresh)? {
                 return Ok(false);
             }
-            const NULL: Value = Value::Null;
-            let (cell, at) = record::encode_cell(
-                t.storage.len(),
-                |i| {
-                    let c = t.storage[i];
-                    if Some(c) == t.rowid_alias { &NULL } else { &vals[c] }
-                },
-                self.enc,
-                self.small_ints,
-                Some(rowid),
-            );
+            let (cell, at) = self.record_cell(t, &vals, rowid);
             self.tree(t.root, false).insert_row_encoded(rowid, cell, at)?;
             for ix in ixs {
                 self.add_entry(ix, &vals, rowid)?;
@@ -1015,10 +1015,15 @@ impl<'d> W<'d> {
 
     /// The rowids (and, for UPDATE, the new values) of the rows a WHERE picks, all read before
     /// any is changed.
-    fn pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+    /// With `whole`, each row also carries all the table's columns after the extras, as the row
+    /// read would give them, so the row needn't be looked up again.
+    fn pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<Vec<Vec<Value>>> {
         let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
         let mut cols = vec![ResultCol::Expr(Expr::Col { table: None, name: rid.into() }, None, rid.into())];
         cols.extend(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())));
+        if whole {
+            cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
+        }
         let sel = Select {
             with: Vec::new(),
             first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
@@ -1034,9 +1039,12 @@ impl<'d> W<'d> {
         let info = self.info(table)?;
         let (t, ixs) = (&info.t, &info.ixs);
         let mut n = 0;
-        for r in self.pick(t, Vec::new(), filter, params)? {
+        // Deleting a row deletes no other: the values read by the WHERE scan still hold.
+        let whole = t.columns.iter().all(|c| c.generated.is_none());
+        for r in self.pick(t, Vec::new(), filter, params, whole)? {
             if let Some(Value::Integer(rowid)) = r.first() {
-                if self.delete_full(t, ixs, *rowid)? {
+                let done = if whole { self.delete_with(t, ixs, *rowid, &r[1..])? } else { self.delete_full(t, ixs, *rowid)? };
+                if done {
                     n += 1;
                 }
             }
@@ -1055,9 +1063,20 @@ impl<'d> W<'d> {
             exprs.push(e);
         }
         let mut n = 0;
-        for r in self.pick(t, exprs, filter, params)? {
+        // The row's values come with the WHERE scan, unless OR REPLACE may delete rows picked
+        // later (then each is looked up again, and one gone is skipped).
+        let whole = conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
+        let k = exprs.len();
+        for r in self.pick(t, exprs, filter, params, whole)? {
             let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
-            let Some(old) = self.read_row(t, old_id)? else { continue };
+            let old = if whole {
+                r[1 + k..].to_vec()
+            } else {
+                match self.read_row(t, old_id)? {
+                    Some(o) => o,
+                    None => continue,
+                }
+            };
             let mut vals = old.clone();
             for (k, &ci) in targets.iter().enumerate() {
                 vals[ci] = r[k + 1].clone();
@@ -1086,7 +1105,8 @@ impl<'d> W<'d> {
             if new_id != old_id {
                 tree.delete_row(old_id)?;
             }
-            tree.insert_row(new_id, &self.record(t, &vals))?;
+            let (cell, at) = self.record_cell(t, &vals, new_id);
+            tree.insert_row_encoded(new_id, cell, at)?;
             for ix in ixs {
                 self.add_entry(ix, &vals, new_id)?;
             }

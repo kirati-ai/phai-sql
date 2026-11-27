@@ -178,7 +178,8 @@ fn together(wal: bool) {
             let db = Database::open(&p).unwrap();
             db.set_busy_timeout(10_000);
             let mut reads = 0;
-            while !stop.load(Ordering::Relaxed) {
+            // At least one read even when the writers finish first.
+            while !stop.load(Ordering::Relaxed) || reads == 0 {
                 let r = db.query("SELECT count(*), total(x), (SELECT count(*) FROM t WHERE x BETWEEN -1000000000 AND 1000000000) FROM t", &[]).unwrap();
                 let row = &r.rows[0];
                 let (Value::Integer(n), Value::Real(sum), Value::Integer(by_index)) = (&row[0], &row[1], &row[2]) else { panic!("{row:?}") };
@@ -194,7 +195,8 @@ fn together(wal: bool) {
             let c = Connection::open(&p).unwrap();
             c.busy_timeout(Duration::from_secs(10)).unwrap();
             let mut reads = 0;
-            while !stop.load(Ordering::Relaxed) {
+            // At least one read even when the writers finish first.
+            while !stop.load(Ordering::Relaxed) || reads == 0 {
                 let (n, sum, ok): (i64, i64, String) = c.query_row("SELECT count(*), coalesce(sum(x), 0), (SELECT group_concat(quick_check) FROM pragma_quick_check) FROM t", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
                 assert!(n % 2 == 0 && sum == 0 && ok == "ok", "SQLite read a bad state: {n} rows, sum {sum}, {ok}");
                 reads += 1;
