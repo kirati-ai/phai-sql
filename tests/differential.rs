@@ -1,13 +1,13 @@
 //! The referee: real SQLite (rusqlite, bundled) writes each file, then every table is read by
-//! phai-database and by SQLite, and the rows must be the same, value for value and bit for bit.
+//! phai-sql and by SQLite, and the rows must be the same, value for value and bit for bit.
 
-use phai_database::{Database, Error, MemoryStorage, Value};
+use phai_sql::{Database, Error, MemoryStorage, Value};
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {
@@ -52,7 +52,7 @@ fn assert_same(what: &str, expected: &[Vec<String>], got: &[Vec<String>]) {
         assert_eq!(short(e), short(g), "{what}: row {i} differs");
         assert_eq!(e, g, "{what}: row {i} differs");
     }
-    assert_eq!(expected.len(), got.len(), "{what}: SQLite has {} rows, phai-database {}", expected.len(), got.len());
+    assert_eq!(expected.len(), got.len(), "{what}: SQLite has {} rows, phai-sql {}", expected.len(), got.len());
 }
 
 /// Reads every table and index both ways and compares. Returns how many tables were compared.
@@ -341,7 +341,7 @@ fn wal_files_are_read_with_their_pending_changes() {
     assert_eq!(compare(&p), 2);
     assert!(db.execute("INSERT INTO u VALUES (3)", &[]).is_err(), "WAL mode isn't written yet");
 
-    // A copy of the file and its -wal with no -shm (nobody has built the wal-index): phai-database
+    // A copy of the file and its -wal with no -shm (nobody has built the wal-index): phai-sql
     // finds the committed frames by their checksums.
     let q = temp("wal-copy");
     c.execute_batch("INSERT INTO u VALUES (4)").unwrap();
@@ -393,7 +393,7 @@ fn the_phai_mark_and_the_header() {
     let db = Database::open(&p).unwrap();
     assert!(db.header().is_phai());
     assert_eq!(db.header().user_version, 7);
-    assert_eq!(phai_database::PHAI_APPLICATION_ID, 1346912585);
+    assert_eq!(phai_sql::PHAI_APPLICATION_ID, 1346912585);
 }
 
 #[test]
@@ -449,10 +449,10 @@ fn damaged_files_never_panic() {
     }
 }
 
-/// phai-database opens a WAL file first (no wal-index yet), then SQLite builds the index over an
+/// phai-sql opens a WAL file first (no wal-index yet), then SQLite builds the index over an
 /// empty WAL and writes: both orders of arriving work.
 #[test]
-fn wal_index_built_after_phai_database_opened() {
+fn wal_index_built_after_phai_sql_opened() {
     let p = temp("wal-late");
     {
         let c = Connection::open(&p).unwrap();

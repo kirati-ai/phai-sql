@@ -1,9 +1,9 @@
-//! How fast phai-database reads compared with SQLite on the same file:
+//! How fast phai-sql reads compared with SQLite on the same file:
 //! `cargo run --release --example bench_db -- [rows, default 1000000] [--exclusive] [--mem]`
 //! (`--exclusive`: both keep their locks between statements.)
 //! The table: id INTEGER PRIMARY KEY, a Thai name (indexed), a price, a date.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::{params, Connection};
 use std::time::Instant;
 
@@ -33,10 +33,10 @@ fn peak_mb() -> f64 {
 fn main() {
     let rows: i64 = std::env::args().skip(1).find_map(|n| n.parse().ok()).unwrap_or(1_000_000);
     if std::env::args().any(|a| a == "--mem") {
-        // phai-database alone, so the peak is its own: the heaviest reads, streamed.
+        // phai-sql alone, so the peak is its own: the heaviest reads, streamed.
         let path = std::env::temp_dir().join(format!("phai-bench-{rows}.db"));
         let db = Database::open(&path).expect("run without --mem first to make the file");
-        println!("{rows} rows, phai-database only; peak working set after each:");
+        println!("{rows} rows, phai-sql only; peak working set after each:");
         for (what, sql) in [
             ("open", "SELECT 1"),
             ("count(*)", "SELECT count(*) FROM items"),
@@ -94,8 +94,8 @@ fn main() {
         ("group by month", "SELECT substr(day, 1, 7), count(*), sum(price) FROM items GROUP BY 1".into()),
         ("sort without an index, top 10", "SELECT id, price FROM items ORDER BY price DESC, id LIMIT 10".into()),
     ];
-    println!("{rows} rows. Times in ms (SQLite first, then phai-database), each the best of 3:\n");
-    println!("{:<34} {:>10} {:>14} {:>7}", "query", "SQLite", "phai-database", "ratio");
+    println!("{rows} rows. Times in ms (SQLite first, then phai-sql), each the best of 3:\n");
+    println!("{:<34} {:>10} {:>14} {:>7}", "query", "SQLite", "phai-sql", "ratio");
     for (what, sql) in probes {
         let mut best_s = f64::MAX;
         let mut best_p = f64::MAX;

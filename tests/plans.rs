@@ -2,11 +2,11 @@
 //! it were planned afresh - after the rows change, with other parameters, after the schema
 //! changes, here or in another program. Each answer is checked against SQLite's.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::Connection;
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-plans-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {

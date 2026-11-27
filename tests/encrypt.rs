@@ -1,10 +1,10 @@
 //! Stage 4.5, encryption (first part): files in SQLCipher 4's format, made and read by
-//! phai-database. Checking them against SQLCipher itself is still to do (see HANDOFF.md).
+//! phai-sql. Checking them against SQLCipher itself is still to do (see HANDOFF.md).
 
-use phai_database::{Database, Key, Value};
+use phai_sql::{Database, Key, Value};
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-enc-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {

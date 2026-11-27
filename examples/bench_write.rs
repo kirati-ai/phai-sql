@@ -1,10 +1,10 @@
-//! How fast phai-database writes compared with SQLite:
+//! How fast phai-sql writes compared with SQLite:
 //! `cargo run --release --example bench_write -- [rows, default 100000] [--wal]`
 //! (`--wal`: both files in WAL mode.)
 //! One transaction inserting the rows into a table with an index, then an UPDATE and a DELETE of a
 //! tenth of them each, each in its own transaction.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::Connection;
 use std::time::Instant;
 
@@ -59,14 +59,14 @@ fn main() {
     let p_delete = t.elapsed().as_secs_f64() * 1000.0;
     drop(db);
 
-    println!("{rows} rows, {mode} mode, ms (SQLite, phai-database):");
+    println!("{rows} rows, {mode} mode, ms (SQLite, phai-sql):");
     for (what, s, p) in [("insert all, one transaction", s_insert, p_insert), ("update a tenth", s_update, p_update), ("delete a tenth", s_delete, p_delete)] {
         println!("{what:<30} {s:>10.0} {p:>12.0} {:>7.1}x", p / s.max(0.001));
     }
     let c = Connection::open(&b).unwrap();
     let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
     let n: i64 = c.query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap();
-    println!("phai-database's file: integrity_check {ok}, {n} rows");
+    println!("phai-sql's file: integrity_check {ok}, {n} rows");
     let size = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
-    println!("file sizes: SQLite {:.1} MB, phai-database {:.1} MB", size(&a), size(&b));
+    println!("file sizes: SQLite {:.1} MB, phai-sql {:.1} MB", size(&a), size(&b));
 }

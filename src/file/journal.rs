@@ -1,5 +1,5 @@
 //! The rollback journal, in SQLite's format (sqlite.org/fileformat2.html, "The Rollback Journal"),
-//! so SQLite can roll back a transaction phai-database left half done, and the other way round.
+//! so SQLite can roll back a transaction phai-sql left half done, and the other way round.
 //!
 //! A commit:
 //! 1. writes the original of every page it changes into the journal, and flushes it

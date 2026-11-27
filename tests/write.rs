@@ -1,14 +1,14 @@
-//! Stage 3's referee: the same statements run by phai-database on one file and by real SQLite on
-//! another must leave the same rows, and every file phai-database writes must pass SQLite's own
+//! Stage 3's referee: the same statements run by phai-sql on one file and by real SQLite on
+//! another must leave the same rows, and every file phai-sql writes must pass SQLite's own
 //! `PRAGMA integrity_check`.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-w-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {
@@ -56,7 +56,7 @@ fn contents(path: &Path) -> Vec<String> {
     out
 }
 
-/// Runs each statement on a SQLite file and a phai-database file; both must agree on success or
+/// Runs each statement on a SQLite file and a phai-sql file; both must agree on success or
 /// failure, and in the end on every row.
 fn mirror(name: &str, page_size: u32, statements: &[&str]) -> (PathBuf, PathBuf) {
     let ours = temp(&format!("{name}-ours"));
@@ -72,7 +72,7 @@ fn mirror(name: &str, page_size: u32, statements: &[&str]) -> (PathBuf, PathBuf)
     for s in statements {
         let a = c.execute_batch(s);
         let b = db.execute(s, &[]);
-        assert_eq!(a.is_ok(), b.is_ok(), "{s}\n  SQLite: {a:?}\n  phai-database: {b:?}");
+        assert_eq!(a.is_ok(), b.is_ok(), "{s}\n  SQLite: {a:?}\n  phai-sql: {b:?}");
     }
     drop(db);
     drop(c);
@@ -296,10 +296,10 @@ fn power_cut_at_every_write() {
         let p = temp("crash-run");
         std::fs::copy(&base, &p).unwrap();
         let db = Database::open_writable(&p).unwrap();
-        phai_database::testing::crash_after(Some(cut_at));
+        phai_sql::testing::crash_after(Some(cut_at));
         let r = db.execute(txn, &[]);
-        let crashed = phai_database::testing::has_crashed();
-        phai_database::testing::crash_after(None);
+        let crashed = phai_sql::testing::has_crashed();
+        phai_sql::testing::crash_after(None);
         drop(db);
         if !crashed {
             r.unwrap();
@@ -308,7 +308,7 @@ fn power_cut_at_every_write() {
         }
         assert!(r.is_err());
         cuts += 1;
-        // Every other time SQLite does the recovery, else phai-database.
+        // Every other time SQLite does the recovery, else phai-sql.
         if cut_at % 2 == 0 {
             drop(Database::open_writable(&p).unwrap());
         }
@@ -400,7 +400,7 @@ fn rows_growing_and_shrinking_in_place() {
     }
 }
 
-/// What phai-database can't keep right it refuses to write, rather than leave wrong without a
+/// What phai-sql can't keep right it refuses to write, rather than leave wrong without a
 /// word: tables with triggers, and tables with generated columns (values not computed yet).
 #[test]
 fn tables_it_cannot_keep_right_are_refused() {
@@ -416,7 +416,7 @@ fn tables_it_cannot_keep_right_are_refused() {
     }
     let db = Database::open_writable(&p).unwrap();
     for sql in ["INSERT INTO a VALUES (1, 2)", "UPDATE a SET x = 1", "DELETE FROM a", "INSERT INTO g(price, qty) VALUES (2.5, 4)", "UPDATE g SET qty = 1"] {
-        assert!(matches!(db.execute(sql, &[]), Err(phai_database::Error::Unsupported(_))), "{sql} wasn't refused");
+        assert!(matches!(db.execute(sql, &[]), Err(phai_sql::Error::Unsupported(_))), "{sql} wasn't refused");
     }
     db.execute("INSERT INTO ok VALUES (1)", &[]).unwrap();
     drop(db);

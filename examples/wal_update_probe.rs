@@ -1,6 +1,6 @@
 //! Where a WAL-mode UPDATE spends its time: the statement and its commit, then the checkpoint,
-//! each timed apart, for SQLite and phai-database. `wal_update_probe [rows, default 100000]`
-use phai_database::{Database, Value};
+//! each timed apart, for SQLite and phai-sql. `wal_update_probe [rows, default 100000]`
+use phai_sql::{Database, Value};
 use rusqlite::Connection;
 use std::time::Instant;
 
@@ -41,7 +41,7 @@ fn main() {
     let p_ck = t.elapsed().as_secs_f64() * 1000.0 - p_upd;
     let f = std::fs::metadata(format!("{}-wal", b.display())).map(|m| m.len() / 4120).unwrap_or(0);
     let g = std::fs::metadata(format!("{}-wal", a.display())).map(|m| m.len() / 4120).unwrap_or(0);
-    println!("UPDATE a tenth, ms        SQLite  phai-database");
+    println!("UPDATE a tenth, ms        SQLite  phai-sql");
     println!("statement and commit   {s_upd:>9.1} {p_upd:>14.1}");
     println!("checkpoint             {s_ck:>9.1} {p_ck:>14.1}   ({:?})", frames.map(|r| r.rows));
     println!("frames in the WAL      {g:>9} {f:>14}");

@@ -1,13 +1,15 @@
-# Where phai-database stands
+# Where phai-sql stands
+
+> **Renamed 2026-11-27:** phai-database is now **phai-sql** (crate `phai-sql`, library `phai_sql`, folder `D:\Project.Rust\phai-sql`, GitHub `kirati-ai/phai-sql`). Files are still `.phdb`. Older entries below use the new name throughout.
 
 Read this first in every new session. The plan is in docs/blueprint.md. This file says what is
 built, what is checked and what comes next.
 
 ## 2026-11-27: project made, stage 1 (reading) written
 
-The owner asked for the engine to be its own project, at D:\Project.Rust\phai-database, apart from
+The owner asked for the engine to be its own project, at D:\Project.Rust\phai-sql, apart from
 Phai Studio (D:\Project.NET\phai-studio). The blueprint moved here from Studio's
-docs/phai-database.md. Studio's docs/standards.md and docs/viewer3d-plan.md point here.
+docs/phai-sql.md. Studio's docs/standards.md and docs/viewer3d-plan.md point here.
 
 ### What is built
 
@@ -166,7 +168,7 @@ Then three more steps:
 - **ORDER BY ... LIMIT N works out a row's sort keys first** and builds the row only if it
   makes the first N.
 
-| Query | SQLite ms | phai-database ms |
+| Query | SQLite ms | phai-sql ms |
 |---|---|---|
 | look up by id | 0.07 | 0.01 (5× faster) |
 | look up by an indexed name | 0.08 | 0.02 |
@@ -182,7 +184,7 @@ Then three more steps:
 **Every query is within the blueprint's 3× of SQLite, and what a data grid needs is faster than
 SQLite.**
 
-**Peak memory** (`bench_db 10000000 --mem`, phai-database alone, peak working set): about
+**Peak memory** (`bench_db 10000000 --mem`, phai-sql alone, peak working set): about
 14 MB for count, sum/avg, GROUP BY and a top-10 sort over 10M rows. That is the 8 MB page cache
 and little else: memory follows the budget, not the table.
 
@@ -227,14 +229,14 @@ the fix.
 - `bench_db` at 10M and 100M rows.
 
 **Studio:**
-- the grid's virtual mode and the Server Explorer reading `.phdb` through phai-database. This is
+- the grid's virtual mode and the Server Explorer reading `.phdb` through phai-sql. This is
   Studio work.
 
 **Known differences, kept on purpose or for later:**
 - **Text that isn't valid UTF-8 becomes U+FFFD**, because `Value::Text` is a String. SQLite keeps
   the bytes. To match it, Text would hold bytes.
 - **Which spelling a NOCASE group shows.** SQLite leaves the choice of row open, and so does
-  phai-database.
+  phai-sql.
 
 ### Next (reading)
 
@@ -295,8 +297,8 @@ The statements handle:
 
 `cargo test --release`: 20 unit, 14 file, 6 SQL, **7 writing**, 1 doc test, all passing.
 
-`tests/write.rs` runs the same statements on a SQLite file and a phai-database file. Both must
-succeed or fail together, the rows must be the same in the end, and phai-database's file must
+`tests/write.rs` runs the same statements on a SQLite file and a phai-sql file. Both must
+succeed or fail together, the rows must be the same in the end, and phai-sql's file must
 pass SQLite's own **`PRAGMA integrity_check`**:
 - **tables, rows and indexes:** 400 rows with Thai text, 3,000-character values and overflow, on
   1 KB pages; DESC and NOCASE indexes; a UNIQUE pair; UPDATE, DELETE and rowid changes
@@ -311,7 +313,7 @@ pass SQLite's own **`PRAGMA integrity_check`**:
 - **the crash test:** a transaction (INSERT ... SELECT, UPDATE, DELETE) is cut at every write
   it makes, in turn, with the cut write torn in half. After each cut, the file opened again must
   pass integrity_check and hold exactly the old rows or exactly the new ones. SQLite plays the
-  hot journal back on half the runs and phai-database on the other half. All pass.
+  hot journal back on half the runs and phai-sql on the other half. All pass.
 
 The crash test simulates a process killed mid-write, with the cut write torn. It does not
 simulate the OS losing writes that were never flushed (a real power cut). The commit flushes in
@@ -354,7 +356,7 @@ Then, to get inserts under 3×:
 
 Three runs on this computer (SQLite's own times vary from about 290 to 370 ms here):
 
-| What | SQLite ms | phai-database ms |
+| What | SQLite ms | phai-sql ms |
 |---|---|---|
 | insert all in one transaction | 294-369 | 771-901 (**2.4-2.9×**) |
 | update a tenth | 91-142 | 218-319 (1.5-2.6×) |
@@ -393,12 +395,12 @@ Next, if more speed is wanted:
 
 **Tests:** sqllogictest; the stage 1 corpus; cargo-fuzz of pages, SQL and journals.
 
-**Studio:** editing `.phdb` in the grid through phai-database (behind a preview switch). This is
+**Studio:** editing `.phdb` in the grid through phai-sql (behind a preview switch). This is
 Studio work.
 
 ## 2026-11-27: stage 4 started - other programs on the same file
 
-SQLite and phai-database can now use one file at the same time. Two parts are written: the
+SQLite and phai-sql can now use one file at the same time. Two parts are written: the
 locks SQLite takes in rollback mode, and reading WAL files. Writing in WAL mode and checkpoints
 came the same day (see "WAL writing" below).
 
@@ -437,18 +439,18 @@ fails because a virus scanner or the search indexer has the file open for a mome
   commit is BUSY. We are writing inside BEGIN: SQLite reads, and can't BEGIN IMMEDIATE. A SQLite
   reader in the middle of a statement: our COMMIT is BUSY, and works once the reader is gone.
   SQLite's new table is seen.
-- **SQLite and phai-database writing at once.** One SQLite writer and one phai-database writer,
+- **SQLite and phai-sql writing at once.** One SQLite writer and one phai-sql writer,
   150 transactions each, every one keeping the count even and the sum at 0. A SQLite reader and
-  a phai-database reader check that after every read; SQLite's reader also runs quick_check.
+  a phai-sql reader check that after every read; SQLite's reader also runs quick_check.
   Every row arrives, integrity_check is ok, and the test passed 40+ runs in a row (4 at once
   too).
 - **A live journal is left alone.** SQLite is mid-transaction with its journal on disk: we don't
   roll it back.
 - **WAL reads while SQLite writes.** 1,500 SQLite transactions, with a checkpoint every 8 pages
-  and a RESTART every 50 (so the WAL starts over again and again), while two phai-database
+  and a RESTART every 50 (so the WAL starts over again and again), while two phai-sql
   readers check every snapshot: thousands of reads, never half a transaction.
 - **WAL files:** read with their pending frames, through a checkpoint (TRUNCATE), and from a
-  copy with no -shm (by checksums). A file switched to WAL while we have it open. phai-database
+  copy with no -shm (by checksums). A file switched to WAL while we have it open. phai-sql
   opening first, with SQLite building the index afterwards over an empty WAL: such an index
   stores page size 0, which our first version took for a change of page size. The test catches
   that.
@@ -459,7 +461,7 @@ A statement that reads in normal locking now takes SHARED and lets it go (3.6 µ
 header (1.8 µs) and looks for a hot journal (about 20 µs on this computer: Windows answers a
 question about a file name slowly, even when the file isn't there). SQLite pays the same costs:
 
-| 1M rows, ms | SQLite | phai-database |
+| 1M rows, ms | SQLite | phai-sql |
 |---|---|---|
 | look up by id (normal locking) | 0.06–0.11 | 0.05–0.07 |
 | look up by id, both in exclusive locking (`bench_db -- --exclusive`) | 0.005 | 0.01 |
@@ -484,16 +486,16 @@ SQLite's lookups are 2–3× faster. Scans haven't changed.
 
 ## 2026-11-27: stage 4 - WAL writing
 
-phai-database now writes files in WAL mode. SQLite reads what it writes through the wal-index
+phai-sql now writes files in WAL mode. SQLite reads what it writes through the wal-index
 it keeps, and both programs can write the same file at the same time.
 
 ### A fix to the WAL reading first
 
 Windows refuses ReadFile and WriteFile on bytes that another handle has locked. The -shm's
-locks are taken on its bytes 120..136. phai-database used to read the -shm header as 136 bytes,
-so whenever SQLite held WRITE, the read failed and phai-database waited for the writer. The data
+locks are taken on its bytes 120..136. phai-sql used to read the -shm header as 136 bytes,
+so whenever SQLite held WRITE, the read failed and phai-sql waited for the writer. The data
 stayed correct, but readers were queued behind writers. SQLite doesn't have this problem because
-it maps the -shm into memory, which locks don't stop. phai-database now reads and writes only
+it maps the -shm into memory, which locks don't stop. phai-sql now reads and writes only
 bytes 0..120 there, plus the hash blocks after 136; nBackfillAttempted, at 128, is left to
 SQLite. In the WAL read test, reads while SQLite writes went from 3,000-14,000 per reader to
 over 140,000.
@@ -534,24 +536,24 @@ over 140,000.
 ### What is checked
 
 - **tests/wal.rs**:
-  - SQLite reads what phai-database writes, round after round of INSERT, UPDATE and DELETE.
-    SQLite and phai-database also write in between and checkpoint, and integrity_check stays
+  - SQLite reads what phai-sql writes, round after round of INSERT, UPDATE and DELETE.
+    SQLite and phai-sql also write in between and checkpoint, and integrity_check stays
     ok.
   - One transaction of more than 4,062 frames (into the wal-index's second block).
   - Checkpoints every 20 frames keep the WAL small by restarting it.
   - The last close copies the WAL in and deletes it.
-  - Writing a WAL that nobody indexed, then SQLite reading through the index phai-database built.
+  - Writing a WAL that nobody indexed, then SQLite reading through the index phai-sql built.
   - **The crash test in WAL mode:** a cut at every write, torn. 131 cut points in the frames
     alone, and 261 with a checkpoint after the commit (cuts while copying into the file). Every
-    time, opened again by SQLite or by phai-database, the file holds the old rows or the new
+    time, opened again by SQLite or by phai-sql, the file holds the old rows or the new
     ones, and integrity_check is ok.
 - **tests/concurrency.rs:** the two-writer test runs in WAL mode too. A SQLite writer and a
-  phai-database writer, both checkpointing, with readers on both sides checking every state.
+  phai-sql writer, both checkpointing, with readers on both sides checking every state.
   Passed 12 runs of both files in a row.
 
 ### Speed (bench_write -- --wal, 100,000 rows, one index)
 
-| ms | SQLite | phai-database |
+| ms | SQLite | phai-sql |
 |---|---|---|
 | insert all, one transaction | 257 | 542 (2.1×) |
 | update a tenth | 53 | 180 (3.4×) |
@@ -559,7 +561,7 @@ over 140,000.
 
 ### Not done yet
 
-- ~~Switching a file to WAL mode from phai-database~~: done, see "PRAGMA" below.
+- ~~Switching a file to WAL mode from phai-sql~~: done, see "PRAGMA" below.
 - ~~FULL, RESTART and TRUNCATE checkpoints~~: done, see "Stage 4's gaps" below.
 - **synchronous = NORMAL** (a flush per checkpoint instead of per commit): every commit flushes.
 - The rest of the stage 4 list above: a read-only -shm. (Unix locks and the hour-long test: see
@@ -584,13 +586,13 @@ name, work through both `query` and `execute`. Each gives what SQLite gives:
 Any other pragma is refused as Unsupported. `Database::journal_mode()` reads the mode too.
 
 Checked in tests/wal.rs:
-- **journal_mode both ways.** A file made by phai-database goes to WAL while SQLite has it open.
+- **journal_mode both ways.** A file made by phai-sql goes to WAL while SQLite has it open.
   SQLite follows at its next read and finds our rows in our WAL. Switching back fails with
   Busy while SQLite is open and works once it has closed. Then WAL again, in one batch with an
   INSERT, and closed last.
 - **The other pragmas.** 12 statements give the same answers as SQLite's.
 
-bench_write `--wal` now switches its file with phai-database's own PRAGMA: inserts 2.2×,
+bench_write `--wal` now switches its file with phai-sql's own PRAGMA: inserts 2.2×,
 updates 3.3×, deletes 2.3× SQLite's time.
 
 ## 2026-11-27: stage 4's gaps, and a WAL bug the soak test found
@@ -603,7 +605,7 @@ updates 3.3×, deletes 2.3× SQLite's time.
   - The answers match SQLite's: busy is 1 when a reader is in the way. RESTART gives the frame
     counts from before it started over, and TRUNCATE gives (0, 0). `tests/wal.rs`
     `checkpoint_modes` checks this, including a SQLite reader on an old snapshot and SQLite
-    truncating a WAL phai-database wrote.
+    truncating a WAL phai-sql wrote.
 - **Locks on unix.** The same protocol through fcntl, on the same bytes, following os_unix.c:
   SHARED goes through a read lock on PENDING, and EXCLUSIVE turns the read lock into a write
   lock in place.
@@ -616,12 +618,12 @@ updates 3.3×, deletes 2.3× SQLite's time.
     examples/soak.rs for an hour.
 - **examples/soak.rs, the blueprint's "done when".**
   - The setup: rollback mode and WAL mode at once. Per file there are a SQLite writer and a
-    phai-database writer, running random transactions (pairs inserted, moves between rows,
+    phai-sql writer, running random transactions (pairs inserted, moves between rows,
     deletes that put the sum back, rollbacks, rows big enough to overflow) with checkpoints in
     every mode, and a reader of each kind checking every state.
   - `-- minutes`, plus switches to narrow a failure down: SOAK_MODES, SOAK_PHAI_WRITER,
     SOAK_SQLITE_WRITER, SOAK_CKPT, SOAK_AUTO, SOAK_CKPT_EVERY, SOAK_DIR.
-  - **Passed for 60 minutes.** Rollback mode: 59,426 phai-database and 18,615 SQLite commits,
+  - **Passed for 60 minutes.** Rollback mode: 59,426 phai-sql and 18,615 SQLite commits,
     about 600,000 reads. WAL mode: 16,180 and 153,496 commits, 70 checkpoints, about 670,000
     reads. Both files ended with integrity_check ok and a sum of 0.
 - **The bug the soak test found** (within seconds, before the fix):
@@ -788,9 +790,9 @@ measuring, or the old benchmark runs.
 ### Still slower, and what is known
 
 - **WAL update in bench_write: about 2×.**
-  - examples/wal_update_probe times the same update apart: phai-database's statement and
+  - examples/wal_update_probe times the same update apart: phai-sql's statement and
     commit take 105–130 ms against SQLite's 128–166, and the checkpoints take about 17–19 ms
-    each. So phai-database is not slower there.
+    each. So phai-sql is not slower there.
   - In bench_write, SQLite's update takes only 65 ms, right after its big insert transaction.
     The gap is in SQLite's state at that point (likely pages still in its cache), not yet
     understood.
@@ -804,7 +806,7 @@ measuring, or the old benchmark runs.
 ## 2026-11-27, last: where to pick up (written for whoever continues)
 
 ### The rare WAL failure: cause found and fixed
-- **The symptom:** the soak test failed once, after 42 seconds, in WAL mode. A phai-database
+- **The symptom:** the soak test failed once, after 42 seconds, in WAL mode. A phai-sql
   reader saw a sum that wasn't 0, while the row count and the index count agreed. It did not
   come back in about 3 hours of soak time.
 - **The cause,** found by an independent review of wal.rs:

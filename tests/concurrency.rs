@@ -1,8 +1,8 @@
-//! Stage 4's referee: SQLite and phai-database using one file at the same time. They take the same
+//! Stage 4's referee: SQLite and phai-sql using one file at the same time. They take the same
 //! locks, so a reader never sees half a transaction, two writers never write at once, and the file
 //! stays whole.
 
-use phai_database::{Database, Error, Value};
+use phai_sql::{Database, Error, Value};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-c-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {
@@ -45,7 +45,7 @@ fn locks_as_sqlite_takes_them() {
     db.set_busy_timeout(50);
     assert_eq!(int(&db, "SELECT count(*) FROM t"), 3);
 
-    // SQLite is writing (RESERVED): phai-database still reads, but can't write.
+    // SQLite is writing (RESERVED): phai-sql still reads, but can't write.
     c.execute_batch("BEGIN IMMEDIATE; INSERT INTO t(x) VALUES (4);").unwrap();
     assert_eq!(int(&db, "SELECT count(*) FROM t"), 3, "a reader sees only committed rows");
     assert!(matches!(db.execute("INSERT INTO t(x) VALUES (5)", &[]), Err(Error::Busy(_))));
@@ -55,12 +55,12 @@ fn locks_as_sqlite_takes_them() {
     db.execute("INSERT INTO t(x) VALUES (5)", &[]).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
 
-    // SQLite holds EXCLUSIVE: phai-database can't even read.
+    // SQLite holds EXCLUSIVE: phai-sql can't even read.
     c.execute_batch("BEGIN EXCLUSIVE").unwrap();
     assert!(matches!(db.query("SELECT count(*) FROM t", &[]), Err(Error::Busy(_))));
     c.execute_batch("COMMIT").unwrap();
 
-    // phai-database reading (a Rows not dropped yet holds SHARED): SQLite can't commit.
+    // phai-sql reading (a Rows not dropped yet holds SHARED): SQLite can't commit.
     c.busy_timeout(Duration::from_millis(50)).unwrap();
     {
         let mut rows = db.rows("t").unwrap();
@@ -70,7 +70,7 @@ fn locks_as_sqlite_takes_them() {
     }
     c.execute_batch("INSERT INTO t(x) VALUES (6)").unwrap();
 
-    // phai-database writing inside BEGIN (RESERVED): SQLite reads, can't start writing.
+    // phai-sql writing inside BEGIN (RESERVED): SQLite reads, can't start writing.
     db.execute("BEGIN; INSERT INTO t(x) VALUES (7);", &[]).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 6);
     assert!(is_busy(&c.execute_batch("BEGIN IMMEDIATE").unwrap_err()));
@@ -98,15 +98,15 @@ fn locks_as_sqlite_takes_them() {
 
 /// Each writer's transaction inserts a pair (+k, -k) or moves 1 from one row to another, so every
 /// committed state has an even count and a sum of 0. Readers on both sides check that while two
-/// writers - one SQLite, one phai-database - change the file as fast as they can.
+/// writers - one SQLite, one phai-sql - change the file as fast as they can.
 #[test]
-fn sqlite_and_phai_database_at_once() {
+fn sqlite_and_phai_sql_at_once() {
     together(false);
 }
 
 /// The same in WAL mode: both write frames, both keep the wal-index, checkpoints run on both sides.
 #[test]
-fn sqlite_and_phai_database_at_once_in_wal_mode() {
+fn sqlite_and_phai_sql_at_once_in_wal_mode() {
     together(true);
 }
 
@@ -166,7 +166,7 @@ fn together(wal: bool) {
                         Err(Error::Busy(_)) => {
                             let _ = db.execute("ROLLBACK", &[]);
                         }
-                        Err(e) => panic!("phai-database writer: {e}"),
+                        Err(e) => panic!("phai-sql writer: {e}"),
                     }
                 }
             }
@@ -183,7 +183,7 @@ fn together(wal: bool) {
                 let r = db.query("SELECT count(*), total(x), (SELECT count(*) FROM t WHERE x BETWEEN -1000000000 AND 1000000000) FROM t", &[]).unwrap();
                 let row = &r.rows[0];
                 let (Value::Integer(n), Value::Real(sum), Value::Integer(by_index)) = (&row[0], &row[1], &row[2]) else { panic!("{row:?}") };
-                assert!(n % 2 == 0 && *sum == 0.0 && n == by_index, "phai-database read half a transaction: {row:?}");
+                assert!(n % 2 == 0 && *sum == 0.0 && n == by_index, "phai-sql read half a transaction: {row:?}");
                 reads += 1;
             }
             reads
@@ -210,7 +210,7 @@ fn together(wal: bool) {
     let (pr, sr) = (phai_reader.join().unwrap(), sqlite_reader.join().unwrap());
     assert!(Instant::now() < deadline, "took too long");
     assert!(pr > 0 && sr > 0);
-    eprintln!("reads while writing ({}): phai-database {pr}, SQLite {sr}", if wal { "WAL" } else { "rollback" });
+    eprintln!("reads while writing ({}): phai-sql {pr}, SQLite {sr}", if wal { "WAL" } else { "rollback" });
 
     integrity(&p);
     let c = Connection::open(&p).unwrap();
@@ -221,7 +221,7 @@ fn together(wal: bool) {
 }
 
 /// A journal is hot only when its writer has gone: while SQLite is in the middle of a big
-/// transaction (holding RESERVED, its journal already on disk), phai-database must not roll it back.
+/// transaction (holding RESERVED, its journal already on disk), phai-sql must not roll it back.
 #[test]
 fn a_live_journal_is_left_alone() {
     let p = temp("live-journal");
@@ -257,7 +257,7 @@ fn a_live_journal_is_left_alone() {
 }
 
 /// WAL mode: SQLite writes (with checkpoints every few pages, so frames are copied into the file
-/// and the WAL starts over again and again) while phai-database reads through the -shm read locks.
+/// and the WAL starts over again and again) while phai-sql reads through the -shm read locks.
 /// Every read must see a whole transaction.
 #[test]
 fn reading_while_sqlite_writes_in_wal_mode() {
@@ -311,7 +311,7 @@ fn reading_while_sqlite_writes_in_wal_mode() {
                     let r = db.query("SELECT count(*), total(x), (SELECT count(*) FROM t WHERE x BETWEEN -1000000 AND 1000000) FROM t", &[]).unwrap();
                     let row = &r.rows[0];
                     let (Value::Integer(n), Value::Real(sum), Value::Integer(by_index)) = (&row[0], &row[1], &row[2]) else { panic!("{row:?}") };
-                    assert!(n % 2 == 0 && *sum == 0.0 && n == by_index, "phai-database read half a WAL transaction: {row:?}");
+                    assert!(n % 2 == 0 && *sum == 0.0 && n == by_index, "phai-sql read half a WAL transaction: {row:?}");
                     reads += 1;
                 }
                 reads

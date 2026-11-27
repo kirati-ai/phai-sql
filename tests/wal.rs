@@ -1,13 +1,13 @@
-//! Writing in WAL mode: what phai-database writes, SQLite reads - through the frames and the
-//! wal-index phai-database keeps - and the other way round, with checkpoints, restarts, the last
-//! connection's cleanup, and a wal-index phai-database has to build itself.
+//! Writing in WAL mode: what phai-sql writes, SQLite reads - through the frames and the
+//! wal-index phai-sql keeps - and the other way round, with checkpoints, restarts, the last
+//! connection's cleanup, and a wal-index phai-sql has to build itself.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-wal-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {
@@ -63,7 +63,7 @@ fn insert(db: &Database, from: i64, to: i64, size: usize) {
 }
 
 #[test]
-fn sqlite_reads_what_phai_database_writes() {
+fn sqlite_reads_what_phai_sql_writes() {
     let p = wal_file("both", 4096);
     let c = Connection::open(&p).unwrap();
     let db = Database::open_writable(&p).unwrap();
@@ -75,18 +75,18 @@ fn sqlite_reads_what_phai_database_writes() {
         assert_eq!(sqlite_rows(&c), phai_rows(&db), "round {round}");
     }
     assert!(std::fs::metadata(side(&p, "-wal")).unwrap().len() > 0);
-    // SQLite writes too, then copies the WAL into the file; phai-database goes on.
+    // SQLite writes too, then copies the WAL into the file; phai-sql goes on.
     c.execute_batch("INSERT INTO t(k, v) VALUES ('จาก sqlite', x'00'); PRAGMA wal_checkpoint(PASSIVE);").unwrap();
     insert(&db, 1000, 1050, 10);
     assert_eq!(sqlite_rows(&c), phai_rows(&db));
     integrity(&c);
-    // phai-database's own checkpoint.
+    // phai-sql's own checkpoint.
     let (frames, done) = db.checkpoint().unwrap();
     assert!(frames > 0 && done == frames, "{frames} {done}");
     insert(&db, 2000, 2010, 10);
     assert_eq!(sqlite_rows(&c), phai_rows(&db));
     integrity(&c);
-    // SQLite is still open: closing phai-database leaves the WAL for it.
+    // SQLite is still open: closing phai-sql leaves the WAL for it.
     let n = phai_rows(&db).len();
     drop(db);
     assert!(side(&p, "-wal").exists());
@@ -149,7 +149,7 @@ fn the_last_to_close_copies_the_wal_in_and_deletes_it() {
 
 #[test]
 fn writing_a_wal_nobody_indexed() {
-    // SQLite's WAL with frames, copied with no -shm: phai-database builds the wal-index itself
+    // SQLite's WAL with frames, copied with no -shm: phai-sql builds the wal-index itself
     // before writing, and SQLite reads through it.
     let p = wal_file("noindex", 4096);
     let c = Connection::open(&p).unwrap();
@@ -172,7 +172,7 @@ fn writing_a_wal_nobody_indexed() {
 
 /// The crash test of stage 3, in WAL mode: a power cut at every write (the cut write torn in
 /// half), with checkpoints after every commit in the second round, so cuts land while frames are
-/// copied into the file too. After each cut the file, opened again by SQLite or by phai-database,
+/// copied into the file too. After each cut the file, opened again by SQLite or by phai-sql,
 /// holds the rows from before the transaction or after it, and integrity_check says ok.
 #[test]
 fn power_cut_at_every_write_in_wal_mode() {
@@ -209,23 +209,23 @@ fn power_cut_at_every_write_in_wal_mode() {
             std::fs::copy(&base, &p).unwrap();
             let db = Database::open_writable(&p).unwrap();
             db.set_wal_autocheckpoint(autocheckpoint);
-            phai_database::testing::crash_after(Some(cut_at));
+            phai_sql::testing::crash_after(Some(cut_at));
             let r = db.execute(txn, &[]);
-            let crashed = phai_database::testing::has_crashed();
+            let crashed = phai_sql::testing::has_crashed();
             // Gone with the power: no last checkpoint, no cleanup.
             drop(db);
-            phai_database::testing::crash_after(None);
+            phai_sql::testing::crash_after(None);
             if !crashed {
                 r.unwrap();
                 assert_eq!(rows(&p), after);
                 break;
             }
             cuts += 1;
-            // Every other time phai-database opens it first (and, closing last, copies the WAL in).
+            // Every other time phai-sql opens it first (and, closing last, copies the WAL in).
             if cut_at % 2 == 0 {
                 let db = Database::open_writable(&p).unwrap();
                 let got = phai_rows(&db);
-                assert!(got == before || got == after, "phai-database after a cut at write {cut_at} (autocheckpoint {autocheckpoint})");
+                assert!(got == before || got == after, "phai-sql after a cut at write {cut_at} (autocheckpoint {autocheckpoint})");
             }
             let got = rows(&p);
             assert!(got == before || got == after, "a cut at write {cut_at} (autocheckpoint {autocheckpoint}): neither the old rows nor the new");
@@ -249,7 +249,7 @@ fn int(db: &Database, sql: &str) -> i64 {
     }
 }
 
-/// PRAGMA journal_mode from phai-database, both ways, with SQLite using the file before, during
+/// PRAGMA journal_mode from phai-sql, both ways, with SQLite using the file before, during
 /// and after: SQLite follows each switch and reads every row, and it can't be switched back while
 /// another program has the file open in WAL mode.
 #[test]
@@ -268,7 +268,7 @@ fn journal_mode_both_ways() {
     db.set_wal_autocheckpoint(0);
     insert(&db, 100, 200, 50);
     assert!(std::fs::metadata(side(&p, "-wal")).unwrap().len() > 0);
-    // SQLite notices the switch at its next read, and finds the new rows in phai-database's WAL.
+    // SQLite notices the switch at its next read, and finds the new rows in phai-sql's WAL.
     assert_eq!(sqlite_rows(&c), phai_rows(&db));
     let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
     assert_eq!(mode, "wal");
@@ -277,7 +277,7 @@ fn journal_mode_both_ways() {
 
     // Back to DELETE needs the file to itself.
     db.set_busy_timeout(50);
-    assert!(matches!(db.query("PRAGMA journal_mode = DELETE", &[]), Err(phai_database::Error::Busy(_))));
+    assert!(matches!(db.query("PRAGMA journal_mode = DELETE", &[]), Err(phai_sql::Error::Busy(_))));
     assert_eq!(text(&db, "PRAGMA journal_mode"), "wal");
     insert(&db, 300, 310, 50);
     drop(c);
@@ -367,8 +367,8 @@ fn pragmas_answer_like_sqlite() {
     db.execute("BEGIN", &[]).unwrap();
     assert!(db.execute("PRAGMA journal_mode = WAL", &[]).is_err());
     db.execute("ROLLBACK", &[]).unwrap();
-    assert!(matches!(db.query("PRAGMA journal_mode = TRUNCATE", &[]), Err(phai_database::Error::Unsupported(_))));
-    assert!(matches!(db.query("PRAGMA cache_spill", &[]), Err(phai_database::Error::Unsupported(_))));
+    assert!(matches!(db.query("PRAGMA journal_mode = TRUNCATE", &[]), Err(phai_sql::Error::Unsupported(_))));
+    assert!(matches!(db.query("PRAGMA cache_spill", &[]), Err(phai_sql::Error::Unsupported(_))));
     // In WAL mode, wal_checkpoint says how many frames there are and how many are in the file.
     db.execute("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE u(x); INSERT INTO u VALUES (1);", &[]).unwrap();
     let r = db.query("PRAGMA wal_checkpoint", &[]).unwrap();
@@ -396,7 +396,7 @@ fn sqlite_ckpt(c: &Connection, mode: &str) -> (i64, i64, i64) {
 
 /// FULL, RESTART and TRUNCATE checkpoints, answering as SQLite's do: on a file used alone, with
 /// a SQLite reader still on an old snapshot (FULL waits, then says busy), with a reader still in
-/// the WAL (RESTART can't start it over), and SQLite truncating a WAL phai-database wrote.
+/// the WAL (RESTART can't start it over), and SQLite truncating a WAL phai-sql wrote.
 #[test]
 fn checkpoint_modes() {
     // What SQLite answers on a file of its own, for each mode, to compare with.
@@ -455,7 +455,7 @@ fn checkpoint_modes() {
     let (busy, log, done) = ckpt(&db, "RESTART");
     assert!(busy == 0 && log == done, "{busy} {log} {done}");
 
-    // SQLite truncates the WAL phai-database wrote; phai-database goes on.
+    // SQLite truncates the WAL phai-sql wrote; phai-sql goes on.
     insert(&db, 30_000, 30_010, 300);
     assert_eq!(sqlite_ckpt(&c, "TRUNCATE"), (0, 0, 0));
     assert_eq!(wal_len(&p), 0);
@@ -464,7 +464,7 @@ fn checkpoint_modes() {
     integrity(&c);
 }
 
-/// Found by the soak test. phai-database's map of page to frame wasn't brought up to date while
+/// Found by the soak test. phai-sql's map of page to frame wasn't brought up to date while
 /// it read the file alone (the WAL all copied in). A commit of its own then said the map was
 /// complete, skipping the frames SQLite had written meanwhile, and a later read took an older
 /// frame of a page that SQLite had changed: stale pages, then damage.
@@ -483,10 +483,10 @@ fn own_commit_after_reading_the_file_alone() {
     r.execute_batch("BEGIN; SELECT count(*) FROM t;").unwrap();
     let (_, log, done): (i64, i64, i64) = c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).unwrap();
     assert_eq!(log, done, "the WAL should be all in the file");
-    // Everything is in the file: phai-database reads it alone, then commits.
+    // Everything is in the file: phai-sql reads it alone, then commits.
     insert(&db, 100, 101, 100);
     r.execute_batch("COMMIT").unwrap();
-    // Another program's commit empties phai-database's cache: pages now come through the map.
+    // Another program's commit empties phai-sql's cache: pages now come through the map.
     c.execute_batch("CREATE TABLE other(x); INSERT INTO other VALUES (1);").unwrap();
     assert_eq!(phai_rows(&db), sqlite_rows(&c));
     integrity(&c);
@@ -498,7 +498,7 @@ fn own_commit_after_reading_the_file_alone() {
 /// lost SQLite's change.
 #[test]
 fn checkpoint_restart_after_another_programs_commit() {
-    for mode in [phai_database::CheckpointMode::Restart, phai_database::CheckpointMode::Truncate] {
+    for mode in [phai_sql::CheckpointMode::Restart, phai_sql::CheckpointMode::Truncate] {
         let p = wal_file(&format!("ckpt-stale-{mode:?}"), 4096);
         let s = Connection::open(&p).unwrap();
         s.execute_batch("PRAGMA wal_autocheckpoint = 0; INSERT INTO t(id, k, v) VALUES (1, 'a', x'00'), (2, 'b', x'00');").unwrap();

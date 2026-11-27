@@ -45,7 +45,7 @@ fn main() {
     let fresh = args.iter().any(|a| a == "--fresh");
     let k = std::cell::Cell::new(0u64);
     let path = std::env::temp_dir().join("phai-bench-1000000.db");
-    let db = phai_database::Database::from_storage(Box::new(phai_database::FileStorage::open_read_only(&path).unwrap()), pages).unwrap();
+    let db = phai_sql::Database::from_storage(Box::new(phai_sql::FileStorage::open_read_only(&path).unwrap()), pages).unwrap();
     db.set_exclusive_locking(true);
     let c = rusqlite::Connection::open(&path).unwrap();
     c.execute_batch("PRAGMA locking_mode = EXCLUSIVE").unwrap();
@@ -55,7 +55,7 @@ fn main() {
     let wdb = if insert {
         let p = std::env::temp_dir().join("phai-sprof-insert.db");
         let _ = std::fs::remove_file(&p);
-        let w = phai_database::Database::create(&p).unwrap();
+        let w = phai_sql::Database::create(&p).unwrap();
         w.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL); CREATE INDEX items_name ON items(name);", &[]).unwrap();
         Some(w)
     } else {
@@ -68,7 +68,7 @@ fn main() {
             for i in 0..n as i64 {
                 let k = k.get() as i64 * 1_000_000 + i;
                 let name = format!("{}{}", words[(k % 8) as usize], (k * 7919) % 100_000);
-                w.execute(&sql, &[phai_database::Value::Text(name), phai_database::Value::Real(k as f64 / 4.0)]).unwrap();
+                w.execute(&sql, &[phai_sql::Value::Text(name), phai_sql::Value::Real(k as f64 / 4.0)]).unwrap();
             }
             w.execute("COMMIT", &[]).unwrap();
             k.set(k.get() + 1);

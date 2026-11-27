@@ -1,4 +1,4 @@
-# phai-database
+# phai-sql
 
 Phai's own database engine, written in Rust. A `.phdb` file is byte for byte a SQLite 3 file, so
 DB Browser for SQLite, Adminer and Python open it too, and SQLite's published file format is the
@@ -10,7 +10,7 @@ blueprint.
 ## Stage 1: reading (done)
 
 ```rust
-let db = phai_database::Database::open("shop.phdb")?;
+let db = phai_sql::Database::open("shop.phdb")?;
 for t in db.tables() {
     println!("{} ({} columns)", t.name, t.columns.len());
 }
@@ -22,7 +22,7 @@ for row in db.rows("customers")? {
 ## Stage 2: SQL that reads (written)
 
 ```rust
-let db = phai_database::Database::open("shop.phdb")?;
+let db = phai_sql::Database::open("shop.phdb")?;
 let r = db.query("SELECT city, count(*) FROM customers WHERE age > ? GROUP BY city ORDER BY 2 DESC", &[30.into()])?;
 println!("{:?}", r.columns);
 for row in r.rows {

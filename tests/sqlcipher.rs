@@ -1,12 +1,12 @@
-//! Stage 4.5's referee: SQLCipher itself. Files encrypted by phai-database must open in SQLCipher
+//! Stage 4.5's referee: SQLCipher itself. Files encrypted by phai-sql must open in SQLCipher
 //! with the same password or raw key (and pass its cipher_integrity_check), and SQLCipher's files
-//! must open in phai-database, in both journal modes, with both sides writing in turn.
+//! must open in phai-sql, in both journal modes, with both sides writing in turn.
 //!
 //! SQLCipher comes from DB Browser for SQLite's 32-bit `sqlcipher.dll`, driven by
 //! tests/sqlcipher/probe.c built for x86 with Visual Studio. Where either is missing the tests say
 //! so and pass without checking.
 
-use phai_database::{Database, Key, Value};
+use phai_sql::{Database, Key, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -44,7 +44,7 @@ fn sqlcipher(exe: &Path, db: &Path, key: &str, sql: &[&str]) -> Result<Vec<Strin
 }
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-sqlc-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal"] {

@@ -1,8 +1,8 @@
-//! Reads every table of a SQLite file with phai-database and with real SQLite, and says whether
+//! Reads every table of a SQLite file with phai-sql and with real SQLite, and says whether
 //! they agree, printing no values (safe for other people's files):
 //! `cargo run --release --example verify -- a.db b.db ...`
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 

@@ -1,15 +1,15 @@
-//! The blueprint's stage 4 "done when": SQLite and phai-database on the same files for a long
+//! The blueprint's stage 4 "done when": SQLite and phai-sql on the same files for a long
 //! time, in both directions, with random work - in rollback mode and in WAL mode at once.
 //! `cargo run --release --example soak -- [minutes, default 60]`
 //!
-//! Per file: a SQLite writer and a phai-database writer, each running random transactions
+//! Per file: a SQLite writer and a phai-sql writer, each running random transactions
 //! (inserts of pairs, moves between rows, deletes that put the sum back, rollbacks now and then,
 //! big rows that need overflow pages), and a reader of each kind checking after every read that
 //! the sum is 0 and the index on x counts the same rows as the table. In WAL mode both writers
 //! checkpoint too, in every mode. Any wrong answer stops the run; at the end SQLite's
 //! integrity_check must say ok.
 
-use phai_database::{CheckpointMode, Database, Error, Value};
+use phai_sql::{CheckpointMode, Database, Error, Value};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -104,14 +104,14 @@ fn phai_writer(path: PathBuf, wal: bool, stop: Arc<AtomicBool>, st: Arc<Stats>, 
                     let _ = db.execute("ROLLBACK", &[]);
                     st.busy.fetch_add(1, Ordering::Relaxed);
                 }
-                Err(e) => panic!("phai-database writer ({}): {e}\n{sql}", if wal { "WAL" } else { "rollback" }),
+                Err(e) => panic!("phai-sql writer ({}): {e}\n{sql}", if wal { "WAL" } else { "rollback" }),
             }
         }
         if rollback { &st.rollbacks } else { &st.commits }.fetch_add(1, Ordering::Relaxed);
         if wal && flag("SOAK_CKPT") && rng.below(every()) == 0 {
             let mode = [CheckpointMode::Passive, CheckpointMode::Full, CheckpointMode::Restart, CheckpointMode::Truncate][rng.below(4) as usize];
             db.set_busy_timeout(50);
-            db.checkpoint_with(mode).unwrap_or_else(|e| panic!("phai-database checkpoint {mode:?}: {e}"));
+            db.checkpoint_with(mode).unwrap_or_else(|e| panic!("phai-sql checkpoint {mode:?}: {e}"));
             db.set_busy_timeout(10_000);
             st.checkpoints.fetch_add(1, Ordering::Relaxed);
         }
@@ -163,7 +163,7 @@ fn phai_reader(path: PathBuf, wal: bool, stop: Arc<AtomicBool>, st: Arc<Stats>) 
     let db = Database::open(path).unwrap();
     db.set_busy_timeout(10_000);
     while !stop.load(Ordering::Relaxed) {
-        let r = db.query(CHECK, &[]).unwrap_or_else(|e| panic!("phai-database reader ({}): {e}", if wal { "WAL" } else { "rollback" }));
+        let r = db.query(CHECK, &[]).unwrap_or_else(|e| panic!("phai-sql reader ({}): {e}", if wal { "WAL" } else { "rollback" }));
         let row = &r.rows[0];
         let (Value::Integer(n), Value::Real(sum), Value::Integer(by_index)) = (&row[0], &row[1], &row[2]) else { panic!("{row:?}") };
         if !(*sum == 0.0 && n == by_index) {
@@ -172,7 +172,7 @@ fn phai_reader(path: PathBuf, wal: bool, stop: Arc<AtomicBool>, st: Arc<Stats>) 
             let fresh_phai = Database::open(&path).ok().and_then(|d| d.query("SELECT count(*), total(x) FROM t", &[]).ok()).map(|r| r.rows);
             let again = db.query(CHECK, &[]).map(|r| r.rows);
             panic!(
-                "phai-database read a bad state ({}): {row:?}; the same reader again: {again:?}; a fresh SQLite: {fresh_sqlite:?}; a fresh phai-database: {fresh_phai:?}",
+                "phai-sql read a bad state ({}): {row:?}; the same reader again: {again:?}; a fresh SQLite: {fresh_sqlite:?}; a fresh phai-sql: {fresh_phai:?}",
                 if wal { "WAL" } else { "rollback" }
             );
         }

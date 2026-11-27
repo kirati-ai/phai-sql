@@ -1,7 +1,7 @@
-//! Stage 2's referee: the same SELECT run by phai-database and by real SQLite on the same file
+//! Stage 2's referee: the same SELECT run by phai-sql and by real SQLite on the same file
 //! must give the same column names and the same rows, value for value and bit for bit.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 fn shop() -> &'static PathBuf {
     static FILE: OnceLock<PathBuf> = OnceLock::new();
     FILE.get_or_init(|| {
-        let dir = std::env::temp_dir().join("phai-database-tests");
+        let dir = std::env::temp_dir().join("phai-sql-tests");
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join(format!("{}-sql-shop.db", std::process::id()));
         let _ = std::fs::remove_file(&p);
@@ -98,12 +98,12 @@ fn check(c: &Connection, db: &Database, sql: &str) -> Result<(), String> {
     let ours = db.query(sql, &[]);
     match (theirs, ours) {
         (Err(_), Err(_)) => Ok(()),
-        (Ok(_), Err(e)) => Err(format!("{sql}\n  SQLite answered, phai-database failed: {e}")),
-        (Err(e), Ok(_)) => Err(format!("{sql}\n  SQLite failed ({e}), phai-database answered")),
+        (Ok(_), Err(e)) => Err(format!("{sql}\n  SQLite answered, phai-sql failed: {e}")),
+        (Err(e), Ok(_)) => Err(format!("{sql}\n  SQLite failed ({e}), phai-sql answered")),
         (Ok((names, mut rows)), Ok(r)) => {
             let mut got: Vec<Vec<String>> = r.rows.iter().map(|row| row.iter().map(key).collect()).collect();
             if names != r.columns {
-                return Err(format!("{sql}\n  names: SQLite {names:?}, phai-database {:?}", r.columns));
+                return Err(format!("{sql}\n  names: SQLite {names:?}, phai-sql {:?}", r.columns));
             }
             if !sql.to_ascii_uppercase().contains("ORDER BY") {
                 rows.sort();
@@ -112,7 +112,7 @@ fn check(c: &Connection, db: &Database, sql: &str) -> Result<(), String> {
             if rows != got {
                 let at = rows.iter().zip(&got).position(|(a, b)| a != b).unwrap_or(rows.len().min(got.len()));
                 return Err(format!(
-                    "{sql}\n  {} rows from SQLite, {} from phai-database; first difference at row {at}:\n  SQLite: {:?}\n  ours:   {:?}",
+                    "{sql}\n  {} rows from SQLite, {} from phai-sql; first difference at row {at}:\n  SQLite: {:?}\n  ours:   {:?}",
                     rows.len(),
                     got.len(),
                     rows.get(at),
@@ -399,9 +399,9 @@ fn parameters() {
 fn queries_do_not_write_and_read_only_files_refuse() {
     let (_, db) = open();
     // query() is for reading; a statement that changes the database goes to execute().
-    assert!(matches!(db.query("DELETE FROM people", &[]), Err(phai_database::Error::Sql(_))));
+    assert!(matches!(db.query("DELETE FROM people", &[]), Err(phai_sql::Error::Sql(_))));
     // This file was opened with Database::open, for reading only.
-    assert!(matches!(db.execute("DELETE FROM people", &[]), Err(phai_database::Error::Unsupported(_))));
+    assert!(matches!(db.execute("DELETE FROM people", &[]), Err(phai_sql::Error::Unsupported(_))));
     assert!(db.read_only_reason().is_some());
 }
 

@@ -1,5 +1,5 @@
 [package]
-name = "phai-database"
+name = "phai-sql"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -8,7 +8,7 @@ authors = ["Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own database engine: a .phdb file is a SQLite 3 file, read and written in Rust"
 
 [lib]
-name = "phai_database"
+name = "phai_sql"
 path = "src/lib.rs"
 
 [dependencies]
@@ -23,7 +23,7 @@ argon2 = "0.5"
 zeroize = "1"
 getrandom = "0.2"
 
-# File locks as SQLite takes them, so SQLite and phai-database can use one file at once.
+# File locks as SQLite takes them, so SQLite and phai-sql can use one file at once.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security_Cryptography"] }
 

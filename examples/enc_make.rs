@@ -1,6 +1,6 @@
-//! Makes an encrypted file with phai-database, or reads one: `enc_make make|read <path> <password>`
+//! Makes an encrypted file with phai-sql, or reads one: `enc_make make|read <path> <password>`
 //! (used by hand and by tests/sqlcipher.rs while checking against SQLCipher).
-use phai_database::{Database, Key, Value};
+use phai_sql::{Database, Key, Value};
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let key = Key::Password(a[3].clone());

@@ -1,8 +1,8 @@
-# Blueprint: phai-database, Phai's own database engine
+# Blueprint: phai-sql, Phai's own database engine
 
 Written 2026-11-26 at the owner's word, in Phai Studio's repository, where it replaced a plan
 that put redb and GlueSQL under Phai. On 2026-11-27 it moved here, into the engine's own project
-(D:\Project.Rust\phai-database). This is Phai's own engine, written in Rust from published specs.
+(D:\Project.Rust\phai-sql). This is Phai's own engine, written in Rust from published specs.
 What is built so far is in HANDOFF.md.
 
 "docs/standards.md" below means Phai Studio's docs/standards.md: the standards Phai implements, and
@@ -58,11 +58,11 @@ protocol documents only.
 
 ## How it is built
 
-A new crate, `crates/phai-database`, MIT like the other runtime libraries. It has no C, and its
+A new crate, `crates/phai-sql`, MIT like the other runtime libraries. It has no C, and its
 only dependencies are RustCrypto for the encryption.
 
 ```
-phai-database/src/
+phai-sql/src/
   lib.rs          Database::open / create, execute, query, transaction, prepare
   vfs.rs          the file underneath: Windows (LockFileEx), memory, the browser's OPFS; fault injection for tests
   file/
@@ -107,12 +107,12 @@ iterators are too slow.
 3. **After every test that writes, SQLite's `PRAGMA integrity_check` must answer `ok`.**
 4. **Stage gates.** A stage is not given to people until its "safe when" list passes. Until stage 3
    passes, Studio keeps using rusqlite for writing.
-5. **A copy before the first write.** The first time phai-database writes to a file made by
+5. **A copy before the first write.** The first time phai-sql writes to a file made by
    another program, it keeps `shop.phdb.bak` beside it.
 
 ## AI agents and private data
 
-The rule is in docs/standards.md ("Data and AI"). This is how phai-database carries it out.
+The rule is in docs/standards.md ("Data and AI"). This is how phai-sql carries it out.
 Encrypting the file is not enough on its own: an AI asks the engine, and the engine answers in
 plain text.
 
@@ -139,7 +139,7 @@ Safe when:
 
 Limits to state plainly in the guide:
 - **`_phai_audit` and `_phai_columns` are ordinary tables in the file.** Another SQLite program
-  can read or change them, so the labels and masks hold only through phai-database. Against
+  can read or change them, so the labels and masks hold only through phai-sql. Against
   other programs, the file needs whole-file encryption.
 - **A column-encrypted value** (later) is a BLOB to every tool and to the engine itself. Only the
   program holding the user's key can read it.
@@ -274,7 +274,7 @@ Today the data grid fills a ListView with every row, and phai-data stops at `MAX
   sort of the rows in memory.
 - **The filter row** becomes `WHERE`.
 - **The status bar** shows "about 10,000,000 rows" from `sqlite_stat1`.
-- **The 1,000-row cap stays** for engines that can't page cheaply. phai-database's tables page
+- **The 1,000-row cap stays** for engines that can't page cheaply. phai-sql's tables page
   instead.
 - On the web, phai-web's grid does the same: it draws only the visible rows.
 
@@ -329,12 +329,12 @@ a team's year, and the MySQL server, phpMyAdmin and WebAssembly come after them.
   - The review found the same class of hole elsewhere: **tables with generated columns** were
     written without computing those columns. They are now refused too (tests/write.rs
     `tables_it_cannot_keep_right_are_refused`).
-- **The rule:** whatever phai-database can't keep exactly as SQLite would, it refuses, and says
+- **The rule:** whatever phai-sql can't keep exactly as SQLite would, it refuses, and says
   why. It never writes it differently.
 - **Still open, documented rather than refused:** foreign keys. SQLite enforces them only
-  when a connection turns `PRAGMA foreign_keys` on, and phai-database doesn't enforce them yet.
+  when a connection turns `PRAGMA foreign_keys` on, and phai-sql doesn't enforce them yet.
   A program that relies on `ON DELETE CASCADE` through its own SQLite connection will see
-  phai-database's deletes not cascade.
+  phai-sql's deletes not cascade.
 
 **3. MySQL's SQL over SQLite's behaviour.** The plan didn't say how the differences are
 handled. Before stage 5 starts, a **dialect contract** is written: one table, with each
@@ -345,7 +345,7 @@ difference and its decision.
   - **SQLite's way, documented:** the server says so in its guide and in a warning.
 - **The cases known so far:**
 
-| Difference | MySQL | SQLite / phai-database | Decision to make |
+| Difference | MySQL | SQLite / phai-sql | Decision to make |
 |---|---|---|---|
 | `VARCHAR(n)` too long | strict mode: error; else truncated | stored whole | emulate strict mode (error), or refuse non-strict |
 | Comparing text | default collation is case- and accent-insensitive (`utf8mb4_0900_ai_ci`) | `BINARY` (case-sensitive) unless `NOCASE`, ASCII only | the server's default collation per database; Thai and accents need a collation of our own |
@@ -395,9 +395,9 @@ Lexer, parser (both dialects), resolver, planner, executor:
 Done when:
 - sqllogictest's `select1` to `select5` and the `random/` and `index/` SELECT files pass (target:
   all, with each skip written down and justified).
-- A differential test runs random queries on random data in both phai-database and SQLite, and the
+- A differential test runs random queries on random data in both phai-sql and SQLite, and the
   results are identical.
-- Studio's Server Explorer and data grid can browse a `.phdb` with phai-database alone. The grid's
+- Studio's Server Explorer and data grid can browse a `.phdb` with phai-sql alone. The grid's
   virtual mode scrolls a 10-million-row table smoothly.
 - `bench_db`'s read targets (lookups, the first screen, a jump, the sort with spilling, `GROUP BY`,
   `COUNT(*)`) are met at 10M rows.
@@ -414,9 +414,9 @@ Safe when: the parser is fuzzed as the pages were, and a query plan never reads 
 
 Done when:
 - sqllogictest passes in full, including its INSERT, UPDATE and DELETE files.
-- Files written by phai-database are read by SQLite, and files written by SQLite are written to
-  by phai-database, with `integrity_check` `ok` both ways.
-- Studio's data grid edits a `.phdb` through phai-database, behind a "preview" switch.
+- Files written by phai-sql are read by SQLite, and files written by SQLite are written to
+  by phai-sql, with `integrity_check` `ok` both ways.
+- Studio's data grid edits a `.phdb` through phai-sql, behind a "preview" switch.
 - `bench_db`'s load and `CREATE INDEX` targets are met at 10M rows, and a 100M-row run finishes
   within the memory budget.
 
@@ -435,7 +435,7 @@ Safe when:
 - `busy_timeout`
 
 Done when:
-- phai-database and SQLite open the same file at the same time, one writing and one reading, in
+- phai-sql and SQLite open the same file at the same time, one writing and one reading, in
   both directions, for an hour of random work, with no wrong answer and `integrity_check` `ok`.
 
 Safe when: the crash test of stage 3 passes in WAL mode, with stops during checkpoints too.
@@ -497,9 +497,9 @@ than one person is keyed by slots, as disk encryption does:
 #### Done when, and safe when
 
 Done when:
-- Files encrypted by phai-database open in SQLCipher (rusqlite's `bundled-sqlcipher` as a
+- Files encrypted by phai-sql open in SQLCipher (rusqlite's `bundled-sqlcipher` as a
   dev-dependency) and in DB Browser for SQLite with the password, or with the raw key for slotted
-  files. SQLCipher's files open in phai-database.
+  files. SQLCipher's files open in phai-sql.
 - Slots can be added, removed and listed, and a file can be re-keyed.
 - Unlocking works through each kind of slot.
 
@@ -559,7 +559,7 @@ What MySQL tools expect to find:
 - `@@version` and the variables phpMyAdmin reads
 - `SET NAMES`
 
-The version string names the engine (`8.0.0-phai-database-0.1`), and the guide never calls it
+The version string names the engine (`8.0.0-phai-sql-0.1`), and the guide never calls it
 MySQL.
 
 Done when: phpMyAdmin 5.2 in Docker, logged in to phai-dbserver, can:
@@ -585,7 +585,7 @@ All of this works with no error on any page.
 
 ## Inside Studio and phai-data
 
-- `phai_data::open("shop.phdb")` (and `.db` / `.sqlite`) uses phai-database. Until stage 3 passes,
+- `phai_data::open("shop.phdb")` (and `.db` / `.sqlite`) uses phai-sql. Until stage 3 passes,
   writing still goes through rusqlite, after that only when the preview switch is off.
 - File > New > Database creates a `.phdb`. The Server Explorer opens it, and its tables drag onto
   forms and data grids as SQLite tables do today.
@@ -610,7 +610,7 @@ All of this works with no error on any page.
 5. **Speed targets.** With `bench_grid` and 100k rows, measure fill, sort, find and an indexed
    lookup against SQLite, and write the numbers down. The first goal is to be within 3×; then
    close the gap.
-6. **The name.** `.phdb` is still free, and the crate name `phai-database` is free on crates.io
+6. **The name.** `.phdb` is still free, and the crate name `phai-sql` is free on crates.io
    (if it is ever published).
 
 ## Tests: the referee at every stage

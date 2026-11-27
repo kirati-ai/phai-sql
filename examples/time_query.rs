@@ -1,6 +1,6 @@
 //! One query, run many times on both engines in exclusive locking (pages cached): the mean, for
 //! comparing CPU cost without I/O. `time_query "<sql>" [runs] [--normal] [--fresh]`
-use phai_database::Database;
+use phai_sql::Database;
 use rusqlite::Connection;
 use std::time::Instant;
 
@@ -35,6 +35,6 @@ fn main() {
             db.query(q, &[]).unwrap();
         }
         let p = t.elapsed().as_secs_f64() * 1e6 / runs as f64;
-        println!("round {round}: SQLite {s:.1} us, phai-database {p:.1} us, {:.2}x", p / s);
+        println!("round {round}: SQLite {s:.1} us, phai-sql {p:.1} us, {:.2}x", p / s);
     }
 }

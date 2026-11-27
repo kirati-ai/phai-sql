@@ -1,4 +1,4 @@
-//! phai-database: Phai's own database engine, in Rust.
+//! phai-sql: Phai's own database engine, in Rust.
 //!
 //! A `.phdb` file is byte for byte a SQLite 3 file, so SQLite's published file format is the
 //! blueprint (docs/blueprint.md) and real SQLite is the referee in the tests.
@@ -8,11 +8,11 @@
 //! correctly is refused with the reason, never half-read.
 //!
 //! ```no_run
-//! let db = phai_database::Database::open("shop.phdb")?;
+//! let db = phai_sql::Database::open("shop.phdb")?;
 //! for row in db.rows("customers")? {
 //!     println!("{:?}", row?.values);
 //! }
-//! # Ok::<(), phai_database::Error>(())
+//! # Ok::<(), phai_sql::Error>(())
 //! ```
 
 mod database;

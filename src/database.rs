@@ -24,8 +24,8 @@ pub const DEFAULT_TEMP_MEMORY: usize = 64 << 20;
 /// Pages kept in memory by default: 2,000 (8 MB with 4 KB pages), whatever the file's size.
 pub const DEFAULT_CACHE_PAGES: usize = 2000;
 
-/// The SQLite version number phai-database writes into the header of files it changes (offset
-/// 96). It is the file format's version, which phai-database follows.
+/// The SQLite version number phai-sql writes into the header of files it changes (offset
+/// 96). It is the file format's version, which phai-sql follows.
 const WRITER_VERSION: u32 = 3_046_001;
 
 /// How long a statement waits by default for another program's lock before it gives up with
@@ -212,7 +212,7 @@ impl Database {
     /// `key` or plain without one, as SQLCipher's sqlcipher_export does: each table made with its
     /// own CREATE statement and its rows copied with their rowids, then the indexes and views,
     /// the AUTOINCREMENT counters and the header's user_version and application_id. Tables
-    /// phai-database can't write yet (WITHOUT ROWID, virtual) and triggers are refused rather
+    /// phai-sql can't write yet (WITHOUT ROWID, virtual) and triggers are refused rather
     /// than left out.
     #[cfg(any(windows, unix))]
     pub fn export_to(&self, dest: impl AsRef<std::path::Path>, key: Option<&Key>) -> Result<()> {
@@ -412,7 +412,7 @@ impl Database {
     /// Opens a SQLite or `.phdb` file for reading and writing. A transaction that was cut off
     /// (a hot journal beside the file) is rolled back first, as SQLite does.
     ///
-    /// Other programs - SQLite among them - may use the file at the same time: phai-database takes
+    /// Other programs - SQLite among them - may use the file at the same time: phai-sql takes
     /// the same locks SQLite takes, so readers see whole transactions and one program writes at a
     /// time.
     #[cfg(any(windows, unix))]
@@ -508,7 +508,7 @@ impl Database {
         let read_only = if !storage.writable() {
             Some("it was opened for reading only".to_string())
         } else if header.largest_root != 0 {
-            Some("it uses auto-vacuum, whose pointer-map pages phai-database doesn't keep yet".to_string())
+            Some("it uses auto-vacuum, whose pointer-map pages phai-sql doesn't keep yet".to_string())
         } else {
             None
         };
@@ -1224,7 +1224,7 @@ impl Drop for Database {
 impl Database {
     // ------------------------------------------------------------ pragmas
 
-    /// The pragmas phai-database knows: journal_mode, wal_checkpoint, wal_autocheckpoint,
+    /// The pragmas phai-sql knows: journal_mode, wal_checkpoint, wal_autocheckpoint,
     /// busy_timeout and locking_mode, each read (no value) or set, answering as SQLite does.
     pub(crate) fn pragma(&self, name: &str, value: Option<&str>) -> Result<QueryResult> {
         let one = |col: &str, v: Value| QueryResult { columns: vec![col.to_string()], rows: vec![vec![v]] };
@@ -1239,7 +1239,7 @@ impl Database {
                             "delete" => self.to_rollback()?,
                             "truncate" | "persist" | "memory" | "off" => {
                                 return Err(Error::Unsupported(format!(
-                                    "journal_mode = {v}: phai-database keeps either a rollback journal it deletes after each commit (delete) or a WAL (wal)"
+                                    "journal_mode = {v}: phai-sql keeps either a rollback journal it deletes after each commit (delete) or a WAL (wal)"
                                 )))
                             }
                             // SQLite ignores a mode it doesn't know and says the one in use.

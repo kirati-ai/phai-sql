@@ -1,5 +1,5 @@
 /* The referee for encryption: runs SQL through a SQLCipher DLL (DB Browser for SQLite ships a
-   32-bit one), so tests/sqlcipher.rs can check that phai-database's encrypted files are SQLCipher's
+   32-bit one), so tests/sqlcipher.rs can check that phai-sql's encrypted files are SQLCipher's
    and the other way round. Built for x86 by that test; nothing here is linked into the library.
 
    probe <sqlcipher.dll> <database> <key pragma value, or -> <sql>...

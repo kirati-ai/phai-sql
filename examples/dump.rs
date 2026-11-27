@@ -1,7 +1,7 @@
-//! Shows what phai-database reads from a SQLite or .phdb file, without SQLite:
+//! Shows what phai-sql reads from a SQLite or .phdb file, without SQLite:
 //! `cargo run --release --example dump -- shop.db [rows per table]`
 
-use phai_database::Database;
+use phai_sql::Database;
 
 fn main() {
     let mut args = std::env::args().skip(1);

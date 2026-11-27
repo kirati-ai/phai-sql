@@ -4,7 +4,7 @@
 //!
 //! **Reading** takes a read lock in the -shm as SQLite's readers do, so a writer may keep adding
 //! frames meanwhile but never overwrites the ones read nor copies past them into the database
-//! file. phai-database keeps its own map of page to frame, grown as the WAL grows. When no program
+//! file. phai-sql keeps its own map of page to frame, grown as the WAL grows. When no program
 //! has built the wal-index, it scans the -wal itself, checksums and all, holding the WRITE lock.
 //!
 //! **Writing** holds the WRITE lock: a transaction's pages are appended as frames (the last one
@@ -19,7 +19,7 @@
 //!
 //! Windows refuses to read or write a byte of a file that another handle has locked, and the
 //! -shm's locks are taken on its bytes 120..136. SQLite maps the file into memory, which locks
-//! don't stop; phai-database reads and writes it with ReadFile and WriteFile, so it never touches
+//! don't stop; phai-sql reads and writes it with ReadFile and WriteFile, so it never touches
 //! those bytes (nBackfillAttempted, at 128, is left to SQLite).
 
 use std::collections::{BTreeMap, HashMap};
@@ -42,7 +42,7 @@ fn read_lock(i: usize) -> u64 {
 }
 const READERS: usize = 5;
 const NOT_USED: u32 = 0xffff_ffff;
-/// The -shm bytes phai-database reads and writes at its start: the two header copies, nBackfill
+/// The -shm bytes phai-sql reads and writes at its start: the two header copies, nBackfill
 /// and the read marks. The lock bytes come after.
 const SHM_DATA: usize = 120;
 /// Where the first block's page numbers start.

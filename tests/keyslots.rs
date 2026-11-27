@@ -1,10 +1,10 @@
 //! Key slots: a key for each person in `-keys` beside the encrypted file (Argon2id + AES-GCM, a
 //! recovery key, a Windows user through DPAPI), the whole file under a MAC, and re-keying.
 
-use phai_database::{Database, Key, KeySlots, SlotKind, Value};
+use phai_sql::{Database, Key, KeySlots, SlotKind, Value};
 
 fn temp(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("phai-database-tests");
+    let dir = std::env::temp_dir().join("phai-sql-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(format!("{}-slots-{name}.db", std::process::id()));
     for ext in ["", "-wal", "-shm", "-journal", "-keys", ".rekey"] {

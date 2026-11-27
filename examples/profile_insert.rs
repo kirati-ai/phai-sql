@@ -1,7 +1,7 @@
 //! Where an INSERT's time goes: a statement that does nothing, an insert without an index, and
 //! one with an index, each 100,000 times in one transaction.
 
-use phai_database::{Database, Value};
+use phai_sql::{Database, Value};
 use std::time::Instant;
 
 fn main() {

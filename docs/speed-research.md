@@ -1,4 +1,4 @@
-# How phai-database can be as fast as SQLite (research, 2026-11-27)
+# How phai-sql can be as fast as SQLite (research, 2026-11-27)
 
 > **Status, the same evening:** all fourteen changes are in. Measured since, as ratios to
 > SQLite's time:
