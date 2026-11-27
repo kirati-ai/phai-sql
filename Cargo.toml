@@ -1,0 +1,23 @@
+[package]
+name = "phai-database"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+authors = ["Monrak Net (Kirati Kittikhun)"]
+description = "Phai's own database engine: a .phdb file is a SQLite 3 file, read and written in Rust"
+
+[lib]
+name = "phai_database"
+path = "src/lib.rs"
+
+[dependencies]
+
+[dev-dependencies]
+# The referee: real SQLite makes the test files and gives the answers ours must match.
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

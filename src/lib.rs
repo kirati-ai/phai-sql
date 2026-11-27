@@ -1,0 +1,32 @@
+//! phai-database: Phai's own database engine, in Rust.
+//!
+//! A `.phdb` file is byte for byte a SQLite 3 file, so SQLite's published file format is the
+//! blueprint (docs/blueprint.md) and real SQLite is the referee in the tests.
+//!
+//! Stage 1, which this is, reads: any SQLite file's header, its schema, every table's rows and
+//! every index's entries, without SQLite. Nothing is written yet. A file this stage can't read
+//! correctly is refused with the reason, never half-read.
+//!
+//! ```no_run
+//! let db = phai_database::Database::open("shop.phdb")?;
+//! for row in db.rows("customers")? {
+//!     println!("{:?}", row?.values);
+//! }
+//! # Ok::<(), phai_database::Error>(())
+//! ```
+
+mod database;
+mod error;
+pub mod file;
+mod schema;
+mod storage;
+mod value;
+
+pub use database::{Database, IndexEntries, Row, Rows, DEFAULT_CACHE_PAGES};
+pub use error::{Error, Result};
+pub use file::header::{Header, TextEncoding, PHAI_APPLICATION_ID};
+pub use schema::{affinity_of, Affinity, Column, Generated, Index, Table, View};
+#[cfg(any(windows, unix))]
+pub use storage::FileStorage;
+pub use storage::{MemoryStorage, Storage};
+pub use value::Value;

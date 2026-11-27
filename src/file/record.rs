@@ -1,0 +1,140 @@
+//! The record format: a header of serial types, then the values.
+
+use super::header::TextEncoding;
+use super::varint;
+use crate::error::{corrupt, Result};
+use crate::value::Value;
+
+/// How many body bytes a serial type takes.
+fn body_len(t: u64) -> Result<usize> {
+    let n = match t {
+        0 | 8 | 9 => 0,
+        1 => 1,
+        2 => 2,
+        3 => 3,
+        4 => 4,
+        5 => 6,
+        6 | 7 => 8,
+        10 | 11 => return Err(corrupt(format!("serial type {t} is reserved"))),
+        t if t % 2 == 0 => (t - 12) / 2,
+        t => (t - 13) / 2,
+    };
+    usize::try_from(n).map_err(|_| corrupt("a value longer than memory can hold"))
+}
+
+/// A big-endian two's-complement integer of 1 to 8 bytes.
+fn int(b: &[u8]) -> i64 {
+    let mut v: i64 = if b.first().is_some_and(|&x| x & 0x80 != 0) { -1 } else { 0 };
+    for &x in b {
+        v = (v << 8) | i64::from(x);
+    }
+    v
+}
+
+pub(crate) fn text(b: &[u8], enc: TextEncoding) -> String {
+    match enc {
+        TextEncoding::Utf8 => String::from_utf8_lossy(b).into_owned(),
+        TextEncoding::Utf16Le => String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+        TextEncoding::Utf16Be => String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+    }
+}
+
+/// The values of one record, in the order they are stored.
+pub(crate) fn decode(p: &[u8], enc: TextEncoding) -> Result<Vec<Value>> {
+    let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
+    let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
+    let mut types = Vec::new();
+    let mut at = n;
+    while at < size {
+        let (t, k) = varint::read(&p[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
+        types.push(t);
+        at += k;
+    }
+    let mut body = size;
+    let mut out = Vec::with_capacity(types.len());
+    for t in types {
+        let end = body.checked_add(body_len(t)?).filter(|&e| e <= p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
+        let b = &p[body..end];
+        out.push(match t {
+            0 => Value::Null,
+            1..=6 => Value::Integer(int(b)),
+            7 => Value::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
+            8 => Value::Integer(0),
+            9 => Value::Integer(1),
+            t if t % 2 == 0 => Value::Blob(b.to_vec()),
+            _ => Value::Text(text(b, enc)),
+        });
+        body = end;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(types: &[u64], body: &[u8]) -> Vec<u8> {
+        let mut head: Vec<u8> = types.iter().flat_map(|&t| varint::write(t)).collect();
+        // The header size counts itself; one byte is enough here.
+        head.insert(0, (head.len() + 1) as u8);
+        [head, body.to_vec()].concat()
+    }
+
+    #[test]
+    fn every_serial_type() {
+        let thai = "อันดา".as_bytes();
+        let body = [
+            vec![0xff],                                  // 1: -1
+            vec![0x80, 0x00],                            // 2: -32768
+            vec![0x7f, 0xff, 0xff],                      // 3: 8388607
+            vec![0x80, 0, 0, 0],                         // 4: i32::MIN
+            vec![0, 0, 0, 0, 0, 0x2a],                   // 5: 42
+            i64::MIN.to_be_bytes().to_vec(),             // 6
+            1.5f64.to_be_bytes().to_vec(),               // 7
+            thai.to_vec(),                               // text
+            vec![1, 2, 3],                               // blob
+        ]
+        .concat();
+        let types = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13 + 2 * thai.len() as u64, 12 + 6, 12, 13];
+        let v = decode(&record(&types, &body), TextEncoding::Utf8).unwrap();
+        assert_eq!(
+            v,
+            vec![
+                Value::Null,
+                Value::Integer(-1),
+                Value::Integer(-32768),
+                Value::Integer(8388607),
+                Value::Integer(i32::MIN.into()),
+                Value::Integer(42),
+                Value::Integer(i64::MIN),
+                Value::Real(1.5),
+                Value::Integer(0),
+                Value::Integer(1),
+                Value::Text("อันดา".into()),
+                Value::Blob(vec![1, 2, 3]),
+                Value::Blob(vec![]),
+                Value::Text(String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn damaged_records_are_errors() {
+        // Header longer than the record.
+        assert!(decode(&[9, 1], TextEncoding::Utf8).is_err());
+        // A value past the end.
+        assert!(decode(&record(&[6], &[0, 0]), TextEncoding::Utf8).is_err());
+        // Reserved serial types.
+        assert!(decode(&record(&[10], &[]), TextEncoding::Utf8).is_err());
+        // A huge text length.
+        assert!(decode(&[10, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f], TextEncoding::Utf8).is_err());
+    }
+
+    #[test]
+    fn utf16_text() {
+        let le: Vec<u8> = "ก1".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(text(&le, TextEncoding::Utf16Le), "ก1");
+        let be: Vec<u8> = "ก1".encode_utf16().flat_map(|u| u.to_be_bytes()).collect();
+        assert_eq!(text(&be, TextEncoding::Utf16Be), "ก1");
+    }
+}
