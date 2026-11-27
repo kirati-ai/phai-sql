@@ -365,7 +365,7 @@ Safe when:
   transaction, and `integrity_check` answers `ok`.
 - Thai text, empty strings, NULL and BLOBs come back exactly as written.
 
-### Stage 4: WAL and more than one user (started 2026-11-27: locks and WAL reading written; WAL writing and checkpoints left, see HANDOFF.md)
+### Stage 4: WAL and more than one user (written 2026-11-27: locks, WAL reading and writing, PASSIVE checkpoints, the crash test in WAL mode; what is left is in HANDOFF.md)
 
 - WAL frames and checksums, the `-shm` index, checkpoints (passive, full, restart, truncate)
 - readers that don't wait for the writer

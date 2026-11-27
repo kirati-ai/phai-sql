@@ -770,7 +770,7 @@ impl<'a> Tree<'a> {
                 return Ok(true);
             }
         }
-        for _ in 0..64 {
+        {
             let (path, mut node, hit) = self.descend(&key, Some(cmp))?;
             let Some(i) = hit else { return Ok(false) };
             if node.leaf {
@@ -811,9 +811,8 @@ impl<'a> Tree<'a> {
             });
             self.free_overflow(&old, false)?;
             self.settle(node, path)?;
-            return Ok(true);
+            Ok(true)
         }
-        Err(corrupt("deleting an index entry did not settle"))
     }
 
     /// Writes a changed node, balancing it with its siblings if it no longer fits or is empty.

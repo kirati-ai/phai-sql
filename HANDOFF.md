@@ -400,7 +400,7 @@ Studio work.
 
 SQLite and phai-database can now use one file at the same time. Two parts are written: the
 locks SQLite takes in rollback mode, and reading WAL files. Writing in WAL mode and checkpoints
-are not written yet.
+came the same day (see "WAL writing" below).
 
 ### What is built
 
@@ -428,7 +428,7 @@ fails because a virus scanner or the search indexer has the file open for a mome
   in progress.
 - When another program switches the file to WAL mode while we have it open, we notice and go on
   in WAL mode.
-- WAL files can't be written yet: `execute` says why.
+- WAL files are written too (see below).
 
 ### What is checked (tests/concurrency.rs, and three WAL tests in tests/differential.rs)
 
@@ -471,8 +471,7 @@ SQLite's lookups are 2–3× faster. Scans haven't changed.
 
 ### Not done yet in stage 4
 
-- **Writing in WAL mode:** frames, commit frames, the wal-index's hash tables kept for other
-  readers, and checkpoints (passive, full, restart, truncate). Until then a WAL file opens read-only.
+- ~~Writing in WAL mode~~: done, see below.
 - **Locks on unix** (fcntl, the same bytes). They do nothing there yet.
 - **The blueprint's "done when":** an hour of random work, both directions, in WAL mode too. What
   runs today is seconds per test.
@@ -482,3 +481,89 @@ SQLite's lookups are 2–3× faster. Scans haven't changed.
 - **Lookups:** taking the lock costs more than the lookup. Exclusive locking is the answer for a
   program that has the file to itself. Studio's grid could hold one read for a whole screen
   instead of one per statement.
+
+## 2026-11-27: stage 4 - WAL writing
+
+phai-database now writes files in WAL mode. SQLite reads what it writes through the wal-index
+it keeps, and both programs can write the same file at the same time.
+
+### A fix to the WAL reading first
+
+Windows refuses ReadFile and WriteFile on bytes that another handle has locked. The -shm's
+locks are taken on its bytes 120..136. phai-database used to read the -shm header as 136 bytes,
+so whenever SQLite held WRITE, the read failed and phai-database waited for the writer. The data
+stayed correct, but readers were queued behind writers. SQLite doesn't have this problem because
+it maps the -shm into memory, which locks don't stop. phai-database now reads and writes only
+bytes 0..120 there, plus the hash blocks after 136; nBackfillAttempted, at 128, is left to
+SQLite. In the WAL read test, reads while SQLite writes went from 3,000-14,000 per reader to
+over 140,000.
+
+### What is built (src/file/wal.rs)
+
+- **Writing** holds the -shm's WRITE lock, inside a read that must see the newest commit:
+  - The read was begun for this statement: if another program committed in between, the read
+    is begun again.
+  - The read was begun by an earlier statement of the transaction: the write fails at once with
+    Busy (SQLite's BUSY_SNAPSHOT).
+  - The database file stays SHARED; WAL writers don't lock it.
+- **A commit:**
+  1. Writes one frame per page, one write per frame, as SQLite does. The last frame is marked
+     as the commit, with the database's size. The running checksum continues from the WAL
+     header or from the last frame.
+  2. Flushes the WAL.
+  3. Puts each frame into the wal-index: the page number in its block, then a hash slot
+     ((pgno × 383) mod 8192, linear probing). Blocks are 32 KB, holding 4,062 frames in the
+     first block and 4,096 in the later ones. Entries left by a transaction that never committed
+     are cleared first.
+  4. Writes the index header, second copy first, with its checksum.
+- **A new WAL** (no frames yet) gets a new header: salt1 + 1 and a random salt2, so frames left
+  from before can't be taken for its own.
+- **Restart:** when the WAL is all in the file, the read reads the file alone (READ(0)), and no
+  reader holds READ(1..4), a writer starts the WAL over, as SQLite does.
+- **Recovery:** when nobody has built the wal-index, the writer first builds it from its own
+  checksum scan, holding WRITE, CKPT and RECOVER.
+- **Checkpoints (PASSIVE):**
+  - `Database::checkpoint()`, and automatically after a commit once the WAL holds 1,000 frames
+    (`set_wal_autocheckpoint`).
+  - It copies each page's newest frame, going no further than any reader's mark still in use.
+    It holds CKPT, and READ(0) exclusive while it copies.
+  - It flushes the WAL first and the file after, sets the file's size, and notes nBackfill.
+- **The last connection to close** (it can lock the file EXCLUSIVE, so every other connection,
+  each holding SHARED, is gone) copies the WAL in and deletes the -wal, as SQLite does.
+
+### What is checked
+
+- **tests/wal.rs**:
+  - SQLite reads what phai-database writes, round after round of INSERT, UPDATE and DELETE.
+    SQLite and phai-database also write in between and checkpoint, and integrity_check stays
+    ok.
+  - One transaction of more than 4,062 frames (into the wal-index's second block).
+  - Checkpoints every 20 frames keep the WAL small by restarting it.
+  - The last close copies the WAL in and deletes it.
+  - Writing a WAL that nobody indexed, then SQLite reading through the index phai-database built.
+  - **The crash test in WAL mode:** a cut at every write, torn. 131 cut points in the frames
+    alone, and 261 with a checkpoint after the commit (cuts while copying into the file). Every
+    time, opened again by SQLite or by phai-database, the file holds the old rows or the new
+    ones, and integrity_check is ok.
+- **tests/concurrency.rs:** the two-writer test runs in WAL mode too. A SQLite writer and a
+  phai-database writer, both checkpointing, with readers on both sides checking every state.
+  Passed 12 runs of both files in a row.
+
+### Speed (bench_write -- --wal, 100,000 rows, one index)
+
+| ms | SQLite | phai-database |
+|---|---|---|
+| insert all, one transaction | 257 | 542 (2.1×) |
+| update a tenth | 53 | 180 (3.4×) |
+| delete a tenth | 47 | 94 (2.0×) |
+
+### Not done yet
+
+- **Switching a file to WAL mode** (or back) from phai-database: there is no `PRAGMA
+  journal_mode` yet. SQLite makes the file WAL, and phai-database follows.
+- **FULL, RESTART and TRUNCATE checkpoints** (they wait for readers); PASSIVE only.
+- **synchronous = NORMAL** (a flush per checkpoint instead of per commit): every commit flushes.
+- The rest of the stage 4 list above: unix locks, the hour-long test, a read-only -shm.
+
+Clippy's one error, a stage 3 loop in the index delete (`write.rs`) whose body always returned,
+is now a plain block. The behaviour is the same.

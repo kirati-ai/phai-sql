@@ -135,13 +135,21 @@ impl FileStorage {
         Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
     }
 
+    /// A file read and written, made if it isn't there (the -wal when this connection writes).
+    pub(crate) fn open_or_create(path: &std::path::Path) -> io::Result<FileStorage> {
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+        Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+    }
+
     /// Empties the file (the -shm, when this is the first connection).
     pub(crate) fn clear(&self) -> io::Result<()> {
         self.file.set_len(0)
     }
 
-    /// Writes without the crash-test hooks (the -shm's read marks).
+    /// Writes without counting for the crash test (the -shm, which is not what a power cut is
+    /// about); after the planned cut it fails like every other write.
     pub(crate) fn write_raw(&self, offset: u64, buf: &[u8]) -> io::Result<()> {
+        crate::testing::before_other()?;
         #[cfg(windows)]
         let n = std::os::windows::fs::FileExt::seek_write(&self.file, buf, offset)?;
         #[cfg(unix)]

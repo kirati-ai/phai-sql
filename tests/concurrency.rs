@@ -101,10 +101,21 @@ fn locks_as_sqlite_takes_them() {
 /// writers - one SQLite, one phai-database - change the file as fast as they can.
 #[test]
 fn sqlite_and_phai_database_at_once() {
-    let p = temp("together");
+    together(false);
+}
+
+/// The same in WAL mode: both write frames, both keep the wal-index, checkpoints run on both sides.
+#[test]
+fn sqlite_and_phai_database_at_once_in_wal_mode() {
+    together(true);
+}
+
+fn together(wal: bool) {
+    let p = temp(if wal { "together-wal" } else { "together" });
     {
         let c = Connection::open(&p).unwrap();
-        c.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA page_size = 1024; CREATE TABLE t(id INTEGER PRIMARY KEY, x INTEGER, who TEXT); CREATE INDEX t_x ON t(x);").unwrap();
+        let mode = if wal { "WAL" } else { "DELETE" };
+        c.execute_batch(&format!("PRAGMA page_size = 1024; PRAGMA journal_mode = {mode}; CREATE TABLE t(id INTEGER PRIMARY KEY, x INTEGER, who TEXT); CREATE INDEX t_x ON t(x);")).unwrap();
     }
     const TXNS: i64 = 150;
     let stop = Arc::new(AtomicBool::new(false));
@@ -115,6 +126,7 @@ fn sqlite_and_phai_database_at_once() {
         std::thread::spawn(move || {
             let mut c = Connection::open(&p).unwrap();
             c.busy_timeout(Duration::from_secs(10)).unwrap();
+            c.execute_batch("PRAGMA wal_autocheckpoint = 30").unwrap();
             for k in 1..=TXNS {
                 loop {
                     let r = (|| -> rusqlite::Result<()> {
@@ -140,6 +152,7 @@ fn sqlite_and_phai_database_at_once() {
         std::thread::spawn(move || {
             let db = Database::open_writable(&p).unwrap();
             db.set_busy_timeout(10_000);
+            db.set_wal_autocheckpoint(25);
             for k in 1..=TXNS {
                 let mut sql = format!("BEGIN; INSERT INTO t(x, who) VALUES ({}, 'phai'), ({}, 'phai');", k * 7, -k * 7);
                 if k % 4 == 0 {
@@ -195,7 +208,7 @@ fn sqlite_and_phai_database_at_once() {
     let (pr, sr) = (phai_reader.join().unwrap(), sqlite_reader.join().unwrap());
     assert!(Instant::now() < deadline, "took too long");
     assert!(pr > 0 && sr > 0);
-    eprintln!("reads while writing: phai-database {pr}, SQLite {sr}");
+    eprintln!("reads while writing ({}): phai-database {pr}, SQLite {sr}", if wal { "WAL" } else { "rollback" });
 
     integrity(&p);
     let c = Connection::open(&p).unwrap();
@@ -276,7 +289,10 @@ fn reading_while_sqlite_writes_in_wal_mode() {
                 }
                 tx.commit().unwrap();
                 if k % 50 == 0 {
+                    // RESTART waits for readers to leave the WAL; ours keep reading, so wait little.
+                    c.busy_timeout(Duration::from_millis(20)).unwrap();
                     c.execute_batch("PRAGMA wal_checkpoint(RESTART)").ok();
+                    c.busy_timeout(Duration::from_secs(10)).unwrap();
                 }
             }
         })

@@ -195,6 +195,51 @@ impl Pager {
         self.wal.borrow().as_ref().is_some_and(|w| w.changed())
     }
 
+    /// Takes the -shm's WRITE lock for a write transaction (in WAL mode).
+    pub(crate) fn wal_begin_write(&self) -> Result<crate::file::wal::Start> {
+        match self.wal.borrow_mut().as_mut() {
+            Some(w) => w.begin_write(),
+            None => Ok(crate::file::wal::Start::Writing),
+        }
+    }
+
+    pub(crate) fn wal_writing(&self) -> bool {
+        self.wal.borrow().as_ref().is_some_and(|w| w.writing())
+    }
+
+    pub(crate) fn wal_end_write(&self) {
+        if let Some(w) = self.wal.borrow_mut().as_mut() {
+            w.end_write();
+        }
+    }
+
+    /// Commits the transaction's pages as WAL frames.
+    pub(crate) fn wal_commit(&self, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
+        let mut w = self.wal.borrow_mut();
+        w.as_mut().expect("in WAL mode").commit(pages, self.page_count.get())
+    }
+
+    /// A PASSIVE checkpoint: (frames in the WAL, frames in the file); None if not in WAL mode or
+    /// there is no wal-index.
+    pub(crate) fn wal_checkpoint(&self) -> Result<Option<(u32, u32)>> {
+        match self.wal.borrow_mut().as_mut() {
+            Some(w) => w.checkpoint(&*self.storage),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn wal_frames(&self) -> u32 {
+        self.wal.borrow().as_ref().map_or(0, |w| w.frames())
+    }
+
+    /// The last connection closing: the WAL into the file, the -wal deleted.
+    pub(crate) fn wal_close(&self) -> Result<()> {
+        match self.wal.borrow_mut().as_mut() {
+            Some(w) => w.close(&*self.storage),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn wal_page_count(&self) -> Option<u32> {
         self.wal.borrow().as_ref().and_then(|w| w.page_count())
     }

@@ -69,8 +69,6 @@ fn remove_journal(path: &Path) -> std::io::Result<()> {
     })
 }
 
-const WAL_READ_ONLY: &str = "it is in WAL mode, which phai-database reads but doesn't write yet";
-
 fn busy() -> Error {
     Error::Busy("another program is using the file".into())
 }
@@ -147,6 +145,8 @@ pub struct Database {
     busy_ms: Cell<u64>,
     /// Locks are kept once taken (SQLite's locking_mode = EXCLUSIVE).
     keep_locks: Cell<bool>,
+    /// WAL frames that start a checkpoint after a commit.
+    autocheckpoint: Cell<u32>,
     /// Bytes 24..44 of the header when this connection last read the file: the change counter,
     /// the size, the freelist and the schema cookie. Another program's commit changes them.
     seen: Cell<[u8; 20]>,
@@ -270,8 +270,6 @@ impl Database {
             Some("it was opened for reading only".to_string())
         } else if header.largest_root != 0 {
             Some("it uses auto-vacuum, whose pointer-map pages phai-database doesn't keep yet".to_string())
-        } else if header.wal() {
-            Some(WAL_READ_ONLY.to_string())
         } else {
             None
         };
@@ -303,6 +301,7 @@ impl Database {
             readers: Cell::new(0),
             busy_ms: Cell::new(DEFAULT_BUSY_TIMEOUT_MS),
             keep_locks: Cell::new(false),
+            autocheckpoint: Cell::new(1000),
             seen: Cell::new(h[24..44].try_into().expect("20 bytes")),
             stale: Cell::new(false),
             parsed: RefCell::new(std::collections::HashMap::new()),
@@ -501,6 +500,9 @@ impl Database {
     /// Takes RESERVED before a statement changes anything: one writer at a time, readers still
     /// welcome.
     pub(crate) fn begin_write(&self) -> Result<()> {
+        if self.pager.is_wal() {
+            return self.begin_wal_write();
+        }
         let s = self.pager.storage();
         match self.held.get() {
             Lock::Reserved | Lock::Exclusive => return Ok(()),
@@ -531,6 +533,42 @@ impl Database {
         }
     }
 
+    /// In WAL mode a writer takes the -shm's WRITE lock, inside a read that must see the newest
+    /// commit. A read begun for this statement is begun again when another program committed in
+    /// between; one that an earlier statement of this transaction began fails at once (SQLite's
+    /// BUSY_SNAPSHOT), since what it read may be out of date.
+    fn begin_wal_write(&self) -> Result<()> {
+        use crate::file::wal::Start;
+        if self.pager.wal_writing() {
+            return Ok(());
+        }
+        let start = Instant::now();
+        let mut tries = 0;
+        loop {
+            let fresh = !self.reading();
+            if fresh {
+                self.take_shared(true)?;
+            }
+            let outcome = self.pager.wal_begin_write()?;
+            match outcome {
+                Start::Writing => return Ok(()),
+                _ if !fresh => {
+                    return Err(Error::Busy(match outcome {
+                        Start::Stale => "another program changed the file since this transaction read it; end the transaction and try again".into(),
+                        _ => "another program is writing; end this transaction and try again".into(),
+                    }));
+                }
+                Start::Stale => self.pager.wal_end_read(),
+                Start::Busy => {
+                    self.pager.wal_end_read();
+                    if !wait_more(start, &mut tries, self.busy_ms.get()) {
+                        return Err(busy());
+                    }
+                }
+            }
+        }
+    }
+
     /// Lowers the lock as far as what is still going on allows: nothing outside a transaction
     /// with no read in progress, SHARED while a read is. In WAL mode SHARED stays while the file is
     /// open, as SQLite's connections keep it (so the last one closing knows it is the last), and
@@ -538,6 +576,9 @@ impl Database {
     pub(crate) fn unlock_if_idle(&self) {
         if self.explicit.get() || self.keep_locks.get() {
             return;
+        }
+        if !self.pager.has_changes() {
+            self.pager.wal_end_write();
         }
         if self.readers.get() == 0 {
             self.pager.wal_end_read();
@@ -657,9 +698,6 @@ impl Database {
     // ------------------------------------------------------------ writing
 
     pub(crate) fn check_writable(&self) -> Result<()> {
-        if self.pager.is_wal() && self.read_only.is_none() {
-            return Err(Error::Unsupported(format!("this database can't be written: {WAL_READ_ONLY}")));
-        }
         match &self.read_only {
             Some(why) => Err(Error::Unsupported(format!("this database can't be written: {why}"))),
             None => Ok(()),
@@ -700,16 +738,20 @@ impl Database {
             self.unlock_if_idle();
             return Ok(());
         }
-        // Readers must be gone before the file changes under them: PENDING keeps new ones out
-        // while those already reading finish.
-        let start = Instant::now();
-        let mut tries = 0;
-        while !self.pager.storage().lock(Lock::Exclusive)? {
-            if !wait_more(start, &mut tries, self.busy_ms.get()) {
-                return Err(Error::Busy("other programs are still reading the file".into()));
+        let wal = self.pager.is_wal();
+        if !wal {
+            // Readers must be gone before the file changes under them: PENDING keeps new ones out
+            // while those already reading finish. (In WAL mode readers go on: the file itself
+            // doesn't change.)
+            let start = Instant::now();
+            let mut tries = 0;
+            while !self.pager.storage().lock(Lock::Exclusive)? {
+                if !wait_more(start, &mut tries, self.busy_ms.get()) {
+                    return Err(Error::Busy("other programs are still reading the file".into()));
+                }
             }
+            self.held.set(Lock::Exclusive);
         }
-        self.held.set(Lock::Exclusive);
         // The header: the change counter, the size, and the version that wrote it.
         let mut p1 = self.pager.page(1)?.to_vec();
         let counter = u32::from_be_bytes(p1[24..28].try_into().expect("4 bytes")).wrapping_add(1);
@@ -725,6 +767,10 @@ impl Database {
         // From here a failure may leave the file half written (its journal hot): read it all
         // again next time.
         self.stale.set(true);
+        if wal {
+            self.pager.wal_commit(&dirty)?;
+            return self.committed(true);
+        }
         if let Some(jpath) = &self.journal {
             let originals = dirty.iter().filter(|(n, _)| *n <= orig).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
             let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
@@ -745,13 +791,41 @@ impl Database {
             crate::testing::before_other()?;
             remove_journal(jpath)?;
         }
+        self.committed(false)
+    }
+
+    fn committed(&self, wal: bool) -> Result<()> {
         self.pager.committed();
         let p1 = self.pager.page(1)?;
         self.seen.set(p1[24..44].try_into().expect("20 bytes"));
         self.stale.set(false);
         *self.header.borrow_mut() = Header::parse(p1[..100].try_into().expect("100 bytes"))?;
         self.unlock_if_idle();
+        // In WAL mode, once the WAL holds enough frames, they are copied into the file (as
+        // SQLite's wal_autocheckpoint, 1,000 frames by default). It only helps: an error here
+        // leaves the frames where they are, committed.
+        let auto = self.autocheckpoint.get();
+        if wal && auto > 0 && !self.explicit.get() && self.readers.get() == 0 && self.pager.wal_frames() >= auto {
+            let _ = self.pager.wal_checkpoint();
+        }
         Ok(())
+    }
+
+    /// In WAL mode, copies what it can of the WAL into the database file, waiting for nobody
+    /// (SQLite's `PRAGMA wal_checkpoint(PASSIVE)`). Gives the frames in the WAL and how many of
+    /// them are now in the file; (0, 0) for a file not in WAL mode.
+    pub fn checkpoint(&self) -> Result<(u32, u32)> {
+        self.check_writable()?;
+        if self.explicit.get() || self.readers.get() > 0 {
+            return Err(Error::Sql("cannot checkpoint while a transaction or a read is in progress".into()));
+        }
+        Ok(self.pager.wal_checkpoint()?.unwrap_or((0, 0)))
+    }
+
+    /// In WAL mode, a checkpoint after a commit leaves the WAL with at least this many frames
+    /// (SQLite's `wal_autocheckpoint`, 1,000 by default; 0: never).
+    pub fn set_wal_autocheckpoint(&self, frames: u32) {
+        self.autocheckpoint.set(frames);
     }
 
     /// Drops the transaction's changes and, outside BEGIN ... COMMIT, its locks.
@@ -820,6 +894,23 @@ fn load_schema(pager: &Pager, header: &Header) -> Result<Schema> {
         }
     }
     Ok(s)
+}
+
+impl Drop for Database {
+    /// The last connection to a WAL file copies the WAL into it and deletes the -wal, as SQLite's
+    /// does. It knows it is the last when it can lock the file EXCLUSIVE: every other connection
+    /// in WAL mode holds SHARED while it is open.
+    fn drop(&mut self) {
+        if crate::testing::has_crashed() || !self.pager.is_wal() || self.read_only.is_some() {
+            return;
+        }
+        self.explicit.set(false);
+        self.pager.wal_end_write();
+        self.pager.wal_end_read();
+        if self.pager.storage().lock(Lock::Exclusive).unwrap_or(false) {
+            let _ = self.pager.wal_close();
+        }
+    }
 }
 
 /// A read in progress: while any is, the connection keeps SHARED.

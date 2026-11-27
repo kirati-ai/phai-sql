@@ -1,5 +1,6 @@
 //! How fast phai-database writes compared with SQLite:
-//! `cargo run --release --example bench_write -- [rows, default 100000]`
+//! `cargo run --release --example bench_write -- [rows, default 100000] [--wal]`
+//! (`--wal`: both files in WAL mode.)
 //! One transaction inserting the rows into a table with an index, then an UPDATE and a DELETE of a
 //! tenth of them each, each in its own transaction.
 
@@ -8,7 +9,9 @@ use rusqlite::Connection;
 use std::time::Instant;
 
 fn main() {
-    let rows: i64 = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(100_000);
+    let rows: i64 = std::env::args().skip(1).find_map(|n| n.parse().ok()).unwrap_or(100_000);
+    let wal = std::env::args().any(|a| a == "--wal");
+    let mode = if wal { "WAL" } else { "DELETE" };
     let dir = std::env::temp_dir();
     let (a, b) = (dir.join("phai-bw-sqlite.db"), dir.join("phai-bw-ours.db"));
     for p in [&a, &b] {
@@ -19,7 +22,7 @@ fn main() {
     let schema = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL); CREATE INDEX items_name ON items(name);";
 
     let c = Connection::open(&a).unwrap();
-    c.execute_batch(&format!("PRAGMA journal_mode = DELETE; {schema}")).unwrap();
+    c.execute_batch(&format!("PRAGMA journal_mode = {mode}; {schema}")).unwrap();
     let t = Instant::now();
     c.execute_batch("BEGIN").unwrap();
     {
@@ -38,7 +41,13 @@ fn main() {
     let s_delete = t.elapsed().as_secs_f64() * 1000.0;
     drop(c);
 
-    let db = Database::create(&b).unwrap();
+    let db = if wal {
+        // phai-database doesn't switch a file to WAL itself yet: SQLite makes it.
+        Connection::open(&b).unwrap().execute_batch("PRAGMA journal_mode = WAL").unwrap();
+        Database::open_writable(&b).unwrap()
+    } else {
+        Database::create(&b).unwrap()
+    };
     db.execute(schema, &[]).unwrap();
     let t = Instant::now();
     db.execute("BEGIN", &[]).unwrap();
@@ -55,7 +64,7 @@ fn main() {
     let p_delete = t.elapsed().as_secs_f64() * 1000.0;
     drop(db);
 
-    println!("{rows} rows, ms (SQLite, phai-database):");
+    println!("{rows} rows, {mode} mode, ms (SQLite, phai-database):");
     for (what, s, p) in [("insert all, one transaction", s_insert, p_insert), ("update a tenth", s_update, p_update), ("delete a tenth", s_delete, p_delete)] {
         println!("{what:<30} {s:>10.0} {p:>12.0} {:>7.1}x", p / s.max(0.001));
     }
