@@ -142,12 +142,17 @@ pub fn to_text(v: &Value) -> Option<String> {
     }
 }
 
+/// SQLite's spaces around numbers: space, tab, newline, vertical tab, form feed, return.
+fn is_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
 /// The length of the longest prefix of `s` that is a number, and whether it is a whole,
 /// well-formed number (only spaces around it).
 fn number_prefix(s: &str) -> (usize, bool, bool) {
     let b = s.as_bytes();
     let mut i = 0;
-    while i < b.len() && b[i].is_ascii_whitespace() {
+    while i < b.len() && is_space(b[i]) {
         i += 1;
     }
     let start = i;
@@ -193,7 +198,7 @@ fn number_prefix(s: &str) -> (usize, bool, bool) {
     }
     let end = i;
     let mut k = i;
-    while k < b.len() && b[k].is_ascii_whitespace() {
+    while k < b.len() && is_space(b[k]) {
         k += 1;
     }
     (end, k == b.len(), real)
@@ -252,7 +257,8 @@ pub fn real_to_int(r: f64) -> i64 {
 /// The integer at the start of text: digits only, clamped when too big (SQLite's Atoi64), so
 /// '1e3' is 1 and '12.9' is 12.
 pub fn text_int_prefix(s: &str) -> i64 {
-    let b = s.trim_start().as_bytes();
+    let b = s.as_bytes();
+    let b = &b[b.iter().take_while(|&&c| is_space(c)).count()..];
     let (neg, digits) = match b.first() {
         Some(b'-') => (true, &b[1..]),
         Some(b'+') => (false, &b[1..]),

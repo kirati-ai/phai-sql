@@ -335,7 +335,7 @@ fn random_expressions() {
     let bins = ["+", "-", "*", "/", "%", "||", "=", "<>", "<", "<=", ">", ">=", "AND", "OR", "IS", "IS NOT", "&", "|", "<<", ">>"];
     let funcs1 = ["abs", "length", "upper", "lower", "typeof", "hex", "quote", "round", "trim", "unicode", "sign"];
     fn gen(rnd: &mut dyn FnMut(usize) -> usize, depth: u32, cols: &[&str], lits: &[&str], bins: &[&str], funcs1: &[&str]) -> String {
-        let choice = if depth == 0 { rnd(2) } else { rnd(9) };
+        let choice = if depth == 0 { rnd(2) } else { rnd(11) };
         match choice {
             0 => cols[rnd(cols.len())].to_string(),
             1 => lits[rnd(lits.len())].to_string(),
@@ -343,6 +343,14 @@ fn random_expressions() {
             5 => format!("{}({})", funcs1[rnd(funcs1.len())], gen(rnd, depth - 1, cols, lits, bins, funcs1)),
             6 => format!("CASE WHEN {} THEN {} ELSE {} END", gen(rnd, depth - 1, cols, lits, bins, funcs1), gen(rnd, depth - 1, cols, lits, bins, funcs1), gen(rnd, depth - 1, cols, lits, bins, funcs1)),
             7 => format!("({} BETWEEN {} AND {})", gen(rnd, depth - 1, cols, lits, bins, funcs1), gen(rnd, depth - 1, cols, lits, bins, funcs1), gen(rnd, depth - 1, cols, lits, bins, funcs1)),
+            8 => {
+                let n = ["-9", "-3", "-1", "0", "1", "2", "3", "7", "NULL"];
+                format!("substr({}, {}, {})", gen(rnd, depth - 1, cols, lits, bins, funcs1), n[rnd(n.len())], n[rnd(n.len())])
+            }
+            9 => {
+                let n = ["-4", "-1", "0", "1", "2", "5"];
+                format!("substr({}, {})", gen(rnd, depth - 1, cols, lits, bins, funcs1), n[rnd(n.len())])
+            }
             _ => {
                 let t = ["INTEGER", "REAL", "TEXT", "NUMERIC", "BLOB"][rnd(5)];
                 format!("CAST({} AS {t})", gen(rnd, depth - 1, cols, lits, bins, funcs1))

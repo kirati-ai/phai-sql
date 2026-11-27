@@ -1034,15 +1034,19 @@ impl<'d> Compiler<'d> {
             Expr::Unary(op, a) => {
                 let t = self.expr(a, cx)?;
                 let aff = if *op == UnOp::Pos { t.aff } else { None };
-                Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll: if *op == UnOp::Pos { t.coll } else { None }, name: None }
+                let coll = if *op == UnOp::Pos { t.coll } else { explicit(&t).map(|c| (c, true)) };
+                Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll, name: None }
             }
             Expr::Bin(op, a, b) => {
                 let ta = self.expr(a, cx)?;
                 let tb = self.expr(b, cx)?;
                 let coll = pick_coll(&ta, &tb);
                 let cmp = cmp_for(ta.aff, tb.aff, coll);
-                let out_coll = if *op == BinOp::Concat { None } else { None };
-                Typed { e: CE::Bin(*op, Box::new(ta.e), Box::new(tb.e), cmp), aff: None, coll: out_coll, name: None }
+                // A written COLLATE in either operand carries through (left first); a column's
+                // own collation does not.
+
+                let carried = explicit(&ta).or(explicit(&tb)).map(|c| (c, true));
+                Typed { e: CE::Bin(*op, Box::new(ta.e), Box::new(tb.e), cmp), aff: None, coll: carried, name: None }
             }
             Expr::Is { l, r, not } => {
                 let ta = self.expr(l, cx)?;
@@ -1157,10 +1161,14 @@ impl<'d> Compiler<'d> {
                 }
                 let mut ce_args = Vec::new();
                 let mut first_coll = None;
+                let mut explicit_coll = None;
                 for (i, a) in args.iter().enumerate() {
                     let t = self.expr(a, cx)?;
                     if i == 0 {
                         first_coll = t.coll;
+                    }
+                    if explicit_coll.is_none() {
+                        explicit_coll = explicit(&t);
                     }
                     ce_args.push(t.e);
                 }
@@ -1172,7 +1180,8 @@ impl<'d> Compiler<'d> {
                 if let Err(e) = probe_arity(&name, ce_args.len()) {
                     return Err(e);
                 }
-                let coll = if matches!(name.as_str(), "lower" | "upper" | "trim" | "ltrim" | "rtrim" | "substr" | "substring" | "replace") { first_coll.map(|c| (c.0, false)) } else { None };
+                let _ = first_coll;
+                let coll = explicit_coll.map(|c| (c, true));
                 Typed { e: CE::Func(name, ce_args), aff: None, coll, name: None }
             }
             Expr::Exists(sel) => {
@@ -1231,6 +1240,14 @@ fn probe_arity(name: &str, n: usize) -> Result<()> {
         Ok(())
     } else {
         Err(sql_err(format!("wrong number of arguments to function {name}()")))
+    }
+}
+
+/// A collation written with COLLATE somewhere in an expression (which carries up through it).
+fn explicit(t: &Typed) -> Option<Coll> {
+    match t.coll {
+        Some((c, true)) => Some(c),
+        _ => None,
     }
 }
 
@@ -1484,6 +1501,16 @@ impl<'d> Runner<'d> {
                     }
                     _ => {}
                 }
+                // The everyday text functions read their arguments in place.
+                if func::has_ref(name) {
+                    let cows = args.iter().map(|a| self.eval_cow(a, env)).collect::<Result<Vec<_>>>()?;
+                    let refs: Vec<&Value> = cows.iter().map(|c| &**c).collect();
+                    if let Some(r) = func::call_ref(name, &refs) {
+                        return r;
+                    }
+                    let vals: Vec<Value> = cows.into_iter().map(Cow::into_owned).collect();
+                    return func::call(name, &vals);
+                }
                 let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
                 func::call(name, &vals)?
             }
@@ -1590,6 +1617,15 @@ impl<'d> Runner<'d> {
                     }
                 })
             }
+            BinOp::Rem => match (numeric(&x), numeric(&y)) {
+                (Value::Integer(i), Value::Integer(j)) => arith(op, Value::Integer(i), Value::Integer(j)),
+                // Otherwise SQLite takes each operand's integer as sqlite3_value_int64 gives it
+                // (text by its leading digits), and the answer is a real.
+                _ => match (to_int(&x).unwrap_or(0), to_int(&y).unwrap_or(0)) {
+                    (_, 0) => Value::Null,
+                    (i, j) => Value::Real(i.checked_rem(j).unwrap_or(0) as f64),
+                },
+            },
             _ => arith(op, numeric(&x), numeric(&y)),
         })
     }
@@ -1629,22 +1665,29 @@ impl<'d> Runner<'d> {
         };
         if p.cores.len() == 1 && p.sort.is_empty() {
             let core = &p.cores[0].1;
-            self.run_core(core, outer, params, &mut |row, _| push(row, emit))?;
+            self.run_core(core, outer, params, None, &mut |row, _| push(row, emit))?;
             return Ok(());
         }
         if p.cores.len() == 1 {
             let core = &p.cores[0].1;
-            let mut rows: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
-            // With a LIMIT, only the first offset + limit rows in order are ever needed: keep
-            // twice that many and cut back to them whenever the buffer fills.
+            // With a LIMIT, only the first offset + limit rows in order are ever needed.
             let keep = limit.map(|l| (l + offset) as usize);
+            let small = keep.filter(|&k| k <= 10_000);
+            let top: RefCell<Vec<(Vec<Value>, Vec<Value>)>> = RefCell::new(Vec::new());
             let by_keys = |a: &[Value], b: &[Value]| cmp_keys(a, b, &p.sort);
             let mut sorter = super::spill::Sorter::new(self.db.temp_memory(), &by_keys);
-            self.run_core(core, outer, params, &mut |row, keys| {
-                match keep {
-                    // Top N: the rows kept in order; a row that can't be among the first N is
-                    // turned away with one comparison. Ties keep their arrival order.
-                    Some(k) if k <= 10_000 => {
+            // Top N: a row whose sort keys can't be among the first N is turned away before its
+            // result columns are even worked out.
+            let want = |keys: &[Value]| -> bool {
+                let rows = top.borrow();
+                small.is_none_or(|k| rows.len() < k || rows.last().is_some_and(|(w, _)| cmp_keys(keys, w, &p.sort) == Ordering::Less))
+            };
+            let pre: Option<&dyn Fn(&[Value]) -> bool> = if small.is_some() && !core.distinct { Some(&want) } else { None };
+            self.run_core(core, outer, params, pre, &mut |row, keys| {
+                match small {
+                    // The rows kept in order; ties keep their arrival order.
+                    Some(k) => {
+                        let mut rows = top.borrow_mut();
                         if rows.len() == k {
                             match rows.last() {
                                 Some((worst, _)) if cmp_keys(&keys, worst, &p.sort) == Ordering::Less => {
@@ -1656,14 +1699,15 @@ impl<'d> Runner<'d> {
                         let at = rows.partition_point(|(x, _)| cmp_keys(x, &keys, &p.sort) != Ordering::Greater);
                         rows.insert(at, (keys, row));
                     }
-                    _ => sorter.push(keys, row)?,
+                    None => sorter.push(keys, row)?,
                 }
                 Ok(true)
             })?;
-            if keep.is_none_or(|k| k > 10_000) {
+            if small.is_none() {
                 // A big sort: through the sorter, which spills to disk past temp_memory.
                 return sorter.finish(&mut |r| push(r, emit));
             }
+            let mut rows = top.into_inner();
             sort_rows(&mut rows, &p.sort);
             for (_, r) in rows {
                 if !push(r, emit)? {
@@ -1677,7 +1721,7 @@ impl<'d> Runner<'d> {
         let mut acc: Vec<Vec<Value>> = Vec::new();
         for (op, core) in &p.cores {
             let mut part = Vec::new();
-            self.run_core(core, outer, params, &mut |row, _| {
+            self.run_core(core, outer, params, None, &mut |row, _| {
                 part.push(row);
                 Ok(true)
             })?;
@@ -1717,7 +1761,8 @@ impl<'d> Runner<'d> {
     }
 
     /// Runs one SELECT core, pushing each result row with its sort keys.
-    fn run_core(&self, c: &CorePlan, outer: Option<&Env>, params: &[Value], emit: &mut dyn FnMut(Vec<Value>, Vec<Value>) -> Result<bool>) -> Result<()> {
+    /// `want`, when given, sees each row's sort keys first and may turn the row away.
+    fn run_core(&self, c: &CorePlan, outer: Option<&Env>, params: &[Value], want: Option<&dyn Fn(&[Value]) -> bool>, emit: &mut dyn FnMut(Vec<Value>, Vec<Value>) -> Result<bool>) -> Result<()> {
         if let Some(rows) = &c.values {
             let env = Env { row: &[], aggs: &[], outer, params };
             for r in rows {
@@ -1768,8 +1813,11 @@ impl<'d> Runner<'d> {
             }
             self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
-                let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
                 let keys = c.order.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                if want.is_some_and(|w| !w(&keys)) {
+                    return Ok(true);
+                }
+                let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
                 out(vals, keys, emit)
             })?;
             return Ok(());
@@ -1781,6 +1829,7 @@ impl<'d> Runner<'d> {
             rep: Vec<Value>,
         }
         let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
+        let mut probe = Key { vals: Vec::with_capacity(c.group.len()), colls: c.group_colls.clone() };
         let new_group = |rep: Vec<Value>| Group {
             states: c.aggs.iter().map(|a| AggState::new(&a.name)).collect(),
             distinct: c.aggs.iter().map(|a| a.distinct.then(BTreeSet::new)).collect(),
@@ -1807,8 +1856,15 @@ impl<'d> Runner<'d> {
         if pre_ok && !(count_only && !groups.is_empty()) {
             self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
-                let key = Key { vals: c.group.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?, colls: c.group_colls.clone() };
-                let g = groups.entry(key).or_insert_with(|| new_group(r.to_vec()));
+                // The group key built in one reused vector; copied only for a new group.
+                probe.vals.clear();
+                for e in &c.group {
+                    probe.vals.push(self.eval(e, &env)?);
+                }
+                if !groups.contains_key(&probe) {
+                    groups.insert(probe.clone(), new_group(r.to_vec()));
+                }
+                let g = groups.get_mut(&probe).expect("just made");
                 let mut rep_now = c.minmax.is_none() && c.needs_rep;
                 for (i, a) in c.aggs.iter().enumerate() {
                     // Most aggregates take one argument or none: no vector for them.
@@ -1853,8 +1909,11 @@ impl<'d> Runner<'d> {
                     continue;
                 }
             }
-            let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
             let keys = c.order.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+            if want.is_some_and(|w| !w(&keys)) {
+                continue;
+            }
+            let vals = c.result.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
             if !out(vals, keys, emit)? {
                 break;
             }
@@ -1918,17 +1977,14 @@ impl<'d> Runner<'d> {
                     let base = lv.offset + 1;
                     row[lv.offset] = if t.without_rowid { Value::Null } else { Value::Integer(e.rowid) };
                     let wanted = lv.wanted.as_deref();
-                    let n = record::decode_each(
-                        &e.payload,
-                        enc,
-                        |k, v| {
+                    let n = record::each_raw(&e.payload, |k, v| {
+                        if wanted.is_none_or(|w| w.get(k).copied().unwrap_or(true)) {
                             if let Some(&col) = t.storage.get(k) {
-                                row[base + col] = v;
+                                put_raw(&mut row[base + col], v, enc);
                             }
-                            true
-                        },
-                        wanted,
-                    )?;
+                        }
+                        true
+                    })?;
                     // Columns added after the row was written read as their DEFAULT.
                     for (pos, &col) in t.storage.iter().enumerate().skip(n) {
                         if wanted.is_none_or(|w| w[pos]) {
@@ -2081,7 +2137,7 @@ impl<'d> Runner<'d> {
                                     }
                                     if j < cols.len() {
                                         if *covering && want(cols[j]) {
-                                            row[base + cols[j]] = raw_value(&v, enc);
+                                            put_raw(&mut row[base + cols[j]], v, enc);
                                         }
                                     } else if let record::Raw::Int(r) = v {
                                         id = Some(r);
@@ -2231,6 +2287,39 @@ fn compare_raw(a: &record::Raw, b: &Value, coll: Coll, enc: crate::file::header:
         },
         (Raw::Blob(x), Value::Blob(y)) => (*x).cmp(y.as_slice()),
         _ => compare(&raw_value(a, enc), b, coll),
+    }
+}
+
+/// A value read in place, written into a row's slot. Text and blobs reuse the slot's buffer when
+/// it already holds one, so a scan doesn't allocate a new String for every row.
+fn put_raw(slot: &mut Value, v: record::Raw, enc: crate::file::header::TextEncoding) {
+    use record::Raw;
+    match v {
+        Raw::Null => *slot = Value::Null,
+        Raw::Int(i) => *slot = Value::Integer(i),
+        Raw::Real(r) => *slot = Value::Real(r),
+        Raw::Text(b) => {
+            if enc == crate::file::header::TextEncoding::Utf8 {
+                if let Ok(s) = std::str::from_utf8(b) {
+                    if let Value::Text(t) = slot {
+                        t.clear();
+                        t.push_str(s);
+                    } else {
+                        *slot = Value::Text(s.to_owned());
+                    }
+                    return;
+                }
+            }
+            *slot = Value::Text(record::text(b, enc));
+        }
+        Raw::Blob(b) => {
+            if let Value::Blob(x) = slot {
+                x.clear();
+                x.extend_from_slice(b);
+            } else {
+                *slot = Value::Blob(b.to_vec());
+            }
+        }
     }
 }
 

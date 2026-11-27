@@ -157,37 +157,28 @@ The first version (2026-11-27 morning) was 5-8× slower than SQLite on full scan
 
 1,000,000 rows:
 
-| Query | SQLite ms | phai-database ms |
-|---|---|---|
-| look up by id | 0.07 | 0.01 (5× faster) |
-| look up by an indexed name | 0.05 | 0.01 |
-| first screen of 50 rows | 0.11 | 0.03 |
-| jump to the middle (id range), 50 rows | 0.11 | 0.03 |
-| count(*) | 14 | 25 (1.8×) |
-| sum and avg over all rows | 77 | 118 (1.5×) |
-| a filter without an index | 69 | 185 (2.7×) |
-| GROUP BY month over all rows | 520 | 722 (1.4×) |
-| a sort without an index, top 10 | 85 | 240 (2.8×) |
-
-10,000,000 rows (a 1 GB-class file), after the rest of the speed work. The speed work:
-- **Covering-index reads:** an index holding every column a query reads is read without visiting
-  the table.
-- **Index entries compared in place** (`record::each_raw`), without building values.
-- **Conditions a seek enforces exactly are dropped from the checks:** `=`, `<`, `<=`, `>` and
-  `>=` on the seek's columns, with strict bounds and NULLs handled by the seek.
+Then three more steps:
+- **Text read into reused buffers:** a row's slot keeps its String, and the next row's text is
+  copied into it, with no new allocation.
+- **The everyday text functions read their arguments in place:** substr, length, lower, upper,
+  typeof. A group's key is built in one reused vector.
+- **The page reader recycles evicted buffers**, reads 16 pages at once when a scan goes forward,
+  and hashes page numbers with one multiplication.
+- **ORDER BY ... LIMIT N works out a row's sort keys first** and builds the row only if it
+  makes the first N.
 
 | Query | SQLite ms | phai-database ms |
 |---|---|---|
 | look up by id | 0.07 | 0.01 (5× faster) |
-| look up by an indexed name | 0.07 | 0.01 |
-| first screen of 50 rows | 0.14 | 0.04 |
-| jump to the middle (id range), 50 rows | 0.36 | 0.09 |
-| count of names in an index range | 5.9 | 12.6 (2.1×; it was 143× before covering reads) |
-| count(*) | 146 | 302 (2.1×) |
-| sum and avg over all rows | 773 | 1,236 (1.6×) |
-| a filter without an index | 708 | 1,796 (2.5×) |
-| GROUP BY month over all rows | 5,813 | 7,622 (1.3×) |
-| a sort without an index, top 10 | 879 | 2,432 (2.8×) |
+| look up by an indexed name | 0.08 | 0.02 |
+| first screen of 50 rows | 0.16 | 0.04 |
+| jump to the middle (id range), 50 rows | 0.16 | 0.05 |
+| count of names in an index range | 6.0 | 12.8 (2.1×) |
+| count(*) | 144 | 275 (1.9×) |
+| sum and avg over all rows | 811 | 1,089 (1.3×) |
+| a filter without an index | 761 | 1,377 (1.8×) |
+| GROUP BY month over all rows | 6,071 | **4,763 (0.8×, faster than SQLite)** |
+| a sort without an index, top 10 | 875 | 1,601 (1.8×) |
 
 **Every query is within the blueprint's 3× of SQLite, and what a data grid needs is faster than
 SQLite.**
@@ -202,7 +193,7 @@ A full sort of all 10M rows, streamed with `query_each`, goes through **`src/sql
 - at the end the runs are merged, with ties kept in arrival order
 - the files are removed when done (a test checks)
 - they aren't encrypted yet; that comes with stage 4.5
-- **10M rows sorted in 16 s with a peak of 94 MB**, within the blueprint's 64 MB budget + 8 MB cache + 32 MB. The first estimate of a row's cost let it reach 120 MB; now fixed.
+- **10M rows sorted in 15 s with a peak of 93 MB**, within the blueprint's 64 MB budget + 8 MB cache + 32 MB. The first estimate of a row's cost let it reach 120 MB; now fixed.
 
 **A correctness hole found and fixed during the speed work.** An index seek was used even when the
 comparison applies an affinity to the indexed column's own value. Example: a column without
@@ -258,3 +249,14 @@ the fix.
 - No MySQL or MariaDB source code is ever read; the server is written from protocol documents.
 - Cryptography only from RustCrypto, never our own.
 - Every file the engine writes must pass SQLite's `PRAGMA integrity_check`.
+
+## Rules SQLite follows that the random tests found while speeding up (2026-11-27)
+
+- **`%` with any non-integer operand** takes each operand's integer as sqlite3_value_int64 gives
+  it, so text counts by its leading digits (`'42616E676…'` is 42616, not a real that
+  overflowed). The answer is a real.
+- **A function's result doesn't take on its argument column's collation.** Only a written
+  COLLATE carries up through expressions; CAST and unary `+` keep a column's own collation.
+- **`substr()` reads text only up to its first NUL**, as `length()` does.
+- **SQLite's spaces around numbers include the vertical tab** (0x0b), which Rust's
+  `is_ascii_whitespace` leaves out.
