@@ -286,50 +286,73 @@ impl<'a> Scan<'a> {
     /// buffer the Scan keeps.
     pub(crate) fn next_row(&mut self) -> Result<Option<(i64, &[u8])>> {
         debug_assert!(!self.index);
+        self.next_payload()
+    }
+
+    /// The next entry in key order, borrowed as next_row's are: for a table its rowid and record,
+    /// for an index (rowid 0) the entry, interior keys included, in order. Follows the same steps
+    /// as `step`, so it goes on from a seek.
+    pub(crate) fn next_payload(&mut self) -> Result<Option<(i64, &[u8])>> {
         if !self.started {
             self.started = true;
             self.enter(self.root)?;
         }
+        let u = self.usable;
+        // The most a cell keeps on its page (fileformat2.html, 1.6).
+        let max_local = if self.index { (u - 12) * 64 / 255 - 23 } else { u - 35 };
         loop {
             let Some(f) = self.stack.last_mut() else { return Ok(None) };
-            if f.leaf {
+            let (off, interior) = if f.leaf {
                 if f.next < f.cells {
                     let off = f.cell_offset(f.next)?;
                     f.next += 1;
-                    let page: &[u8] = &f.page;
-                    let short = || corrupt("a cell is cut short");
-                    let (p, n1) = varint::read(page.get(off..).unwrap_or(&[])).ok_or_else(short)?;
-                    let (rowid, n2) = varint::read(page.get(off + n1..).unwrap_or(&[])).ok_or_else(short)?;
-                    let start = off + n1 + n2;
-                    if p as usize <= self.usable - 35 {
-                        let end = start + p as usize;
-                        if end > page.len() {
-                            return Err(corrupt("a payload runs past its page"));
-                        }
-                        let page: &[u8] = &self.stack.last().expect("on a leaf").page;
-                        return Ok(Some((rowid as i64, &page[start..end])));
-                    }
-                    let page = f.page.clone();
-                    self.overflow = match self.payload(&page, start, p, true)? {
-                        Payload::Owned(v) => v,
-                        Payload::Local(pg, s, e) => pg[s..e].to_vec(),
-                    };
-                    return Ok(Some((rowid as i64, &self.overflow)));
+                    (off, false)
+                } else {
+                    self.stack.pop();
+                    continue;
                 }
-                self.stack.pop();
-                continue;
-            }
-            let child = if f.next < f.cells {
-                let off = f.cell_offset(f.next)?;
-                u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
-            } else if f.next == f.cells {
-                u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+            } else if f.key_due {
+                f.key_due = false;
+                (f.cell_offset(f.next - 1)?, true)
             } else {
-                self.stack.pop();
+                let child = if f.next < f.cells {
+                    let off = f.cell_offset(f.next)?;
+                    f.key_due = self.index;
+                    u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+                } else if f.next == f.cells {
+                    u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+                } else {
+                    self.stack.pop();
+                    continue;
+                };
+                f.next += 1;
+                self.enter(child)?;
                 continue;
             };
-            f.next += 1;
-            self.enter(child)?;
+            let page: &[u8] = &f.page;
+            let short = || corrupt("a cell is cut short");
+            let at = if interior { off + 4 } else { off };
+            let (p, n1) = varint::read(page.get(at..).unwrap_or(&[])).ok_or_else(short)?;
+            let (rowid, start) = if self.index {
+                (0, at + n1)
+            } else {
+                let (r, n2) = varint::read(page.get(at + n1..).unwrap_or(&[])).ok_or_else(short)?;
+                (r as i64, at + n1 + n2)
+            };
+            if p as usize <= max_local {
+                let end = start + p as usize;
+                if end > page.len() {
+                    return Err(corrupt("a payload runs past its page"));
+                }
+                let page: &[u8] = &self.stack.last().expect("on a page").page;
+                return Ok(Some((rowid, &page[start..end])));
+            }
+            let page = f.page.clone();
+            self.overflow = match self.payload(&page, start, p, !self.index)? {
+                Payload::Owned(v) => v,
+                Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+            };
+            return Ok(Some((rowid, &self.overflow)));
         }
     }
 

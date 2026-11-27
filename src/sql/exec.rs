@@ -1311,6 +1311,10 @@ pub(crate) struct Runner<'d> {
     db: &'d Database,
     /// This run's number: subquery results kept in the plan count only when made in this run.
     run: u64,
+    /// count(*) over an index seek: the next index level only counts the entries in range,
+    /// with no row filled. Taken (and so turned off) as that level starts.
+    counting: Cell<bool>,
+    counted: Cell<u64>,
 }
 
 static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1325,7 +1329,7 @@ fn rowid_key(v: Value) -> Option<i64> {
 
 impl<'d> Runner<'d> {
     pub(crate) fn new(db: &'d Database) -> Runner<'d> {
-        Runner { db, run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+        Runner { db, run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), counting: Cell::new(false), counted: Cell::new(0) }
     }
 
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
@@ -1864,6 +1868,26 @@ impl<'d> Runner<'d> {
             && c.aggs.len() == 1
             && c.aggs[0].name == "count"
             && c.aggs[0].args.is_empty();
+        // count(*) over an index seek, every condition enforced by the seek: count the entries.
+        let count_seek = pre_ok
+            && c.group.is_empty()
+            && c.levels.len() == 1
+            && c.levels[0].on.is_empty()
+            && c.levels[0].filters.is_empty()
+            && matches!(&c.levels[0].access, Access::Index { eq, lo, hi, .. } if !eq.is_empty() || lo.is_some() || hi.is_some())
+            && c.aggs.len() == 1
+            && c.aggs[0].name == "count"
+            && c.aggs[0].args.is_empty();
+        if count_seek {
+            self.counted.set(0);
+            self.counting.set(true);
+            let r = self.join(c, 0, &mut row, &subs, outer, params, &mut |_| Ok(true));
+            self.counting.set(false);
+            r?;
+            let mut g = new_group(vec![Value::Null; c.width]);
+            g.states[0] = AggState::Count(self.counted.get() as i64);
+            groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
+        }
         if count_only {
             if let Src::Table(t) = &c.levels[0].src {
                 // Every full index holds one entry per row, and an index is usually far smaller
@@ -1882,18 +1906,24 @@ impl<'d> Runner<'d> {
                 groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
             }
         }
-        if pre_ok && !(count_only && !groups.is_empty()) {
+        // With no GROUP BY there is one group: kept here, not looked up in the map every row.
+        let mut single: Option<Group> = None;
+        if pre_ok && !count_seek && !(count_only && !groups.is_empty()) {
             self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
-                // The group key built in one reused vector; copied only for a new group.
-                probe.vals.clear();
-                for e in &c.group {
-                    probe.vals.push(self.eval(e, &env)?);
-                }
-                if !groups.contains_key(&probe) {
-                    groups.insert(probe.clone(), new_group(r.to_vec()));
-                }
-                let g = groups.get_mut(&probe).expect("just made");
+                let g = if c.group.is_empty() {
+                    single.get_or_insert_with(|| new_group(r.to_vec()))
+                } else {
+                    // The group key built in one reused vector; copied only for a new group.
+                    probe.vals.clear();
+                    for e in &c.group {
+                        probe.vals.push(self.eval(e, &env)?);
+                    }
+                    if !groups.contains_key(&probe) {
+                        groups.insert(probe.clone(), new_group(r.to_vec()));
+                    }
+                    groups.get_mut(&probe).expect("just made")
+                };
                 let mut rep_now = c.minmax.is_none() && c.needs_rep;
                 for (i, a) in c.aggs.iter().enumerate() {
                     // Most aggregates take one argument or none: no vector for them.
@@ -1926,6 +1956,9 @@ impl<'d> Runner<'d> {
                 }
                 Ok(true)
             })?;
+        }
+        if let Some(g) = single {
+            groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
         }
         if groups.is_empty() && c.group.is_empty() {
             groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, new_group(vec![Value::Null; c.width]));
@@ -2098,6 +2131,9 @@ impl<'d> Runner<'d> {
                         }
                     }
                     Access::Index { root, colls, descs, eq, lo, hi, cols, covering } => {
+                        // Taken before the bounds are worked out: a subquery in them runs scans
+                        // of its own, which must not count.
+                        let counting = self.counting.replace(false);
                         let mut key = Vec::new();
                         for (k, aff) in eq {
                             key.push(conv(key_env_eval(k, row)?, *aff));
@@ -2144,17 +2180,20 @@ impl<'d> Runner<'d> {
                             let want = |col: usize| lv.wanted.as_ref().is_none_or(|w| w.get(col).copied().unwrap_or(true));
                             let base = lv.offset + 1;
                             let mut table = Scan::new(self.db.pager(), usable, t.root, false);
-                            for e in scan {
-                                let e = e?;
-                                if n > 0 && prefix(&e.payload, &key)? != Ordering::Equal {
+                            while let Some((_, payload)) = scan.next_payload()? {
+                                if n > 0 && prefix(payload, &key)? != Ordering::Equal {
                                     break;
+                                }
+                                if counting && !ranged {
+                                    self.counted.set(self.counted.get() + 1);
+                                    continue;
                                 }
                                 // The range column: skip what a strict or NULL bound leaves
                                 // out, stop past the upper bound. The range is then exact.
                                 let mut id = None;
                                 let mut skip = false;
                                 let mut past = false;
-                                record::each_raw(&e.payload, |j, v| {
+                                record::each_raw(payload, |j, v| {
                                     if j == n && ranged {
                                         if matches!(v, record::Raw::Null) {
                                             skip = true;
@@ -2173,6 +2212,9 @@ impl<'d> Runner<'d> {
                                                 return false;
                                             }
                                         }
+                                        if counting {
+                                            return false;
+                                        }
                                     }
                                     if j < cols.len() {
                                         if *covering && want(cols[j]) {
@@ -2187,6 +2229,10 @@ impl<'d> Runner<'d> {
                                     break;
                                 }
                                 if skip {
+                                    continue;
+                                }
+                                if counting {
+                                    self.counted.set(self.counted.get() + 1);
                                     continue;
                                 }
                                 let Some(id) = id else { continue };
