@@ -973,7 +973,8 @@ Studio). Two steps couldn't be done from inside the session that had the folder 
    ```powershell
    Rename-Item D:\Project.Rust\phai-database phai-sql
    ```
-2. **The GitHub repo.** At https://github.com/kirati-ai/phai-database go to Settings, set
+2. ~~**The GitHub repo**~~ **done 2026-11-27**: renamed to kirati-ai/phai-sql, and the local
+   remote now points there. (What was done: at https://github.com/kirati-ai/phai-database go to Settings, set
    Repository name to `phai-sql`, then Rename. GitHub redirects the old address, so pushing
    keeps working either way. Then point the local copy at the new name:
    ```powershell
