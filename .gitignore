@@ -1,3 +1,6 @@
 /target
+/target-bisect
 *.phdb-wal
 *.phdb-shm
+# Agents' worktrees and local tool settings
+/.claude/
