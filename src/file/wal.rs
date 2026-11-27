@@ -910,9 +910,10 @@ impl Wal {
         self.check_page_size(&h)?;
         let (mx, n_page, backfill) = (le(&h, 16), le(&h, 20), le(&b, 96));
         let mut busy = false;
-        // No further than any reader still using its mark (FULL and up wait for them).
+        // No further than any reader still using its mark (FULL and up wait for them). Only when
+        // something is left to copy, as SQLite does: an older header must not move marks back.
         let mut safe = mx;
-        for i in 1..READERS {
+        for i in (1..READERS).filter(|_| backfill < mx) {
             let y = le(&b, 100 + 4 * i);
             if safe > y {
                 if self.lock_waiting(read_lock(i), 1, wait) {
