@@ -1,5 +1,15 @@
 # How phai-database can be as fast as SQLite (research, 2026-11-27)
 
+> **Status, the same evening:** all fourteen changes are in. Measured since, as ratios to
+> SQLite's time:
+> - lookups 0.3–0.5×, count(\*) 0.4×, the index range count 1.0×, filter 1.0×, sort 1.2×
+> - inserts 1.2–1.4×, deletes 0.8–1.2×, updates 1.3–2.1×
+> - the file 5.9 MB against SQLite's 5.7 MB
+>
+> Two things went in that this research did not list: WHERE terms checked on the stored record
+> before a row is filled, and count(\*) counting index entries in a range. HANDOFF.md has the
+> table and what is still slower.
+
 Two measured studies, one of reads and one of writes. Each was run in its own copy of the
 repository with experiments switched on and off. A third source is what SQLite's own
 documentation says it does for speed.

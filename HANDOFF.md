@@ -710,3 +710,93 @@ Left in the plan, in order:
 - **#14:** whole-number REALs stored as integers.
 - **The index range count:** it still decodes into Values and goes through the join. A count over
   an index range could count cells the way count(\*) does.
+
+## 2026-11-27: the rest of the speed plan, in one run
+
+Everything left in docs/speed-research.md went in, change by change, with the whole test suite
+after each:
+
+- **count(\*) over an index seek counts the entries in range.** No row is filled and no
+  aggregate steps. Index walks borrow entries from the page (`Scan::next_payload`). With no
+  GROUP BY, the one group is kept outside the map.
+- **Comparisons:**
+  - A literal compared with a column takes its affinity once, at compile time.
+  - A comparison needing no affinity skips converting.
+  - WHERE terms of the form `column op literal` are checked on the stored record before a row
+    is filled, so a row they turn away costs no decoding. This is not done on a LEFT JOIN's
+    right side. `tests/plans.rs` `conditions_checked_on_the_record` covers 22 edge cases
+    against SQLite.
+- **Planning borrows tables and indexes** from the schema (kept behind `Rc`) instead of copying
+  them twice per statement.
+- **Inserts:**
+  - One row of plain values goes straight into the row.
+  - Records and index entries are made inside their cell's bytes (`record::encode_cell`).
+  - The new entry is parsed once for the comparisons on the way down (`cmp_unpacked`), as is
+    an entry being removed.
+  - Changed pages are kept in a hash map and sorted once at commit.
+  - A new largest rowid goes down the right edge without a search.
+- **Updates and deletes:**
+  - A cell goes into a freeblock, or into a page defragmented in place (SQLite's
+    allocateSpace), instead of a rebuilt page.
+  - Deleting a cell changes the page where it is: `free_space` now changes nothing when it
+    fails.
+  - UPDATE and DELETE take the row's values from the WHERE scan instead of looking each row up
+    again. Under OR REPLACE each row is still looked up, since OR REPLACE may delete rows
+    picked later.
+- **Whole-number REALs in REAL columns are stored as integers,** in records and in index entries,
+  as SQLite does (within 2^51; they read back as REAL). `tests/write.rs`
+  `whole_reals_stored_as_integers` checks this.
+- **WAL commits write each wal-index block once,** instead of two small writes per frame.
+
+**A bug found on the way, fixed before it was committed.** For a while, index entries made for
+removal carried a cell's length prefix (`encode_cell(...).0` instead of the bare record), so
+UPDATE and DELETE damaged the index.
+- tests/write.rs didn't catch it. tests/concurrency.rs did, every time.
+- It was found by building earlier commits in a separate checkout: two passed, and the bug was
+  in the uncommitted work.
+- `record::encode_fields` now makes bare records with REAL handling.
+
+New tools:
+- `examples/sprof.rs`: the research's sampling profiler. It needs dbghelp.dll from the Windows
+  SDK beside the exe and `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`. Flags: `--fresh` (new
+  SQL text each run), `--insert`, `--sqlite`.
+- `examples/time_query.rs`: one query on cached pages, both engines, in exclusive or `--normal`
+  locking, with `--fresh` available.
+- `examples/wal_update_probe.rs`: a WAL update's statement and its checkpoint, timed apart.
+
+**Note:** `cargo build --release` doesn't rebuild the examples. Build with `--examples` before
+measuring, or the old benchmark runs.
+
+### Where it stands (pinned to one core, ratio to SQLite's time; below 1 is faster)
+
+| Query or operation | Start of the day | Now |
+|---|---|---|
+| look up by id, normal / exclusive locking | 0.6–1.0× / 2× | 0.5× / 0.3× |
+| look up by an indexed name, exclusive | 3.4× | 0.5× |
+| first screen of 50 rows | 0.4–0.5× | 0.3× |
+| count of an index range | 2.6–4× | **1.0×** |
+| count(\*) | 2.0× | 0.4× |
+| sum and avg over all | 1.2–1.5× | 1.1× |
+| filter without an index | 1.8× | **1.0×** |
+| group by month | 1.1× | 0.9× |
+| sort without an index, top 10 | 1.7–2.0× | 1.2× |
+| insert 100k rows (rollback / WAL) | 2.4× / 2.2× | **1.2–1.4× / 1.1–1.4×** |
+| update a tenth (rollback / WAL) | 2.1× / 3.3× | 1.3–1.6× / 1.9–2.1× |
+| delete a tenth (rollback / WAL) | 1.1× / 2.3× | **0.8–0.9× / 1.2×** |
+| file after bench_write | 7.3 MB | 5.9 MB (SQLite 5.7) |
+
+### Still slower, and what is known
+
+- **WAL update in bench_write: about 2×.**
+  - examples/wal_update_probe times the same update apart: phai-database's statement and
+    commit take 105–130 ms against SQLite's 128–166, and the checkpoints take about 17–19 ms
+    each. So phai-database is not slower there.
+  - In bench_write, SQLite's update takes only 65 ms, right after its big insert transaction.
+    The gap is in SQLite's state at that point (likely pages still in its cache), not yet
+    understood.
+- **SQL text run for the first time: about 2–2.7× SQLite's prepare.** About 95 allocations in
+  planning make 66% of it the heap. Kept plans make repeated text 0.8× SQLite's. The fix is
+  fewer allocations in the lexer (tokens as slices of the text), the parser and the compiler's
+  scope and plan structures.
+- **sum/avg (1.1×), sort (1.2×), insert (1.2–1.4×):** the remaining per-row costs are decoding
+  into Values, the push pipeline's closures, and the heap.
