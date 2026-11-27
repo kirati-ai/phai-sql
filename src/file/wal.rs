@@ -861,6 +861,24 @@ impl Wal {
         }
     }
 
+    /// Makes sure the wal-index is built: Some(true) when it is (or was just built from a scan of
+    /// the WAL), Some(false) when another program holds the locks recovery needs, None when
+    /// there is no WAL to index.
+    fn build_index(&mut self) -> Result<Option<bool>> {
+        if self.shm_head()?.1 {
+            return Ok(Some(true));
+        }
+        if !self.begin_read_unindexed()? {
+            return Ok(Some(false));
+        }
+        let ok = self.recover();
+        self.end_read();
+        if !ok? {
+            return Ok(Some(false));
+        }
+        Ok(if self.shm_head()?.1 { Some(true) } else { None })
+    }
+
     /// Copies frames into the database file. Gives whether it gave up waiting (busy), the
     /// frames in the WAL and how many are now in the file - after a TRUNCATE, (0, 0) as SQLite
     /// says; None when there is no wal-index to work from.
@@ -875,8 +893,16 @@ impl Wal {
     /// - **TRUNCATE** does the same and cuts the -wal file to nothing.
     pub(crate) fn checkpoint(&mut self, db: &dyn Storage, mode: Mode, wait: &mut dyn FnMut() -> bool) -> Result<Option<(bool, u32, u32)>> {
         debug_assert_eq!(self.hold, Hold::Nothing);
-        if !self.shm_head()?.1 {
-            return Ok(None);
+        // Nobody built the wal-index (a WAL left by a crash, or copied without its -shm): build it
+        // from the WAL first, as SQLite's checkpoint runs recovery. Before, this answered "nothing
+        // to copy", and rekey_file / convert_file then copied a file without its WAL's pages.
+        match self.build_index()? {
+            Some(true) => {}
+            Some(false) => {
+                let (b, _) = self.shm_head()?;
+                return Ok(Some((true, le(&b, 16), le(&b, 96))));
+            }
+            None => return Ok(None),
         }
         let mut never = || false;
         let wait: &mut dyn FnMut() -> bool = if mode == Mode::Passive { &mut never } else { wait };
@@ -1031,19 +1057,8 @@ impl Wal {
     pub(crate) fn close(&mut self, db: &dyn Storage) -> Result<bool> {
         self.writing = false;
         self.end_read();
-        if !self.shm_head()?.1 {
-            // Nobody built the wal-index: build it from the WAL first.
-            if !self.begin_read_unindexed()? {
-                return Ok(false);
-            }
-            let ok = self.recover();
-            self.end_read();
-            if !ok? {
-                return Ok(false);
-            }
-        }
-        if let Some((_, mx, done)) = self.checkpoint(db, Mode::Passive, &mut || false)? {
-            if mx == done {
+        if let Some((busy, mx, done)) = self.checkpoint(db, Mode::Passive, &mut || false)? {
+            if !busy && mx == done {
                 self.wal = None;
                 self.wal_w = None;
                 match std::fs::remove_file(&self.wal_path) {

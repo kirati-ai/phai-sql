@@ -937,8 +937,7 @@ measuring, or the old benchmark runs.
   - A password-only file changes its password with `rekey_file(old, Key::Password(new))`.
   - Tests: `tests/encrypt.rs` `encrypt_and_decrypt_an_existing_file`, and the converted file
     opening in SQLCipher (`tests/sqlcipher.rs`). 83 tests pass.
-- **The crash test and the soak test, encrypted:** stops during a commit, a re-key and a slot
-  save.
+- ~~The crash test, encrypted~~: done, see below. **The soak test, encrypted** is still to do.
 - **`last used` in the slots** is not kept (it would mean writing -keys on every unlock).
 - **The race in `rekey_file`:** between closing the file and the rename, another program could
   open it. Rename while still holding the file once Windows allows replacing an open file
@@ -962,3 +961,57 @@ measuring, or the old benchmark runs.
     too, since their values were written without being computed.
   - A dialect contract is to be written before stage 5.
 - 84 tests pass.
+
+## 2026-11-27: the crash test on encrypted files, and two bugs it found
+
+`tests/crash_encrypted.rs` cuts the power at every write, with the cut write torn in half, as
+the stage 3 and WAL crash tests do. After each cut, the file has to open with the key it should
+have and hold the old rows or the new ones. A plain copy of its pages also has to pass SQLite's
+`integrity_check`; `testing::decrypt_copy` makes that copy, page by page.
+- **A commit,** in rollback mode, in WAL mode, and in WAL mode with a checkpoint after every
+  commit: 47 cuts in each of the first two runs, all recovered.
+- **`rekey_file`** on a file whose WAL still holds frames.
+- **`encrypt_file` and `decrypt_file`.**
+- **The key slots:** a save cut in half, and a re-key of the database and its slots together.
+
+Renames now go through `testing::rename` and count as writes, so a cut can land between two
+renames. Slot saves go through `testing::write_new_file`.
+
+**Bug 1, data loss: a checkpoint of a WAL nobody had indexed copied nothing.**
+- Such a WAL is one left by a crash, or one copied without its `-shm`.
+- `Wal::checkpoint` answered "nothing to copy". TRUNCATE gives (0, 0) when it worked, so
+  `rekey_file` and `convert_file` took that as success.
+- They then copied the file without the WAL's pages, and the swap threw the WAL away. Every
+  change in the WAL was lost.
+- Fixed: the checkpoint builds the wal-index first (`Wal::build_index`), as the last close
+  already did and as SQLite does. `rekey_file` and `convert_file` also check that the `-wal` is
+  really empty before copying.
+- Test: `tests/wal.rs` `checkpoint_of_a_wal_nobody_indexed`. It fails without the fix.
+
+**Bug 2: a power cut during a checkpoint of an encrypted file locked the key out.**
+- A cut that tore page 1 in the main file made `read_open` fail its HMAC and answer "wrong key".
+- The whole page 1 was still in the WAL. Plain files never hit this, because their header bytes
+  come first in the page, in the half that reaches the disk.
+- Fixed: when page 1 fails its check and a `-wal` with frames lies beside the file, the file is
+  opened through the WAL (SQLCipher's 4 KB pages need no header for that), and page 1 is read
+  from there. If the WAL doesn't hold page 1 either, it is still a wrong key.
+
+**A design hole, closed: `KeySlots::rekey`.**
+- `rekey_file` followed by `replace_after_rekey` is two separate steps. A cut between them left
+  the file under a new key that no slot held: everyone was locked out.
+- `KeySlots::rekey(db, unlocked, person, password)` now does both, in this order:
+  1. makes an empty `<db>.rekey`;
+  2. writes `<db>-keys.next`;
+  3. re-keys, which renames `.rekey` over the file;
+  4. renames `-keys.next` over `-keys`.
+- After a cut, `load` finds `-keys.next`. If `.rekey` is still there it throws `-keys.next` away
+  (the old key stands); if not, it renames `-keys.next` into place.
+- `replace_after_rekey` stays, documented as the unsafe way.
+
+89 tests pass. Clippy has no new warnings. A 10-minute soak on the new build passed in both modes (integrity_check ok, sums 0); the hour-long one wasn't run again.
+
+Still open here:
+- **The soak test on an encrypted file.**
+- **What the crash test doesn't cover:** like the earlier crash tests, it simulates a process
+  killed mid-write, not the OS losing writes that were never flushed. Renames are trusted to be
+  atomic, and the folder isn't flushed after a rename.

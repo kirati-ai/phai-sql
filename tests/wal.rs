@@ -514,3 +514,37 @@ fn checkpoint_restart_after_another_programs_commit() {
         integrity(&s);
     }
 }
+
+/// A checkpoint of a WAL nobody has indexed (left by a crash, or copied without its -shm) copies
+/// it in. It used to answer "nothing to copy", and TRUNCATE then emptied the -wal with its
+/// frames never copied: rekey_file and encrypt_file / decrypt_file, which checkpoint first,
+/// lost every change in the WAL.
+#[test]
+fn checkpoint_of_a_wal_nobody_indexed() {
+    let src = wal_file("unindexed-src", 1024);
+    let c = Connection::open(&src).unwrap();
+    c.execute_batch("PRAGMA wal_autocheckpoint = 0;").unwrap();
+    for i in 0..300 {
+        c.execute("INSERT INTO t(k, v) VALUES (?, zeroblob(100))", [format!("ค่า{i}")]).unwrap();
+    }
+    let p = temp("unindexed");
+    std::fs::copy(&src, &p).unwrap();
+    std::fs::copy(side(&src, "-wal"), side(&p, "-wal")).unwrap();
+    drop(c);
+    assert!(!side(&p, "-shm").exists());
+    for mode in ["PASSIVE", "TRUNCATE"] {
+        let q = temp(&format!("unindexed-{mode}"));
+        std::fs::copy(&p, &q).unwrap();
+        std::fs::copy(side(&p, "-wal"), side(&q, "-wal")).unwrap();
+        let db = Database::open_writable(&q).unwrap();
+        let r = db.query(&format!("PRAGMA wal_checkpoint({mode})"), &[]).unwrap();
+        assert_eq!(r.rows[0][0], Value::Integer(0), "{mode}: busy");
+        std::mem::forget(db);
+        // The file alone, without its WAL, holds every row.
+        let alone = temp(&format!("unindexed-{mode}-alone"));
+        std::fs::copy(&q, &alone).unwrap();
+        let c = Connection::open(&alone).unwrap();
+        integrity(&c);
+        assert_eq!(sqlite_rows(&c).len(), 300, "{mode}: the file without its WAL");
+    }
+}

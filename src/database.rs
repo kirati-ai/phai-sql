@@ -50,6 +50,21 @@ fn wait_more(start: Instant, tries: &mut usize, timeout_ms: u64) -> bool {
 /// A file operation tried again for a while when it fails the way Windows fails while a virus
 /// scanner or the search indexer has the file open for a moment (access denied, sharing or lock
 /// violation), as SQLite's os_win.c does.
+/// Whether a -wal with frames lies beside the file.
+#[cfg(any(windows, unix))]
+fn wal_beside(path: &Path) -> bool {
+    crate::storage::file_len(&side(path, "-wal")).is_some_and(|n| n > 32)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn wal_beside(_: &Path) -> bool {
+    false
+}
+
+fn wrong_key() -> Error {
+    Error::NotADatabase("the key is wrong, or this isn't an encrypted SQLCipher 4 file".into())
+}
+
 fn retry_io<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut tries = 0u64;
     loop {
@@ -317,7 +332,8 @@ impl Database {
             };
             if db.pager.is_wal() {
                 let (busy, log, done) = db.checkpoint_with(CheckpointMode::Truncate)?;
-                if busy || log != done {
+                // TRUNCATE answers (0, 0) when it worked, so the -wal itself is looked at too.
+                if busy || log != done || wal_beside(path) {
                     return Err(Error::Busy("the WAL could not all be copied into the file first".into()));
                 }
             }
@@ -340,7 +356,7 @@ impl Database {
                 t.execute("PRAGMA journal_mode = WAL", &[])?;
             }
         }
-        retry_io(|| std::fs::rename(&tmp, path))?;
+        retry_io(|| crate::testing::rename(&tmp, path))?;
         Ok(())
     }
 
@@ -359,7 +375,8 @@ impl Database {
             let db = Database::open_writable_encrypted(path, old)?;
             if db.pager.is_wal() {
                 let (busy, log, done) = db.checkpoint_with(CheckpointMode::Truncate)?;
-                if busy || log != done {
+                // TRUNCATE answers (0, 0) when it worked, so the -wal itself is looked at too.
+                if busy || log != done || wal_beside(path) {
                     return Err(Error::Busy("the WAL could not all be copied into the file first".into()));
                 }
             }
@@ -391,7 +408,7 @@ impl Database {
             }
             out.sync()?;
         }
-        retry_io(|| std::fs::rename(&tmp, path))?;
+        retry_io(|| crate::testing::rename(&tmp, path))?;
         Ok(())
     }
 
@@ -482,7 +499,11 @@ impl Database {
         }
         let mut h = [0u8; 100];
         // An encrypted file: the salt is its first 16 bytes; page 1 decrypted (its HMAC checked)
-        // gives the header.
+        // gives the header. If page 1 fails its check but a -wal lies beside the file, a power
+        // cut may have torn it while a checkpoint copied it in (the salt, at the start, always
+        // reaches the disk): the whole page 1 is then in the WAL, read below. An encrypted file
+        // always has SQLCipher 4's 4 KB pages, so the WAL can be opened without the header.
+        let mut torn = false;
         let codec = match key {
             Some(k) => {
                 use crate::file::crypt::{Codec, DEFAULT_PAGE_SIZE, SALT};
@@ -490,8 +511,11 @@ impl Database {
                 storage.read_at(0, &mut raw).map_err(|_| Error::NotADatabase("shorter than one encrypted page".into()))?;
                 let codec = Codec::new(k, raw[..SALT].try_into().expect("16 bytes"), DEFAULT_PAGE_SIZE);
                 let mut plain = vec![0u8; DEFAULT_PAGE_SIZE];
-                codec.decrypt(1, &raw, &mut plain).map_err(|_| Error::NotADatabase("the key is wrong, or this isn't an encrypted SQLCipher 4 file".into()))?;
-                h.copy_from_slice(&plain[..100]);
+                match codec.decrypt(1, &raw, &mut plain) {
+                    Ok(()) => h.copy_from_slice(&plain[..100]),
+                    Err(_) if path.as_deref().is_some_and(wal_beside) => torn = true,
+                    Err(_) => return Err(wrong_key()),
+                }
                 Some(Rc::new(codec))
             }
             None => {
@@ -499,29 +523,28 @@ impl Database {
                 None
             }
         };
-        let mut header = Header::parse(&h)?;
-        let file_pages = u32::try_from(len / u64::from(header.page_size)).map_err(|_| corrupt("more pages than a SQLite file can have"))?;
+        let (mut header, file_pages) = if torn {
+            let ps = crate::file::crypt::DEFAULT_PAGE_SIZE as u64;
+            (None, u32::try_from(len / ps).map_err(|_| corrupt("more pages than a SQLite file can have"))?)
+        } else {
+            let header = Header::parse(&h)?;
+            (Some(header.clone()), u32::try_from(len / u64::from(header.page_size)).map_err(|_| corrupt("more pages than a SQLite file can have"))?)
+        };
         if file_pages == 0 {
             return Err(corrupt("the file is shorter than one page"));
         }
-        let page_count = if header.page_count_valid() { header.page_count } else { file_pages };
-        let read_only = if !storage.writable() {
-            Some("it was opened for reading only".to_string())
-        } else if header.largest_root != 0 {
-            Some("it uses auto-vacuum, whose pointer-map pages phai-sql doesn't keep yet".to_string())
-        } else {
-            None
+        let page_size = header.as_ref().map_or(crate::file::crypt::DEFAULT_PAGE_SIZE, |h| h.page_size as usize);
+        let page_count = match &header {
+            Some(h) if h.page_count_valid() => h.page_count,
+            _ => file_pages,
         };
-        if codec.is_some() && (header.page_size as usize != crate::file::crypt::DEFAULT_PAGE_SIZE || usize::from(header.reserved) != crate::file::crypt::RESERVE) {
-            return Err(Error::Unsupported("an encrypted file with settings other than SQLCipher 4's defaults (4 KB pages, 80 reserved bytes)".into()));
-        }
-        let mut pager = Pager::new(storage, header.page_size as usize, page_count, cache_pages);
+        let mut pager = Pager::new(storage, page_size, page_count, cache_pages);
         if let Some(c) = codec {
             pager.set_codec(c);
         }
-        if let (true, Some(p)) = (header.wal(), &path) {
+        if let (true, Some(p)) = (header.as_ref().is_none_or(Header::wal), &path) {
             // WAL mode: the newest pages are in the -wal. Read through a snapshot of it.
-            pager.set_wal(crate::file::wal::Wal::open(p, header.page_size as usize)?);
+            pager.set_wal(crate::file::wal::Wal::open(p, page_size)?);
             let start = Instant::now();
             let mut tries = 0;
             while !pager.wal_begin_read()? {
@@ -530,7 +553,29 @@ impl Database {
                 }
             }
             pager.reset(pager.wal_page_count().unwrap_or(page_count));
-            header = Header::parse(pager.page(1)?[..100].try_into().expect("100 bytes"))?;
+            let page1 = match pager.page(1) {
+                Ok(p) => p,
+                // Not in the WAL either: the key is wrong after all.
+                Err(_) if torn => return Err(wrong_key()),
+                Err(e) => return Err(e),
+            };
+            h.copy_from_slice(&page1[..100]);
+            let parsed = Header::parse(&h)?;
+            if torn && !parsed.wal() {
+                return Err(wrong_key());
+            }
+            header = Some(parsed);
+        }
+        let header = header.expect("read from the file or the WAL");
+        let read_only = if !pager.storage().writable() {
+            Some("it was opened for reading only".to_string())
+        } else if header.largest_root != 0 {
+            Some("it uses auto-vacuum, whose pointer-map pages phai-sql doesn't keep yet".to_string())
+        } else {
+            None
+        };
+        if pager.codec().is_some() && (header.page_size as usize != crate::file::crypt::DEFAULT_PAGE_SIZE || usize::from(header.reserved) != crate::file::crypt::RESERVE) {
+            return Err(Error::Unsupported("an encrypted file with settings other than SQLCipher 4's defaults (4 KB pages, 80 reserved bytes)".into()));
         }
         let schema = load_schema(&pager, &header)?;
         Ok(Database {

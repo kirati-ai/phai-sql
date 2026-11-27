@@ -199,6 +199,7 @@ impl KeySlots {
 
     pub fn load(db: &Path) -> Result<KeySlots> {
         let path = Self::path_for(db);
+        Self::finish_rekey(db, &path)?;
         let raw = std::fs::read(&path)?;
         if raw.len() < 12 + 64 || &raw[..8] != MAGIC {
             return Err(bad("not a -keys file"));
@@ -350,6 +351,10 @@ impl KeySlots {
 
     /// After a re-key: new slots for the new file key, the person doing it and a new recovery key
     /// (shown once); everyone else is added again by them. Gives the recovery key's text.
+    ///
+    /// Prefer `rekey`, which re-keys the database and the slots together: after
+    /// `Database::rekey_file` and before this has saved, a power cut leaves the file under a key
+    /// no slot holds.
     pub fn replace_after_rekey(&mut self, new_key: &Key, person: &str, password: &str) -> Result<String> {
         let Key::Raw(fk) = new_key else { return Err(Error::Sql("a re-key gives a raw file key".into())) };
         let mut rec: [u8; 32] = random()?;
@@ -360,8 +365,70 @@ impl KeySlots {
         Ok(text)
     }
 
-    /// Written to a temporary file, flushed, then renamed over the old one.
-    fn save(&mut self, file_key: &[u8; 32]) -> Result<()> {
+    /// Re-keys the database `db` and its slots as one change, which a power cut can't leave
+    /// half done: a new random file key, with a password slot for `person` and a new recovery key
+    /// (its text is given back, to be shown once); everyone else is added again afterwards.
+    /// `unlocked` is the file key an unlocked slot gave. The database must be free, as for
+    /// `Database::rekey_file`.
+    ///
+    /// The order, so that `load` can always tell which key the file is under:
+    /// 1. `<db>.rekey` is made, empty: from here until the database is swapped, it exists.
+    /// 2. The new slots are written to `<db>-keys.next`, flushed.
+    /// 3. `Database::rekey_file` fills `<db>.rekey` under the new key and renames it over `<db>`.
+    /// 4. `<db>-keys.next` is renamed over `<db>-keys`.
+    ///
+    /// `load` finds a `-keys.next` after a cut: with `<db>.rekey` still there the database is
+    /// under the old key, and the next slots are thrown away; without it the database is under
+    /// the new key, and the next slots take over.
+    #[cfg(any(windows, unix))]
+    pub fn rekey(&mut self, db: &Path, unlocked: &Key, person: &str, password: &str) -> Result<String> {
+        self.file_key_of(unlocked)?;
+        let fk: [u8; 32] = random()?;
+        let mut rec: [u8; 32] = random()?;
+        let next = KeySlots {
+            path: self.path.clone(),
+            slots: vec![Self::lock(SlotKind::Password, person, password.as_bytes(), PW_COST, &fk)?, Self::lock(SlotKind::Recovery, "recovery key", &rec, RECOVERY_COST, &fk)?],
+            raw: Vec::new(),
+        };
+        let text = recovery_text(&rec);
+        rec.zeroize();
+        let bytes = next.encode(&fk);
+        let (db_tmp, keys_next) = (with_suffix(db, ".rekey"), with_suffix(&self.path, ".next"));
+        let r = (|| -> Result<()> {
+            crate::testing::write_new_file(&db_tmp, &[])?;
+            crate::testing::write_new_file(&keys_next, &bytes)?;
+            crate::Database::rekey_file(db, unlocked, &Key::Raw(fk))
+        })();
+        if let Err(e) = r {
+            // Nothing was swapped: the old key and slots stand.
+            let _ = crate::testing::remove_file(&keys_next);
+            let _ = crate::testing::remove_file(&db_tmp);
+            return Err(e);
+        }
+        crate::testing::rename(&keys_next, &self.path)?;
+        self.slots = next.slots;
+        self.raw = bytes;
+        Ok(text)
+    }
+
+    /// Finishes or undoes a `rekey` a power cut stopped (see there for the rule).
+    fn finish_rekey(db: &Path, path: &Path) -> Result<()> {
+        let next = with_suffix(path, ".next");
+        if !next.exists() {
+            return Ok(());
+        }
+        let db_tmp = with_suffix(db, ".rekey");
+        if db_tmp.exists() {
+            crate::testing::remove_file(&next)?;
+            crate::testing::remove_file(&db_tmp)?;
+        } else {
+            crate::testing::rename(&next, path)?;
+        }
+        Ok(())
+    }
+
+    /// The file's bytes for these slots, with the MAC keyed from `file_key`.
+    fn encode(&self, file_key: &[u8; 32]) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(MAGIC);
         b.extend_from_slice(&VERSION.to_le_bytes());
@@ -382,17 +449,22 @@ impl KeySlots {
         let mut m = <Hmac<Sha512> as Mac>::new_from_slice(&mac_key(file_key)).expect("any key length");
         m.update(&b);
         b.extend_from_slice(&m.finalize().into_bytes());
-        let mut tmp = self.path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        {
-            use std::io::Write;
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(&b)?;
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, &self.path)?;
+        b
+    }
+
+    /// Written to a temporary file, flushed, then renamed over the old one.
+    fn save(&mut self, file_key: &[u8; 32]) -> Result<()> {
+        let b = self.encode(file_key);
+        let tmp = with_suffix(&self.path, ".tmp");
+        crate::testing::write_new_file(&tmp, &b)?;
+        crate::testing::rename(&tmp, &self.path)?;
         self.raw = b;
         Ok(())
     }
+}
+
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
 }
