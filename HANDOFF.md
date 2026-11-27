@@ -559,11 +559,35 @@ over 140,000.
 
 ### Not done yet
 
-- **Switching a file to WAL mode** (or back) from phai-database: there is no `PRAGMA
-  journal_mode` yet. SQLite makes the file WAL, and phai-database follows.
+- ~~Switching a file to WAL mode from phai-database~~: done, see "PRAGMA" below.
 - **FULL, RESTART and TRUNCATE checkpoints** (they wait for readers); PASSIVE only.
 - **synchronous = NORMAL** (a flush per checkpoint instead of per commit): every commit flushes.
 - The rest of the stage 4 list above: unix locks, the hour-long test, a read-only -shm.
 
 Clippy's one error, a stage 3 loop in the index delete (`write.rs`) whose body always returned,
 is now a plain block. The behaviour is the same.
+
+## 2026-11-27: PRAGMA
+
+`PRAGMA name`, `PRAGMA name = value` and `PRAGMA name(value)`, with `main.` allowed before the
+name, work through both `query` and `execute`. Each gives what SQLite gives:
+
+| Pragma | What it does |
+|---|---|
+| `journal_mode` | `delete` or `wal` (`memory` for a database that isn't a file). `= WAL`: the header's versions become 2 in a journaled commit, and the file is read through a WAL from then on. `= DELETE`: waits up to the busy timeout for the file to itself (EXCLUSIVE; every other WAL connection holds SHARED), copies the WAL in, deletes the -wal and -shm, and sets the versions back to 1 in a journaled commit. Busy if other programs still have it open. Neither switch works inside a transaction or while a read is in progress. TRUNCATE, PERSIST, MEMORY and OFF are refused with the reason. A mode it doesn't know is ignored, and the mode in use comes back, as SQLite does. |
+| `wal_checkpoint`, `wal_checkpoint(PASSIVE)` | busy, log, checkpointed (0, -1, -1 outside WAL mode). FULL, RESTART and TRUNCATE are refused for now. |
+| `wal_autocheckpoint` | read or set (1,000 by default) |
+| `busy_timeout` | read or set, in ms (the column is named `timeout`, as in SQLite) |
+| `locking_mode` | `normal` or `exclusive` |
+
+Any other pragma is refused as Unsupported. `Database::journal_mode()` reads the mode too.
+
+Checked in tests/wal.rs:
+- **journal_mode both ways.** A file made by phai-database goes to WAL while SQLite has it open.
+  SQLite follows at its next read and finds our rows in our WAL. Switching back fails with
+  Busy while SQLite is open and works once it has closed. Then WAL again, in one batch with an
+  INSERT, and closed last.
+- **The other pragmas.** 12 statements give the same answers as SQLite's.
+
+bench_write `--wal` now switches its file with phai-database's own PRAGMA: inserts 2.2×,
+updates 3.3×, deletes 2.3× SQLite's time.

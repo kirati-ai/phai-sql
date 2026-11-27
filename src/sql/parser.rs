@@ -244,13 +244,44 @@ impl<'a> Parser<'a> {
             }
             return Ok(Stmt::Rollback);
         }
-        for w in ["VACUUM", "PRAGMA", "ATTACH", "DETACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE"] {
+        if self.eat_kw("PRAGMA") {
+            let mut name = self.name()?;
+            if self.eat_op(".") {
+                if !name.eq_ignore_ascii_case("main") {
+                    return Err(Error::Sql(format!("unknown database {name}")));
+                }
+                name = self.name()?;
+            }
+            let value = if self.eat_op("=") {
+                Some(self.pragma_value()?)
+            } else if self.eat_op("(") {
+                let v = self.pragma_value()?;
+                self.expect_op(")")?;
+                Some(v)
+            } else {
+                None
+            };
+            return Ok(Stmt::Pragma { name: name.to_ascii_lowercase(), value });
+        }
+        for w in ["VACUUM", "ATTACH", "DETACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE"] {
             if self.is_kw(w) {
                 self.skip_statement();
                 return Ok(Stmt::Other(w.to_string()));
             }
         }
         Err(self.syntax())
+    }
+
+    /// A pragma's value: a word (reserved ones too, as in `journal_mode = DELETE`), a quoted
+    /// name or string, or a number with its sign.
+    fn pragma_value(&mut self) -> Result<String> {
+        let sign = if self.eat_op("-") { "-" } else { self.eat_op("+"); "" };
+        let t = self.peek();
+        match t.k {
+            K::Num => Ok(format!("{sign}{}", self.next().text)),
+            K::Word | K::Quoted | K::Str if sign.is_empty() => Ok(self.next().text),
+            _ => Err(self.syntax()),
+        }
     }
 
     /// Moves to the end of this statement (a `;` outside parentheses, or the end), giving the

@@ -2490,10 +2490,6 @@ pub(crate) fn select_rows(db: &Database, s: &Select, params: &[Value]) -> Result
     Ok(out)
 }
 
-pub(crate) fn run(db: &Database, sql: &str, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
-    run_stmt(db, super::parser::parse(sql)?, params, emit)
-}
-
 pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
     match stmt {
         Stmt::Select(s) => {
@@ -2528,6 +2524,15 @@ pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut d
                 }
             }
             Ok(["Field", "Type", "Null", "Key", "Default", "Extra"].iter().map(|s| s.to_string()).collect())
+        }
+        Stmt::Pragma { name, value } => {
+            let r = db.pragma(&name, value.as_deref())?;
+            for row in &r.rows {
+                if !emit(row) {
+                    break;
+                }
+            }
+            Ok(r.columns)
         }
         _ => Err(Error::Sql("not a query: use Database::execute for statements that change the database".into())),
     }

@@ -921,18 +921,19 @@ impl Wal {
 
     /// The last connection closing (it holds EXCLUSIVE on the database file): everything is
     /// copied into the file and the -wal is deleted, as SQLite does.
-    pub(crate) fn close(&mut self, db: &dyn Storage) -> Result<()> {
+    /// Gives whether the -wal is gone (false: something kept a frame from being copied).
+    pub(crate) fn close(&mut self, db: &dyn Storage) -> Result<bool> {
         self.writing = false;
         self.end_read();
         if !self.shm_head()?.1 {
             // Nobody built the wal-index: build it from the WAL first.
             if !self.begin_read_unindexed()? {
-                return Ok(());
+                return Ok(false);
             }
             let ok = self.recover();
             self.end_read();
             if !ok? {
-                return Ok(());
+                return Ok(false);
             }
         }
         if let Some((mx, done)) = self.checkpoint(db)? {
@@ -941,11 +942,11 @@ impl Wal {
                 self.wal_w = None;
                 match std::fs::remove_file(&self.wal_path) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => {}
+                    _ => return Ok(true),
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 

@@ -84,6 +84,10 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             db.rollback()?;
             Ok(0)
         }
+        Stmt::Pragma { name, value } => {
+            db.pragma(name, value.as_deref())?;
+            Ok(0)
+        }
         Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
         change => {
             db.check_writable()?;

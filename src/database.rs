@@ -593,9 +593,8 @@ impl Database {
     /// Runs a SELECT (or MySQL's SHOW TABLES / SHOW COLUMNS / DESCRIBE) and gives all its rows.
     /// `params` fill `?`, `?N`, `:name`, `@name` and `$name` in order.
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<QueryResult> {
-        let _read = self.begin_read()?;
         let mut rows = Vec::new();
-        let columns = crate::sql::exec::run(self, sql, params, &mut |r| {
+        let columns = self.query_each(sql, params, &mut |r| {
             rows.push(r.to_vec());
             true
         })?;
@@ -605,8 +604,19 @@ impl Database {
     /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
     /// columns' names.
     pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+        let stmt = crate::sql::parser::parse(sql)?;
+        if let crate::sql::ast::Stmt::Pragma { name, value } = &stmt {
+            // A pragma may change how the file is opened (journal_mode): no read around it.
+            let r = self.pragma(name, value.as_deref())?;
+            for row in &r.rows {
+                if !f(row) {
+                    break;
+                }
+            }
+            return Ok(r.columns);
+        }
         let _read = self.begin_read()?;
-        crate::sql::exec::run(self, sql, params, f)
+        crate::sql::exec::run_stmt(self, stmt, params, f)
     }
 
     /// Runs statements that change the database (CREATE, DROP, INSERT, UPDATE, DELETE, BEGIN,
@@ -910,6 +920,165 @@ impl Drop for Database {
         if self.pager.storage().lock(Lock::Exclusive).unwrap_or(false) {
             let _ = self.pager.wal_close();
         }
+    }
+}
+
+impl Database {
+    // ------------------------------------------------------------ pragmas
+
+    /// The pragmas phai-database knows: journal_mode, wal_checkpoint, wal_autocheckpoint,
+    /// busy_timeout and locking_mode, each read (no value) or set, answering as SQLite does.
+    pub(crate) fn pragma(&self, name: &str, value: Option<&str>) -> Result<QueryResult> {
+        let one = |col: &str, v: Value| QueryResult { columns: vec![col.to_string()], rows: vec![vec![v]] };
+        let value = value.map(str::to_ascii_lowercase);
+        let number = |v: &str| v.parse::<i64>().map_err(|_| Error::Sql(format!("{name}: {v} is not a number")));
+        match name {
+            "journal_mode" => {
+                if let Some(v) = value.as_deref() {
+                    if self.path.is_some() {
+                        match v {
+                            "wal" => self.to_wal()?,
+                            "delete" => self.to_rollback()?,
+                            "truncate" | "persist" | "memory" | "off" => {
+                                return Err(Error::Unsupported(format!(
+                                    "journal_mode = {v}: phai-database keeps either a rollback journal it deletes after each commit (delete) or a WAL (wal)"
+                                )))
+                            }
+                            // SQLite ignores a mode it doesn't know and says the one in use.
+                            _ => {}
+                        }
+                    }
+                }
+                Ok(one("journal_mode", Value::Text(self.journal_mode().into())))
+            }
+            "wal_checkpoint" => {
+                match value.as_deref() {
+                    None | Some("passive") => {}
+                    Some(m @ ("full" | "restart" | "truncate")) => {
+                        return Err(Error::Unsupported(format!("wal_checkpoint({m}), which waits for readers (PASSIVE is done)")))
+                    }
+                    Some(m) => return Err(Error::Sql(format!("unknown checkpoint mode: {m}"))),
+                }
+                let (log, done) = if self.pager.is_wal() {
+                    let (f, d) = self.checkpoint()?;
+                    (i64::from(f), i64::from(d))
+                } else {
+                    (-1, -1)
+                };
+                Ok(QueryResult { columns: vec!["busy".into(), "log".into(), "checkpointed".into()], rows: vec![vec![Value::Integer(0), Value::Integer(log), Value::Integer(done)]] })
+            }
+            "wal_autocheckpoint" => {
+                if let Some(v) = value.as_deref() {
+                    self.autocheckpoint.set(number(v)?.clamp(0, i64::from(u32::MAX)) as u32);
+                }
+                Ok(one("wal_autocheckpoint", Value::Integer(i64::from(self.autocheckpoint.get()))))
+            }
+            "busy_timeout" => {
+                if let Some(v) = value.as_deref() {
+                    self.busy_ms.set(number(v)?.max(0) as u64);
+                }
+                Ok(one("timeout", Value::Integer(self.busy_ms.get() as i64)))
+            }
+            "locking_mode" => {
+                match value.as_deref() {
+                    Some("exclusive") => self.set_exclusive_locking(true),
+                    Some("normal") => self.set_exclusive_locking(false),
+                    _ => {}
+                }
+                Ok(one("locking_mode", Value::Text(if self.keep_locks.get() { "exclusive" } else { "normal" }.into())))
+            }
+            _ => Err(Error::Unsupported(format!("PRAGMA {name} (a later stage)"))),
+        }
+    }
+
+    /// "wal", "delete", or "memory" for a database that isn't a file.
+    pub fn journal_mode(&self) -> &'static str {
+        if self.path.is_none() {
+            "memory"
+        } else if self.pager.is_wal() {
+            "wal"
+        } else {
+            "delete"
+        }
+    }
+
+    fn can_switch(&self, to: &str) -> Result<()> {
+        self.check_writable()?;
+        if self.explicit.get() {
+            return Err(Error::Sql(format!("cannot change into {to} mode from within a transaction")));
+        }
+        if self.readers.get() > 0 {
+            return Err(Error::Sql(format!("cannot change into {to} mode while a read is in progress")));
+        }
+        Ok(())
+    }
+
+    /// Into WAL mode: the header's read and write versions become 2 in an ordinary (journaled)
+    /// commit, then the file is read through a WAL from the next read on.
+    fn to_wal(&self) -> Result<()> {
+        if self.pager.is_wal() {
+            return Ok(());
+        }
+        self.can_switch("wal")?;
+        self.begin_write()?;
+        let r = self.pager.modify(1, |p| {
+            p[18] = 2;
+            p[19] = 2;
+        });
+        if let Err(e) = r.and_then(|()| self.commit()) {
+            let _ = self.rollback();
+            return Err(e);
+        }
+        let path = self.path.as_deref().expect("a file");
+        self.pager.set_wal(crate::file::wal::Wal::open(path, self.pager.page_size())?);
+        self.stale.set(true);
+        drop(self.begin_read()?);
+        Ok(())
+    }
+
+    /// Back to a rollback journal. As SQLite does it, only with the file to itself (every other
+    /// connection in WAL mode holds SHARED, so EXCLUSIVE means none is left): the WAL is copied
+    /// into the file and deleted, then the header's versions become 1 in a journaled commit.
+    fn to_rollback(&self) -> Result<()> {
+        if !self.pager.is_wal() {
+            return Ok(());
+        }
+        self.can_switch("delete")?;
+        let s = self.pager.storage();
+        let start = Instant::now();
+        let mut tries = 0;
+        while !s.lock(Lock::Exclusive)? {
+            if !wait_more(start, &mut tries, self.busy_ms.get()) {
+                s.unlock(Lock::Shared)?;
+                return Err(Error::Busy("other programs have the file open in WAL mode".into()));
+            }
+        }
+        self.held.set(Lock::Exclusive);
+        self.pager.wal_end_write();
+        self.pager.wal_end_read();
+        let r = (|| -> Result<()> {
+            if !self.pager.wal_close()? {
+                return Err(Error::Busy("the WAL could not all be copied into the file".into()));
+            }
+            self.pager.drop_wal();
+            if let Some(p) = &self.path {
+                let _ = std::fs::remove_file(side(p, "-shm"));
+            }
+            self.pager.modify(1, |p| {
+                p[18] = 1;
+                p[19] = 1;
+            })?;
+            self.commit()
+        })();
+        if let Err(e) = r {
+            let _ = self.rollback();
+            if self.pager.is_wal() {
+                let _ = s.unlock(Lock::Shared);
+                self.held.set(Lock::Shared);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 }
 

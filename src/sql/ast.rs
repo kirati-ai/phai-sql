@@ -172,6 +172,8 @@ pub enum Stmt {
     Begin,
     Commit,
     Rollback,
+    /// PRAGMA name, PRAGMA name = value, PRAGMA name(value). The name is in lower case.
+    Pragma { name: String, value: Option<String> },
     /// A statement this stage doesn't do, kept for a clear error.
     Other(String),
 }

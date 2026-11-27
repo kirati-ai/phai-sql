@@ -41,13 +41,8 @@ fn main() {
     let s_delete = t.elapsed().as_secs_f64() * 1000.0;
     drop(c);
 
-    let db = if wal {
-        // phai-database doesn't switch a file to WAL itself yet: SQLite makes it.
-        Connection::open(&b).unwrap().execute_batch("PRAGMA journal_mode = WAL").unwrap();
-        Database::open_writable(&b).unwrap()
-    } else {
-        Database::create(&b).unwrap()
-    };
+    let db = Database::create(&b).unwrap();
+    db.execute(&format!("PRAGMA journal_mode = {mode}"), &[]).unwrap();
     db.execute(schema, &[]).unwrap();
     let t = Instant::now();
     db.execute("BEGIN", &[]).unwrap();

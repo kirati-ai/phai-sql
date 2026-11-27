@@ -234,3 +234,149 @@ fn power_cut_at_every_write_in_wal_mode() {
         eprintln!("autocheckpoint {autocheckpoint}: {cuts} cuts, all recovered");
     }
 }
+
+fn text(db: &Database, sql: &str) -> String {
+    match &db.query(sql, &[]).unwrap().rows[0][0] {
+        Value::Text(s) => s.clone(),
+        v => panic!("{sql} gave {v:?}"),
+    }
+}
+
+fn int(db: &Database, sql: &str) -> i64 {
+    match &db.query(sql, &[]).unwrap().rows[0][0] {
+        Value::Integer(i) => *i,
+        v => panic!("{sql} gave {v:?}"),
+    }
+}
+
+/// PRAGMA journal_mode from phai-database, both ways, with SQLite using the file before, during
+/// and after: SQLite follows each switch and reads every row, and it can't be switched back while
+/// another program has the file open in WAL mode.
+#[test]
+fn journal_mode_both_ways() {
+    let p = temp("switch");
+    let db = Database::create(&p).unwrap();
+    assert_eq!(text(&db, "PRAGMA journal_mode"), "delete");
+    db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v BLOB); CREATE INDEX t_k ON t(k);", &[]).unwrap();
+    insert(&db, 0, 100, 50);
+    // SQLite has it open in rollback mode, and reads.
+    let c = Connection::open(&p).unwrap();
+    assert_eq!(sqlite_rows(&c).len(), 100);
+
+    assert_eq!(text(&db, "PRAGMA journal_mode = WAL"), "wal");
+    assert!(db.header().wal());
+    db.set_wal_autocheckpoint(0);
+    insert(&db, 100, 200, 50);
+    assert!(std::fs::metadata(side(&p, "-wal")).unwrap().len() > 0);
+    // SQLite notices the switch at its next read, and finds the new rows in phai-database's WAL.
+    assert_eq!(sqlite_rows(&c), phai_rows(&db));
+    let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!(mode, "wal");
+    c.execute_batch("INSERT INTO t(k, v) VALUES ('sqlite', x'01')").unwrap();
+    assert_eq!(phai_rows(&db).len(), 201);
+
+    // Back to DELETE needs the file to itself.
+    db.set_busy_timeout(50);
+    assert!(matches!(db.query("PRAGMA journal_mode = DELETE", &[]), Err(phai_database::Error::Busy(_))));
+    assert_eq!(text(&db, "PRAGMA journal_mode"), "wal");
+    insert(&db, 300, 310, 50);
+    drop(c);
+    assert_eq!(text(&db, "PRAGMA journal_mode = DELETE"), "delete");
+    assert!(!side(&p, "-wal").exists(), "the -wal is still there");
+    assert!(!db.header().wal());
+    insert(&db, 400, 410, 50);
+    let c = Connection::open(&p).unwrap();
+    let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!(mode, "delete");
+    assert_eq!(sqlite_rows(&c), phai_rows(&db));
+    assert_eq!(sqlite_rows(&c).len(), 221);
+    integrity(&c);
+    drop(c);
+
+    // And once more, in one batch with other statements.
+    db.execute("PRAGMA journal_mode = WAL; INSERT INTO t(k, v) VALUES ('ใน wal', x'02');", &[]).unwrap();
+    assert_eq!(db.journal_mode(), "wal");
+    drop(db);
+    // Closed last: the WAL was copied in.
+    assert!(!side(&p, "-wal").exists());
+    let c = Connection::open(&p).unwrap();
+    assert_eq!(sqlite_rows(&c).len(), 222);
+    let mode: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!(mode, "wal");
+    integrity(&c);
+}
+
+/// The other pragmas answer as SQLite's do.
+#[test]
+fn pragmas_answer_like_sqlite() {
+    let p = temp("pragmas");
+    let db = Database::create(&p).unwrap();
+    let c = Connection::open(&p).unwrap();
+    let sqlite3 = |sql: &str| -> Vec<String> {
+        let mut st = c.prepare(sql).unwrap();
+        let n = st.column_count();
+        st.query_map([], |r| {
+            Ok((0..n)
+                .map(|i| match r.get_ref(i).unwrap() {
+                    rusqlite::types::ValueRef::Integer(i) => format!("Integer({i})"),
+                    rusqlite::types::ValueRef::Text(t) => format!("Text({:?})", String::from_utf8_lossy(t)),
+                    v => format!("{v:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("|"))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+    };
+    let ours = |sql: &str| -> Vec<String> {
+        db.query(sql, &[])
+            .unwrap()
+            .rows
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .map(|v| match v {
+                        Value::Integer(i) => format!("Integer({i})"),
+                        Value::Text(s) => format!("Text({:?})", s),
+                        v => format!("{v:?}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|")
+            })
+            .collect()
+    };
+    for sql in [
+        "PRAGMA journal_mode",
+        "PRAGMA main.journal_mode",
+        "PRAGMA journal_mode = nonsense",
+        "PRAGMA wal_checkpoint",
+        "PRAGMA wal_checkpoint(PASSIVE)",
+        "PRAGMA wal_autocheckpoint",
+        "PRAGMA wal_autocheckpoint = 250",
+        "PRAGMA wal_autocheckpoint(0)",
+        "PRAGMA busy_timeout = 1234",
+        "PRAGMA busy_timeout",
+        "PRAGMA locking_mode",
+        "PRAGMA locking_mode = NORMAL",
+    ] {
+        assert_eq!(ours(sql), sqlite3(sql), "{sql}");
+    }
+    assert_eq!(db.busy_timeout(), 1234);
+    // Not inside a transaction, and not modes it doesn't keep.
+    db.execute("BEGIN", &[]).unwrap();
+    assert!(db.execute("PRAGMA journal_mode = WAL", &[]).is_err());
+    db.execute("ROLLBACK", &[]).unwrap();
+    assert!(matches!(db.query("PRAGMA journal_mode = TRUNCATE", &[]), Err(phai_database::Error::Unsupported(_))));
+    assert!(matches!(db.query("PRAGMA cache_spill", &[]), Err(phai_database::Error::Unsupported(_))));
+    // In WAL mode, wal_checkpoint says how many frames there are and how many are in the file.
+    db.execute("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE u(x); INSERT INTO u VALUES (1);", &[]).unwrap();
+    let r = db.query("PRAGMA wal_checkpoint", &[]).unwrap();
+    assert_eq!(r.columns, ["busy", "log", "checkpointed"]);
+    let (Value::Integer(log), Value::Integer(done)) = (&r.rows[0][1], &r.rows[0][2]) else { panic!() };
+    assert!(*log > 0 && log == done, "{:?}", r.rows);
+    assert_eq!(int(&db, "SELECT count(*) FROM u"), 1);
+    // A database in memory has no journal file to change.
+    let m = Database::in_memory().unwrap();
+    assert_eq!(text(&m, "PRAGMA journal_mode = WAL"), "memory");
+}

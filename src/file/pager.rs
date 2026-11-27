@@ -233,11 +233,16 @@ impl Pager {
     }
 
     /// The last connection closing: the WAL into the file, the -wal deleted.
-    pub(crate) fn wal_close(&self) -> Result<()> {
+    pub(crate) fn wal_close(&self) -> Result<bool> {
         match self.wal.borrow_mut().as_mut() {
             Some(w) => w.close(&*self.storage),
-            None => Ok(()),
+            None => Ok(true),
         }
+    }
+
+    /// Back to rollback mode: the -wal and -shm let go of.
+    pub(crate) fn drop_wal(&self) {
+        *self.wal.borrow_mut() = None;
     }
 
     pub(crate) fn wal_page_count(&self) -> Option<u32> {
