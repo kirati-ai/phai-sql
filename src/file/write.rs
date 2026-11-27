@@ -578,6 +578,12 @@ impl<'a> Tree<'a> {
             let page = self.pager.page(pg)?;
             let (hdr, leaf, n, hsize) = Self::head(&page, pg)?;
             let (mut lo, mut hi) = (0, n);
+            // A key past the page's last (a new largest rowid: the usual INSERT) goes right
+            // without the search.
+            if n > 0 && matches!(key, Key::Rowid(_)) && self.cmp_at(&page, Self::cell_at(&page, hdr, hsize, n - 1)?, leaf, key, cmp)? == Ordering::Less {
+                lo = n;
+                hi = n;
+            }
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 if self.cmp_at(&page, Self::cell_at(&page, hdr, hsize, mid)?, leaf, key, cmp)? == Ordering::Less {

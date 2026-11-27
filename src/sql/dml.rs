@@ -139,6 +139,8 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
 struct Ix {
     root: u32,
     cols: Vec<usize>,
+    /// Which of the entry's values are in REAL columns (stored as integers when whole).
+    reals: Vec<bool>,
     colls: Vec<Coll>,
     descs: Vec<bool>,
     unique: bool,
@@ -471,10 +473,11 @@ impl<'d> W<'d> {
         if partial {
             return Err(Error::Unsupported("partial indexes (a later stage)".into()));
         }
-        let mut ix = Ix { root: 0, cols: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique };
+        let mut ix = Ix { root: 0, cols: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique };
         for c in &cols {
             let ci = t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(&c.name)).ok_or_else(|| sql_err(format!("no such column: {}", c.name)))?;
             ix.cols.push(ci);
+            ix.reals.push(t.columns[ci].affinity == Affinity::Real);
             ix.colls.push(super::convert::Coll::from_name(c.collation.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).ok_or_else(|| sql_err("no such collation sequence"))?);
             ix.descs.push(c.desc);
         }
@@ -660,7 +663,8 @@ impl<'d> W<'d> {
                 colls.push(Coll::from_name(cn.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).unwrap_or(Coll::Binary));
             }
             let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().starts_with("CREATE UNIQUE"));
-            out.push(Ix { root: ix.root, cols, colls, descs, unique });
+            let reals = cols.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
+            out.push(Ix { root: ix.root, cols, reals, colls, descs, unique });
         }
         Ok(out)
     }
@@ -672,7 +676,7 @@ impl<'d> W<'d> {
     fn entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Vec<u8> {
         let r = Value::Integer(rowid);
         let k = ix.cols.len();
-        record::encode_with(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints)
+        record::encode_fields(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
     }
 
     fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
@@ -680,7 +684,7 @@ impl<'d> W<'d> {
         // the way down (each then reads only the cell's side).
         let r = Value::Integer(rowid);
         let k = ix.cols.len();
-        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None);
+        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false));
         let e = &cell[at..];
         let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
         let enc = self.enc;
@@ -770,6 +774,7 @@ impl<'d> W<'d> {
             self.enc,
             self.small_ints,
             Some(rowid),
+            &|i| t.columns[t.storage[i]].affinity == Affinity::Real,
         )
     }
 

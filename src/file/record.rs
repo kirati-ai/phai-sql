@@ -74,17 +74,46 @@ pub(crate) fn encode(values: &[Value], enc: TextEncoding, small_ints: bool) -> V
 /// Like `encode`, with the values given by position, so callers needn't gather them into a
 /// vector first: two passes over them (sizes, then bytes) into one buffer of the right size.
 pub(crate) fn encode_with<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool) -> Vec<u8> {
-    encode_into(n, get, enc, small_ints, None).0
+    encode_into(n, get, enc, small_ints, None, &|_| false).0
+}
+
+/// The integer a whole-number REAL is stored as, when SQLite would store it so: exactly that
+/// integer, within 2^51 either way (sqlite3RealSameAsInt). 0.0 and -0.0 both become 0.
+pub(crate) fn real_as_int(r: f64) -> Option<i64> {
+    if r == 0.0 {
+        return Some(0);
+    }
+    let i = r as i64;
+    ((i as f64).to_bits() == r.to_bits() && (-2_251_799_813_685_248..2_251_799_813_685_248).contains(&i)).then_some(i)
 }
 
 /// The record already inside a B-tree cell's bytes: the payload's length (and for a table, the
 /// rowid) as varints, then the record - one buffer, no copy. Gives the buffer and where the
 /// record starts in it. Whether the cell fits its page whole is the caller's to check.
-pub(crate) fn encode_cell<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, rowid: Option<i64>) -> (Vec<u8>, usize) {
-    encode_into(n, get, enc, small_ints, Some(rowid))
+/// encode_with for fields of a table or index: `real_col` says which are in columns of REAL
+/// affinity (whole numbers there are stored as integers).
+pub(crate) fn encode_fields<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, real_col: &dyn Fn(usize) -> bool) -> Vec<u8> {
+    encode_into(n, get, enc, small_ints, None, real_col).0
 }
 
-fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, cell: Option<Option<i64>>) -> (Vec<u8>, usize) {
+/// `real_col`: whether a field is in a column of REAL affinity (whole numbers there are stored
+/// as integers).
+pub(crate) fn encode_cell<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, rowid: Option<i64>, real_col: &dyn Fn(usize) -> bool) -> (Vec<u8>, usize) {
+    encode_into(n, get, enc, small_ints, Some(rowid), real_col)
+}
+
+fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, cell: Option<Option<i64>>, real_col: &dyn Fn(usize) -> bool) -> (Vec<u8>, usize) {
+    // A whole-number REAL in a column of REAL affinity is stored as the integer, as SQLite does
+    // (it reads back as REAL): a smaller record.
+    let get = |i: usize| -> std::borrow::Cow<'a, Value> {
+        match get(i) {
+            Value::Real(r) if real_col(i) => match real_as_int(*r) {
+                Some(x) => std::borrow::Cow::Owned(Value::Integer(x)),
+                None => std::borrow::Cow::Borrowed(get(i)),
+            },
+            v => std::borrow::Cow::Borrowed(v),
+        }
+    };
     let text_len = |s: &str| if enc == TextEncoding::Utf8 { s.len() } else { 2 * s.encode_utf16().count() };
     let serial = |v: &Value| -> (u64, usize) {
         match v {
@@ -102,7 +131,7 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
     };
     let (mut types, mut body) = (0, 0);
     for i in 0..n {
-        let (t, b) = serial(get(i));
+        let (t, b) = serial(&get(i));
         types += varint::len(t);
         body += b;
     }
@@ -121,10 +150,10 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
     let start = out.len();
     varint::push(&mut out, size as u64);
     for i in 0..n {
-        varint::push(&mut out, serial(get(i)).0);
+        varint::push(&mut out, serial(&get(i)).0);
     }
     for i in 0..n {
-        match get(i) {
+        match &*get(i) {
             Value::Null => {}
             Value::Integer(0 | 1) if small_ints => {}
             Value::Integer(x) => {

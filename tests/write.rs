@@ -319,3 +319,39 @@ fn power_cut_at_every_write() {
     }
     assert!(cuts > 5, "the transaction was cut only {cuts} times");
 }
+
+/// Whole-number REALs in REAL columns are stored as integers, as SQLite stores them, in the
+/// table and in its indexes (one of them UNIQUE), through INSERT, UPDATE and DELETE: SQLite
+/// reads every value back as REAL, finds rows through both indexes, and integrity_check is ok.
+#[test]
+fn whole_reals_stored_as_integers() {
+    let p = temp("reals");
+    let db = Database::create(&p).unwrap();
+    db.execute("CREATE TABLE r(id INTEGER PRIMARY KEY, x REAL, y REAL, s TEXT); CREATE INDEX r_x ON r(x); CREATE UNIQUE INDEX r_y ON r(y);", &[]).unwrap();
+    let xs = [2.0, 2.5, -0.0, 0.0, 1e15, 3.0e300, 4_503_599_627_370_496.0, -7.0, 0.1];
+    for (i, x) in xs.iter().enumerate() {
+        db.execute("INSERT INTO r(x, y, s) VALUES (?, ?, ?)", &[Value::Real(*x), Value::Real(i as f64 * 10.0), Value::Text(format!("แถว{i}"))]).unwrap();
+    }
+    db.execute("UPDATE r SET x = x + 1, y = y + 0.5 WHERE id % 2 = 0", &[]).unwrap();
+    // Odd ids keep their values; even ones: x + 1, y + 0.5 (id 2: 3.5 and 10.5, id 8: -6).
+    db.execute("DELETE FROM r WHERE x = 2.0", &[]).unwrap();
+    assert!(db.execute("INSERT INTO r(x, y) VALUES (1, 20.0)", &[]).is_err(), "y is UNIQUE: 20.0 (id 3) is there");
+    drop(db);
+    integrity(&p);
+    let c = Connection::open(&p).unwrap();
+    let rows: Vec<(f64, String, f64)> = c.prepare("SELECT x, typeof(x), y FROM r ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect();
+    assert_eq!(rows.len(), xs.len() - 1);
+    assert!(rows.iter().all(|(_, t, _)| t == "real"), "{rows:?}");
+    // Through the indexes, with whole numbers and not.
+    let by = |q: &str| -> i64 { c.query_row(q, [], |r| r.get(0)).unwrap() };
+    assert_eq!(by("SELECT count(*) FROM r INDEXED BY r_x WHERE x = -6.0"), 1);
+    assert_eq!(by("SELECT count(*) FROM r INDEXED BY r_x WHERE x = 0"), 1);
+    assert_eq!(by("SELECT count(*) FROM r INDEXED BY r_x WHERE x > 1e14"), 3);
+    assert_eq!(by("SELECT count(*) FROM r INDEXED BY r_y WHERE y = 20.0"), 1);
+    assert_eq!(by("SELECT count(*) FROM r INDEXED BY r_y WHERE y = 10.5"), 1);
+    let db = Database::open(&p).unwrap();
+    let ours = db.query("SELECT x, y FROM r ORDER BY id", &[]).unwrap().rows;
+    for (o, t) in ours.iter().zip(&rows) {
+        assert_eq!((&o[0], &o[1]), (&Value::Real(t.0), &Value::Real(t.2)));
+    }
+}
