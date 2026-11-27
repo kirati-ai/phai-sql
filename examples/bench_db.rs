@@ -36,6 +36,7 @@ fn main() {
     let probes: Vec<(&str, String)> = vec![
         ("look up by id", format!("SELECT * FROM items WHERE id = {mid}")),
         ("look up by indexed name", "SELECT id FROM items WHERE name = 'ปลา42'".into()),
+        ("names in a range (index range)", "SELECT count(*) FROM items WHERE name >= 'ปลา1' AND name < 'ปลา2'".into()),
         ("first screen of 50", "SELECT * FROM items LIMIT 50".into()),
         ("jump to the middle (id range)", format!("SELECT * FROM items WHERE id > {mid} LIMIT 50")),
         ("count(*)", "SELECT count(*) FROM items".into()),

@@ -119,7 +119,7 @@ The executor:
 `cargo test --release`: 20 unit tests, 14 file tests, 5 SQL tests, 1 doc test, all passing. The
 SQL tests compare with real SQLite, on the same file, the column names, the values and the bits
 of every real:
-- **129 hand-picked queries**, covering every feature above, with Thai text, NOCASE columns,
+- **150 hand-picked queries**, covering every feature above (index range seeks and top N included), with Thai text, NOCASE columns,
   numbers stored as text, NULLs, BLOBs, views, joins, groups and errors.
 - **5,000 random queries**: random expressions over every column type, with every operator,
   CASE, BETWEEN, CAST and a set of functions, both in SELECT and in WHERE.
@@ -137,25 +137,59 @@ named in the code:
 - `rowid` takes the INTEGER PRIMARY KEY column's name
 - KBN summation
 
-### Speed (examples/bench_db.rs, 1,000,000 rows, this computer, the best of 3)
+### Speed (examples/bench_db.rs, this computer, the best of 3)
+
+The first version (2026-11-27 morning) was 5-8× slower than SQLite on full scans. The same day:
+- **Rows go straight into the join's slots:** `record::decode_each` in one pass, with no vectors
+  in between.
+- **Only the columns a query reads are decoded.**
+- **Comparisons, IS, BETWEEN, IN and LIKE read values where they are** (`eval_cow`), copying
+  only when an affinity changes them.
+- **LIKE takes its usual shapes without building anything:** `'abc'`, `'abc%'`, `'%abc'`,
+  `'%abc%'`.
+- **One-argument aggregates step without a vector.** A group's row is kept only when the result
+  reads bare columns.
+- **`count(*)` of a table counts page headers.**
+- **ORDER BY ... LIMIT N keeps the N best rows in order**, turning others away with one
+  comparison.
+- **Index range seeks:** `=` on the leading columns, then `<`, `<=`, `>` or `>=` on the next.
+- **A row that fits its page is read from the page, not copied.**
+
+1,000,000 rows:
 
 | Query | SQLite ms | phai-database ms |
 |---|---|---|
-| look up by id | 0.06 | 0.01 |
+| look up by id | 0.07 | 0.01 (5× faster) |
 | look up by an indexed name | 0.05 | 0.01 |
-| first screen of 50 rows | 0.11 | 0.04 |
-| jump to the middle (id range), 50 rows | 0.12 | 0.05 |
-| count(*) | 16 | 32 (2.0×) |
-| GROUP BY month over all rows | 606 | 1,119 (1.8×) |
-| sum and avg over all rows | 94 | 492 (5.2×) |
-| a filter without an index | 77 | 630 (8.1×) |
-| a sort without an index, top 10 | 98 | 547 (5.6×) |
+| first screen of 50 rows | 0.11 | 0.03 |
+| jump to the middle (id range), 50 rows | 0.11 | 0.03 |
+| count(*) | 14 | 25 (1.8×) |
+| sum and avg over all rows | 77 | 118 (1.5×) |
+| a filter without an index | 69 | 185 (2.7×) |
+| GROUP BY month over all rows | 520 | 722 (1.4×) |
+| a sort without an index, top 10 | 85 | 240 (2.8×) |
 
-What a data grid needs (lookups, a screen, a jump) is already faster than SQLite. Full scans that
-evaluate expressions on every row are **not yet within the blueprint's 3×**. The cause: every
-column read is a copied `Value` (text copied into a new String), and expressions are evaluated on
-owned values. The next step for speed is evaluating on borrowed values (`Cow`), then comparing text
-without copying it.
+10,000,000 rows (a 1 GB-class file), after covering-index reads were added: an index that holds
+every column a query reads is read without visiting the table.
+
+| Query | SQLite ms | phai-database ms |
+|---|---|---|
+| look up by id | 0.17 | 0.03 (5× faster) |
+| look up by an indexed name | 0.12 | 0.03 |
+| first screen of 50 rows | 0.18 | 0.04 |
+| jump to the middle (id range), 50 rows | 0.15 | 0.05 |
+| count of names in an index range | 5.9 | 31.6 (5.4×) |
+| count(*) | 171 | 361 (2.1×) |
+| sum and avg over all rows | 937 | 1,442 (1.5×) |
+| a filter without an index | 690 | 1,822 (2.6×) |
+| GROUP BY month over all rows | 5,806 | 7,339 (1.3×) |
+| a sort without an index, top 10 | 854 | 2,425 (2.8×) |
+
+What a data grid needs (lookups, a screen, a jump) is faster than SQLite at both sizes.
+**Everything is within the blueprint's 3× except the index-range count (5.4×).** Before covering
+reads it was 143×. What's left: each entry's text is built as a String to be compared, where
+SQLite compares the record's bytes. Comparing values in the record without building them is the
+next step there. Peak memory has not been measured yet.
 
 ### Not done yet in stage 2
 
@@ -166,10 +200,10 @@ without copying it.
 - EXPLAIN QUERY PLAN
 
 **Planning:**
-- range seeks on an index (only rowid ranges seek; `price > 100` scans)
+- an index with `IN (...)`, or with `BETWEEN` (written as `>=` and `<=` it seeks)
 - seeks through SQLite's own indexes (`sqlite_autoindex_*`) and through a WITHOUT ROWID table's
   key
-- reading from a covering index without the table
+- (done: reading from a covering index without the table)
 - `ANALYZE` statistics
 
 **Memory:**
@@ -192,8 +226,8 @@ without copying it.
 
 ### Next
 
-1. Speed: evaluate on borrowed values; index range seeks; spill sorts to disk. Then `bench_db`
-   at 10M rows against the blueprint's targets.
+1. Spill sorts, groups and DISTINCT to disk past `temp_memory`, and measure peak memory at 10M
+   and 100M rows.
 2. sqllogictest (check its licence first), and the rest of stage 1's corpus and `cargo-fuzz`.
 3. Then stage 3, writing: the B-tree insert and balance, the rollback journal, the crash test.
 

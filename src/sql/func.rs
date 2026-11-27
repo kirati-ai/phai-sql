@@ -196,8 +196,29 @@ fn quote(v: &Value) -> Value {
     })
 }
 
+fn eq_ci(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.eq_ignore_ascii_case(y))
+}
+
 /// `x LIKE pat`: `%` any run, `_` one character, ASCII letters without case.
 pub fn like(pat: &str, s: &str, esc: Option<char>) -> bool {
+    // The usual shapes - 'abc', 'abc%', '%abc', '%abc%' - without building anything. Comparing
+    // bytes with ASCII case folded is right for UTF-8: other bytes compare exactly.
+    if esc.is_none() && !pat.contains('_') {
+        let (p, s) = (pat.as_bytes(), s.as_bytes());
+        let inner = pat.trim_matches('%').as_bytes();
+        if !inner.contains(&b'%') {
+            let lead = p.first() == Some(&b'%');
+            // A '%' at the end that isn't the same one as at the start.
+            let trail = p.last() == Some(&b'%') && p.len() > usize::from(lead);
+            match (lead, trail) {
+                (false, false) => return eq_ci(p, s),
+                (false, true) => return s.len() >= inner.len() && eq_ci(&s[..inner.len()], inner),
+                (true, false) => return s.len() >= inner.len() && eq_ci(&s[s.len() - inner.len()..], inner),
+                (true, true) => return inner.is_empty() || s.windows(inner.len()).any(|w| eq_ci(w, inner)),
+            }
+        }
+    }
     let p: Vec<char> = pat.chars().collect();
     let t: Vec<char> = s.chars().collect();
     fn eq(a: char, b: char) -> bool {

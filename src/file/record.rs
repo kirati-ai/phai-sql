@@ -47,37 +47,55 @@ pub(crate) fn decode(p: &[u8], enc: TextEncoding) -> Result<Vec<Value>> {
 /// The values of one record; where `wanted` says false, text and blobs are skipped (NULL), which
 /// saves building values a query never reads.
 pub(crate) fn decode_some(p: &[u8], enc: TextEncoding, wanted: Option<&[bool]>) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    let n = decode_each(
+        p,
+        enc,
+        |k, v| {
+            if k >= out.len() {
+                out.resize(k + 1, Value::Null);
+            }
+            out[k] = v;
+            true
+        },
+        wanted,
+    )?;
+    out.resize(n, Value::Null);
+    Ok(out)
+}
+
+/// Reads a record in one pass, handing each value with its position to `f` (which returns
+/// false to stop). Values `wanted` marks false are skipped, not built. Gives how many values the
+/// record holds (or how many were read before stopping).
+pub(crate) fn decode_each(p: &[u8], enc: TextEncoding, mut f: impl FnMut(usize, Value) -> bool, wanted: Option<&[bool]>) -> Result<usize> {
     let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
     let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
-    let mut types = Vec::new();
     let mut at = n;
-    while at < size {
-        let (t, k) = varint::read(&p[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
-        types.push(t);
-        at += k;
-    }
     let mut body = size;
-    let mut out = Vec::with_capacity(types.len());
-    for (k, t) in types.into_iter().enumerate() {
+    let mut k = 0;
+    while at < size {
+        let (t, used) = varint::read(&p[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
+        at += used;
         let end = body.checked_add(body_len(t)?).filter(|&e| e <= p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
-        let b = &p[body..end];
-        if t >= 12 && wanted.is_some_and(|w| !w.get(k).copied().unwrap_or(true)) {
-            out.push(Value::Null);
-            body = end;
-            continue;
+        if wanted.is_none_or(|w| w.get(k).copied().unwrap_or(true)) {
+            let b = &p[body..end];
+            let v = match t {
+                0 => Value::Null,
+                1..=6 => Value::Integer(int(b)),
+                7 => Value::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
+                8 => Value::Integer(0),
+                9 => Value::Integer(1),
+                t if t % 2 == 0 => Value::Blob(b.to_vec()),
+                _ => Value::Text(text(b, enc)),
+            };
+            if !f(k, v) {
+                return Ok(k + 1);
+            }
         }
-        out.push(match t {
-            0 => Value::Null,
-            1..=6 => Value::Integer(int(b)),
-            7 => Value::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
-            8 => Value::Integer(0),
-            9 => Value::Integer(1),
-            t if t % 2 == 0 => Value::Blob(b.to_vec()),
-            _ => Value::Text(text(b, enc)),
-        });
         body = end;
+        k += 1;
     }
-    Ok(out)
+    Ok(k)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 //! rows. Sorting, grouping and DISTINCT hold their rows in memory for now; spilling to disk is
 //! still to come (see HANDOFF.md).
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,7 +139,19 @@ enum Src {
 enum Access {
     Scan,
     Rowid { eq: Option<CE>, lo: Option<CE>, hi: Option<CE> },
-    Index { root: u32, colls: Vec<Coll>, descs: Vec<bool>, eq: Vec<(CE, Option<Affinity>)> },
+    /// `=` on the index's leading columns, then optionally a range on the next one.
+    Index {
+        root: u32,
+        colls: Vec<Coll>,
+        descs: Vec<bool>,
+        eq: Vec<(CE, Option<Affinity>)>,
+        lo: Option<(CE, Option<Affinity>)>,
+        hi: Option<(CE, Option<Affinity>)>,
+        /// The table column of each value in an entry (before the rowid).
+        cols: Vec<usize>,
+        /// The entry holds every column the query reads: no visit to the table.
+        covering: bool,
+    },
 }
 
 struct Level {
@@ -151,6 +164,8 @@ struct Level {
     access: Access,
     /// For each stored value of the table, whether the query reads it (None: all).
     wanted: Option<Vec<bool>>,
+    /// The REAL columns, whose integer-stored values read as reals.
+    real_cols: Vec<usize>,
 }
 
 struct CorePlan {
@@ -167,6 +182,8 @@ struct CorePlan {
     aggs: Vec<AggSpec>,
     is_agg: bool,
     minmax: Option<usize>,
+    /// Whether results read columns of a group's row (bare columns), so it must be kept.
+    needs_rep: bool,
     order: Vec<CE>,
 }
 
@@ -515,6 +532,7 @@ impl<'d> Compiler<'d> {
                     aggs: Vec::new(),
                     is_agg: false,
                     minmax: None,
+                    needs_rep: false,
                     order: Vec::new(),
                 };
                 if !order.is_empty() {
@@ -754,7 +772,11 @@ impl<'d> Compiler<'d> {
                 }
                 _ => Access::Scan,
             };
-            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, on, filters, access, wanted: None });
+            let real_cols = match &src {
+                Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
+                Src::Sub(_) => Vec::new(),
+            };
+            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, on, filters, access, wanted: None, real_cols });
         }
         // Which columns each table's rows must give: those any expression of this query reads.
         // A correlated subquery may read any, so then all are read.
@@ -780,8 +802,8 @@ impl<'d> Compiler<'d> {
                             mark(e);
                         }
                     }
-                    Access::Index { eq, .. } => {
-                        for (e, _) in eq {
+                    Access::Index { eq, lo, hi, .. } => {
+                        for (e, _) in eq.iter().chain(lo).chain(hi) {
                             mark(e);
                         }
                     }
@@ -794,9 +816,21 @@ impl<'d> Compiler<'d> {
                 if let Src::Table(t) = &lv.src {
                     // Stored order: t.storage maps each stored value to its column.
                     lv.wanted = Some(t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect());
+                    if let Access::Index { cols, covering, .. } = &mut lv.access {
+                        let w = lv.wanted.as_ref().expect("just set");
+                        *covering = !cols.is_empty() && t.storage.iter().zip(w).all(|(&col, &want)| !want || cols.contains(&col) || t.rowid_alias == Some(col));
+                    }
                 }
             }
         }
+        let needs_rep = {
+            let mut cols = vec![false; width];
+            let mut any_all = false;
+            for e in result.iter().chain(&order_ce).chain(having_ce.iter()) {
+                collect_cols(e, &mut cols, &mut any_all);
+            }
+            any_all || cols.iter().any(|&b| b)
+        };
         let used = scope.outer_used.get();
         let plan = CorePlan {
             values: None,
@@ -812,6 +846,7 @@ impl<'d> Compiler<'d> {
             aggs,
             is_agg,
             minmax,
+            needs_rep,
             order: order_ce,
         };
         Ok((plan, names, affs, colls, used))
@@ -849,35 +884,52 @@ impl<'d> Compiler<'d> {
         if let Some((_, _, key, ..)) = terms.iter().find(|(s, op, ..)| is_rowid(*s) && *op == BinOp::Eq) {
             return Ok(Access::Rowid { eq: Some(clone_key(key)?), lo: None, hi: None });
         }
-        // An index whose leading columns are all `= key`.
+        // rowid ranges
+        let rlo = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Gt | BinOp::Ge));
+        let rhi = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Lt | BinOp::Le));
+        // An index: `=` on its leading columns, then perhaps a range on the next. Scored as two
+        // points for each `=` and one for a range.
         let mut best: Option<(usize, Access)> = None;
         for ix in self.db.indexes().iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = &ix.columns else { continue };
             let mut eq = Vec::new();
             let mut colls = Vec::new();
             let mut descs = Vec::new();
+            let (mut lo, mut hi) = (None, None);
+            let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
             for ic in icols {
                 let Some(ci) = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name)) else { break };
                 let coll = coll_of(&ic.collation.clone().or(t.columns[ci].collation.clone()))?.unwrap_or(Coll::Binary);
-                let found = terms.iter().find(|(s, op, _, cmp, _)| *s == ci + 1 && *op == BinOp::Eq && cmp.coll == coll);
-                let Some((_, _, key, cmp, col_left)) = found else { break };
-                let key_aff = if *col_left { cmp.r } else { cmp.l };
-                eq.push((clone_key(key)?, key_aff));
-                colls.push(coll);
-                descs.push(ic.desc);
+                let usable = |op: &BinOp| terms.iter().find(|(s, o, _, cmp, _)| *s == ci + 1 && o == op && cmp.coll == coll);
+                if let Some((_, _, key, cmp, col_left)) = usable(&BinOp::Eq) {
+                    eq.push((clone_key(key)?, if *col_left { cmp.r } else { cmp.l }));
+                    colls.push(coll);
+                    descs.push(ic.desc);
+                    continue;
+                }
+                if !ic.desc {
+                    let l = usable(&BinOp::Gt).or_else(|| usable(&BinOp::Ge));
+                    let h = usable(&BinOp::Lt).or_else(|| usable(&BinOp::Le));
+                    if l.is_some() || h.is_some() {
+                        lo = l.map(|(_, _, k, cmp, left)| Ok::<_, Error>((clone_key(k)?, if *left { cmp.r } else { cmp.l }))).transpose()?;
+                        hi = h.map(|(_, _, k, cmp, left)| Ok::<_, Error>((clone_key(k)?, if *left { cmp.r } else { cmp.l }))).transpose()?;
+                        colls.push(coll);
+                        descs.push(false);
+                    }
+                }
+                break;
             }
-            if !eq.is_empty() && best.as_ref().is_none_or(|(n, _)| eq.len() > *n) {
-                best = Some((eq.len(), Access::Index { root: ix.root, colls, descs, eq }));
+            let score = eq.len() * 2 + usize::from(lo.is_some() || hi.is_some());
+            if score > 0 && best.as_ref().is_none_or(|(n, _)| score > *n) {
+                best = Some((score, Access::Index { root: ix.root, colls, descs, eq, lo, hi, cols: all_cols.unwrap_or_default(), covering: false }));
             }
         }
-        if let Some((_, a)) = best {
-            return Ok(a);
+        match best {
+            Some((score, a)) if score >= 2 || (rlo.is_none() && rhi.is_none()) => return Ok(a),
+            _ => {}
         }
-        // rowid ranges
-        let lo = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Gt | BinOp::Ge));
-        let hi = terms.iter().find(|(s, op, ..)| is_rowid(*s) && matches!(op, BinOp::Lt | BinOp::Le));
-        if lo.is_some() || hi.is_some() {
-            return Ok(Access::Rowid { eq: None, lo: lo.map(|x| clone_key(x.2)).transpose()?, hi: hi.map(|x| clone_key(x.2)).transpose()? });
+        if rlo.is_some() || rhi.is_some() {
+            return Ok(Access::Rowid { eq: None, lo: rlo.map(|x| clone_key(x.2)).transpose()?, hi: rhi.map(|x| clone_key(x.2)).transpose()? });
         }
         Ok(Access::Scan)
     }
@@ -1251,20 +1303,21 @@ impl<'d> Runner<'d> {
             }
             CE::Bin(op, a, b, cmp) => return self.binary(*op, a, b, cmp, env),
             CE::Is(a, b, not, cmp) => {
-                let (x, y) = (conv(self.eval(a, env)?, cmp.l), conv(self.eval(b, env)?, cmp.r));
+                let (x, y) = (conv_cow(self.eval_cow(a, env)?, cmp.l), conv_cow(self.eval_cow(b, env)?, cmp.r));
+                let (x, y) = (&*x, &*y);
                 let same = match (&x, &y) {
                     (Value::Null, Value::Null) => true,
                     (Value::Null, _) | (_, Value::Null) => false,
-                    _ => compare(&x, &y, cmp.coll) == Ordering::Equal,
+                    _ => compare(x, y, cmp.coll) == Ordering::Equal,
                 };
                 Value::Integer((same != *not) as i64)
             }
             CE::Between(x, lo, hi, not, c1, c2) => {
-                let v = self.eval(x, env)?;
-                let l = self.eval(lo, env)?;
-                let h = self.eval(hi, env)?;
-                let ge = cmp_op(BinOp::Ge, conv(v.clone(), c1.l), conv(l, c1.r), c1.coll);
-                let le = cmp_op(BinOp::Le, conv(v, c2.l), conv(h, c2.r), c2.coll);
+                let v = self.eval_cow(x, env)?;
+                let l = self.eval_cow(lo, env)?;
+                let h = self.eval_cow(hi, env)?;
+                let ge = cmp_op(BinOp::Ge, &conv_cow(Cow::Borrowed(&*v), c1.l), &conv_cow(l, c1.r), c1.coll);
+                let le = cmp_op(BinOp::Le, &conv_cow(Cow::Borrowed(&*v), c2.l), &conv_cow(h, c2.r), c2.coll);
                 let r = and3(ge, le);
                 if *not {
                     r.map(|b| !b)
@@ -1274,18 +1327,18 @@ impl<'d> Runner<'d> {
                 .map_or(Value::Null, |b| Value::Integer(b as i64))
             }
             CE::InList(x, list, not) => {
-                let v = self.eval(x, env)?;
+                let v = self.eval_cow(x, env)?;
                 if list.is_empty() {
                     return Ok(Value::Integer(*not as i64));
                 }
-                if matches!(v, Value::Null) {
+                if matches!(*v, Value::Null) {
                     return Ok(Value::Null);
                 }
                 let mut saw_null = false;
                 for (item, cmp) in list {
-                    let iv = self.eval(item, env)?;
-                    let (a, b) = (conv(v.clone(), cmp.l), conv(iv, cmp.r));
-                    if matches!(b, Value::Null) {
+                    let iv = self.eval_cow(item, env)?;
+                    let (a, b) = (conv_cow(Cow::Borrowed(&*v), cmp.l), conv_cow(iv, cmp.r));
+                    if matches!(*b, Value::Null) {
                         saw_null = true;
                     } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
                         return Ok(Value::Integer(!*not as i64));
@@ -1323,8 +1376,8 @@ impl<'d> Runner<'d> {
                 }
                 let mut saw_null = false;
                 for iv in vals.iter() {
-                    let (a, b) = (conv(v.clone(), cmp.l), conv(iv.clone(), cmp.r));
-                    if matches!(b, Value::Null) {
+                    let (a, b) = (conv_cow(Cow::Borrowed(&v), cmp.l), conv_cow(Cow::Borrowed(iv), cmp.r));
+                    if matches!(*b, Value::Null) {
                         saw_null = true;
                     } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
                         return Ok(Value::Integer(!*not as i64));
@@ -1337,13 +1390,13 @@ impl<'d> Runner<'d> {
                 }
             }
             CE::Like { e, pat, esc, not, glob } => {
-                let s = self.eval(e, env)?;
-                let p = self.eval(pat, env)?;
+                let s = self.eval_cow(e, env)?;
+                let p = self.eval_cow(pat, env)?;
                 let esc_v = match esc {
                     Some(x) => Some(self.eval(x, env)?),
                     None => None,
                 };
-                if matches!(s, Value::Null) || matches!(p, Value::Null) || matches!(esc_v, Some(Value::Null)) {
+                if matches!(*s, Value::Null) || matches!(*p, Value::Null) || matches!(esc_v, Some(Value::Null)) {
                     return Ok(Value::Null);
                 }
                 let esc_c = match &esc_v {
@@ -1357,7 +1410,7 @@ impl<'d> Runner<'d> {
                     }
                     None => None,
                 };
-                let (s, p) = (to_text(&s).unwrap_or_default(), to_text(&p).unwrap_or_default());
+                let (s, p) = (text_cow(&s), text_cow(&p));
                 let m = if *glob { func::glob(&p, &s) } else { func::like(&p, &s, esc_c) };
                 Value::Integer((m != *not) as i64)
             }
@@ -1437,7 +1490,23 @@ impl<'d> Runner<'d> {
         })
     }
 
-    fn binary(&self, op: BinOp, a: &CE, b: &CE, cmp: &Cmp, env: &Env) -> Result<Value> {
+    /// An expression's value without copying it when it is a column, a literal or a parameter.
+    fn eval_cow<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Cow<'a, Value>> {
+        Ok(match e {
+            CE::Lit(v) => Cow::Borrowed(v),
+            CE::Param(n) => env.params.get(*n).map_or(Cow::Owned(Value::Null), Cow::Borrowed),
+            CE::Col { depth, idx } => {
+                let mut en: &Env<'a> = env;
+                for _ in 0..*depth {
+                    en = en.outer.expect("resolved against an outer query");
+                }
+                en.row.get(*idx).map_or(Cow::Owned(Value::Null), Cow::Borrowed)
+            }
+            e => Cow::Owned(self.eval(e, env)?),
+        })
+    }
+
+    fn binary<'a>(&self, op: BinOp, a: &'a CE, b: &'a CE, cmp: &Cmp, env: &Env<'a>) -> Result<Value> {
         let bool_v = |b: Option<bool>| b.map_or(Value::Null, |b| Value::Integer(b as i64));
         match op {
             BinOp::And => {
@@ -1462,12 +1531,12 @@ impl<'d> Runner<'d> {
             }
             _ => {}
         }
-        let x = self.eval(a, env)?;
-        let y = self.eval(b, env)?;
+        let x = self.eval_cow(a, env)?;
+        let y = self.eval_cow(b, env)?;
         if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
-            return Ok(bool_v(cmp_op(op, conv(x, cmp.l), conv(y, cmp.r), cmp.coll)));
+            return Ok(bool_v(cmp_op(op, &conv_cow(x, cmp.l), &conv_cow(y, cmp.r), cmp.coll)));
         }
-        if matches!(x, Value::Null) || matches!(y, Value::Null) {
+        if matches!(*x, Value::Null) || matches!(*y, Value::Null) {
             return Ok(Value::Null);
         }
         Ok(match op {
@@ -1542,12 +1611,29 @@ impl<'d> Runner<'d> {
             // twice that many and cut back to them whenever the buffer fills.
             let keep = limit.map(|l| (l + offset) as usize);
             self.run_core(core, outer, params, &mut |row, keys| {
-                rows.push((keys, row));
-                if let Some(k) = keep {
-                    if rows.len() >= 2 * k.max(64) {
-                        sort_rows(&mut rows, &p.sort);
-                        rows.truncate(k);
+                match keep {
+                    // Top N: the rows kept in order; a row that can't be among the first N is
+                    // turned away with one comparison. Ties keep their arrival order.
+                    Some(k) if k <= 10_000 => {
+                        if rows.len() == k {
+                            match rows.last() {
+                                Some((worst, _)) if cmp_keys(&keys, worst, &p.sort) == Ordering::Less => {
+                                    rows.pop();
+                                }
+                                _ => return Ok(true),
+                            }
+                        }
+                        let at = rows.partition_point(|(x, _)| cmp_keys(x, &keys, &p.sort) != Ordering::Greater);
+                        rows.insert(at, (keys, row));
                     }
+                    Some(k) => {
+                        rows.push((keys, row));
+                        if rows.len() >= 2 * k {
+                            sort_rows(&mut rows, &p.sort);
+                            rows.truncate(k);
+                        }
+                    }
+                    None => rows.push((keys, row)),
                 }
                 Ok(true)
             })?;
@@ -1696,8 +1782,22 @@ impl<'d> Runner<'d> {
                 let env = Env { row: r, aggs: &[], outer, params };
                 let key = Key { vals: c.group.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?, colls: c.group_colls.clone() };
                 let g = groups.entry(key).or_insert_with(|| new_group(r.to_vec()));
-                let mut rep_now = c.minmax.is_none();
+                let mut rep_now = c.minmax.is_none() && c.needs_rep;
                 for (i, a) in c.aggs.iter().enumerate() {
+                    // Most aggregates take one argument or none: no vector for them.
+                    if !a.distinct && a.args.len() <= 1 {
+                        let changed = match a.args.first() {
+                            Some(e) => {
+                                let v = self.eval_cow(e, &env)?;
+                                g.states[i].step(&a.name, std::slice::from_ref(&*v), a.coll)
+                            }
+                            None => g.states[i].step(&a.name, &[], a.coll),
+                        };
+                        if c.minmax == Some(i) && changed {
+                            rep_now = true;
+                        }
+                        continue;
+                    }
                     let args = a.args.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
                     if let Some(set) = &mut g.distinct[i] {
                         if matches!(args.first(), Some(Value::Null)) || !set.insert(Key { vals: args.clone(), colls: Rc::new(vec![a.coll]) }) {
@@ -1709,8 +1809,8 @@ impl<'d> Runner<'d> {
                         rep_now = true;
                     }
                 }
-                if rep_now {
-                    g.rep = r.to_vec();
+                if rep_now && c.needs_rep {
+                    g.rep.clone_from_slice(r);
                 }
                 Ok(true)
             })?;
@@ -1743,11 +1843,8 @@ impl<'d> Runner<'d> {
         }
         let lv = &c.levels[i];
         let mut matched = false;
-        let mut each = |rowid: Option<i64>, vals: Vec<Value>, row: &mut Vec<Value>, matched: &mut bool| -> Result<bool> {
-            row[lv.offset] = rowid.map_or(Value::Null, Value::Integer);
-            for (k, v) in vals.into_iter().enumerate() {
-                row[lv.offset + 1 + k] = v;
-            }
+        // The row's slots for this level are filled; check the conditions and go on.
+        let mut each = |row: &mut Vec<Value>, matched: &mut bool| -> Result<bool> {
             let pass = {
                 let env = Env { row, aggs: &[], outer, params };
                 let mut ok = true;
@@ -1777,7 +1874,11 @@ impl<'d> Runner<'d> {
             Src::Sub(_) => {
                 let rows = subs[i].clone().expect("made at the start");
                 for r in rows.iter() {
-                    if !each(None, r.clone(), row, &mut matched)? {
+                    row[lv.offset] = Value::Null;
+                    for (k, v) in r.iter().enumerate() {
+                        row[lv.offset + 1 + k] = v.clone();
+                    }
+                    if !each(row, &mut matched)? {
                         return Ok(false);
                     }
                 }
@@ -1785,10 +1886,43 @@ impl<'d> Runner<'d> {
             Src::Table(t) => {
                 let usable = self.db.header().usable_size() as usize;
                 let enc = self.db.header().text_encoding;
-                let decode = |e: crate::file::btree::Entry| -> Result<(i64, Vec<Value>)> {
-                    let stored = record::decode_some(&e.payload, enc, lv.wanted.as_deref())?;
-                    let r = crate::database::assemble(t, e.rowid, stored)?;
-                    Ok((e.rowid, r.values))
+                // A stored row written straight into this level's slots: no vectors in between.
+                let fill = |e: &crate::file::btree::Entry, row: &mut Vec<Value>| -> Result<()> {
+                    let base = lv.offset + 1;
+                    row[lv.offset] = if t.without_rowid { Value::Null } else { Value::Integer(e.rowid) };
+                    let wanted = lv.wanted.as_deref();
+                    let n = record::decode_each(
+                        &e.payload,
+                        enc,
+                        |k, v| {
+                            if let Some(&col) = t.storage.get(k) {
+                                row[base + col] = v;
+                            }
+                            true
+                        },
+                        wanted,
+                    )?;
+                    // Columns added after the row was written read as their DEFAULT.
+                    for (pos, &col) in t.storage.iter().enumerate().skip(n) {
+                        if wanted.is_none_or(|w| w[pos]) {
+                            let cdef = &t.columns[col];
+                            if cdef.default_unreadable {
+                                return Err(Error::Unsupported(format!("column {} of {} has a DEFAULT this stage can't compute, and an older row needs it", cdef.name, t.name)));
+                            }
+                            row[base + col] = cdef.default.clone().unwrap_or(Value::Null);
+                        }
+                    }
+                    if let Some(a) = t.rowid_alias {
+                        if matches!(row[base + a], Value::Null) {
+                            row[base + a] = Value::Integer(e.rowid);
+                        }
+                    }
+                    for &col in &lv.real_cols {
+                        if let Value::Integer(x) = row[base + col] {
+                            row[base + col] = Value::Real(x as f64);
+                        }
+                    }
+                    Ok(())
                 };
                 let key_env_eval = |e: &CE, row: &Vec<Value>| -> Result<Value> {
                     let env = Env { row, aggs: &[], outer, params };
@@ -1797,8 +1931,8 @@ impl<'d> Runner<'d> {
                 match &lv.access {
                     Access::Scan => {
                         for e in Scan::new(self.db.pager(), usable, t.root, t.without_rowid) {
-                            let (id, vals) = decode(e?)?;
-                            if !each((!t.without_rowid).then_some(id), vals, row, &mut matched)? {
+                            fill(&e?, row)?;
+                            if !each(row, &mut matched)? {
                                 return Ok(false);
                             }
                         }
@@ -1806,8 +1940,8 @@ impl<'d> Runner<'d> {
                     Access::Rowid { eq: Some(k), .. } => {
                         if let Some(id) = rowid_key(key_env_eval(k, row)?) {
                             if let Some(e) = Scan::new(self.db.pager(), usable, t.root, false).lookup(id)? {
-                                let (id, vals) = decode(e)?;
-                                if !each(Some(id), vals, row, &mut matched)? {
+                                fill(&e, row)?;
+                                if !each(row, &mut matched)? {
                                     return Ok(false);
                                 }
                             }
@@ -1835,45 +1969,114 @@ impl<'d> Runner<'d> {
                             if hi_v.is_some_and(|h| (e.rowid as f64) > h) {
                                 break;
                             }
-                            let (id, vals) = decode(e)?;
-                            if !each(Some(id), vals, row, &mut matched)? {
+                            fill(&e, row)?;
+                            if !each(row, &mut matched)? {
                                 return Ok(false);
                             }
                         }
                     }
-                    Access::Index { root, colls, descs, eq } => {
+                    Access::Index { root, colls, descs, eq, lo, hi, cols, covering } => {
                         let mut key = Vec::new();
                         for (k, aff) in eq {
                             key.push(conv(key_env_eval(k, row)?, *aff));
                         }
-                        if !key.iter().any(|v| matches!(v, Value::Null)) {
-                            let cmp_prefix = |payload: &[u8]| -> Result<Ordering> {
-                                let vals = record::decode(payload, enc)?;
-                                for (j, kv) in key.iter().enumerate() {
-                                    let Some(v) = vals.get(j) else { return Ok(Ordering::Less) };
-                                    let mut o = compare(v, kv, colls[j]);
-                                    if descs[j] {
-                                        o = o.reverse();
-                                    }
-                                    if o != Ordering::Equal {
-                                        return Ok(o);
-                                    }
+                        let lo_v = match lo {
+                            Some((k, aff)) => Some(conv(key_env_eval(k, row)?, *aff)),
+                            None => None,
+                        };
+                        let hi_v = match hi {
+                            Some((k, aff)) => Some(conv(key_env_eval(k, row)?, *aff)),
+                            None => None,
+                        };
+                        let null = |v: &Option<Value>| matches!(v, Some(Value::Null));
+                        if !key.iter().any(|v| matches!(v, Value::Null)) && !null(&lo_v) && !null(&hi_v) {
+                            // The first values of an index entry against `key`, in index order.
+                            let prefix = |payload: &[u8], key: &[Value]| -> Result<Ordering> {
+                                let mut o = Ordering::Equal;
+                                let mut seen = 0;
+                                record::decode_each(
+                                    payload,
+                                    enc,
+                                    |j, v| {
+                                        seen = j + 1;
+                                        let mut c = compare(&v, &key[j], colls[j]);
+                                        if descs[j] {
+                                            c = c.reverse();
+                                        }
+                                        o = c;
+                                        c == Ordering::Equal && j + 1 < key.len()
+                                    },
+                                    None,
+                                )?;
+                                if seen < key.len() && o == Ordering::Equal {
+                                    return Ok(Ordering::Less);
                                 }
-                                Ok(Ordering::Equal)
+                                Ok(o)
                             };
+                            let n = key.len();
+                            let mut start = key.clone();
+                            if let Some(l) = &lo_v {
+                                start.push(l.clone());
+                            }
                             let mut scan = Scan::new(self.db.pager(), usable, *root, true);
-                            scan.seek_index(&cmp_prefix)?;
+                            if !start.is_empty() {
+                                scan.seek_index(&|p| prefix(p, &start))?;
+                            }
                             let mut table = Scan::new(self.db.pager(), usable, t.root, false);
                             for e in scan {
                                 let e = e?;
-                                if cmp_prefix(&e.payload)? != Ordering::Equal {
+                                if n > 0 && prefix(&e.payload, &key)? != Ordering::Equal {
                                     break;
                                 }
-                                let vals = record::decode(&e.payload, enc)?;
-                                let Some(Value::Integer(id)) = vals.last() else { continue };
-                                if let Some(te) = table.lookup(*id)? {
-                                    let (id, vals) = decode(te)?;
-                                    if !each(Some(id), vals, row, &mut matched)? {
+                                let mut id = None;
+                                let mut past = false;
+                                let base = lv.offset + 1;
+                                record::decode_each(
+                                    &e.payload,
+                                    enc,
+                                    |j, v| {
+                                        if j == n {
+                                            if let Some(h) = &hi_v {
+                                                if compare(&v, h, colls[n]) == Ordering::Greater {
+                                                    past = true;
+                                                    return false;
+                                                }
+                                            }
+                                        }
+                                        if j < cols.len() {
+                                            if *covering {
+                                                row[base + cols[j]] = v;
+                                            }
+                                        } else if let Value::Integer(r) = v {
+                                            id = Some(r);
+                                        }
+                                        true
+                                    },
+                                    None,
+                                )?;
+                                if past {
+                                    break;
+                                }
+                                let Some(id) = id else { continue };
+                                if *covering {
+                                    // Every column read is in the entry: the table isn't visited.
+                                    row[lv.offset] = Value::Integer(id);
+                                    if let Some(a) = t.rowid_alias {
+                                        row[base + a] = Value::Integer(id);
+                                    }
+                                    for &col in &lv.real_cols {
+                                        if let Value::Integer(x) = row[base + col] {
+                                            row[base + col] = Value::Real(x as f64);
+                                        }
+                                    }
+                                    if !each(row, &mut matched)? {
+                                        return Ok(false);
+                                    }
+                                    continue;
+                                }
+                                if let Some(te) = table.lookup(id)? {
+                                    fill(&te, row)?;
+                                    if !each(row, &mut matched)? {
                                         return Ok(false);
                                     }
                                 }
@@ -1977,11 +2180,33 @@ fn and3(x: Option<bool>, y: Option<bool>) -> Option<bool> {
     }
 }
 
-fn cmp_op(op: BinOp, x: Value, y: Value, coll: Coll) -> Option<bool> {
+/// A value as text, borrowed when it is text already.
+fn text_cow(v: &Value) -> Cow<'_, str> {
+    match v {
+        Value::Text(t) => Cow::Borrowed(t.as_str()),
+        v => Cow::Owned(to_text(v).unwrap_or_default()),
+    }
+}
+
+/// An affinity applied to a borrowed value, copying it only when it changes.
+fn conv_cow(v: Cow<'_, Value>, a: Option<Affinity>) -> Cow<'_, Value> {
+    let Some(a) = a else { return v };
+    let changes = matches!(
+        (a, &*v),
+        (Affinity::Text, Value::Integer(_) | Value::Real(_)) | (Affinity::Integer | Affinity::Numeric, Value::Text(_) | Value::Real(_)) | (Affinity::Real, Value::Text(_) | Value::Integer(_))
+    );
+    if changes {
+        Cow::Owned(apply_affinity(v.into_owned(), a))
+    } else {
+        v
+    }
+}
+
+fn cmp_op(op: BinOp, x: &Value, y: &Value, coll: Coll) -> Option<bool> {
     if matches!(x, Value::Null) || matches!(y, Value::Null) {
         return None;
     }
-    let o = compare(&x, &y, coll);
+    let o = compare(x, y, coll);
     Some(match op {
         BinOp::Eq => o == Ordering::Equal,
         BinOp::Ne => o != Ordering::Equal,
@@ -2050,7 +2275,12 @@ fn arith(op: BinOp, x: Value, y: Value) -> Value {
 }
 
 fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], spec: &[SortSpec]) {
-    rows.sort_by(|(a, _), (b, _)| {
+    rows.sort_by(|(a, _), (b, _)| cmp_keys(a, b, spec));
+}
+
+/// Two rows' sort keys in ORDER BY order.
+fn cmp_keys(a: &[Value], b: &[Value], spec: &[SortSpec]) -> Ordering {
+    {
         for (i, s) in spec.iter().enumerate() {
             let (x, y) = (&a[i], &b[i]);
             let o = match (matches!(x, Value::Null), matches!(y, Value::Null)) {
@@ -2083,7 +2313,7 @@ fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], spec: &[SortSpec]) {
             }
         }
         Ordering::Equal
-    });
+    }
 }
 
 // ---------------------------------------------------------------- the entry point
