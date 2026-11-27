@@ -800,3 +800,95 @@ measuring, or the old benchmark runs.
   scope and plan structures.
 - **sum/avg (1.1×), sort (1.2×), insert (1.2–1.4×):** the remaining per-row costs are decoding
   into Values, the push pipeline's closures, and the heap.
+
+## 2026-11-27, last: where to pick up (written for whoever continues)
+
+### The rare WAL failure: cause found and fixed
+- **The symptom:** the soak test failed once, after 42 seconds, in WAL mode. A phai-database
+  reader saw a sum that wasn't 0, while the row count and the index count agreed. It did not
+  come back in about 3 hours of soak time.
+- **The cause,** found by an independent review of wal.rs:
+  - `checkpoint_locked`'s RESTART or TRUNCATE called `restart_header(h)`, which set
+    `self.ident`/`self.hdr` to the restarted header, but `h` was the -shm's newest header.
+  - If SQLite had committed after this connection's last read, the next `begin_read` thought
+    nothing had changed, kept the stale cache, and a write built on it lost SQLite's change.
+- **Fixed:** the header is taken over only if `self.ident == Some(h)`. Otherwise `ident`/`hdr`
+  are cleared, so the next read resets.
+- **Test:** `tests/wal.rs` `checkpoint_restart_after_another_programs_commit` reproduces it in a
+  fixed order and failed before the fix.
+- **Still to do: run `examples/soak.rs` for 60 minutes on the new build.** The two 60-minute
+  soaks started earlier run an older exe, from before the fix.
+- **A second, minor point from the review:** `checkpoint_locked` runs the read-mark loop even
+  when nBackfill == mxFrame. SQLite runs it only when nBackfill < mxFrame. The reviewer found
+  no wrong read from it; gate it on `backfill < mx` to match.
+
+### Stage 4.5 (encryption): begun
+- **Done:**
+  - `src/file/crypt.rs`: the SQLCipher 4 page codec.
+    - AES-256-CBC with a random IV per write.
+    - HMAC-SHA512 over ciphertext + IV + page number (little-endian u32).
+    - The key: PBKDF2-HMAC-SHA512, 256,000 iterations, or a raw 32-byte key.
+    - The HMAC key: PBKDF2 with 2 iterations over the salt XOR 0x3a.
+    - 80 reserved bytes per page; the salt is page 1's first 16 bytes.
+    - Keys are zeroized on drop.
+  - `Database::create_encrypted` / `open_encrypted` / `open_writable_encrypted` with
+    `Key::Password` or `Key::Raw`.
+  - The pager decrypts pages read from the file and the WAL, and encrypts dirty pages at commit
+    and as WAL frames. The journal keeps encrypted pages (`Pager::original` reads raw). The
+    header is read through `Database::file_header`.
+  - `tests/encrypt.rs`: round trip, a wrong key, tampering, WAL mode, and no plain text in the
+    file or the -wal.
+- **Not done, in order:**
+  1. **Check against real SQLCipher** (the blueprint's "done when").
+     - The machine has DB Browser for SQLite in `C:\Program Files (x86)\DB Browser for SQLite\`,
+       with `sqlcipher.dll` (32-bit) and `DB Browser for SQLCipher.exe`. It also has the x86 MSVC
+       compiler: `C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat x86`.
+     - The plan: a small 32-bit C probe that does `LoadLibraryExA(dll, NULL, 8)`, then
+       `sqlite3_open_v2`, `PRAGMA key = '…'` and the SQL from its arguments, printing rows. A Rust
+       test builds it with `cmd /C vcvarsall x86 && cl`, or skips when the DLL or compiler is
+       missing.
+     - Then both directions: SQLCipher-made files read by us, ours read by SQLCipher, plus
+       `PRAGMA cipher_integrity_check`.
+     - The settings we assume are SQLCipher 4's defaults. Check the DLL's version with
+       `PRAGMA cipher_version`. A SQLCipher 3 DLL would use other defaults.
+  2. **Key slots** (`shop.phdb-keys`): Argon2id plus AES-256-GCM per slot, a recovery key, DPAPI,
+     add/remove/list, and re-key (written to a new file, then swapped). The `aes-gcm` and
+     `argon2` crates are already in Cargo.toml (downloaded with the user's permission), so the
+     "unused dependency" warnings are expected until then.
+  3. **Encrypt / decrypt / change password on an existing file.** The page layout changes
+     (reserved bytes), so the file is rewritten whole, like sqlcipher_export: written to a new
+     file, then swapped.
+  4. **The crash test, encrypted,** and the soak test, encrypted.
+
+### Other open items, by size
+- **SQL text run for the first time is 2–2.7× SQLite's prepare.** The cause is allocations in
+  the lexer, parser and compiler (`examples/sprof.rs --fresh` shows it). Repeated text and
+  parameters are already faster than SQLite.
+- **WAL update in bench_write is about 2×,** but `examples/wal_update_probe` timed apart shows
+  ours faster. So it is in SQLite's state after the insert transaction; not understood yet.
+- **Stage 4 leftovers:**
+  - The unix locks are written but have never been run (no Linux here).
+  - A read-only -shm is refused.
+  - `synchronous = NORMAL` doesn't exist yet.
+- **The research worktrees** under `.claude/worktrees/` (`agent-a5b7…`, `agent-a2c6…`) hold the
+  speed experiments. Everything useful from them has been ported, so they can be removed with
+  `git worktree remove`.
+
+### How to work here
+- **Build offline:** `cargo build --offline --release`. The crates are in D:\Tools\Rust\cargo.
+  `cargo build --release` does not rebuild the examples: add `--examples` before measuring.
+- **Tests:** `cargo test --offline --release`, 74 tests, all passing at the end of the day.
+- **The soak test:**
+  - Run it with `cargo run --release --example soak -- 60` from a copied exe, so that builds
+    don't lock it.
+  - Switches: SOAK_MODES, SOAK_DIR, SOAK_CKPT_EVERY, and more.
+  - It is the only test that catches races between processes. Run it after any change to
+    wal.rs, pager.rs or the B-tree writer.
+- **Measuring:** pin to one core (`cmd /c start /affinity 8 /wait /b target\release\examples\bench_db.exe`)
+  and take several runs. This laptop varies by 2×.
+- **The rules in force:**
+  - Commit locally; push only when the owner says so.
+  - Never read MySQL/MariaDB GPL code.
+  - Cryptography comes from RustCrypto only.
+  - Every file written must pass SQLite's integrity_check.
+- **Nothing has been pushed today.** All the work is in local commits on `main`.
