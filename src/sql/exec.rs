@@ -1628,7 +1628,20 @@ impl<'d> Runner<'d> {
             return Ok(Value::Null);
         }
         Ok(match op {
-            BinOp::Concat => Value::Text(to_text(&x).unwrap_or_default() + &to_text(&y).unwrap_or_default()),
+            BinOp::Concat => {
+                // Text sides borrowed, not copied first: one string made, of the right size.
+                fn side(v: &Value) -> Cow<'_, str> {
+                    match v {
+                        Value::Text(s) => Cow::Borrowed(s.as_str()),
+                        v => Cow::Owned(to_text(v).unwrap_or_default()),
+                    }
+                }
+                let (l, r) = (side(&x), side(&y));
+                let mut out = String::with_capacity(l.len() + r.len());
+                out.push_str(&l);
+                out.push_str(&r);
+                Value::Text(out)
+            }
             BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => {
                 let (i, j) = (to_int(&x).unwrap_or(0), to_int(&y).unwrap_or(0));
                 Value::Integer(match op {

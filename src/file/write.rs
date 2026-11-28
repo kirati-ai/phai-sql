@@ -17,6 +17,35 @@ use crate::error::{corrupt, Error, Result};
 /// Compares two index entries' payloads.
 pub(crate) type Cmp<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<Ordering>;
 
+/// The interior pages `locate` passed on its way down, with the child taken in each: kept in
+/// place, not on the heap (`locate` runs several times for every row written). SQLite takes a
+/// B-tree deeper than 20 as damaged; deeper than this is refused the same way.
+#[derive(Clone, Copy)]
+pub(crate) struct Path {
+    steps: [(u32, usize); 24],
+    n: usize,
+}
+
+impl Path {
+    fn new() -> Path {
+        Path { steps: [(0, 0); 24], n: 0 }
+    }
+
+    fn push(&mut self, step: (u32, usize)) -> Result<()> {
+        let slot = self.steps.get_mut(self.n).ok_or_else(|| corrupt("a B-tree is deeper than any real one"))?;
+        *slot = step;
+        self.n += 1;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for Path {
+    type Target = [(u32, usize)];
+    fn deref(&self) -> &[(u32, usize)] {
+        &self.steps[..self.n]
+    }
+}
+
 fn be32(b: &[u8], at: usize) -> u32 {
     u32_at(b, at).expect("in the page")
 }
@@ -459,6 +488,16 @@ impl<'a> Tree<'a> {
         Ok(())
     }
 
+    /// Leaf `pgno`'s cell `i`, copied, if it has overflow pages (to free them after it is taken
+    /// out); None, with nothing copied, if it hasn't.
+    fn overflowing_cell(&self, pgno: u32, i: usize) -> Result<Option<Vec<u8>>> {
+        let page = self.pager.page(pgno)?;
+        let (hdr, _, _, hsize) = Self::head(&page, pgno)?;
+        let off = Self::cell_at(&page, hdr, hsize, i)?;
+        let cell = &page[off..off + self.cell_len(&page, off, true)?];
+        Ok(if self.payload_parts(cell, true)?.2 != 0 { Some(cell.to_vec()) } else { None })
+    }
+
     fn rowid_of(cell: &[u8], leaf: bool) -> i64 {
         if leaf {
             let (_, n) = varint::read(cell).expect("a cell");
@@ -571,8 +610,8 @@ impl<'a> Tree<'a> {
     /// Walks from the root to where `key` belongs: the interior pages passed (with the child
     /// taken), the page it ends on, the position there, and whether that position holds the key
     /// (for an index, possibly on an interior page).
-    fn locate(&self, key: &Key, cmp: Option<Cmp>) -> Result<(Vec<(u32, usize)>, u32, usize, bool, bool)> {
-        let mut path = Vec::new();
+    fn locate(&self, key: &Key, cmp: Option<Cmp>) -> Result<(Path, u32, usize, bool, bool)> {
+        let mut path = Path::new();
         let mut pg = self.root;
         for _ in 0..64 {
             let page = self.pager.page(pg)?;
@@ -597,7 +636,7 @@ impl<'a> Tree<'a> {
                 return Ok((path, pg, lo, hit, leaf));
             }
             let child = if lo < n { be32(&page, Self::cell_at(&page, hdr, hsize, lo)?) } else { be32(&page, hdr + 8) };
-            path.push((pg, lo));
+            path.push((pg, lo))?;
             pg = child;
         }
         Err(corrupt("a B-tree is deeper than any real one"))
@@ -809,14 +848,11 @@ impl<'a> Tree<'a> {
         if hit {
             // The old row out (its overflow pages freed), then the new one in, both in place when
             // they fit.
-            let old = {
-                let page = self.pager.page(leaf_pg)?;
-                let (hdr, _, _, hsize) = Self::head(&page, leaf_pg)?;
-                let off = Self::cell_at(&page, hdr, hsize, i)?;
-                page[off..off + self.cell_len(&page, off, true)?].to_vec()
-            };
+            let old = self.overflowing_cell(leaf_pg, i)?;
             if self.delete_in_place(leaf_pg, i, path.is_empty())? {
-                self.free_overflow(&old, true)?;
+                if let Some(old) = old {
+                    self.free_overflow(&old, true)?;
+                }
                 if self.insert_in_place(leaf_pg, i, &cell)? {
                     return Ok(());
                 }
@@ -851,13 +887,22 @@ impl<'a> Tree<'a> {
             return Ok(()); // already there
         }
         let max_local = (self.usable - 12) * 64 / 255 - 23;
+        // The cell already made is tried in place as it is; copied only for settle.
         let cell = match cell {
-            Some(c) if entry.len() <= max_local => c.to_vec(),
-            _ => self.make_cell(None, entry)?,
+            Some(c) if entry.len() <= max_local => {
+                if self.insert_in_place(leaf_pg, i, c)? {
+                    return Ok(());
+                }
+                c.to_vec()
+            }
+            _ => {
+                let c = self.make_cell(None, entry)?;
+                if self.insert_in_place(leaf_pg, i, &c)? {
+                    return Ok(());
+                }
+                c
+            }
         };
-        if self.insert_in_place(leaf_pg, i, &cell)? {
-            return Ok(());
-        }
         let nodes = self.nodes(&path)?;
         let mut leaf = self.read(leaf_pg)?;
         leaf.cells.insert(i, cell.into());
@@ -865,13 +910,8 @@ impl<'a> Tree<'a> {
     }
 
     /// Takes the cell at `i` out of leaf `leaf_pg`, its overflow pages freed.
-    fn remove_leaf_cell(&self, path: Vec<(u32, usize)>, leaf_pg: u32, i: usize) -> Result<()> {
-        {
-            let page = self.pager.page(leaf_pg)?;
-            let (hdr, _, _, hsize) = Self::head(&page, leaf_pg)?;
-            let off = Self::cell_at(&page, hdr, hsize, i)?;
-            let len = self.cell_len(&page, off, true)?;
-            let cell = page[off..off + len].to_vec();
+    fn remove_leaf_cell(&self, path: Path, leaf_pg: u32, i: usize) -> Result<()> {
+        if let Some(cell) = self.overflowing_cell(leaf_pg, i)? {
             self.free_overflow(&cell, true)?;
         }
         if self.delete_in_place(leaf_pg, i, path.is_empty())? {

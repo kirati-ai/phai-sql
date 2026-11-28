@@ -178,6 +178,23 @@ fn cmp_entries(a: &[u8], b: &[u8], colls: &[Coll], descs: &[bool], enc: TextEnco
 
 /// A cell's record against an entry parsed once (SQLite's UnpackedRecord), in index order.
 fn cmp_unpacked(a: &[u8], probe: &[record::Raw], colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
+    // The usual first field, text compared byte by byte (UTF-8, BINARY, ascending), read straight
+    // from the cell when its header size and first serial type are one byte each: most
+    // comparisons on the way down an index end here. A tie, or any other shape, goes the long way.
+    if let (Some(record::Raw::Text(p)), TextEncoding::Utf8, Some(Coll::Binary), Some(false)) = (probe.first(), enc, colls.first(), descs.first()) {
+        if let [hs, t, ..] = *a {
+            let (hs, t) = (usize::from(hs), usize::from(t));
+            if hs < 0x80 && (13..0x80).contains(&t) && t % 2 == 1 && hs >= 2 {
+                let len = (t - 13) / 2;
+                if let Some(x) = a.get(hs..hs + len) {
+                    let o = x.cmp(p);
+                    if o != Ordering::Equal {
+                        return Ok(o);
+                    }
+                }
+            }
+        }
+    }
     let mut ia = record::RawIter::new(a)?;
     for (i, y) in probe.iter().enumerate() {
         let Some(x) = ia.next() else { return Ok(Ordering::Less) };
@@ -1090,19 +1107,20 @@ impl<'d> W<'d> {
         // later (then each is looked up again, and one gone is skipped).
         let whole = conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
-        for r in self.pick(t, exprs, filter, params, whole)? {
+        for mut r in self.pick(t, exprs, filter, params, whole)? {
             let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
             let old = if whole {
-                r[1 + k..].to_vec()
+                r.split_off(1 + k)
             } else {
                 match self.read_row(t, old_id)? {
                     Some(o) => o,
                     None => continue,
                 }
             };
-            let mut vals = old.clone();
+            // The new row: the SET values moved in, the other columns copied from the old one.
+            let mut vals: Vec<Value> = old.iter().enumerate().map(|(ci, v)| if targets.contains(&ci) { Value::Null } else { v.clone() }).collect();
             for (k, &ci) in targets.iter().enumerate() {
-                vals[ci] = r[k + 1].clone();
+                vals[ci] = std::mem::replace(&mut r[k + 1], Value::Null);
             }
             let new_id = match t.rowid_alias {
                 Some(a) if targets.contains(&a) => match apply_affinity(vals[a].clone(), Affinity::Integer) {

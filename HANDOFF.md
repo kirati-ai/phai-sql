@@ -1043,9 +1043,38 @@ statement alone inside BEGIN ... ROLLBACK):
   comparisons (each `cmp_unpacked` parses the cell's record header again), `Pager::page`'s
   RefCell and hash lookups (~15 per row), and allocations per row (the entry, the probe, the
   cell, the row's values).
-- **sprof is unreliable for this:** under it a run takes 3.3 s instead of 76 ms (not
-  understood), so its percentages may be skewed. `sprof - N 2000 --update` was added for it
+- **sprof pinned to one core is unreliable:** under it a run takes 3.3 s instead of 76 ms (the
+  sampler shares the core; see the second round below: run it unpinned). `sprof - N 2000 --update` was added for it
   anyway (`-`: bench_write's UPDATE).
 - bench_write after: WAL update 107-137 ms against SQLite's 60-63 (was 120-124), rollback update
   103-115 against 90-97. Tests: 90 pass. Clippy: no new warnings. A 10-minute soak passed in
   both modes (integrity_check ok, sums 0).
+
+### Second round: allocations and index comparisons
+
+Measured with a counting allocator, the UPDATE made 24 allocations a row (56 MB for 10,000
+rows). Changed:
+- **`locate`'s path is a fixed array** (`write::Path`, 24 steps; deeper is refused as damaged,
+  SQLite's own limit is 20), not a Vec on the heap. `locate` runs three times a row.
+- **The old cell is copied only if it has overflow pages** (`overflowing_cell`), to free them;
+  before, every replaced row and removed entry was copied just to look.
+- **An index cell already made is tried in place as it is**, copied only for `settle`.
+- **UPDATE's new row moves the SET values in** and copies only the other columns (the old name
+  was cloned and then thrown away).
+- **`||` borrows its text sides**: one string made, of the right size, not three.
+- **`cmp_unpacked` compares a first text field (UTF-8, BINARY, ascending) straight from the
+  cell** when the header size and the first serial type are one byte each; most comparisons on
+  the way down an index end there. A tie or any other shape goes the long way. Reversing its
+  answer makes 5 tests in `tests/write.rs` fail, so the tests do reach it.
+
+Now 12.5 allocations a row. The UPDATE statement alone (pinned, best of 10): 76 → 60-63 ms,
+SQLite 31-33. bench_write: WAL insert 302-327 ms (was 347-361; SQLite 286-322), rollback insert
+278-326 (was 321-336), WAL update 96-122 (was 107-137). Reads: unchanged within noise.
+
+Tests: 90 pass. Clippy: one warning fewer. A 10-minute soak passed in both modes
+(integrity_check ok, sums 0).
+
+Still slower, in the profile now: the index comparisons (still ~20% with the fast path), heap
+(~18%), the WHERE scan's eval. Not done: a last-page cache in `Pager::page` (2.9% in the
+profile). `sprof` must not be pinned to one core: its sampling thread then shares the core and
+makes the program ~45× slower, which is what made the earlier profile look wrong.
