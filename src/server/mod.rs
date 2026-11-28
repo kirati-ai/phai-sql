@@ -122,7 +122,7 @@ pub fn fuzz_input(data: &[u8]) {
         if let Ok(toks) = mysql::tokens(&sql) {
             for st in mysql::split(toks) {
                 let _ = mysql::params(&st);
-                let cx = mysql::Ctx { db: Some("db"), user: "u", conn_id: 1, last_id: 0, version: VERSION };
+                let cx = mysql::Ctx { db: Some("db"), user: "u", conn_id: 1, last_id: 0, version: VERSION, write: false };
                 let _ = mysql::translate(st, &cx);
             }
         }

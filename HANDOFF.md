@@ -2432,3 +2432,12 @@ took:
 - mysqldump.exe takes `--password` through the console's code page (a Thai password fails); the
   test uses an ASCII one for it.
 
+## 2026-11-29, early: division by zero in a write (docs/dialect.md row 5)
+
+MySQL's strict mode refuses `x / 0` in an INSERT, UPDATE or REPLACE (1365 Division by 0) and
+gives NULL in a SELECT. In those writes the server now wraps each divisor in `phai_nonzero(...)`,
+a function of phai-sql's that fails on zero (a sign, then a number, string, parameter, name,
+call or parenthesized group is the divisor; anything else is left as it was, never guessed). It
+is only in the statements the server runs, never in a stored schema. Tests: the unit test of the
+rewrite, and tests/server.rs (an INSERT with 10 / 0, an INSERT ... SELECT 1 / (2 - 2)).
+

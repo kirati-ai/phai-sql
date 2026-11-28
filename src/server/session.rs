@@ -61,6 +61,9 @@ fn mysql_error(e: &Error, db: Option<&str>) -> MyErr {
                 let col = c.rsplit('.').next().unwrap_or(&c).to_string();
                 return MyErr::new(1048, "23000", format!("Column '{col}' cannot be null"));
             }
+            if m == "Division by 0" {
+                return MyErr::new(1365, "22012", "Division by 0");
+            }
             if m.starts_with("FOREIGN KEY constraint failed") {
                 return MyErr::new(1452, "23000", "Cannot add or update a child row: a foreign key constraint fails");
             }
@@ -571,7 +574,7 @@ impl Session<'_> {
                 toks.push(st[i].clone());
                 i += 1;
             }
-            let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
+            let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
             let sqls = mysql::translate(toks, &cx).map_err(|e| mysql_error(&e, Some("information_schema")))?;
             let first = sqls[0].split_whitespace().next().unwrap_or("").to_ascii_uppercase();
             if sqls.len() != 1 || !matches!(first.as_str(), "SELECT" | "WITH") {
@@ -580,7 +583,7 @@ impl Session<'_> {
             let info = infoschema::build(&self.cfg.dir).map_err(|e| mysql_error(&e, None))?;
             return self.rows(c, &info, &sqls[0], binary.unwrap_or(&[]), more, binary.is_some(), Some("information_schema"));
         }
-        let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
+        let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
         let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         self.engine(c, &sqls, more, binary)
     }
@@ -1049,7 +1052,7 @@ impl Session<'_> {
             return Err(MyErr::new(1295, "HY000", "This command is not supported in the prepared statement protocol yet"));
         }
         let nparams = mysql::params(&st);
-        let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
+        let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
         let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         let db = self.need_db()?;
         let cols = if sqls.len() == 1 { db.describe(&sqls[0]).map_err(|e| mysql_error(&e, self.db_name.as_deref()))? } else { None };

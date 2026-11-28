@@ -236,6 +236,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) conn_id: u32,
     pub(crate) last_id: u64,
     pub(crate) version: &'a str,
+    /// The statement writes (INSERT, UPDATE, REPLACE): divisions are checked for zero.
+    pub(crate) write: bool,
 }
 
 fn lit(s: &str) -> Tok {
@@ -303,6 +305,8 @@ fn args(t: &[Tok], from: usize, to: usize) -> Vec<Vec<Tok>> {
 /// One statement of MySQL's dialect as phai-sql's statements (a CREATE TABLE with indexes
 /// inside becomes several).
 pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
+    let w0 = toks.iter().find(|t| t.k != K::Space).map(|t| t.t.to_ascii_uppercase()).unwrap_or_default();
+    let cx = &Ctx { write: matches!(w0.as_str(), "INSERT" | "UPDATE" | "REPLACE"), ..*cx };
     let mut t = expressions(toks, cx)?;
     let w = words(&t);
     let first = |n: usize| w.get(n).map(String::as_str).unwrap_or("");
@@ -346,10 +350,18 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
             return Err(unsupported("|| (in MySQL it is OR, in SQLite it joins text): write OR, or CONCAT()"));
         }
         // `/` divides as reals, as MySQL's does (7 / 2 is 3.5, not 3): `a * 1.0 / b` keeps the
-        // precedence, * and / being one level, left to right (docs/dialect.md, 4).
+        // precedence, * and / being one level, left to right (docs/dialect.md, 4). In a write,
+        // the divisor is checked too: MySQL's strict mode refuses a division by zero there (5).
         if t[i].k == K::Punct && t[i].t == "/" {
             t.splice(i..=i, [punct("*"), sp(), Tok { k: K::Num, t: "1.0".into() }, sp(), word("/")]);
             i += 5;
+            if cx.write {
+                if let Some(end) = operand_end(&t, i)? {
+                    let start = next_solid(&t, i).expect("an operand");
+                    t.insert(end, punct(")"));
+                    t.splice(start..start, [word("phai_nonzero"), punct("(")]);
+                }
+            }
             continue;
         }
         // Query cache hints (mysqldump's SELECT /*!40001 SQL_NO_CACHE */): there is no cache.
@@ -463,6 +475,33 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
         i += 1;
     }
     Ok(t)
+}
+
+/// Where the operand starting at the first solid token from `i` ends (exclusive): a sign, then a
+/// number, string, parameter, (qualified) name, a call, or a parenthesized group. None when it
+/// isn't one of these (the check is then left out, never guessed).
+fn operand_end(t: &[Tok], i: usize) -> Result<Option<usize>> {
+    let Some(mut j) = next_solid(t, i) else { return Ok(None) };
+    while t[j].k == K::Punct && (t[j].t == "-" || t[j].t == "+") {
+        let Some(n) = next_solid(t, j + 1) else { return Ok(None) };
+        j = n;
+    }
+    Ok(Some(match t[j].k {
+        K::Num | K::Str | K::Param => j + 1,
+        K::Punct if t[j].t == "(" => close_of(t, j)? + 1,
+        K::Word | K::Name => {
+            let mut end = j + 1;
+            // table.column
+            while end + 1 < t.len() && t[end].t == "." && matches!(t[end + 1].k, K::Word | K::Name) {
+                end += 2;
+            }
+            match next_solid(t, end) {
+                Some(p) if t[p].k == K::Punct && t[p].t == "(" => close_of(t, p)? + 1,
+                _ => end,
+            }
+        }
+        _ => return Ok(None),
+    }))
 }
 
 /// `INSERT ... ON DUPLICATE KEY UPDATE c = VALUES(c)` as SQLite's upsert.
@@ -781,7 +820,7 @@ mod tests {
     use super::*;
 
     fn tr(sql: &str) -> Vec<String> {
-        let cx = Ctx { db: Some("shop"), user: "root", conn_id: 7, last_id: 42, version: "8.0.0-phai-sql" };
+        let cx = Ctx { db: Some("shop"), user: "root", conn_id: 7, last_id: 42, version: "8.0.0-phai-sql", write: false };
         let mut out = Vec::new();
         for s in split(tokens(sql).unwrap()) {
             out.extend(translate(s, &cx).unwrap());
@@ -802,7 +841,8 @@ y', "col`1" FROM "t""#]);
         assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT ((a) || ( 'x') || ( b)), octet_length(n), datetime('now'), 'shop', 42"]);
         assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(name ,'; ') FROM t"]);
         assert_eq!(tr("SELECT 7 / 2, a/b"), ["SELECT 7 * 1.0 / 2, a* 1.0 /b"]);
-        let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v" };
+        assert_eq!(tr("UPDATE t SET a = b / (c - 1), d = e / -f.g, h = 1 / sum(x)"), ["UPDATE t SET a = b * 1.0 / phai_nonzero((c - 1)), d = e * 1.0 / phai_nonzero(-f.g), h = 1 * 1.0 / phai_nonzero(sum(x))"]);
+        let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
         assert!(translate(split(tokens("SELECT a || b").unwrap()).remove(0), &cx).is_err());
     }
 
@@ -816,7 +856,7 @@ y', "col`1" FROM "t""#]);
                 r#"CREATE UNIQUE INDEX "u" ON "items"("kind", "name")"#,
             ]
         );
-        let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v" };
+        let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
         for bad in ["CREATE TABLE t(a INT) ENGINE=MyISAM", "CREATE TABLE t(a TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)", "CREATE TABLE t(a INT AUTO_INCREMENT)"] {
             assert!(translate(split(tokens(bad).unwrap()).remove(0), &cx).is_err(), "{bad}");
         }

@@ -131,6 +131,8 @@ fn the_mysql_command() {
         ("INSERT INTO typed(d) VALUES ('2024-02-30')", "1292"),
         ("INSERT INTO typed(at) VALUES ('yesterday')", "1292"),
         ("INSERT INTO typed(s) VALUES ('abcd')", "1406"),
+        ("INSERT INTO typed(n) VALUES (10 / 0)", "1365"),
+        ("INSERT INTO typed(n) SELECT 1 / (2 - 2)", "1365"),
     ] {
         let e = mysql(&bin, port, Some("shop"), "ลับ-123", sql).unwrap_err();
         assert!(e.contains(code), "{sql}: {e}");
