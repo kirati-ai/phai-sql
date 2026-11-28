@@ -1307,7 +1307,7 @@ impl<'d> Compiler<'d> {
                             coll = t.coll.map_or(Coll::Binary, |c| c.0);
                             aff = t.aff;
                         }
-                        ce_args.push(t.e);
+                        ce_args.push(json_arg(&name, a, t.e));
                     }
                     if *distinct && ce_args.len() != 1 {
                         return Err(sql_err(format!("DISTINCT aggregates must have exactly one argument")));
@@ -1334,7 +1334,7 @@ impl<'d> Compiler<'d> {
                     if explicit_coll.is_none() {
                         explicit_coll = explicit(&t);
                     }
-                    ce_args.push(t.e);
+                    ce_args.push(json_arg(&name, a, t.e));
                 }
                 let name = match name.as_str() {
                     "if" => "iif".to_string(),
@@ -1381,6 +1381,17 @@ fn agg_name(e: &Expr) -> String {
             }
         }
         _ => "count".into(),
+    }
+}
+
+/// An argument of a JSON function that takes JSON from another one (json_array(json('[1]'))):
+/// marked so it goes in as JSON, as SQLite's subtype makes it (see sql/json.rs).
+fn json_arg(name: &str, a: &Expr, e: CE) -> CE {
+    let from_json = matches!(a, Expr::Func { name: f, .. } if super::json::makes_json(f));
+    if from_json && super::json::takes_json(name) {
+        CE::Func("json_sub".into(), vec![e])
+    } else {
+        e
     }
 }
 

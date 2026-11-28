@@ -206,8 +206,8 @@ the fix.
 ### Not done yet in stage 2
 
 **SQL:**
-- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), ~~RIGHT and FULL joins~~ (done 2026-11-28), ~~row values~~ (done 2026-11-28), the JSON
-  operators `->` / `->>` and json functions
+- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), ~~RIGHT and FULL joins~~ (done 2026-11-28), ~~row values~~ (done 2026-11-28), ~~the JSON
+  operators `->` / `->>` and json functions~~ (done 2026-11-28; json_each / json_tree not)
 - the 'localtime' and 'utc' modifiers, which need the time zone
 - EXPLAIN QUERY PLAN
 
@@ -1404,3 +1404,30 @@ what uses it into comparisons of the parts (`compare_rows`, `is_rows`, `row_in_s
   - WHERE with rows, IN lists and IN subqueries, row subqueries;
   - UPDATE SET of rows, and the errors.
 - 120 tests pass.
+
+## 2026-11-28: the JSON functions
+
+`src/sql/json.rs`, from sqlite.org/json1.html, checked against SQLite 3.46.
+- **Done:**
+  - json, json_valid, json_type, json_extract (one path or several), `->` and `->>`;
+  - json_array, json_object, json_array_length, json_quote;
+  - json_set / json_insert / json_replace / json_remove, json_patch (RFC 7396);
+  - the aggregates json_group_array and json_group_object.
+- **As SQLite keeps JSON:**
+  - as text, its strings and numbers as written: `json()` minifies but keeps `2.50` and
+    `A`;
+  - paths `$`, `.key`, `."key"`, `[N]`, `[#-N]`, `[#]`;
+  - `x -> 'key'` and `x -> 2` mean `$.key` and `$[2]`; a negative number is "bad JSON path";
+  - json_set and json_insert make the objects and arrays a path needs;
+  - errors "malformed JSON" and "bad JSON path: '...'".
+- **The JSON subtype.** In SQLite a value one JSON function hands straight to another goes in as
+  JSON, not as a string: `json_array(json('[1]'))` is `[[1]]`, `json_array('[1]')` is
+  `["[1]"]`. phai-sql's values have no subtype. Instead the compiler wraps such arguments in
+  `json_sub` (`exec::json_arg`), which marks the text with a leading NUL for the function
+  taking it. Which functions make JSON and which take it: `json::makes_json` / `takes_json`.
+- **Not done:**
+  - JSON5 input (SQLite reads it in json(); json_valid without flags refuses it here too);
+  - JSONB, json_each / json_tree (table-valued), json_error_position, json_pretty;
+  - a NULL label in json_group_object is left out (SQLite fails).
+- **Tests:** `tests/json.rs`, 4 tests against SQLite: reading, making, changing, and JSON in a
+  table (WHERE on `->>`, the aggregates, an UPDATE with json_set).

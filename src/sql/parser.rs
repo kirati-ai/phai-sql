@@ -989,7 +989,9 @@ impl<'a> Parser<'a> {
             if self.eat_op("||") {
                 l = Expr::Bin(BinOp::Concat, Box::new(l), Box::new(self.unary()?));
             } else if self.is_op("->") || self.is_op("->>") {
-                return Err(Error::Unsupported("JSON operators -> and ->> (a later stage)".into()));
+                let op = self.next().text;
+                let r = self.unary()?;
+                l = Expr::Func { name: op, args: vec![l, r], star: false, distinct: false };
             } else {
                 return Ok(l);
             }
