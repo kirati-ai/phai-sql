@@ -161,6 +161,10 @@ pub(crate) struct Pager {
     snaps: RefCell<Vec<Weak<SnapInner>>>,
     spill: RefCell<Spill>,
     spilling: Cell<bool>,
+    /// A statement's time limit (Database::set_time_limit): past it, reading a page fails. Looked
+    /// at every 64 pages.
+    deadline: Cell<Option<std::time::Instant>>,
+    ticks: Cell<u32>,
     /// In WAL mode: the -wal and -shm files, and the read's snapshot of them.
     wal: RefCell<Option<crate::file::wal::Wal>>,
     /// An encrypted file: pages are decrypted as they are read from the file or the WAL, and
@@ -227,6 +231,8 @@ impl Pager {
             snaps: RefCell::new(Vec::new()),
             spill: RefCell::new(Spill { to: SpillTo::Off, limit: 0, next_try: 0, journal: None, spilled: false, sub: None }),
             spilling: Cell::new(false),
+            deadline: Cell::new(None),
+            ticks: Cell::new(0),
             wal: RefCell::new(None),
             codec: None,
             ptrmap: Cell::new(0),
@@ -240,6 +246,10 @@ impl Pager {
     pub(crate) fn set_cache_pages(&self, pages: usize) {
         self.cache.borrow_mut().capacity = pages.max(READ_AHEAD as usize * 2);
         self.spill.borrow_mut().limit = pages.max(MIN_SPILL);
+    }
+
+    pub(crate) fn set_deadline(&self, d: Option<std::time::Instant>) {
+        self.deadline.set(d);
     }
 
     /// Where this write transaction's pages may spill to (set as it begins).
@@ -621,6 +631,13 @@ impl Pager {
 
     /// Page `n`, counting from 1.
     pub(crate) fn page(&self, n: u32) -> Result<Rc<[u8]>> {
+        if let Some(d) = self.deadline.get() {
+            let t = self.ticks.get().wrapping_add(1);
+            self.ticks.set(t);
+            if t % 64 == 0 && std::time::Instant::now() >= d {
+                return Err(Error::Sql("interrupted: the statement ran past this connection's time limit".into()));
+            }
+        }
         let count = self.page_count.get();
         if n == 0 || n > count {
             return Err(corrupt(format!("page {n} is outside the file's {count} pages")));

@@ -184,6 +184,22 @@ pub struct Database {
     /// Rows of rowid tables that UPDATEs (not ones inside triggers) wrote, and how many of them
     /// changed a value: counts that only grow, for the server's MySQL-style affected rows.
     pub(crate) update_rows: Cell<(u64, u64)>,
+    /// Limits for this connection (an AI's, say): most rows per answer, and time per statement.
+    max_rows: Cell<Option<usize>>,
+    time_limit: Cell<Option<std::time::Duration>>,
+    /// Safe mode, and the confirmation the person's program hands out for one DROP / ALTER /
+    /// VACUUM (the token, and whether PRAGMA phai_confirm gave it).
+    safe: Cell<bool>,
+    confirm_token: RefCell<Option<String>>,
+    confirmed: Cell<bool>,
+    /// Who the audit log names; None: no audit log.
+    audit: RefCell<Option<String>>,
+    /// Who this connection is for: the person (all), or an AI or a guest (no writes, private
+    /// columns masked; see sql/guard.rs).
+    role: Cell<Role>,
+    /// Calls of query / execute in progress: the limits are the outermost one's (the engine's
+    /// own queries inside a statement don't count rows or start a deadline of their own).
+    api_depth: Cell<u32>,
     /// Inside BEGIN ... COMMIT.
     explicit: Cell<bool>,
     /// The lock this connection holds on the file.
@@ -229,6 +245,18 @@ pub struct Database {
     temp: std::cell::OnceCell<Box<Database>>,
     /// This is such a temporary database: its tables are marked TEMP.
     is_temp: Cell<bool>,
+}
+
+/// Who a connection is for (docs/blueprint.md, "AI agents and private data").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// The person: everything.
+    Owner,
+    /// An AI agent: reads only, and private columns (`_phai_columns`) come back masked and can't
+    /// be used in conditions, orders, groups, joins or expressions.
+    Ai,
+    /// A guest: the same limits as `Ai`.
+    Guest,
 }
 
 /// One row of a table.
@@ -750,6 +778,14 @@ impl Database {
             cache_size: Cell::new(cache_size),
             last_rowid: Cell::new(0),
             update_rows: Cell::new((0, 0)),
+            max_rows: Cell::new(None),
+            time_limit: Cell::new(None),
+            safe: Cell::new(false),
+            confirm_token: RefCell::new(None),
+            confirmed: Cell::new(false),
+            audit: RefCell::new(None),
+            api_depth: Cell::new(0),
+            role: Cell::new(Role::Owner),
             read_only,
             explicit: Cell::new(false),
             held: Cell::new(Lock::None),
@@ -1169,6 +1205,58 @@ impl Database {
     /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
     /// columns' names.
     pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+        let outer = self.api_depth.get() == 0;
+        // An AI's or a guest's connection: the statement checked against the private columns'
+        // rule, and each of their values masked as the answer is made.
+        let masks = if outer && self.restricted() {
+            match crate::sql::parser::parse(sql)? {
+                crate::sql::ast::Stmt::Select(sel) => {
+                    let labels = crate::sql::guard::Labels::load(self)?;
+                    let _read = self.begin_read()?;
+                    crate::sql::guard::check_select(self, &labels, &sel)?
+                }
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let mut f = |row: &[Value]| -> bool {
+            if masks.iter().all(Option::is_none) {
+                return f(row);
+            }
+            let masked: Vec<Value> = row.iter().enumerate().map(|(i, v)| match masks.get(i) {
+                Some(Some(m)) => m.apply(v),
+                _ => v.clone(),
+            }).collect();
+            f(&masked)
+        };
+        let limit = self.max_rows.get().filter(|_| outer);
+        let mut n = 0usize;
+        let mut over = false;
+        let mut counted = |row: &[Value]| {
+            if limit.is_some_and(|m| n >= m) {
+                over = true;
+                return false;
+            }
+            n += 1;
+            f(row)
+        };
+        if outer {
+            self.pager.set_deadline(self.time_limit.get().map(|d| Instant::now() + d));
+        }
+        self.api_depth.set(self.api_depth.get() + 1);
+        let r = self.query_each_inner(sql, params, &mut counted);
+        self.api_depth.set(self.api_depth.get() - 1);
+        if outer {
+            self.pager.set_deadline(None);
+        }
+        if over {
+            return Err(Error::Sql(format!("the answer has more than {} rows, this connection's limit", limit.unwrap_or(0))));
+        }
+        r
+    }
+
+    fn query_each_inner(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
         // A SELECT run before goes straight to its kept plan: no parsing, no planning.
         if self.plans.borrow().contains_key(sql) {
             let _read = self.begin_read()?;
@@ -1242,13 +1330,152 @@ impl Database {
     /// COMMIT, ROLLBACK), separated by `;`. Outside BEGIN ... COMMIT each statement is its own
     /// transaction. Gives how many rows the last statement changed.
     pub fn execute(&self, sql: &str, params: &[Value]) -> Result<usize> {
-        crate::sql::dml::execute(self, sql, params)
+        let outer = self.api_depth.get() == 0;
+        if outer {
+            self.pager.set_deadline(self.time_limit.get().map(|d| Instant::now() + d));
+        }
+        self.api_depth.set(self.api_depth.get() + 1);
+        let r = crate::sql::dml::execute(self, sql, params);
+        self.api_depth.set(self.api_depth.get() - 1);
+        if outer {
+            self.pager.set_deadline(None);
+        }
+        r
     }
 
     /// The rowid of the last row an INSERT on this connection added (0 before any), as SQLite's
     /// `sqlite3_last_insert_rowid`: rows added by triggers don't count.
     pub fn last_insert_rowid(&self) -> i64 {
         self.last_rowid.get()
+    }
+
+    // ------------------------------------------------------------ AI agents and private data
+
+    /// At most `rows` rows per answer on this connection (None: no limit). A query that would
+    /// give more fails with an error after that many, rather than handing a part over as if it
+    /// were all.
+    pub fn set_max_rows(&self, rows: Option<usize>) {
+        self.max_rows.set(rows);
+    }
+
+    /// At most this long per statement on this connection (None: no limit). Checked as pages are
+    /// read, so a runaway join or scan stops too; a statement stopped while writing is rolled
+    /// back like any failed one.
+    pub fn set_time_limit(&self, limit: Option<std::time::Duration>) {
+        self.time_limit.set(limit);
+    }
+
+    /// Safe mode: UPDATE and DELETE without WHERE are refused, and DROP, ALTER TABLE and VACUUM
+    /// need the person's confirmation first (`confirmation_token`). SQL can turn it on
+    /// (`PRAGMA phai_safe = on`) but not off: only the program can.
+    pub fn set_safe_mode(&self, on: bool) {
+        self.safe.set(on);
+        self.confirmed.set(false);
+    }
+
+    pub fn safe_mode(&self) -> bool {
+        self.safe.get()
+    }
+
+    /// A new token for the person's program to show them. Given back by
+    /// `PRAGMA phai_confirm = '<token>'`, it allows one DROP, ALTER TABLE or VACUUM in safe mode.
+    /// Only this function makes one, so SQL alone (an AI's) can't confirm.
+    pub fn confirmation_token(&self) -> Result<String> {
+        let mut b = [0u8; 8];
+        getrandom::getrandom(&mut b).map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
+        let t: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        *self.confirm_token.borrow_mut() = Some(t.clone());
+        self.confirmed.set(false);
+        Ok(t)
+    }
+
+    /// The confirmation given, used up by the statement it allows.
+    pub(crate) fn take_confirmation(&self) -> bool {
+        self.confirmed.replace(false)
+    }
+
+    /// The audit log: each change on this connection adds a line to the table `_phai_audit`
+    /// (time, `user`, statement, rows), in the same transaction as the change (None: off). With
+    /// it on, statements can't write to `_phai_audit` themselves.
+    pub fn set_audit(&self, user: Option<&str>) {
+        *self.audit.borrow_mut() = user.map(str::to_string);
+    }
+
+    /// This connection's role (`Role::Owner` by default). Only the program sets it; SQL can't.
+    pub fn set_role(&self, role: Role) {
+        self.role.set(role);
+    }
+
+    pub fn role(&self) -> Role {
+        self.role.get()
+    }
+
+    pub(crate) fn restricted(&self) -> bool {
+        self.role.get() != Role::Owner
+    }
+
+    /// A query run for the engine itself (the labels of private columns), outside the role's
+    /// checks and the limits.
+    pub(crate) fn query_unguarded(&self, sql: &str) -> Result<QueryResult> {
+        let mut rows = Vec::new();
+        self.api_depth.set(self.api_depth.get() + 1);
+        let r = self.query_each_inner(sql, &[], &mut |r| {
+            rows.push(r.to_vec());
+            true
+        });
+        self.api_depth.set(self.api_depth.get() - 1);
+        Ok(QueryResult { columns: r?, rows })
+    }
+
+    /// Labelled columns of a table, for the role's checks on reading it whole.
+    fn has_private_columns(&self, table: &str) -> Result<bool> {
+        let labels = crate::sql::guard::Labels::load(self)?;
+        let t = self.cached_table(table);
+        Ok(t.is_some_and(|t| t.columns.iter().any(|c| labels.has(&t.name, &c.name))))
+    }
+
+    pub(crate) fn audit_user(&self) -> Option<String> {
+        self.audit.borrow().clone()
+    }
+
+    /// A copy of the database as it is now, page by page, in one read (other connections go on
+    /// reading and writing meanwhile; the copy is of one moment). The copy is a file in rollback
+    /// mode, encrypted with the same key as this one when this one is encrypted, flushed before
+    /// this returns. `dest` must not exist yet.
+    #[cfg(any(windows, unix))]
+    pub fn backup_to(&self, dest: impl AsRef<std::path::Path>) -> Result<()> {
+        let dest = dest.as_ref();
+        let out = crate::storage::FileStorage::create_new(dest)?;
+        let r = (|| -> Result<()> {
+            let _read = self.begin_read()?;
+            let ps = self.pager.page_size();
+            let n = self.pager.page_count();
+            let lock = crate::file::pager::lock_page(ps);
+            let mut at = 0u64;
+            for p in 1..=n {
+                if p == lock {
+                    at += ps as u64;
+                    continue;
+                }
+                let mut page = self.pager.page(p)?.to_vec();
+                if p == 1 {
+                    // Rollback mode (the WAL's frames are in the copy already); the size.
+                    page[18] = 1;
+                    page[19] = 1;
+                    page[28..32].copy_from_slice(&n.to_be_bytes());
+                }
+                out.write_at(at, &self.pager.to_disk(p, &page)?)?;
+                at += ps as u64;
+            }
+            out.set_len(u64::from(n) * ps as u64)?;
+            out.sync()?;
+            Ok(())
+        })();
+        drop(out);
+        if r.is_err() {
+            let _ = std::fs::remove_file(dest);
+        }
+        r
     }
 
     /// Whether this database can be written, and if not, why.
@@ -1321,6 +1548,9 @@ impl Database {
     /// Every row of a table, in rowid order (primary key order for WITHOUT ROWID), read as they
     /// are needed. The file stays locked for reading (SHARED) until the Rows is dropped.
     pub fn rows(&self, table: &str) -> Result<Rows<'_>> {
+        if self.restricted() && self.has_private_columns(table)? {
+            return Err(Error::Sql(format!("this connection may not use private data that way: {table} has private columns; read it with a query, which masks them")));
+        }
         let read = self.begin_read()?;
         let t = self.cached_table(table).ok_or_else(|| Error::NoSuchTable(table.into()))?;
         if let Some(why) = &t.unsupported {
@@ -1334,6 +1564,13 @@ impl Database {
     /// the primary key for a WITHOUT ROWID table). No affinity is applied. The file stays locked
     /// for reading until it is dropped.
     pub fn index_entries(&self, index: &str) -> Result<IndexEntries<'_>> {
+        if self.restricted() {
+            if let Some(i) = self.cached_index(index) {
+                if self.has_private_columns(&i.table)? {
+                    return Err(Error::Sql(format!("this connection may not use private data that way: the index {index} is on a table with private columns")));
+                }
+            }
+        }
         let read = self.begin_read()?;
         let i = self.cached_index(index).ok_or_else(|| Error::NoSuchTable(index.into()))?;
         if i.root == 0 {
@@ -1414,6 +1651,8 @@ impl Database {
     /// Makes the transaction's changes permanent: originals into the journal and flushed, new
     /// pages into the file and flushed, the journal deleted.
     pub(crate) fn commit(&self) -> Result<()> {
+        // A statement's time limit doesn't stop its commit halfway.
+        self.pager.set_deadline(None);
         // The TEMP tables' changes go with the transaction (in memory: nothing can half-fail).
         if let Some(t) = self.temp() {
             if t.pager.has_changes() {
@@ -1685,6 +1924,11 @@ impl Database {
     /// busy_timeout and locking_mode, each read (no value) or set, answering as SQLite does.
     pub(crate) fn pragma(&self, name: &str, value: Option<&str>) -> Result<QueryResult> {
         let one = |col: &str, v: Value| QueryResult { columns: vec![col.to_string()], rows: vec![vec![v]] };
+        // An AI's or a guest's connection reads: a pragma that sets something is refused, except
+        // turning safe mode on (the pragmas that take a table's name only read).
+        if self.restricted() && value.is_some() && !matches!(name, "table_info" | "table_xinfo" | "index_list" | "index_info" | "index_xinfo" | "foreign_key_list" | "foreign_key_check" | "integrity_check" | "quick_check") && !(name == "phai_safe" && matches!(value, Some("on" | "1" | "true" | "yes"))) {
+            return Err(Error::Sql(format!("this connection only reads: PRAGMA {name} = ... is refused")));
+        }
         let value = value.map(str::to_ascii_lowercase);
         let number = |v: &str| v.parse::<i64>().map_err(|_| Error::Sql(format!("{name}: {v} is not a number")));
         match name {
@@ -1758,6 +2002,31 @@ impl Database {
                     return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
                 }
                 Ok(one("cache_size", Value::Integer(self.cache_size.get())))
+            }
+            "phai_safe" => {
+                if let Some(v) = value.as_deref() {
+                    match v {
+                        "1" | "on" | "true" | "yes" => self.safe.set(true),
+                        "0" | "off" | "false" | "no" if self.safe.get() => {
+                            return Err(Error::Sql("safe mode is turned off by the program (Database::set_safe_mode), not by SQL".into()));
+                        }
+                        _ => {}
+                    }
+                    return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
+                }
+                Ok(one("phai_safe", Value::Integer(self.safe.get() as i64)))
+            }
+            "phai_confirm" => {
+                // The token as written (the value above is lower-cased; tokens are lower-case hex).
+                let given = value.as_deref().map(|v| v.trim_matches('\'').trim_matches('"').to_string());
+                let kept = self.confirm_token.borrow_mut().take();
+                match (given, kept) {
+                    (Some(g), Some(k)) if g == k => {
+                        self.confirmed.set(true);
+                        Ok(QueryResult { columns: Vec::new(), rows: Vec::new() })
+                    }
+                    _ => Err(Error::Sql("phai_confirm: not the token the person's program gave (each token works once)".into())),
+                }
             }
             "busy_timeout" => {
                 if let Some(v) = value.as_deref() {

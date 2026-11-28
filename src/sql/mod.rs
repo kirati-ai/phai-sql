@@ -12,6 +12,7 @@ pub(crate) mod fkey;
 pub(crate) mod integrity;
 pub(crate) mod joinorder;
 pub(crate) mod func;
+pub(crate) mod guard;
 pub(crate) mod json;
 pub(crate) mod lexer;
 pub(crate) mod parser;

@@ -47,12 +47,70 @@ pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usiz
     let stmts = parsed(db, sql)?;
     let mut changed = 0;
     for st in stmts.iter() {
-        changed = run_one(db, st, params)?;
+        changed = run_one(db, st, params, sql)?;
     }
     Ok(changed)
 }
 
-fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
+/// The table a change statement writes to, if it names one.
+fn target(st: &Stmt) -> Option<&str> {
+    match st {
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => Some(table),
+        Stmt::Drop { kind: DropKind::Table, name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// Safe mode and the audit log's own rules, before a statement runs (docs/blueprint.md, "AI
+/// agents and private data").
+fn guard(db: &Database, st: &Stmt) -> Result<()> {
+    // An AI's or a guest's connection reads, and nothing else (its transactions and savepoints
+    // are harmless: they hold no change).
+    if db.restricted() && !matches!(st, Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) | Stmt::Pragma { .. } | Stmt::Begin | Stmt::Commit | Stmt::Rollback | Stmt::Savepoint(_) | Stmt::Release(_) | Stmt::RollbackTo(_)) {
+        return Err(sql_err("this connection only reads: the statement is refused"));
+    }
+    if db.audit_user().is_some() && target(st).is_some_and(|t| t.eq_ignore_ascii_case(AUDIT_TABLE)) {
+        return Err(sql_err(format!("{AUDIT_TABLE} is written only by phai-sql itself, one line per change")));
+    }
+    if !db.safe_mode() {
+        return Ok(());
+    }
+    match st {
+        Stmt::Update { filter: None, from: None, table, .. } => Err(sql_err(format!("safe mode: an UPDATE of {table} without WHERE is refused (it would change every row)"))),
+        Stmt::Delete { filter: None, table, .. } => Err(sql_err(format!("safe mode: a DELETE from {table} without WHERE is refused (it would delete every row)"))),
+        Stmt::Drop { .. } | Stmt::AddColumn { .. } | Stmt::RenameTable { .. } | Stmt::RenameColumn { .. } | Stmt::DropColumn { .. } | Stmt::Vacuum(_) => {
+            if db.take_confirmation() {
+                Ok(())
+            } else {
+                let what = match st {
+                    Stmt::Drop { .. } => "DROP",
+                    Stmt::Vacuum(_) => "VACUUM",
+                    _ => "ALTER TABLE",
+                };
+                Err(sql_err(format!("safe mode: {what} needs the person's confirmation first (PRAGMA phai_confirm = '<the token their program shows>')")))
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) const AUDIT_TABLE: &str = "_phai_audit";
+
+/// The audit log's line for a change, in the same transaction as the change: a rolled-back
+/// change leaves none.
+fn audit(db: &Database, w: &W, sql: &str, rows: usize) -> Result<()> {
+    let Some(user) = db.audit_user() else { return Ok(()) };
+    if db.cached_table(AUDIT_TABLE).is_none() {
+        let create = parsed(db, &format!("CREATE TABLE IF NOT EXISTS {AUDIT_TABLE}(id INTEGER PRIMARY KEY, at TEXT NOT NULL, user TEXT, statement TEXT NOT NULL, rows INTEGER NOT NULL)"))?;
+        w.change(&create[0], &[])?;
+    }
+    let ins = parsed(db, &format!("INSERT INTO {AUDIT_TABLE}(at, user, statement, rows) VALUES (strftime('%Y-%m-%d %H:%M:%f', 'now'), ?1, ?2, ?3)"))?;
+    w.change(&ins[0], &[Value::Text(user), Value::Text(sql.to_string()), Value::Integer(rows as i64)])?;
+    Ok(())
+}
+
+fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usize> {
+    guard(db, st)?;
     match st {
         Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) => {
             let _read = db.begin_read()?;
@@ -141,13 +199,13 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             // foreign keys are on (they are checked when the statement ends).
             // Outside BEGIN ... COMMIT the statement is the transaction, and a failure rolls all of
             // it back: no record is needed (and a big statement doesn't copy pages for one).
-            let undoable = db.fk_on.get() || !w.single_row_insert(change, params);
+            let undoable = db.fk_on.get() || db.audit_user().is_some() || !w.single_row_insert(change, params);
             if undoable && db.in_explicit() {
                 db.begin_statement();
             }
             db.fk_statement.set(0);
             let deferred_before = db.fk_deferred.get();
-            let r = w.change(change, params).and_then(|n| super::fkey::statement_end(db).map(|()| n));
+            let r = w.change(change, params).and_then(|n| super::fkey::statement_end(db).map(|()| n)).and_then(|n| audit(db, &w, sql, n).map(|()| n));
             // RAISE(ROLLBACK | FAIL, msg) from a trigger: as OR ROLLBACK / OR FAIL would end it.
             let (r, raised) = match r {
                 Err(Error::Sql(m)) if m.starts_with(super::trigger::ROLLBACK) => (Err(Error::Sql(m[super::trigger::ROLLBACK.len()..].to_string())), Some(Conflict::Rollback)),

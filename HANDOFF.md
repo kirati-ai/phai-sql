@@ -2288,3 +2288,76 @@ whole, as for any free space that doesn't add up), and a block under 4 bytes is 
 Windows' fail-fast abort kept libFuzzer from saving the input, so the fix comes from reading the
 code; the `file` target was started again on the fixed build. Soak after the fix: 10 minutes, OK.
 
+## 2026-11-28, night: data safety for AI agents, the first four parts
+
+Item 2 of "Next, in this order" (docs/blueprint.md, "AI agents and private data"). Done: limits,
+safe mode, the audit log, the backup. Not yet: column labels and masking, the role `ai`, *Share
+a copy*.
+
+- **Limits per connection** (`Database::set_max_rows`, `set_time_limit`; memory for sorts was
+  already `set_temp_memory`):
+  - An answer with more rows than the limit fails with an error after that many rows, rather
+    than handing over a part as if it were all.
+  - The time limit is looked at as pages are read (every 64 pages, in `Pager::page`), so a
+    runaway join or scan stops too; a write stopped halfway is rolled back like any failed
+    statement. A commit, once started, isn't cut by it.
+  - Both apply to the outermost query or statement only: the engine's own queries inside a
+    statement (a CHECK, a generated column) don't count rows or start a clock of their own.
+- **Safe mode** (`Database::set_safe_mode`, `PRAGMA phai_safe`): UPDATE and DELETE without WHERE
+  are refused; DROP, ALTER TABLE and VACUUM need the person's confirmation. The program asks
+  `Database::confirmation_token()` for a token, shows it to the person, and the statement after
+  `PRAGMA phai_confirm = '<token>'` is allowed; a token works once. SQL can turn safe mode on
+  but not off, and can't make a token: an AI that only has SQL can't get past it.
+- **The audit log** (`Database::set_audit(Some(user))`): each change statement on the connection
+  adds a line to `_phai_audit(id, at, user, statement, rows)`, inside the same statement, so a
+  rolled-back change or a failed statement leaves no line. While it is on, statements can't
+  insert into, change, delete from or drop `_phai_audit`. (Another SQLite program still can: the
+  blueprint's "a record, not a proof" without the server.)
+- **`Database::backup_to(path)`**: the database as it is at one moment, page by page inside one
+  read (WAL frames included), written as a rollback-mode file, encrypted with the same key when
+  the database is, flushed; it never writes over an existing file.
+
+Tests: `tests/ai_safety.rs` (each limit, every refused statement of safe mode and the one-time
+token, the audit log's lines through rollbacks and failures, **the audit log through a power cut
+at every write with a 10-page cache** - the rows and the log are both from before or both from
+after - and backups in rollback, WAL and encrypted mode, read by SQLite or opened with the key).
+
+## 2026-11-28, night: private columns, masking, and the roles `ai` and `guest`
+
+The rest of the blueprint's table, as its review decided (`src/sql/guard.rs`):
+- **Labels:** the table `_phai_columns("table", "column", label, mask)`. `label` is `personal` or
+  `secret`; `mask` is `phone` (081*****78), `national_id` (1*********123), `email`
+  (s***@example.co.th), `address` (*** กรุงเทพ 10110: the last two words), `keep:H,T` (first H,
+  last T characters), or nothing (`***`). `secret` is always `***`. A mask never shows more than
+  half of a value. Only the rule is stored; the real value stays in the file.
+- **Roles** (`Database::set_role(Role::Ai | Role::Guest | Role::Owner)`, only from the program):
+  for `Ai` and `Guest`:
+  - every write is refused (INSERT, UPDATE, DELETE, REPLACE, CREATE, DROP, ALTER, VACUUM, REINDEX,
+    RETURNING, a pragma that sets something), and the file is left as it was;
+  - a labelled column may appear only bare in the statement's own select list (or through `*`),
+    and comes back masked; anywhere else - WHERE, HAVING, ORDER BY (by name, position or alias),
+    GROUP BY, a join, DISTINCT, UNION / EXCEPT / INTERSECT, inside any expression, function,
+    aggregate, window, CASE, CAST, COLLATE or subquery, a CTE, a view that reads it,
+    a table-valued function - the whole statement is refused, naming the column;
+  - a name that might be a labelled column counts as one; `*` over a table with labelled columns
+    is refused where this check can't be sure which column is which (NATURAL / USING joins, a
+    subquery in FROM);
+  - `_phai_audit` can't be read (it holds statements as written, values and all), nor the rows
+    or index entries of a table with labelled columns through `Database::rows` /
+    `index_entries`.
+- Checked when the statement arrives, on phai-sql's own parse of it, before it is planned.
+- Not done: the owner's per-column exact-match exception with a rate limit; *Share a copy*;
+  column encryption (later, by the blueprint).
+
+The blueprint's "safe when", as tests (`tests/ai_masking.rs`):
+- an `ai` connection tries 24 kinds of write: each refused, the file's contents unchanged;
+- 49 ways of using a private column, and every function the engine has applied to one: each
+  refused;
+- every answer and every error is searched for the real values (any 6 digits in a row of a phone
+  or ID number, an e-mail's name, an address's house and street, the secret notes): none comes
+  back.
+
+Both soaked (10 minutes, rollback and WAL, phai-sql's writers with `SOAK_CACHE=10`): OK. The whole
+suite (37 test binaries) passes. Fuzzing, one hour each with nothing found: `sql` 49,081 inputs,
+`sidecar` 11,117, `mysql` 574,481.
+
