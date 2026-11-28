@@ -381,7 +381,7 @@ Next, if more speed is wanted:
 
 **Tables and indexes it refuses to write rather than get wrong:**
 - WITHOUT ROWID tables
-- tables with triggers, partial indexes or indexes on expressions
+- tables with triggers (~~partial indexes or indexes on expressions~~: done 2026-11-28)
 - auto-vacuum files
 
 **Constraints:** ~~foreign keys are not enforced~~: done 2026-11-28, see the end of this file.
@@ -1431,3 +1431,32 @@ what uses it into comparisons of the parts (`compare_rows`, `is_rows`, `row_in_s
   - a NULL label in json_group_object is left out (SQLite fails).
 - **Tests:** `tests/json.rs`, 4 tests against SQLite: reading, making, changing, and JSON in a
   table (WHERE on `->>`, the aggregates, an UPDATE with json_set).
+
+## 2026-11-28: partial indexes and indexes on expressions, written
+
+Tables with them could only be read before; now they can be written too (`dml.rs`: `Computed`,
+`index_parts`, `computed_index`, `ix_key`).
+- **How an entry is made.** Such an index is read from its CREATE INDEX: each term's text,
+  COLLATE and DESC, and its WHERE. A SELECT of the terms (and the WHERE) is made over the row,
+  with the row's values as parameters named as the table's columns. `ix_key` runs it for each
+  row written or removed. A partial index whose WHERE doesn't take the row gets no entry.
+- **One way for every use.** Adding and removing entries, the UNIQUE checks (INSERT, UPDATE,
+  REPLACE, upsert, CREATE UNIQUE INDEX over rows already there) all go through `ix_key`. A
+  partial UNIQUE index only checks the rows it holds.
+- **Collations:** a term's COLLATE, else a plain column's own, else BINARY. REAL columns store
+  whole numbers as integers in these indexes too.
+- **Errors as SQLite's:**
+  - "UNIQUE constraint failed: t.col" for plain columns, "index 'name'" for an index on
+    expressions;
+  - an unknown function or column in the terms fails at CREATE INDEX.
+- **Reading:** the planner still uses neither kind (it doesn't prove a WHERE implies a partial
+  index's). Queries are right, just not sped up by them.
+- **Speed:** each row written runs a planned SELECT per such index (not kept between rows).
+- **Tests:** `tests/indexes.rs`, 2 tests against SQLite. integrity_check checks every index's
+  entries against the table. They cover:
+  - partial indexes, UNIQUE among one customer's open orders;
+  - UPDATE moving rows in and out, and REPLACE;
+  - CREATE INDEX over rows already there;
+  - indexes on lower(), substr() and arithmetic, NOCASE, a partial one on an expression;
+  - their errors.
+- 125 tests pass (23 binaries).

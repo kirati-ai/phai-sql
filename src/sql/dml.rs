@@ -239,13 +239,89 @@ const ROWID_COL: usize = usize::MAX;
 
 /// An index of a table, as writing needs it.
 struct Ix {
+    name: String,
     root: u32,
     cols: Vec<usize>,
+    /// An index on expressions, or a partial one (with WHERE): the entry's values are worked out
+    /// from the row (see `Computed`), and a partial index holds only the rows its WHERE takes.
+    computed: Option<Rc<Computed>>,
     /// Which of the entry's values are in REAL columns (stored as integers when whole).
     reals: Vec<bool>,
     colls: Vec<Coll>,
     descs: Vec<bool>,
     unique: bool,
+}
+
+/// How an index on expressions or a partial index gets an entry from a row: a SELECT of its
+/// terms (then, partial, its WHERE) over the row, its values as parameters named as the table's
+/// columns (and rowid / oid / _rowid_ where no column takes the name).
+struct Computed {
+    sql: String,
+    partial: bool,
+    rowids: usize,
+    /// The terms as written (for the UNIQUE error's wording).
+    terms: Vec<String>,
+}
+
+/// An index term: its text, its COLLATE, and whether it is DESC.
+type Term = (String, Option<String>, bool);
+
+/// An index's terms and WHERE from its CREATE INDEX.
+fn index_parts(sql: &str) -> Result<(Vec<Term>, Option<String>)> {
+    let toks = tokenize(sql)?;
+    let word = |i: usize, w: &str| toks.get(i).is_some_and(|t| t.k == K::Word && t.text.eq_ignore_ascii_case(w));
+    let op = |i: usize, o: &str| toks.get(i).is_some_and(|t| t.k == K::Op && t.text == o);
+    let on = (0..toks.len()).find(|&i| word(i, "ON")).ok_or_else(|| sql_err("an index without ON"))?;
+    let mut open = on + 2;
+    if op(on + 2, ".") {
+        open = on + 4;
+    }
+    if !op(open, "(") {
+        return Err(sql_err("an index without its columns"));
+    }
+    let mut depth = 0;
+    let mut close = toks.len();
+    let mut items = Vec::new();
+    let mut start = open + 1;
+    for i in open..toks.len() {
+        if op(i, "(") {
+            depth += 1;
+        } else if op(i, ")") {
+            depth -= 1;
+            if depth == 0 {
+                close = i;
+                items.push((start, i));
+                break;
+            }
+        } else if depth == 1 && op(i, ",") {
+            items.push((start, i));
+            start = i + 1;
+        }
+    }
+    let mut out = Vec::new();
+    for (a, mut b) in items {
+        let mut desc = false;
+        if b > a && (word(b - 1, "DESC") || word(b - 1, "ASC")) {
+            desc = word(b - 1, "DESC");
+            b -= 1;
+        }
+        let mut coll = None;
+        if b >= a + 2 && word(b - 2, "COLLATE") {
+            coll = Some(toks[b - 1].text.clone());
+            b -= 2;
+        }
+        if b <= a {
+            return Err(sql_err("an index term is empty"));
+        }
+        out.push((sql[toks[a].start..toks[b - 1].end].to_string(), coll, desc));
+    }
+    let filter = if word(close + 1, "WHERE") {
+        let end = toks.iter().rposition(|t| !(t.k == K::Op && t.text == ";") && t.k != K::End).map_or(sql.len(), |i| toks[i].end);
+        Some(sql[toks[close + 2].start..end].to_string())
+    } else {
+        None
+    };
+    Ok((out, filter))
 }
 
 /// Two index entries in index order: each column with its collation (DESC reversed), then the
@@ -476,8 +552,11 @@ pub(super) struct W<'d> {
     /// The statement's RETURNING, and the rows it has given so far.
     pub(super) ret: RefCell<Option<Returning>>,
     /// The INSERT's ON CONFLICT clauses: its table, the clauses, the table's alias.
-    upsert: RefCell<Option<Rc<(String, Vec<Upsert>, Option<String>)>>>,
+    upsert: RefCell<Option<Rc<UpsertOf>>>,
 }
+
+/// An INSERT's ON CONFLICT clauses: its table, the clauses, and the table's alias.
+type UpsertOf = (String, Vec<Upsert>, Option<String>);
 
 /// RETURNING: a SELECT of its expressions over one row (the row's values as parameters, named as
 /// the table's columns), run on each row the statement changes.
@@ -576,7 +655,8 @@ impl<'d> W<'d> {
         let t = &info.t;
         let mut out = vec![vec![t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone())]];
         for ix in info.ixs.iter().filter(|i| i.unique) {
-            out.push(ix.cols.iter().map(|&c| t.columns[c].name.clone()).collect());
+            // An index on expressions can't be an ON CONFLICT target by column names.
+            out.push(if ix.computed.is_some() { Vec::new() } else { ix.cols.iter().map(|&c| t.columns[c].name.clone()).collect() });
         }
         out
     }
@@ -599,7 +679,7 @@ impl<'d> W<'d> {
             first = Some((0, rowid));
         } else {
             for (k, ix) in info.ixs.iter().filter(|i| i.unique).enumerate() {
-                let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+                let Some(key) = self.ix_key(ix, vals, rowid)? else { continue };
                 if let Some(&hit) = self.conflicts(ix, &key, None)?.first() {
                     first = Some((k + 1, hit));
                     break;
@@ -822,12 +902,16 @@ impl<'d> W<'d> {
             return Err(Error::Unsupported("indexes on WITHOUT ROWID tables (a later stage)".into()));
         }
         let (cols, partial) = schema::parse_index(sql);
-        let Some(cols) = cols else { return Err(Error::Unsupported("indexes on expressions (a later stage)".into())) };
-        if partial {
-            return Err(Error::Unsupported("partial indexes (a later stage)".into()));
-        }
-        let mut ix = Ix { root: 0, cols: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique };
-        for c in &cols {
+        let mut ix = match (cols, partial) {
+            (Some(_), false) => Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique },
+            _ => {
+                let ix = self.computed_index(&t, name, 0, sql, unique)?;
+                // Its terms must make sense for the table (an unknown column fails here).
+                self.ix_key(&ix, &vec![Value::Null; t.columns.len()], 0)?;
+                ix
+            }
+        };
+        for c in schema::parse_index(sql).0.filter(|_| ix.computed.is_none()).unwrap_or_default() {
             let ci = t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(&c.name)).ok_or_else(|| sql_err(format!("no such column: {}", c.name)))?;
             ix.cols.push(ci);
             ix.reals.push(t.columns[ci].affinity == Affinity::Real);
@@ -848,7 +932,9 @@ impl<'d> W<'d> {
         };
         for (rowid, vals) in rows {
             if unique {
-                let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+                let Some(key) = self.ix_key(&ix, &vals, rowid)? else {
+                    continue;
+                };
                 if !self.conflicts(&ix, &key, None)?.is_empty() {
                     return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(&t, &ix))));
                 }
@@ -1001,8 +1087,10 @@ impl<'d> W<'d> {
     fn indexes(&self, t: &Table) -> Result<Vec<Ix>> {
         let mut out = Vec::new();
         for ix in self.db.schema().indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
-            if ix.partial {
-                return Err(Error::Unsupported(format!("table {} has a partial index ({}), which this stage doesn't keep", t.name, ix.name)));
+            if let (Some(sql), true) = (&ix.sql, ix.partial || ix.columns.is_none()) {
+                let unique = sql.trim_start().to_ascii_uppercase().starts_with("CREATE UNIQUE");
+                out.push(self.computed_index(t, &ix.name, ix.root, sql, unique)?);
+                continue;
             }
             let (names, descs, colls_named): (Vec<String>, Vec<bool>, Vec<Option<String>>) = match &ix.columns {
                 Some(cs) => (cs.iter().map(|c| c.name.clone()).collect(), cs.iter().map(|c| c.desc).collect(), cs.iter().map(|c| c.collation.clone()).collect()),
@@ -1023,27 +1111,92 @@ impl<'d> W<'d> {
             }
             let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().starts_with("CREATE UNIQUE"));
             let reals = cols.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
-            out.push(Ix { root: ix.root, cols, reals, colls, descs, unique });
+            out.push(Ix { name: ix.name.clone(), root: ix.root, cols, computed: None, reals, colls, descs, unique });
         }
         Ok(out)
     }
 
+    /// An index on expressions, or a partial one, from its CREATE INDEX.
+    fn computed_index(&self, t: &Table, name: &str, root: u32, sql: &str, unique: bool) -> Result<Ix> {
+        let (terms, filter) = index_parts(sql)?;
+        let col_of = |text: &str| -> Option<usize> {
+            let toks = tokenize(text).ok()?;
+            let [one] = toks.iter().filter(|x| x.k != K::End).collect::<Vec<_>>()[..] else { return None };
+            if !matches!(one.k, K::Word | K::Quoted) {
+                return None;
+            }
+            t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&one.text))
+        };
+        let mut reals = Vec::new();
+        let mut colls = Vec::new();
+        let mut descs = Vec::new();
+        let mut exprs = Vec::new();
+        for (text, coll, desc) in &terms {
+            let col = col_of(text);
+            reals.push(col.is_some_and(|c| t.columns[c].affinity == Affinity::Real));
+            let named = coll.as_deref().or(col.and_then(|c| t.columns[c].collation.as_deref())).unwrap_or("BINARY");
+            colls.push(Coll::from_name(named).ok_or_else(|| sql_err(format!("no such collation sequence: {named}")))?);
+            descs.push(*desc);
+            exprs.push(text.clone());
+        }
+        if let Some(f) = &filter {
+            exprs.push(format!("({f})"));
+        }
+        let cols: Vec<String> = t.columns.iter().map(|c| quote(&c.name)).collect();
+        let mut inner: Vec<String> = cols.iter().enumerate().map(|(i, c)| format!("?{} AS {c}", i + 1)).collect();
+        let free: Vec<&str> = ["rowid", "oid", "_rowid_"].into_iter().filter(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n))).collect();
+        for (k, n) in free.iter().enumerate() {
+            inner.push(format!("?{} AS {n}", cols.len() + 1 + k));
+        }
+        let select = format!("SELECT {} FROM (SELECT {}) AS {}", exprs.join(", "), inner.join(", "), quote(&t.name));
+        let computed = Computed { sql: select, partial: filter.is_some(), rowids: free.len(), terms: terms.iter().map(|(t, _, _)| t.clone()).collect() };
+        Ok(Ix { name: name.to_string(), root, cols: Vec::new(), computed: Some(Rc::new(computed)), reals, colls, descs, unique })
+    }
+
+    /// An index's key for a row: its columns' values, or (an index on expressions, a partial
+    /// index) worked out from the row. None: a partial index leaves the row out.
+    fn ix_key(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<Option<Vec<Value>>> {
+        let Some(c) = &ix.computed else { return Ok(Some(ix.cols.iter().map(|&k| vals[k].clone()).collect())) };
+        let mut params = vals.to_vec();
+        params.extend(std::iter::repeat_n(Value::Integer(rowid), c.rowids));
+        let stmts = parsed(self.db, &c.sql)?;
+        let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("an index's terms")) };
+        let mut rows = super::exec::select_rows(self.db, sel, &params)?;
+        let mut key = rows.pop().ok_or_else(|| sql_err("an index's terms gave no row"))?;
+        if c.partial {
+            let take = key.pop().unwrap_or(Value::Null);
+            if truth(&take) != Some(true) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(key))
+    }
+
     fn ix_cols(&self, t: &Table, ix: &Ix) -> String {
+        // SQLite names the columns, or for an index on expressions the index itself.
+        if let Some(c) = &ix.computed {
+            let plain = |text: &String| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(text.trim_matches('"'))).map(|c| c.name.clone());
+            return match c.terms.iter().map(plain).collect::<Option<Vec<_>>>() {
+                Some(names) => names.iter().map(|n| format!("{}.{n}", t.name)).collect::<Vec<_>>().join(", "),
+                None => format!("index '{}'", ix.name),
+            };
+        }
         ix.cols.iter().map(|&c| format!("{}.{}", t.name, t.columns[c].name)).collect::<Vec<_>>().join(", ")
     }
 
-    fn entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Vec<u8> {
+    fn entry(&self, key: &[Value], ix: &Ix, rowid: i64) -> Vec<u8> {
         let r = Value::Integer(rowid);
-        let k = ix.cols.len();
-        record::encode_fields(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
+        let k = key.len();
+        record::encode_fields(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
     }
 
     fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
+        let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
         // The entry made inside its cell's bytes, and parsed once for the many comparisons on
         // the way down (each then reads only the cell's side).
         let r = Value::Integer(rowid);
-        let k = ix.cols.len();
-        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false));
+        let k = key.len();
+        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false));
         let e = &cell[at..];
         let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
         let enc = self.enc;
@@ -1053,7 +1206,8 @@ impl<'d> W<'d> {
     }
 
     fn remove_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
-        let e = self.entry(ix, vals, rowid);
+        let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
+        let e = self.entry(&key, ix, rowid);
         // Parsed once, as for add_entry.
         let probe: Vec<record::Raw> = record::RawIter::new(&e)?.collect::<Result<_>>()?;
         let enc = self.enc;
@@ -1117,7 +1271,7 @@ impl<'d> W<'d> {
     fn delete_with(&self, t: &Table, ixs: &[Ix], rowid: i64, vals: &[Value]) -> Result<bool> {
         let pending = self.fk_delete(t, vals, rowid)?;
         for ix in ixs {
-            self.remove_entry(ix, &vals, rowid)?;
+            self.remove_entry(ix, vals, rowid)?;
         }
         let done = self.tree(t.root, false).delete_row(rowid)?;
         self.fk_actions(pending)?;
@@ -1207,7 +1361,7 @@ impl<'d> W<'d> {
             }
         }
         for ix in ixs.iter().filter(|i| i.unique) {
-            let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+            let Some(key) = self.ix_key(ix, vals, rowid)? else { continue };
             let hits = self.conflicts(ix, &key, own)?;
             if !hits.is_empty() {
                 match conflict {
