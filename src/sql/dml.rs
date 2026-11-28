@@ -1582,6 +1582,17 @@ impl<'d> W<'d> {
     fn delete(&self, table: &str, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
         let info = self.info(table)?;
         let (t, ixs) = (&info.t, &info.ixs);
+        // DELETE without WHERE (nor RETURNING, nor foreign keys to keep): the table and its
+        // indexes emptied page by page, not row by row, as SQLite's truncate optimization does.
+        let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
+        if filter.is_none() && self.ret.borrow().is_none() && !fks {
+            let n = Scan::new(self.db.pager(), self.usable, t.root, false).count();
+            self.tree(t.root, false).clear()?;
+            for ix in ixs {
+                self.tree(ix.root, true).clear()?;
+            }
+            return Ok(n);
+        }
         let mut n = 0;
         // Deleting a row deletes no other: the values read by the WHERE scan still hold.
         let whole = t.columns.iter().all(|c| c.generated.is_none());

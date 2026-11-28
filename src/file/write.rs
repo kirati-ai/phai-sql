@@ -1193,6 +1193,24 @@ impl<'a> Tree<'a> {
     }
 
     /// Frees every page of the tree (DROP).
+    /// Every page but the root freed, and the root left an empty leaf: DELETE without WHERE
+    /// (SQLite's truncate optimization).
+    pub(crate) fn clear(&self) -> Result<()> {
+        let n = self.read(self.root)?;
+        for c in &n.cells {
+            if n.leaf || self.index {
+                self.free_overflow(c, n.leaf)?;
+            }
+            if !n.leaf {
+                Tree::new(self.pager, self.usable, be32(c, 0), self.index).free_all()?;
+            }
+        }
+        if !n.leaf {
+            Tree::new(self.pager, self.usable, n.right, self.index).free_all()?;
+        }
+        self.init_root(self.root)
+    }
+
     pub(crate) fn free_all(&self) -> Result<()> {
         let mut todo = vec![self.root];
         let mut seen = 0u32;

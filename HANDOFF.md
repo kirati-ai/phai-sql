@@ -388,7 +388,7 @@ Next, if more speed is wanted:
 
 **Speed and memory:**
 - `CREATE INDEX` inserts entries one by one. The blueprint's bottom-up build would be faster.
-- `DELETE` without WHERE deletes row by row.
+- ~~`DELETE` without WHERE deletes row by row~~: done 2026-11-28 (`Tree::clear`).
 
 **Locks:** done in stage 4.
 
@@ -1460,3 +1460,13 @@ Tables with them could only be read before; now they can be written too (`dml.rs
   - indexes on lower(), substr() and arithmetic, NOCASE, a partial one on an expression;
   - their errors.
 - 125 tests pass (23 binaries).
+
+## 2026-11-28: DELETE without WHERE, emptied at once
+
+SQLite's truncate optimization: `DELETE FROM t` with no WHERE and no RETURNING empties the table
+and each of its indexes with `Tree::clear`. That frees every page but the root, which becomes an
+empty leaf, and the count of rows is the change count, as in SQLite. With foreign keys on and the
+table in one, rows still go one by one, so the actions and counts happen.
+Test: `tests/more_dml.rs` `delete_without_where`. It checks the count and the file against
+SQLite, and a power cut at every write, after which the file holds every row or none and passes
+integrity_check.

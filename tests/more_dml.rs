@@ -65,3 +65,54 @@ fn or_fail_and_or_rollback() {
     p.same("SELECT * FROM t ORDER BY id");
     p.finish();
 }
+
+/// DELETE without WHERE empties the table and its indexes at once (SQLite's truncate
+/// optimization): the count it gives, the file, and a power cut at each of its writes.
+#[test]
+fn delete_without_where() {
+    let p = Pair::new("truncate");
+    p.run("CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v BLOB); CREATE INDEX t_k ON t(k); CREATE UNIQUE INDEX t_kv ON t(k, id)");
+    p.run("INSERT INTO t(k, v) VALUES ('ก', zeroblob(5000)), ('ข', x'01')");
+    for _ in 0..10 {
+        p.run("INSERT INTO t(k, v) SELECT k || id, v FROM t");
+    }
+    let n = p.db.execute("DELETE FROM t", &[]).unwrap();
+    let m = p.c.execute("DELETE FROM t", []).unwrap();
+    assert_eq!(n, m);
+    p.same("SELECT count(*) FROM t");
+    p.run("INSERT INTO t(k) VALUES ('again')");
+    p.same("SELECT * FROM t");
+    p.finish();
+
+    // A power cut at each write: the rows all there, or none.
+    let base = common::temp("truncate-crash-base");
+    {
+        let db = phai_sql::Database::create(&base).unwrap();
+        db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v BLOB); CREATE INDEX t_k ON t(k)", &[]).unwrap();
+        for i in 0..200 {
+            db.execute("INSERT INTO t(k, v) VALUES (?, zeroblob(?))", &[phai_sql::Value::Text(format!("ค{i}")), phai_sql::Value::Integer(i * 37 % 3000)]).unwrap();
+        }
+    }
+    let before = common::contents(&base);
+    let mut cut_at = 0u64;
+    loop {
+        let f = common::temp("truncate-crash-run");
+        std::fs::copy(&base, &f).unwrap();
+        let db = phai_sql::Database::open_writable(&f).unwrap();
+        phai_sql::testing::crash_after(Some(cut_at));
+        let r = db.execute("DELETE FROM t", &[]);
+        let crashed = phai_sql::testing::has_crashed();
+        phai_sql::testing::crash_after(None);
+        drop(db);
+        common::integrity(&f);
+        let got = common::contents(&f);
+        if !crashed {
+            assert_eq!(r.unwrap(), 200);
+            assert_eq!(got, vec!["table t".to_string()]);
+            break;
+        }
+        assert!(got == before || got == vec!["table t".to_string()], "cut at write {cut_at}");
+        cut_at += 1;
+    }
+    assert!(cut_at > 3);
+}
