@@ -109,8 +109,25 @@ fn audit(db: &Database, w: &W, sql: &str, rows: usize) -> Result<()> {
     Ok(())
 }
 
+/// `COLLATE THAI` stored in a table or an index: refused. SQLite has no THAI collation, so it
+/// could neither check such a file (integrity_check) nor write to it; THAI is for queries.
+fn no_thai_in_schema(st: &Stmt) -> Result<()> {
+    let text = match st {
+        Stmt::CreateTable { sql, .. } | Stmt::CreateIndex { sql, .. } => sql.as_str(),
+        Stmt::AddColumn { column, .. } => column.as_str(),
+        _ => return Ok(()),
+    };
+    let toks = tokenize(text).unwrap_or_default();
+    let thai = toks.windows(2).any(|w| w[0].k == K::Word && w[0].text.eq_ignore_ascii_case("COLLATE") && matches!(w[1].k, K::Word | K::Quoted) && w[1].text.eq_ignore_ascii_case("THAI"));
+    if thai {
+        return Err(Error::Unsupported("COLLATE THAI in a table or index: SQLite has no THAI collation, so it couldn't check or write the file; use it in queries (ORDER BY name COLLATE THAI)".into()));
+    }
+    Ok(())
+}
+
 fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usize> {
     guard(db, st)?;
+    no_thai_in_schema(st)?;
     match st {
         Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) => {
             let _read = db.begin_read()?;

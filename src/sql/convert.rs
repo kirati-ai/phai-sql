@@ -12,6 +12,45 @@ pub enum Coll {
     Binary,
     NoCase,
     RTrim,
+    /// phai-sql's own: Thai in dictionary order (see `thai_key`). SQLite has no such collation, so
+    /// it is for queries only; a table or index stored with it is refused (SQLite couldn't check
+    /// or use the file then).
+    Thai,
+}
+
+/// Thai's dictionary order, as a sort key in three levels:
+/// 1. the letters, a leading vowel (เ แ โ ใ ไ) put after the consonant it is written before
+///    (it is said after it), tone marks and the other marks above (็ ่ ้ ๊ ๋ ์ ๎) left out;
+/// 2. those marks, in order, to break a tie (กา before ก่า before ก้า);
+/// 3. the text's own bytes, so that different texts are never equal.
+/// Characters that aren't Thai keep their place in Unicode's order.
+fn thai_key(s: &str) -> (Vec<u32>, Vec<u32>) {
+    let chars: Vec<char> = s.chars().collect();
+    let mut primary = Vec::with_capacity(chars.len());
+    let mut marks = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if ('\u{0e40}'..='\u{0e44}').contains(&c) && chars.get(i + 1).is_some_and(|n| ('\u{0e01}'..='\u{0e2e}').contains(n)) {
+            primary.push(chars[i + 1] as u32);
+            primary.push(c as u32);
+            i += 2;
+            continue;
+        }
+        if ('\u{0e47}'..='\u{0e4c}').contains(&c) || c == '\u{0e4e}' {
+            marks.push(c as u32);
+        } else {
+            primary.push(c as u32);
+        }
+        i += 1;
+    }
+    (primary, marks)
+}
+
+fn thai_compare(a: &str, b: &str) -> Ordering {
+    let (pa, ma) = thai_key(a);
+    let (pb, mb) = thai_key(b);
+    pa.cmp(&pb).then_with(|| ma.cmp(&mb)).then_with(|| a.as_bytes().cmp(b.as_bytes()))
 }
 
 impl Coll {
@@ -20,6 +59,7 @@ impl Coll {
             "BINARY" => Some(Coll::Binary),
             "NOCASE" => Some(Coll::NoCase),
             "RTRIM" => Some(Coll::RTrim),
+            "THAI" => Some(Coll::Thai),
             _ => None,
         }
     }
@@ -34,6 +74,7 @@ impl Coll {
                 let t = |s: &[u8]| s.len() - s.iter().rev().take_while(|&&c| c == b' ').count();
                 a[..t(a)].cmp(&b[..t(b)])
             }
+            Coll::Thai => thai_compare(&String::from_utf8_lossy(a), &String::from_utf8_lossy(b)),
         }
     }
 
@@ -46,6 +87,7 @@ impl Coll {
                 la.cmp(lb)
             }
             Coll::RTrim => a.trim_end_matches(' ').as_bytes().cmp(b.trim_end_matches(' ').as_bytes()),
+            Coll::Thai => thai_compare(a, b),
         }
     }
 }

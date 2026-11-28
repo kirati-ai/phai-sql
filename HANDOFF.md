@@ -2474,3 +2474,24 @@ back masked. Test: tests/ai_masking.rs, exact_match_lookups_when_the_owner_allow
 With this, every row of the blueprint's "AI agents and private data" table is done except column
 encryption with the user's key, which the owner set aside for later.
 
+## 2026-11-29, early: `COLLATE THAI`, for queries
+
+docs/positioning.md's "2. ภาษาไทย", first half (`src/sql/convert.rs`, `Coll::Thai`). Thai words in
+dictionary order: a leading vowel (เ แ โ ใ ไ) counts after the consonant it is written before
+(it is said after it), so เก comes after กิ and before แก, not after every word that starts with
+a consonant; tone marks and the other marks above (็ ่ ้ ๊ ๋ ์ ๎) only break ties (กา, ก่า,
+ก้า); then the bytes, so different texts are never equal. Other characters keep Unicode's order.
+It works wherever a collation does in a query: ORDER BY, comparisons, min / max, DISTINCT,
+GROUP BY.
+
+**Refused in a stored table or index** (CREATE TABLE, CREATE INDEX, ALTER TABLE ADD COLUMN with
+COLLATE THAI): SQLite has no THAI collation, so it could neither check such a file
+(integrity_check, the owner's rule) nor write to it. The blueprint expected an index with it
+someday, chosen knowingly; that needs the owner's word that such a file may be one SQLite can't
+check.
+
+What it doesn't do yet: syllables written with a leading vowel and a cluster (เปล่า: the
+vowel is placed after ป only, not after ปล), and full-text search that splits Thai words (the
+other half of "ภาษาไทย"). Test: tests/thai.rs (23 words against a dictionary's order; the
+refusals).
+
