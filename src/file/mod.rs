@@ -5,6 +5,7 @@ pub mod header;
 pub mod varint;
 
 pub(crate) mod btree;
+pub(crate) mod check;
 pub mod crypt;
 pub(crate) mod journal;
 pub(crate) mod pager;

@@ -277,7 +277,7 @@ fn find_savepoint(db: &Database, name: &str) -> Result<usize> {
 const ROWID_COL: usize = usize::MAX;
 
 /// An index of a table, as writing needs it.
-struct Ix {
+pub(super) struct Ix {
     name: String,
     root: u32,
     cols: Vec<usize>,
@@ -542,6 +542,10 @@ fn default_sql(table_sql: &str, column: &str) -> Option<String> {
 }
 
 /// The CHECK constraints' expressions in a CREATE TABLE.
+pub(super) fn checks_pub(table_sql: &str) -> Vec<String> {
+    checks_of(table_sql)
+}
+
 fn checks_of(table_sql: &str) -> Vec<String> {
     let Ok(toks) = tokenize(table_sql) else { return Vec::new() };
     let mut out = Vec::new();
@@ -1215,6 +1219,22 @@ impl<'d> W<'d> {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
         Ok(t)
+    }
+
+    pub(super) fn indexes_pub(&self, t: &Table) -> Result<Vec<Ix>> {
+        self.indexes(t)
+    }
+
+    pub(super) fn ix_key_pub(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<Option<Vec<Value>>> {
+        self.ix_key(ix, vals, rowid)
+    }
+
+    pub(super) fn ix_root(&self, ix: &Ix) -> u32 {
+        ix.root
+    }
+
+    pub(super) fn ix_name<'i>(&self, ix: &'i Ix) -> &'i str {
+        &ix.name
     }
 
     fn indexes(&self, t: &Table) -> Result<Vec<Ix>> {

@@ -1705,6 +1705,7 @@ impl Database {
                 let t = value.as_deref().ok_or_else(|| Error::Sql("foreign_key_list needs a table".into()))?;
                 crate::sql::fkey::list(self, t)
             }
+            "integrity_check" | "quick_check" => crate::sql::integrity::check(self, value.as_deref(), name == "quick_check"),
             "foreign_key_check" => {
                 let _read = self.begin_read()?;
                 crate::sql::fkey::check(self, value.as_deref())

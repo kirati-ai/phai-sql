@@ -1827,3 +1827,44 @@ trigger (made by SQLite) couldn't be written.
     every kind, INSTEAD OF on views, CREATE/DROP errors, TEMP, VACUUM and RETURNING.
   - `tests/write.rs`: the old refusal test now checks that SQLite's trigger runs.
   - 29 test binaries pass.
+
+## 2026-11-28: PRAGMA integrity_check and quick_check, our own
+
+From sqlite.org/pragma.html#pragma_integrity_check, worded as SQLite words it. Before, these
+pragmas were refused, and only SQLite (in the tests) could check a file.
+- **B-tree half** (`file/check.rs`), as btree.c's checks go:
+  - every tree is walked from its root, the right-most child first and then the cells last to
+    first, as SQLite does (this sets which cell a message names);
+  - rowids out of order, children at different depths, cells off the page;
+  - overflow chains and the freelist are walked to their end and told if their length is wrong
+    ("overflow list length is X but should be Y", "Freelist: size is X but should be Y");
+  - every byte of a page used once, and the fragment count in the page header;
+  - every page of the file used ("Page N: never used"), apart from the pointer-map pages and
+    the lock-byte page;
+  - a bad reference is told in the words of the cell that points to it ("2nd reference to
+    page N", "invalid page number N").
+  - The messages come as one row starting "*** in database main ***", one line each.
+- **Table half** (`sql/integrity.rs`):
+  - "wrong # of entries in index i" for every index that isn't partial, for all tables first;
+  - then, row by row: "NULL value in t.c", "CHECK constraint failed in t", and (integrity_check
+    only) "row N missing from index i". Index entries are matched by value, so a whole REAL
+    kept as an integer matches.
+  - A tree the B-tree half found wrong isn't read here.
+  - "ok" when nothing is wrong.
+- **Arguments:** integrity_check(N) stops at N messages. integrity_check(t) checks only t and its
+  indexes, with no look at unused pages.
+- **Not yet:**
+  - the TEMP database;
+  - WITHOUT ROWID tables' index contents (their counts are checked);
+  - STRICT types;
+  - "non-unique entry";
+  - the pointer map's entries.
+  - Where SQLite's own check fails ("database disk image is malformed", e.g. a table page with
+    an index page's type), ours gives its messages instead.
+- **Tests:** `tests/integrity.rs`, against SQLite.
+  - Sound files are "ok": indexes of every kind, WITHOUT ROWID, overflow, auto-vacuum FULL and
+    INCREMENTAL.
+  - Damaged on purpose, with the same messages: an index on the wrong column, NOT NULL and CHECK
+    added by writable_schema, swapped cells, a wrong fragment count, a short freelist, a cut
+    overflow chain, an extra page, two tables on one root, an index short of entries.
+  - 30 test binaries pass.
