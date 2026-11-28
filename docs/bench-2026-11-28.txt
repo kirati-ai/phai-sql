@@ -1,0 +1,129 @@
+===== bench_db normal run 1
+1000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.08           0.04    0.5x
+look up by indexed name                  0.08           0.04    0.5x
+names in a range (index range)           0.54           0.51    0.9x
+first screen of 50                       0.16           0.06    0.4x
+jump to the middle (id range)            0.16           0.06    0.4x
+count(*)                                20.86           8.45    0.4x
+sum and avg over all                    94.46          99.58    1.1x
+filter without an index                 89.80          66.41    0.7x
+group by month                         757.15         680.69    0.9x
+sort without an index, top 10          104.48         113.24    1.1x
+===== bench_db exclusive run 1
+both in exclusive locking mode
+1000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.01           0.00    0.3x
+look up by indexed name                  0.01           0.00    0.6x
+names in a range (index range)           0.45           0.47    1.0x
+first screen of 50                       0.11           0.03    0.2x
+jump to the middle (id range)            0.10           0.03    0.3x
+count(*)                                20.26           8.80    0.4x
+sum and avg over all                    96.03         101.26    1.1x
+filter without an index                 84.10          86.47    1.0x
+group by month                         722.30         625.25    0.9x
+sort without an index, top 10          102.21         123.90    1.2x
+===== bench_write rollback run 1
+100000 rows, DELETE mode, ms (SQLite, phai-sql):
+insert all, one transaction           250          309     1.2x
+update a tenth                         99          123     1.2x
+delete a tenth                         92           73     0.8x
+phai-sql's file: integrity_check ok, 90000 rows
+file sizes: SQLite 5.7 MB, phai-sql 5.9 MB
+===== bench_write wal run 1
+100000 rows, WAL mode, ms (SQLite, phai-sql):
+insert all, one transaction           283          339     1.2x
+update a tenth                         65          116     1.8x
+delete a tenth                         55           72     1.3x
+phai-sql's file: integrity_check ok, 90000 rows
+file sizes: SQLite 5.7 MB, phai-sql 5.9 MB
+===== bench_db normal run 2
+1000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.08           0.04    0.5x
+look up by indexed name                  0.08           0.04    0.5x
+names in a range (index range)           0.52           0.50    1.0x
+first screen of 50                       0.15           0.06    0.4x
+jump to the middle (id range)            0.16           0.07    0.4x
+count(*)                                21.12           8.07    0.4x
+sum and avg over all                    98.44         103.05    1.0x
+filter without an index                 84.88          80.50    0.9x
+group by month                         747.30         650.36    0.9x
+sort without an index, top 10           93.93         114.77    1.2x
+===== bench_db exclusive run 2
+both in exclusive locking mode
+1000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.01           0.00    0.3x
+look up by indexed name                  0.01           0.00    0.5x
+names in a range (index range)           0.45           0.46    1.0x
+first screen of 50                       0.09           0.03    0.3x
+jump to the middle (id range)            0.09           0.03    0.3x
+count(*)                                20.35           8.95    0.4x
+sum and avg over all                    90.73         101.66    1.1x
+filter without an index                 86.45          72.13    0.8x
+group by month                         712.97         612.49    0.9x
+sort without an index, top 10           93.13         122.96    1.3x
+===== bench_write rollback run 2
+100000 rows, DELETE mode, ms (SQLite, phai-sql):
+insert all, one transaction           243          308     1.3x
+update a tenth                         90          123     1.4x
+delete a tenth                         84           71     0.8x
+phai-sql's file: integrity_check ok, 90000 rows
+file sizes: SQLite 5.7 MB, phai-sql 5.9 MB
+===== bench_write wal run 2
+100000 rows, WAL mode, ms (SQLite, phai-sql):
+insert all, one transaction           268          329     1.2x
+update a tenth                         63          102     1.6x
+delete a tenth                         53           69     1.3x
+phai-sql's file: integrity_check ok, 90000 rows
+file sizes: SQLite 5.7 MB, phai-sql 5.9 MB
+===== bench_db normal run 3
+1000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.08           0.04    0.5x
+look up by indexed name                  0.08           0.04    0.5x
+names in a range (index range)           0.51           0.51    1.0x
+first screen of 50                       0.16           0.06    0.4x
+jump to the middle (id range)            0.16           0.07    0.4x
+count(*)                                20.40           8.28    0.4x
+sum and avg over all                    93.22          99.89    1.1x
+filter without an index                 85.67          75.85    0.9x
+group by month                         724.38         619.19    0.9x
+sort without an index, top 10           89.72         112.34    1.3x
+===== bench_db exclusive run 3
+both in exclusive locking mode
+1000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.01           0.00    0.3x
+look up by indexed name                  0.01           0.00    0.6x
+names in a range (index range)           0.43           0.45    1.1x
+first screen of 50                       0.10           0.03    0.3x
+jump to the middle (id range)            0.09           0.03    0.3x
+count(*)                                20.34           9.81    0.5x
+sum and avg over all                    93.16          99.53    1.1x
+filter without an index                 83.02          77.24    0.9x
+group by month                         711.36         637.30    0.9x
+sort without an index, top 10          101.15         120.32    1.2x
+===== bench_write rollback run 3
+100000 rows, DELETE mode, ms (SQLite, phai-sql):
+insert all, one transaction           243          313     1.3x
+update a tenth                         90          104     1.2x
+delete a tenth                         98           74     0.8x
+phai-sql's file: integrity_check ok, 90000 rows
+file sizes: SQLite 5.7 MB, phai-sql 5.9 MB
+===== bench_write wal run 3
+100000 rows, WAL mode, ms (SQLite, phai-sql):
+insert all, one transaction           286          328     1.1x
+update a tenth                         64          107     1.7x
+delete a tenth                         50           72     1.4x
+phai-sql's file: integrity_check ok, 90000 rows
+file sizes: SQLite 5.7 MB, phai-sql 5.9 MB

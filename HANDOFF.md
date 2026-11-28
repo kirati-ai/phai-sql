@@ -1626,3 +1626,45 @@ Auto-vacuum files could only be read before; now they can be written.
   - A power cut at every write of a packing commit: the rows before or after, integrity_check
     ok.
 - 26 test binaries pass. A 10-minute soak on this build passed.
+
+## 2026-11-28, end of the day: speed against SQLite after all of today's work
+
+`bench_db` (1M rows) and `bench_write` (100,000 rows), pinned to one core, 3 runs each. Each
+figure below is the best of the 3, in ms, SQLite then phai-sql. The raw output is in
+`docs/bench-2026-11-28.txt`.
+
+| Reading, 1M rows | normal locking | exclusive locking |
+|---|---|---|
+| look up by id | 0.08 / 0.04 | 0.01 / 0.00 |
+| look up by indexed name | 0.08 / 0.04 | 0.01 / 0.00 |
+| names in an index range | 0.51 / 0.50 | 0.43 / 0.45 |
+| first screen of 50 | 0.15 / 0.06 | 0.09 / 0.03 |
+| jump to the middle | 0.16 / 0.06 | 0.09 / 0.03 |
+| count(\*) | 20.4 / 8.1 | 20.3 / 8.8 |
+| sum and avg over all | 93.2 / 99.6 | 90.7 / 99.5 |
+| filter without an index | 84.9 / 66.4 | 83.0 / 72.1 |
+| group by month | 724 / 619 | 711 / 612 |
+| sort without an index, top 10 | 89.7 / 112.3 | 93.1 / 120.3 |
+
+| Writing, 100,000 rows | rollback journal | WAL |
+|---|---|---|
+| insert all, one transaction | 243 / 308 (1.27×) | 268 / 328 (1.22×) |
+| update a tenth | 90 / 104 (1.16×) | 63 / 102 (1.62×) |
+| delete a tenth | 84 / 71 (0.85×) | 50 / 69 (1.38×) |
+| file size | 5.7 / 5.9 MB | 5.7 / 5.9 MB |
+
+- **Reading:** lookups, first screens and count are 2-3× faster than SQLite; scans, filters
+  and grouping are about the same or faster. sum/avg are about 1.1× SQLite's time, a sort with
+  no index about 1.2-1.3×.
+- **Writing:** 1.16-1.27× SQLite in rollback mode; in WAL mode 1.2-1.6×; a delete in rollback
+  mode is faster than SQLite's.
+- **Against this morning (before today's speed work):**
+  - insert in rollback mode 321-336 → 308-313;
+  - insert in WAL mode 347-361 → 328-339;
+  - WAL update 120-124 → 102-116;
+  - reads unchanged.
+
+  Today's features (foreign keys off by default, TEMP, auto-vacuum, partial indexes and so on)
+  cost nothing measurable where they aren't used.
+- **Left, as found earlier:** the WAL UPDATE (SQLite's statement is quick in WAL mode, phai-sql's
+  per-row B-tree work about 2× SQLite's), sum/avg and sort (per-row decoding into Values).
