@@ -604,6 +604,17 @@ fn default_sql(table_sql: &str, column: &str) -> Option<String> {
 }
 
 /// The CHECK constraints' expressions in a CREATE TABLE.
+/// Each CHECK's expression, and its constraint's name when it has one.
+pub(crate) fn checks_named(table_sql: &str) -> Vec<(String, Option<String>)> {
+    checks_of(table_sql)
+        .into_iter()
+        .map(|(e, l)| {
+            let named = l != e;
+            (e, named.then_some(l))
+        })
+        .collect()
+}
+
 pub(super) fn checks_pub(table_sql: &str) -> Vec<String> {
     checks_of(table_sql).into_iter().map(|(e, _)| e).collect()
 }

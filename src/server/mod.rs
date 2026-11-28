@@ -19,6 +19,7 @@
 mod auth;
 mod groupby;
 mod infoschema;
+mod showcreate;
 mod mysql;
 mod proto;
 mod session;

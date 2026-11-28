@@ -48,6 +48,50 @@ fn mysql(bin: &Path, port: u16, db: Option<&str>, password: &str, sql: &str) -> 
     }
 }
 
+/// mysqldump of a database, fed back through the server into another, gives the same tables
+/// and rows, and a second dump the same as the first; foreign keys are enforced as MySQL's are.
+#[test]
+fn mysqldump_and_back() {
+    let (Some(bin), Some(dump)) = (tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe"), tool("PHAI_MYSQLDUMP", r"D:\DesktopServer\mysql80\bin\mysqldump.exe")) else {
+        eprintln!("no mysql / mysqldump here: skipped");
+        return;
+    };
+    let (dir, port) = start("dump");
+    // mysqldump.exe takes --password through the console's code page, which loses Thai: an ASCII
+    // password for what it runs.
+    set_password(&dir, "dumper", "dump-123").unwrap();
+    mysql(&bin, port, None, "ลับ-123", "CREATE DATABASE shop; CREATE DATABASE copy;").unwrap();
+    let setup = r#"CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(40) NOT NULL, price DOUBLE DEFAULT 1.5, kind ENUM('a','b') DEFAULT 'a', note TEXT, at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY u_name (name), KEY k_price (price), CONSTRAINT price_pos CHECK (price >= 0));
+        INSERT INTO items(name, price, kind, note) VALUES ('ข้าว', 10.5, 'a', 'บรรทัด\nใหม่'), ('it\'s', NULL, 'b', 'back\\slash'), ('"q"', 0, 'a', NULL);
+        CREATE TABLE lines (id INT AUTO_INCREMENT PRIMARY KEY, item_id INT, qty SMALLINT UNSIGNED, FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE);
+        INSERT INTO lines(item_id, qty) VALUES (1, 3), (2, 4), (1, 5);"#;
+    mysql(&bin, port, Some("shop"), "ลับ-123", setup).unwrap();
+    let run_dump = |db: &str| {
+        let out = Command::new(&dump).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "dumper", "--password=dump-123", "--default-character-set=utf8mb4", db]).output().unwrap();
+        assert!(out.status.success(), "mysqldump {db}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("-- Dump completed") && !l.starts_with("-- Host")).collect::<Vec<_>>().join("
+")
+    };
+    let first = run_dump("shop");
+    assert!(first.contains("CREATE TABLE `items`") && first.contains("enum('a','b')") && first.contains("CONSTRAINT `price_pos` CHECK"), "{first}");
+    let file = dir.join("dump.sql");
+    std::fs::write(&file, &first).unwrap();
+    let out = Command::new(&bin).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--default-character-set=utf8mb4", "copy"]).stdin(std::fs::File::open(&file).unwrap()).output().unwrap();
+    assert!(out.status.success(), "import: {}", String::from_utf8_lossy(&out.stderr));
+    let q = "SELECT * FROM items ORDER BY id; SELECT * FROM lines ORDER BY id";
+    assert_eq!(mysql(&bin, port, Some("copy"), "ลับ-123", q).unwrap(), mysql(&bin, port, Some("shop"), "ลับ-123", q).unwrap());
+    assert_eq!(run_dump("copy").replace("Database: copy", "Database: shop"), first);
+    // Foreign keys enforced, as in MySQL: the cascade deletes, a missing parent is refused.
+    let out = mysql(&bin, port, Some("copy"), "ลับ-123", "DELETE FROM items WHERE id = 1; SELECT count(*) AS n FROM lines").unwrap();
+    assert_eq!(out, "n
+1
+");
+    assert!(mysql(&bin, port, Some("copy"), "ลับ-123", "INSERT INTO lines(item_id, qty) VALUES (99, 1)").unwrap_err().contains("1452"));
+    for db in ["shop", "copy"] {
+        common::integrity(&dir.join(format!("{db}.phdb")));
+    }
+}
+
 #[test]
 fn the_mysql_command() {
     let Some(bin) = tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe") else {

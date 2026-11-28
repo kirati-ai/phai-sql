@@ -2406,3 +2406,29 @@ file): fine for a folder of a few databases, slow for hundreds. TRIGGERS is empt
 Test: tests/server.rs (TABLES, COLUMNS with backticks and DATABASE(), STATISTICS after USE, a
 DELETE refused).
 
+## 2026-11-29, early: mysqldump through the server, and back (stage 6's export / import)
+
+`mysqldump` of a database, fed back through the server into another, gives the same tables and
+rows, and dumping the copy gives the same dump (tests/server.rs, mysqldump_and_back). What it
+took:
+- **SHOW CREATE TABLE in MySQL's form** (`src/server/showcreate.rs`), made from the schema:
+  backticked names, the declared types (an ENUM given back from its CHECK), NOT NULL, DEFAULT as
+  written (expressions too), AUTO_INCREMENT, PRIMARY KEY, UNIQUE KEY and KEY (from UNIQUE
+  constraints and indexes), named and unnamed CHECKs (not the server's own `phai_` ones, which
+  the types bring back), foreign keys as `<table>_ibfk_<n>`, and MySQL's table options. SQLite's
+  stored text couldn't be shown: through MySQL's dialect its double-quoted names become strings
+  (a CHECK on `"name"` would then check the word "name"). An index on an expression, or a partial
+  one, is refused (MySQL can't hold them).
+- SHOW TABLE STATUS; SHOW TRIGGERS (refused when the table has triggers: they can't be shown in
+  MySQL's form yet, and a dump that left them out would say nothing); information_schema.FILES
+  and COLUMN_STATISTICS (empty); `SQL_NO_CACHE` dropped; `ALTER TABLE ... DISABLE / ENABLE KEYS`
+  accepted (indexes are always up to date); **user variables** for SET (`SET @OLD_X = @@X, ...`,
+  then `SET X = @OLD_X`), which mysqldump's files use. Reading `@x` in a query is still refused.
+- **Foreign keys enforced** in every server connection, as MySQL's `foreign_key_checks = 1`
+  (SQLite's default is off: a cascade silently didn't happen until this). `SET
+  FOREIGN_KEY_CHECKS = 0` turns them off, as dumps do while loading. docs/dialect.md rows 26, 27.
+- AUTO_INCREMENT's counter isn't in the dump (`AUTO_INCREMENT=n` isn't shown): after the import
+  it goes on from the largest id, so ids freed at the end before the dump can be used again.
+- mysqldump.exe takes `--password` through the console's code page (a Thai password fails); the
+  test uses an ASCII one for it.
+

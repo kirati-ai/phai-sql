@@ -352,6 +352,14 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
             i += 5;
             continue;
         }
+        // Query cache hints (mysqldump's SELECT /*!40001 SQL_NO_CACHE */): there is no cache.
+        if t[i].is("SQL_NO_CACHE") || t[i].is("SQL_CACHE") {
+            t.remove(i);
+            continue;
+        }
+        if t[i].is("SQL_CALC_FOUND_ROWS") {
+            return Err(unsupported("SQL_CALC_FOUND_ROWS"));
+        }
         if t[i].is("DIV") {
             return Err(unsupported("DIV (write CAST(a / b AS INTEGER) for integers)"));
         }

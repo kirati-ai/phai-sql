@@ -28,6 +28,8 @@ CREATE TABLE ROUTINES(SPECIFIC_NAME, ROUTINE_CATALOG, ROUTINE_SCHEMA, ROUTINE_NA
 CREATE TABLE PARAMETERS(SPECIFIC_CATALOG, SPECIFIC_SCHEMA, SPECIFIC_NAME, ORDINAL_POSITION, PARAMETER_MODE, PARAMETER_NAME, DATA_TYPE, ROUTINE_TYPE);
 CREATE TABLE EVENTS(EVENT_CATALOG, EVENT_SCHEMA, EVENT_NAME);
 CREATE TABLE PARTITIONS(TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, PARTITION_NAME);
+CREATE TABLE FILES(FILE_ID, FILE_NAME, FILE_TYPE, TABLESPACE_NAME, TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, LOGFILE_GROUP_NAME, LOGFILE_GROUP_NUMBER, ENGINE, FULLTEXT_KEYS, DELETED_ROWS, UPDATE_COUNT, FREE_EXTENTS, TOTAL_EXTENTS, EXTENT_SIZE, INITIAL_SIZE, MAXIMUM_SIZE, AUTOEXTEND_SIZE, CREATION_TIME, LAST_UPDATE_TIME, LAST_ACCESS_TIME, RECOVER_TIME, TRANSACTION_COUNTER, VERSION, ROW_FORMAT, TABLE_ROWS, AVG_ROW_LENGTH, DATA_LENGTH, MAX_DATA_LENGTH, INDEX_LENGTH, DATA_FREE, CREATE_TIME, UPDATE_TIME, CHECK_TIME, CHECKSUM, STATUS, EXTRA);
+CREATE TABLE COLUMN_STATISTICS(SCHEMA_NAME, TABLE_NAME, COLUMN_NAME, HISTOGRAM);
 CREATE TABLE ENGINES(ENGINE, SUPPORT, COMMENT, TRANSACTIONS, XA, SAVEPOINTS);
 CREATE TABLE CHARACTER_SETS(CHARACTER_SET_NAME, DEFAULT_COLLATE_NAME, DESCRIPTION, MAXLEN);
 CREATE TABLE COLLATIONS(COLLATION_NAME, CHARACTER_SET_NAME, ID, IS_DEFAULT, IS_COMPILED, SORTLEN, PAD_ATTRIBUTE);
@@ -103,7 +105,7 @@ fn add_schema(info: &Database, name: &str, db: &Database) -> Result<()> {
             )?;
         }
         // The primary key and the indexes.
-        let mut add_index = |iname: &str, unique: bool, cols: Vec<String>| -> Result<()> {
+        let add_index = |iname: &str, unique: bool, cols: Vec<String>| -> Result<()> {
             for (k, col) in cols.iter().enumerate() {
                 let nullable = t.columns.iter().find(|x| x.name.eq_ignore_ascii_case(col)).is_some_and(|x| !x.not_null && !x.primary_key);
                 ins("STATISTICS", vec![text("def"), text(name), text(&t.name), Value::Integer(i64::from(!unique)), text(name), text(iname), Value::Integer(k as i64 + 1), text(col), text("A"), Value::Null, Value::Null, Value::Null, text(if nullable { "YES" } else { "" }), text("BTREE"), text(""), text(""), text("YES"), Value::Null])?;

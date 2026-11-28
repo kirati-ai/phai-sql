@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 
 use super::proto::*;
-use super::{auth, groupby, infoschema, mysql, Config, VERSION};
+use super::{auth, groupby, infoschema, mysql, showcreate, Config, VERSION};
 use crate::database::Database;
 use crate::error::Error;
 use crate::schema::Affinity;
@@ -122,6 +122,8 @@ struct Session<'a> {
     next_stmt: u32,
     /// A database in memory for a SELECT run before any USE (SELECT 1, SELECT NOW()).
     scratch: Option<Database>,
+    /// User variables (`SET @x = ...`), as mysqldump saves and restores settings with them.
+    uvars: HashMap<String, Value>,
 }
 
 pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> {
@@ -178,7 +180,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         // caching_sha2_password's "fast authentication succeeded".
         c.write(&[0x01, 0x03])?;
     }
-    let mut s = Session { cfg, id, user, role, caps: caps & SERVER_CAPS, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None };
+    let mut s = Session { cfg, id, user, role, caps: caps & SERVER_CAPS, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new() };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -342,6 +344,7 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         ("collation_database", t("utf8mb4_bin")),
         ("collation_server", t("utf8mb4_bin")),
         ("default_storage_engine", t("InnoDB")),
+        ("foreign_key_checks", i(1)),
         ("have_ssl", t("DISABLED")),
         ("hostname", t("localhost")),
         ("init_connect", t("")),
@@ -424,6 +427,14 @@ impl Session<'_> {
             return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
         }
         let db = Database::open_writable(&path).map_err(|e| mysql_error(&e, Some(name)))?;
+        // Foreign keys are enforced, as MySQL's foreign_key_checks = 1 by default (SQLite's
+        // default is off); SET FOREIGN_KEY_CHECKS = 0 turns them off, as mysqldump's files do.
+        let fk = match self.vars.get("foreign_key_checks") {
+            Some(Value::Integer(n)) => *n != 0,
+            Some(Value::Text(t)) => t.eq_ignore_ascii_case("ON") || t == "1",
+            _ => true,
+        };
+        db.execute(&format!("PRAGMA foreign_keys = {}", if fk { "ON" } else { "OFF" }), &[]).map_err(|e| mysql_error(&e, Some(name)))?;
         // An AI's or a guest's connection: reads only, private columns masked, and the
         // blueprint's limits for the role (1,000 rows, 5 seconds per statement).
         if self.role != auth::UserRole::Owner {
@@ -539,6 +550,9 @@ impl Session<'_> {
                 "CREATE" | "DROP" if w1 == "DATABASE" || w1 == "SCHEMA" => return self.database(c, &w, &st, more),
                 "FLUSH" | "KILL" if w1 != "QUERY" => return self.ok(c, 0, 0, more),
                 "LOCK" | "UNLOCK" if w1 == "TABLES" || w1 == "TABLE" => return self.ok(c, 0, 0, more),
+                // mysqldump's ALTER TABLE t DISABLE KEYS / ENABLE KEYS: the indexes are kept up to
+                // date all along, so there is nothing to put off.
+                "ALTER" if w.len() == 5 && w1 == "TABLE" && matches!(w[3].as_str(), "DISABLE" | "ENABLE") && w[4] == "KEYS" => return self.ok(c, 0, 0, more),
                 "SELECT" if st.iter().any(|t| t.k == mysql::K::Word && t.t.starts_with("@@")) => return self.select_vars(c, st, more),
                 _ => {}
             }
@@ -704,9 +718,7 @@ impl Session<'_> {
             } else if name == "global" {
                 return Err(MyErr::new(1227, "42000", "Access denied; you need the SYSTEM_VARIABLES_ADMIN privilege for SET GLOBAL"));
             }
-            if name.starts_with('@') && !name.starts_with("@@") {
-                return Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: user variables (SET @name)"));
-            }
+            let user_var = name.starts_with('@') && !name.starts_with("@@");
             let name = name.trim_start_matches("@@").trim_start_matches("session.").trim_start_matches("local.").to_string();
             if name.starts_with("global.") {
                 return Err(MyErr::new(1227, "42000", "Access denied; you need the SYSTEM_VARIABLES_ADMIN privilege for SET GLOBAL"));
@@ -721,7 +733,31 @@ impl Session<'_> {
                 i += 1;
             }
             i += 1;
-            let v = unquote(&value.join(" "));
+            let raw = value.join(" ");
+            // The value of another variable: @@system or @user.
+            let resolved = if raw.starts_with("@@") {
+                self.var(&raw)
+            } else if raw.starts_with('@') {
+                Some(self.uvars.get(&raw.to_ascii_lowercase()).cloned().unwrap_or(Value::Null))
+            } else {
+                None
+            };
+            if user_var {
+                let v = resolved.unwrap_or_else(|| match raw.parse::<i64>() {
+                    Ok(n) => Value::Integer(n),
+                    Err(_) if raw.eq_ignore_ascii_case("NULL") => Value::Null,
+                    Err(_) => Value::Text(unquote(&raw)),
+                });
+                self.uvars.insert(name.clone(), v);
+                continue;
+            }
+            let v = match resolved {
+                Some(Value::Integer(n)) => n.to_string(),
+                Some(Value::Text(t)) => t,
+                Some(Value::Null) => "DEFAULT".to_string(),
+                Some(other) => format!("{other:?}"),
+                None => unquote(&raw),
+            };
             let vu = v.to_ascii_uppercase();
             match name.as_str() {
                 "autocommit" => {
@@ -746,7 +782,7 @@ impl Session<'_> {
                         return Err(MyErr::new(1115, "42000", format!("Unknown character set: '{v}' (phai-sql speaks utf8mb4 only)")));
                     }
                 }
-                "transaction_isolation" | "tx_isolation" | "sql_mode" | "names" | "net_write_timeout" | "net_read_timeout" | "wait_timeout" | "interactive_timeout" | "sql_select_limit" | "collation_connection" | "foreign_key_checks" | "unique_checks" | "sql_safe_updates" | "sql_auto_is_null" | "max_execution_time" | "group_concat_max_len" | "sql_quote_show_create" | "transaction_read_only" | "tx_read_only" | "lc_messages" | "profiling" | "sql_notes" | "information_schema_stats_expiry" | "optimizer_switch" | "long_query_time" => {
+                "transaction_isolation" | "tx_isolation" | "sql_mode" | "names" | "sql_log_bin" | "net_write_timeout" | "net_read_timeout" | "wait_timeout" | "interactive_timeout" | "sql_select_limit" | "collation_connection" | "foreign_key_checks" | "unique_checks" | "sql_safe_updates" | "sql_auto_is_null" | "max_execution_time" | "group_concat_max_len" | "sql_quote_show_create" | "transaction_read_only" | "tx_read_only" | "lc_messages" | "profiling" | "sql_notes" | "information_schema_stats_expiry" | "optimizer_switch" | "long_query_time" => {
                     if name == "foreign_key_checks" {
                         if let Some(db) = &self.db {
                             let on = matches!(vu.as_str(), "1" | "ON");
@@ -878,7 +914,34 @@ impl Session<'_> {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
                 let db = self.need_db()?;
                 let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
-                self.send_rows(c, &["Table", "Create Table"], vec![vec![t(&tb.name), t(&tb.sql)]], more)
+                // In MySQL's form, so that it can be given back (showcreate.rs).
+                let sql = showcreate::mysql_create(db, &tb).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+                self.send_rows(c, &["Table", "Create Table"], vec![vec![t(&tb.name), t(&sql)]], more)
+            }
+            "TABLE" if at(k + 1) == "STATUS" => {
+                let db = self.need_db()?;
+                let mut rows = Vec::new();
+                let n = Value::Null;
+                for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name)) {
+                    rows.push(vec![t(&tb.name), t("InnoDB"), Value::Integer(10), t("Dynamic"), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), t("utf8mb4_bin"), n.clone(), t(""), t("")]);
+                }
+                for v in db.views().iter().filter(|v| keep(&v.name)) {
+                    let mut r = vec![t(&v.name)];
+                    r.extend(std::iter::repeat_n(Value::Null, 16));
+                    r.push(t("VIEW"));
+                    rows.push(r);
+                }
+                self.send_rows(c, &["Name", "Engine", "Version", "Row_format", "Rows", "Avg_row_length", "Data_length", "Max_data_length", "Index_length", "Data_free", "Auto_increment", "Create_time", "Update_time", "Check_time", "Collation", "Checksum", "Create_options", "Comment"], rows, more)
+            }
+            "TRIGGERS" => {
+                // Triggers can't be given in MySQL's form yet: refused, rather than a dump that
+                // leaves them out without a word.
+                let db = self.need_db()?;
+                let r = db.query("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger'", &[]).map_err(|e| mysql_error(&e, None))?;
+                if let Some(row) = r.rows.iter().find(|row| matches!(&row[1], Value::Text(tn) if keep(tn))) {
+                    return Err(MyErr::new(1235, "42000", format!("phai-sql doesn't support this yet: showing the trigger {:?} in MySQL's form", row[0])));
+                }
+                self.send_rows(c, &["Trigger", "Event", "Table", "Statement", "Timing", "Created", "sql_mode", "Definer", "character_set_client", "collation_connection", "Database Collation"], Vec::new(), more)
             }
             "INDEX" | "INDEXES" | "KEYS" => {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
