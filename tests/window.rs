@@ -116,7 +116,7 @@ fn windows_with_the_rest_of_select() {
     // Column names as SQLite gives them.
     let ours = p.db.query("SELECT name, rank() OVER (ORDER BY pay) AS r, sum(pay) OVER () FROM s", &[]).unwrap().columns;
     let st = p.c.prepare("SELECT name, rank() OVER (ORDER BY pay) AS r, sum(pay) OVER () FROM s").unwrap();
-    let theirs: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let theirs: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
     assert_eq!(theirs, ours);
     drop(st);
     p.finish();

@@ -91,8 +91,72 @@ pub fn compare(a: &Value, b: &Value, coll: Coll) -> Ordering {
     }
 }
 
-/// How SQLite writes a real as text: `%!.15g` - up to 15 significant digits, always with a
-/// decimal point, exponents of at least two digits.
+/// The significant digits SQLite 3.54's `%!.17g` gives for a positive real, and the decimal
+/// exponent of the first: as its sqlite3FpDecode makes them. 18 digits are worked out, then
+/// rounded (half up) to 17, unless fewer give the same number back: when the 15th and 16th
+/// digits are 9s, the digits before the run of 9s rounded up; when the 14th to 16th are 0s (or
+/// the number is 1e17 or more), the digits before the run of 0s.
+fn sqlite_digits(r: f64) -> (String, i32) {
+    // 18 (or 19) digits as SQLite's own arithmetic gives them; `e`: the power of ten of the first.
+    let (dec, last) = super::fpconv::decimal(r);
+    let e = last + dec.len() as i32 - 1;
+    let mant = dec;
+    let mut z: Vec<u8> = mant.bytes().filter(u8::is_ascii_digit).collect();
+    let n = z.len();
+    let same = |digits: &[u8], v2: u64, jj: usize| -> bool {
+        let _ = digits;
+        // v2 * 10^(e + 1 - jj): back to a double, and the same one?
+        format!("{v2}e{}", e + 1 - jj as i32).parse::<f64>().ok() == Some(r)
+    };
+    let num = |d: &[u8]| -> u64 { d.iter().fold(0u64, |a, &c| a * 10 + u64::from(c - b'0')) };
+    let mut round = 17;
+    if z[15] == b'9' && z[14] == b'9' {
+        let mut jj = 14;
+        while jj > 0 && z[jj - 1] == b'9' {
+            jj -= 1;
+        }
+        let v2 = if jj == 0 { 1 } else { num(&z[..jj]) + 1 };
+        if same(&z, v2, jj) {
+            round = jj + 1;
+        }
+    } else if e + 1 >= n as i32 || (z[15] == b'0' && z[14] == b'0' && z[13] == b'0') {
+        let mut jj = 13;
+        while z[jj - 1] == b'0' {
+            jj -= 1;
+        }
+        if same(&z, num(&z[..jj]), jj) {
+            round = jj + 1;
+        }
+    }
+    let mut exp = e;
+    let mut out: Vec<u8> = z[..round].to_vec();
+    if z[round] >= b'5' {
+        let mut j = round;
+        loop {
+            if j == 0 {
+                out.insert(0, b'1');
+                exp += 1;
+                break;
+            }
+            j -= 1;
+            if out[j] == b'9' {
+                out[j] = b'0';
+            } else {
+                out[j] += 1;
+                break;
+            }
+        }
+    }
+    z.clear();
+    while out.len() > 1 && out.last() == Some(&b'0') {
+        out.pop();
+    }
+    (String::from_utf8(out).expect("digits"), exp)
+}
+
+/// How SQLite (3.54) writes a real as text (`%!.17g`): its digits from `sqlite_digits`, always
+/// with a decimal point; the exponent form below 1e-4 and from 1e17, with exponents of at
+/// least two digits.
 pub fn real_to_text(r: f64) -> String {
     if r.is_infinite() {
         return if r > 0.0 { "Inf".into() } else { "-Inf".into() };
@@ -103,18 +167,14 @@ pub fn real_to_text(r: f64) -> String {
     if r == 0.0 {
         return if r.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
     }
-    let e_form = format!("{:.14e}", r);
-    let (mant, exp) = e_form.split_once('e').expect("an exponent");
-    let exp: i32 = exp.parse().expect("a number");
-    let neg = mant.starts_with('-');
-    let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
-    let digits = digits.trim_end_matches('0');
-    let digits = if digits.is_empty() { "0" } else { digits };
+    let neg = r < 0.0;
+    let (digits, exp) = sqlite_digits(r.abs());
+    let digits = digits.as_str();
     let mut out = String::new();
     if neg {
         out.push('-');
     }
-    if exp < -4 || exp >= 15 {
+    if exp < -4 || exp >= 17 {
         out.push_str(&digits[..1]);
         out.push('.');
         out.push_str(if digits.len() > 1 { &digits[1..] } else { "0" });
@@ -388,12 +448,17 @@ mod tests {
     #[test]
     fn reals_as_sqlite_writes_them() {
         assert_eq!(real_to_text(1.0), "1.0");
-        assert_eq!(real_to_text(0.1 + 0.2), "0.3");
+        // As SQLite 3.54 writes them (17 digits when 15 don't give the number back).
+        assert_eq!(real_to_text(0.1 + 0.2), "0.30000000000000004");
+        assert_eq!(real_to_text(0.1), "0.1");
+        assert_eq!(real_to_text(1.0 / 3.0), "0.33333333333333332");
+        assert_eq!(real_to_text(49.47), "49.47");
         assert_eq!(real_to_text(-2.5), "-2.5");
         assert_eq!(real_to_text(1e20), "1.0e+20");
         assert_eq!(real_to_text(1.5e-7), "1.5e-07");
         assert_eq!(real_to_text(123456789012345.0), "123456789012345.0");
-        assert_eq!(real_to_text(1234567890123456.0), "1.23456789012346e+15");
+        assert_eq!(real_to_text(1234567890123456.0), "1234567890123456.0");
+        assert_eq!(real_to_text(1e17), "1.0e+17");
         assert_eq!(real_to_text(0.0001), "0.0001");
         assert_eq!(real_to_text(100.0), "100.0");
     }

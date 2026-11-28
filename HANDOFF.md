@@ -1961,3 +1961,31 @@ The owner allowed the download: the nightly toolchain and `cargo-fuzz` 0.13.2.
 - **After the fixes:** 10 minutes of `file` (58,677 inputs) and 10 minutes of `sql` (20,733
   inputs), no finding.
 - **To do:** fuzz for hours rather than minutes, and add a target for the WAL and the journal.
+
+## 2026-11-28: the referee is SQLite 3.54.1 now
+
+The owner allowed the upgrade. The tests now use `rusqlite 0.43.0` / `libsqlite3-sys 0.40.0`, which
+bundle SQLite 3.54.1 (2026-10-16, the newest release); before, it was 3.46.0.
+- **The test code:** one change, `column_names()` is now an iterator.
+- **What 3.54 does differently, now done as it does:**
+  - **A REAL as text** is `%!.17g`. SQLite works out 18 (sometimes 19) digits with its own
+    128-bit arithmetic, rounds them to 17, or to fewer when those give the number back.
+    `sql/fpconv.rs` ports its sqlite3Fp2Convert10 and power-of-ten tables (public domain).
+    `convert::sqlite_digits` does the rest of its sqlite3FpDecode. The exponent form is used
+    below 1e-4 and from 1e17.
+    - `tests/real_text.rs` compares 200,000 random doubles with SQLite. One run with
+      1,000,000 matched all of them.
+    - Before the port, about 0.5% differed in the last digit, then 0.055%.
+  - **`concat_ws`** leaves out NULLs only; an empty string is a part.
+  - **`json -> -N`** counts from the end, as `$[#-N]`.
+- **Results:** all 32 test binaries pass against 3.54.1, and sqllogictest still passes in full.
+- **docs/facts.md:** the facts and numbers for the website (phai-sql.monrak.net), each with its
+  source and its limits.
+- **The write benchmark, made fair** (`bench_write --only sqlite|ours`,
+  `--sqlite-cache-mb N`). At 10M rows in one transaction:
+  - phai-sql: 75 s, 1,383 MB peak RAM;
+  - SQLite with an 8 MB cache: 227 s, 15 MB;
+  - SQLite with a 1,400 MB cache: 42 s, 677 MB.
+  - phai-sql holds every page a transaction changes in memory until COMMIT, while SQLite
+    spills to the file. **Next for writing:** spill dirty pages (and `PRAGMA cache_size`), then
+    the 100M-row run of stage 3's "done when".

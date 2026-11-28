@@ -1,6 +1,9 @@
 //! How fast phai-sql writes compared with SQLite:
 //! `cargo run --release --example bench_write -- [rows, default 100000] [--wal]`
 //! (`--wal`: both files in WAL mode.)
+//! `--only sqlite` / `--only ours`: one side alone, in this process, with its peak memory (so
+//! each side's peak is its own). `--sqlite-cache-mb N`: SQLite's page cache set to N MB (its
+//! default is 2 MB; phai-sql's is 2,000 pages, 8 MB with 4 KB pages).
 //! One transaction inserting the rows into a table with an index, then an UPDATE and a DELETE of a
 //! tenth of them each, each in its own transaction.
 
@@ -8,8 +11,27 @@ use phai_sql::{Database, Value};
 use rusqlite::Connection;
 use std::time::Instant;
 
+#[cfg(windows)]
+fn peak_mb() -> f64 {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb);
+    }
+    c.PeakWorkingSetSize as f64 / 1_048_576.0
+}
+
+#[cfg(not(windows))]
+fn peak_mb() -> f64 {
+    0.0
+}
+
 fn main() {
-    let rows: i64 = std::env::args().skip(1).find_map(|n| n.parse().ok()).unwrap_or(100_000);
+    let args: Vec<String> = std::env::args().collect();
+    let only = args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).cloned();
+    let cache_mb: Option<i64> = args.iter().position(|a| a == "--sqlite-cache-mb").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok());
+    let rows: i64 = args.iter().skip(1).take_while(|a| !a.starts_with("--")).find_map(|n| n.parse().ok()).unwrap_or(100_000);
     let wal = std::env::args().any(|a| a == "--wal");
     let mode = if wal { "WAL" } else { "DELETE" };
     let dir = std::env::temp_dir();
@@ -21,7 +43,12 @@ fn main() {
     let name = |i: i64| format!("{}{}", words[(i % 8) as usize], (i * 7919) % 100_000);
     let schema = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL); CREATE INDEX items_name ON items(name);";
 
+    let (mut s_insert, mut s_update, mut s_delete, mut p_insert, mut p_update, mut p_delete) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    if only.as_deref() != Some("ours") {
     let c = Connection::open(&a).unwrap();
+    if let Some(mb) = cache_mb {
+        c.execute_batch(&format!("PRAGMA cache_size = -{}", mb * 1024)).unwrap();
+    }
     c.execute_batch(&format!("PRAGMA journal_mode = {mode}; {schema}")).unwrap();
     let t = Instant::now();
     c.execute_batch("BEGIN").unwrap();
@@ -32,15 +59,16 @@ fn main() {
         }
     }
     c.execute_batch("COMMIT").unwrap();
-    let s_insert = t.elapsed().as_secs_f64() * 1000.0;
+    s_insert = t.elapsed().as_secs_f64() * 1000.0;
     let t = Instant::now();
     c.execute_batch("UPDATE items SET price = price * 2, name = name || 'x' WHERE id % 10 = 0").unwrap();
-    let s_update = t.elapsed().as_secs_f64() * 1000.0;
+    s_update = t.elapsed().as_secs_f64() * 1000.0;
     let t = Instant::now();
     c.execute_batch("DELETE FROM items WHERE id % 10 = 1").unwrap();
-    let s_delete = t.elapsed().as_secs_f64() * 1000.0;
+    s_delete = t.elapsed().as_secs_f64() * 1000.0;
     drop(c);
-
+    }
+    if only.as_deref() != Some("sqlite") {
     let db = Database::create(&b).unwrap();
     db.execute(&format!("PRAGMA journal_mode = {mode}"), &[]).unwrap();
     db.execute(schema, &[]).unwrap();
@@ -50,15 +78,21 @@ fn main() {
         db.execute("INSERT INTO items(name, price) VALUES (?, ?)", &[Value::Text(name(i)), Value::Real(i as f64 / 4.0)]).unwrap();
     }
     db.execute("COMMIT", &[]).unwrap();
-    let p_insert = t.elapsed().as_secs_f64() * 1000.0;
+    p_insert = t.elapsed().as_secs_f64() * 1000.0;
     let t = Instant::now();
     db.execute("UPDATE items SET price = price * 2, name = name || 'x' WHERE id % 10 = 0", &[]).unwrap();
-    let p_update = t.elapsed().as_secs_f64() * 1000.0;
+    p_update = t.elapsed().as_secs_f64() * 1000.0;
     let t = Instant::now();
     db.execute("DELETE FROM items WHERE id % 10 = 1", &[]).unwrap();
-    let p_delete = t.elapsed().as_secs_f64() * 1000.0;
+    p_delete = t.elapsed().as_secs_f64() * 1000.0;
     drop(db);
-
+    }
+    if let Some(side) = &only {
+        let (i, u, d) = if side == "sqlite" { (s_insert, s_update, s_delete) } else { (p_insert, p_update, p_delete) };
+        let cache = if side == "sqlite" { cache_mb.map_or("default 2 MB cache".to_string(), |m| format!("{m} MB cache")) } else { "8 MB cache".to_string() };
+        println!("{rows} rows, {mode} mode, {side} alone ({cache}), SQLite {}: insert {i:.0} ms, update a tenth {u:.0} ms, delete a tenth {d:.0} ms, peak memory {:.0} MB", rusqlite::version(), peak_mb());
+        return;
+    }
     println!("{rows} rows, {mode} mode, ms (SQLite, phai-sql):");
     for (what, s, p) in [("insert all, one transaction", s_insert, p_insert), ("update a tenth", s_update, p_update), ("delete a tenth", s_delete, p_delete)] {
         println!("{what:<30} {s:>10.0} {p:>12.0} {:>7.1}x", p / s.max(0.001));

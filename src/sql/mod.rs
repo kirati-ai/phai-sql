@@ -4,6 +4,7 @@
 pub(crate) mod alter;
 pub(crate) mod ast;
 pub(crate) mod convert;
+pub(crate) mod fpconv;
 pub(crate) mod datetime;
 pub(crate) mod dml;
 pub(crate) mod exec;

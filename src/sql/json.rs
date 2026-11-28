@@ -565,8 +565,8 @@ fn arity(name: &str, n: usize, ok: bool) -> Result<()> {
 fn arrow_path(v: &Value) -> Result<Option<String>> {
     Ok(match v {
         Value::Null => None,
-        // A negative number is no path, as SQLite says.
-        Value::Integer(i) if *i < 0 => return Err(bad_path(&i.to_string())),
+        // A negative number counts from the end, as `$[#-N]` (SQLite 3.54).
+        Value::Integer(i) if *i < 0 => Some(format!("$[#{i}]")),
         Value::Integer(i) => Some(format!("$[{i}]")),
         Value::Text(t) if t.starts_with('$') => Some(t.clone()),
         Value::Text(t) => Some(format!("$.\"{t}\"")),

@@ -90,7 +90,7 @@ fn key_ref(v: ValueRef) -> String {
 fn check(c: &Connection, db: &Database, sql: &str) -> Result<(), String> {
     let theirs = (|| -> rusqlite::Result<(Vec<String>, Vec<Vec<String>>)> {
         let mut st = c.prepare(sql)?;
-        let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+        let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
         let n = names.len();
         let rows = st.query_map([], |r| Ok((0..n).map(|i| key_ref(r.get_ref(i).unwrap())).collect::<Vec<_>>()))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok((names, rows))

@@ -33,7 +33,7 @@ libc = "0.2"
 
 [dev-dependencies]
 # The referee: real SQLite makes the test files and gives the answers ours must match.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # sqllogictest's results are kept as MD5 hashes (examples/slt.rs); RustCrypto's MD5.
 md-5 = "0.10"
 
