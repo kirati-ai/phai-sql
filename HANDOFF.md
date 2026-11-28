@@ -2132,3 +2132,34 @@ The soak (10 minutes, rollback and WAL) passed twice: as it was, and with `SOAK_
 switch: phai-sql's writers get a cache of 10 pages). Whether the soak's transactions are big
 enough to spill with 10 pages wasn't measured; the spill tests above are what show spilling
 itself.
+
+## 2026-11-28, night: UPDATE and DELETE of millions of rows, out of memory
+
+**Found by the 10M-row write benchmark after spilling:** the insert transaction now peaks at
+about 30 MB (it was 1,383 MB), but the whole run still reached 392 MB. The cause was not the
+pages: an UPDATE or DELETE picks all its rows before changing any (so a change can't move a row
+into the scan's way), and kept them all in a Vec - at 10M rows, a tenth is a million rows with
+their values.
+
+**Now** (`sql::spill::RowList`): the picked rows are kept in order up to `temp_memory` (64 MB by
+default), and past it in a temporary file, read back in the same order. SQLite keeps them in an
+ephemeral table on disk the same way. For an encrypted database they stay in memory, since the
+temporary file isn't encrypted (the spilling sorter has that gap too: its runs are plain files,
+noted since stage 2).
+
+Measured (`bench_write --only ours`, DELETE mode, default cache of 2,000 pages, this machine):
+
+| rows | insert | update 1/10 | delete 1/10 | peak after the insert | peak overall |
+|---:|---:|---:|---:|---:|---:|
+| 3M, before | 71.2 s | 11.9 s | 10.1 s | 31 MB | 146 MB |
+| 3M, after | 68.9 s | 11.6 s | 9.4 s | 30 MB | 93 MB |
+| 10M, spilling, before this fix | 302.9 s | 51.6 s | 36.0 s | (not printed) | 392 MB |
+
+For comparison, facts.md's SQLite 3.54.1 with the same 8 MB cache: 227.2 s, 38.1 s, 26.1 s,
+15 MB. So with the same cache phai-sql writes about 1.3 times slower than SQLite, and its peak is
+the cache, plus temp_memory when an UPDATE or DELETE picks many rows, plus about 20 MB. That
+fits the blueprint's budget for sorts (temp_memory + cache + 32 MB), but it is far above SQLite's
+15 MB; lowering `temp_memory` lowers it.
+
+`bench_write` now prints the peak after the insert too.
+

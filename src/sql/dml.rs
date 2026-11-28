@@ -1805,7 +1805,7 @@ impl<'d> W<'d> {
     /// any is changed.
     /// With `whole`, each row also carries all the table's columns after the extras, as the row
     /// read would give them, so the row needn't be looked up again.
-    fn pick(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<Vec<Vec<Value>>> {
+    fn pick(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<super::spill::RowIter> {
         let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
         // Qualified: with UPDATE ... FROM another table has a rowid too.
         let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into() }, None, rid.into())];
@@ -1828,7 +1828,10 @@ impl<'d> W<'d> {
             limit: None,
             offset: None,
         };
-        super::exec::select_rows(self.db, &sel, params)
+        // Kept out of memory past temp_memory (in memory for an encrypted file).
+        let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
+        super::exec::select_each(self.db, &sel, params, &mut |r| rows.push(r).map(|()| true))?;
+        rows.into_rows()
     }
 
     fn delete(&self, table: &str, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
@@ -1854,6 +1857,7 @@ impl<'d> W<'d> {
         let whole = !trig && t.columns.iter().all(|c| c.generated.is_none());
         let names: Vec<String> = if trig { t.columns.iter().map(|c| c.name.clone()).collect() } else { Vec::new() };
         for r in self.pick(t, Vec::new(), None, filter, params, whole)? {
+            let r = r?;
             if let Some(Value::Integer(rowid)) = r.first() {
                 if trig {
                     // The row as it is now (an earlier row's triggers may have changed or
@@ -1915,7 +1919,8 @@ impl<'d> W<'d> {
         let whole = !trig && conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
         let mut done = std::collections::HashSet::new();
-        for mut r in self.pick(t, exprs, from, filter, params, whole)? {
+        for r in self.pick(t, exprs, from, filter, params, whole)? {
+            let mut r = r?;
             let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
             if from.is_some() && !done.insert(old_id) {
                 continue;

@@ -214,3 +214,101 @@ impl<'a> Sorter<'a> {
         self.runs.len()
     }
 }
+
+/// Rows kept in the order they come, past a budget in a temporary file (an UPDATE's or DELETE's
+/// rows, all picked before any is changed, as SQLite keeps them in an ephemeral table). With
+/// `to_disk` false (an encrypted database: its rows must not reach a plain file) they all stay in
+/// memory.
+pub(crate) struct RowList {
+    buf: Vec<Vec<Value>>,
+    bytes: usize,
+    budget: usize,
+    to_disk: bool,
+    file: Option<(Run, BufWriter<File>)>,
+    on_disk: usize,
+}
+
+impl RowList {
+    pub(crate) fn new(budget: usize, to_disk: bool) -> RowList {
+        RowList { buf: Vec::new(), bytes: 0, budget: budget.max(1 << 16), to_disk, file: None, on_disk: 0 }
+    }
+
+    pub(crate) fn push(&mut self, row: Vec<Value>) -> Result<()> {
+        self.bytes += 56 + row.iter().map(size).sum::<usize>();
+        self.buf.push(row);
+        if self.to_disk && self.bytes > self.budget {
+            if self.file.is_none() {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let run = Run { path: std::env::temp_dir().join(format!("phai-rows-{}-{n}.tmp", std::process::id())) };
+                let w = BufWriter::new(File::create(&run.path)?);
+                self.file = Some((run, w));
+            }
+            let (_, w) = self.file.as_mut().expect("made");
+            for r in self.buf.drain(..) {
+                w.write_all(&(r.len() as u32).to_le_bytes())?;
+                for v in &r {
+                    write_value(w, v)?;
+                }
+                self.on_disk += 1;
+            }
+            self.bytes = 0;
+        }
+        Ok(())
+    }
+
+    /// The rows, in the order they were pushed.
+    pub(crate) fn into_rows(self) -> Result<RowIter> {
+        let file = match self.file {
+            Some((run, mut w)) => {
+                w.flush()?;
+                drop(w);
+                let r = BufReader::new(File::open(&run.path)?);
+                Some((run, r))
+            }
+            None => None,
+        };
+        Ok(RowIter { file, on_disk: self.on_disk, buf: self.buf.into_iter() })
+    }
+}
+
+pub(crate) struct RowIter {
+    file: Option<(Run, BufReader<File>)>,
+    on_disk: usize,
+    buf: std::vec::IntoIter<Vec<Value>>,
+}
+
+impl Iterator for RowIter {
+    type Item = Result<Vec<Value>>;
+
+    fn next(&mut self) -> Option<Result<Vec<Value>>> {
+        if self.on_disk > 0 {
+            self.on_disk -= 1;
+            let (_, r) = self.file.as_mut().expect("rows on disk");
+            let row = (|| -> std::io::Result<Vec<Value>> {
+                let mut n = [0u8; 4];
+                r.read_exact(&mut n)?;
+                (0..u32::from_le_bytes(n)).map(|_| read_value(r)).collect()
+            })();
+            return Some(row.map_err(Into::into));
+        }
+        self.file = None;
+        self.buf.next().map(Ok)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_keep_their_order_through_the_file() {
+        let mut l = RowList::new(0, true);
+        for i in 0..10_000 {
+            l.push(vec![Value::Integer(i), Value::Text(format!("แถว {i}"))]).unwrap();
+        }
+        assert!(l.on_disk > 0);
+        let got: Vec<i64> = l.into_rows().unwrap().map(|r| match r.unwrap()[0] { Value::Integer(i) => i, _ => -1 }).collect();
+        assert_eq!(got, (0..10_000).collect::<Vec<_>>());
+    }
+}

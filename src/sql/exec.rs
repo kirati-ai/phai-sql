@@ -3206,6 +3206,15 @@ pub(crate) fn select_rows(db: &Database, s: &Select, params: &[Value]) -> Result
     Ok(out)
 }
 
+/// A SELECT's rows handed to `f` one by one, as they are made.
+pub(crate) fn select_each(db: &Database, s: &Select, params: &[Value], f: &mut dyn FnMut(Vec<Value>) -> Result<bool>) -> Result<()> {
+    let mut c = Compiler::new(db);
+    let plan = c.select(s, None)?;
+    let r = Runner::new(db);
+    r.run_select(&plan, None, params, f)?;
+    Ok(())
+}
+
 /// A SELECT compiled, to be kept and run again (a prepared statement).
 pub(crate) fn compile_select(db: &Database, s: &Select) -> Result<Rc<SelPlan>> {
     Compiler::new(db).select(s, None)

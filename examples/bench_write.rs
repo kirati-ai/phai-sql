@@ -79,6 +79,9 @@ fn main() {
     }
     db.execute("COMMIT", &[]).unwrap();
     p_insert = t.elapsed().as_secs_f64() * 1000.0;
+    if only.is_some() {
+        println!("peak memory after the insert: {:.0} MB", peak_mb());
+    }
     let t = Instant::now();
     db.execute("UPDATE items SET price = price * 2, name = name || 'x' WHERE id % 10 = 0", &[]).unwrap();
     p_update = t.elapsed().as_secs_f64() * 1000.0;
