@@ -163,8 +163,15 @@ fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>> {
     if ok == 0 || out.pbData.is_null() {
         return Err(Error::Unsupported("Windows (DPAPI) could not lock or unlock the key for this Windows user".into()));
     }
+    // SAFETY: on success DPAPI hands back cbData bytes at pbData, allocated with LocalAlloc,
+    // which are ours to read, wipe and free once.
     let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec() };
     unsafe {
+        // Unlocking gives the file key itself: wiped before the memory goes back, as the copies
+        // made from it are (zeroize).
+        for i in 0..out.cbData as usize {
+            std::ptr::write_volatile(out.pbData.add(i), 0);
+        }
         LocalFree(out.pbData as _);
     }
     Ok(v)

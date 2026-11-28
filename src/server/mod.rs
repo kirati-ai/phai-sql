@@ -17,6 +17,7 @@
 //! or over a VPN only).
 
 mod auth;
+mod groupby;
 mod mysql;
 mod proto;
 mod session;

@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 
 use super::proto::*;
-use super::{auth, mysql, Config, VERSION};
+use super::{auth, groupby, mysql, Config, VERSION};
 use crate::database::Database;
 use crate::error::Error;
 use crate::schema::Affinity;
@@ -389,6 +389,15 @@ impl Session<'_> {
         c.write(&ok_packet(affected, last_id, self.status(more), 0, false)).map_err(io_err)
     }
 
+    /// ONLY_FULL_GROUP_BY is in the session's sql_mode (it is by default, as in MySQL 8).
+    fn full_group_by(&self) -> bool {
+        match self.vars.get("sql_mode") {
+            Some(Value::Text(m)) => m.to_ascii_uppercase().contains("ONLY_FULL_GROUP_BY"),
+            Some(_) => false,
+            None => true,
+        }
+    }
+
     fn deprecate_eof(&self) -> bool {
         self.caps & CLIENT_DEPRECATE_EOF != 0
     }
@@ -545,6 +554,13 @@ impl Session<'_> {
         let params = binary.unwrap_or(&[]);
         let rows = matches!(first.as_str(), "SELECT" | "WITH" | "VALUES" | "PRAGMA" | "EXPLAIN") || sqls[0].to_ascii_uppercase().contains("RETURNING");
         if sqls.len() == 1 && rows {
+            if matches!(first.as_str(), "SELECT" | "WITH") && self.full_group_by() {
+                if let Ok(crate::sql::ast::Stmt::Select(sel)) = crate::sql::parser::parse(&sqls[0]) {
+                    if let Some((code, msg)) = groupby::check(db, dbname.as_deref().unwrap_or(""), &sel) {
+                        return Err(MyErr::new(code, "42000", msg));
+                    }
+                }
+            }
             return self.rows(c, db, &sqls[0], params, more, binary.is_some(), dbname.as_deref());
         }
         let before = db.last_insert_rowid();

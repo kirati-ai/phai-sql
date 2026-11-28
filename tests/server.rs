@@ -99,6 +99,23 @@ fn the_mysql_command() {
     assert!(e.contains("1062"), "{e}");
     let e = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT * FROM nothing").unwrap_err();
     assert!(e.contains("1146") && e.contains("shop.nothing"), "{e}");
+    // ONLY_FULL_GROUP_BY, as MySQL 8 has it by default: a column neither grouped nor
+    // aggregated is refused; one of a table whose primary key is grouped is fine; and with the
+    // mode turned off the query runs.
+    let e = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT kind, name, count(*) FROM items GROUP BY kind").unwrap_err();
+    assert!(e.contains("1055") && e.contains("shop.items.name"), "{e}");
+    let e = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT name, count(*) FROM items").unwrap_err();
+    assert!(e.contains("1140"), "{e}");
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT id, name, count(*) AS n FROM items GROUP BY id ORDER BY id LIMIT 1; SELECT kind, count(*) AS n FROM items GROUP BY kind HAVING n > 1 ORDER BY kind").unwrap();
+    assert_eq!(out, "id	name	n
+1	ข้าวผัด	1
+kind	n
+food	2
+");
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SET sql_mode = ''; SELECT count(*) AS n, max(name) AS m, kind FROM items WHERE kind = 'drink'").unwrap();
+    assert_eq!(out, "n	m	kind
+1	ชาเย็น	drink
+");
     // A transaction with autocommit off, rolled back.
     let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SET autocommit = 0; DELETE FROM items; ROLLBACK; SELECT count(*) AS n FROM items").unwrap();
     assert_eq!(out, "n\n3\n");

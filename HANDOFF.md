@@ -2252,3 +2252,24 @@ does phai-sql now (`tests/more_dml.rs`, check_constraint_names_in_errors).
 Tests: `tests/server.rs` (each strict error through the mysql command, the values that pass, 7 / 2,
 and mysqli's affected rows of an UPDATE that changes nothing).
 
+## 2026-11-28, night: ONLY_FULL_GROUP_BY in the server; the 13 unsafe blocks reviewed
+
+**docs/dialect.md row 10** (`src/server/groupby.rs`): in a query that aggregates, each column the
+SELECT list, HAVING or ORDER BY uses must be grouped, inside an aggregate, or of a table whose
+whole PRIMARY KEY is grouped. Otherwise MySQL 8's errors: 1055 (with GROUP BY), 1140 (an
+aggregate without GROUP BY), 1463 (HAVING). Checked on phai-sql's own parse of the query; a
+session whose `sql_mode` lacks ONLY_FULL_GROUP_BY skips it, as MySQL does. MySQL finds more
+functional dependences (a column = constant in WHERE, UNIQUE NOT NULL keys, joins on keys), so
+some queries it takes are refused here, never answered differently. Test: tests/server.rs.
+
+**The 13 `unsafe` blocks** (hardening, item 3): read one by one.
+- `storage.rs` (fcntl / LockFileEx / UnlockFileEx / GetFileAttributesExW): plain structs zeroed
+  and filled by the calls, synchronous file handles, NUL-terminated wide path, results checked.
+  Sound.
+- `datetime.rs` (FileTimeToSystemTime and friends, localtime_r): output structs only, every
+  failure checked. Sound.
+- `keyslots.rs` (DPAPI): sound, but **unlocking a Windows-user slot left the file key itself in
+  the buffer DPAPI allocated, freed without being wiped.** Wiped now (volatile writes) before
+  LocalFree, as phai-sql's own copies are zeroized.
+- The server added none.
+
