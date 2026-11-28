@@ -937,7 +937,7 @@ measuring, or the old benchmark runs.
   - A password-only file changes its password with `rekey_file(old, Key::Password(new))`.
   - Tests: `tests/encrypt.rs` `encrypt_and_decrypt_an_existing_file`, and the converted file
     opening in SQLCipher (`tests/sqlcipher.rs`). 83 tests pass.
-- ~~The crash test, encrypted~~: done, see below. **The soak test, encrypted** is still to do.
+- ~~The crash test, encrypted~~ and ~~the soak test, encrypted~~: done, see below.
 - **`last used` in the slots** is not kept (it would mean writing -keys on every unlock).
 - **The race in `rekey_file`:** between closing the file and the rename, another program could
   open it. Rename while still holding the file once Windows allows replacing an open file
@@ -1011,7 +1011,7 @@ renames. Slot saves go through `testing::write_new_file`.
 89 tests pass. Clippy has no new warnings. A 10-minute soak on the new build passed in both modes (integrity_check ok, sums 0); the hour-long one wasn't run again.
 
 Still open here:
-- **The soak test on an encrypted file.**
+- ~~The soak test on an encrypted file~~: done (2026-11-28, below).
 - **What the crash test doesn't cover:** like the earlier crash tests, it simulates a process
   killed mid-write, not the OS losing writes that were never flushed. Renames are trusted to be
   atomic, and the folder isn't flushed after a rename.
@@ -1107,3 +1107,28 @@ makes the program ~45× slower, which is what made the earlier profile look wron
   structural:
   - the UPDATE read the B-tree once for the WHERE and walked it again per row (3 `locate`s);
   - SQLite updates through the cursor it is already on.
+
+## 2026-11-28: the soak test on encrypted files
+
+`SOAK_ENCRYPTED=1 soak.exe 10` (examples/soak.rs) runs the soak on SQLCipher-encrypted files,
+enc-rollback.db and enc-wal.db, with a raw key.
+- **Who works on each file.** SQLite can't open them, so it is two phai-sql writers and two
+  phai-sql readers, each on its own connection. SQLCipher 4.6.1 is a third writer and a reader,
+  through tests/sqlcipher's x86 probe, one process per transaction.
+- **SQLCipher only if it is there.** It joins when DB Browser's DLL and
+  `target/sqlcipher/probe.exe` exist. `cargo test --test sqlcipher` builds the probe.
+- **At the end:**
+  - the WAL is copied in (TRUNCATE);
+  - SQLCipher's `cipher_integrity_check` must give nothing;
+  - a decrypted copy (`testing::decrypt_copy`) must pass SQLite's `integrity_check` with the
+    sum 0.
+- **10 minutes, passed in both modes:**
+
+  | Mode | Commits (phai-sql, phai-sql, SQLCipher) | Rows |
+  |---|---|---|
+  | WAL | 24,070, 25,325, 948 | 13,415 |
+  | rollback | 19,320, 16,300, 34 | 9,573 |
+
+  Both files: cipher_integrity_check ok, integrity_check ok, sum 0.
+- **Few SQLCipher commits in rollback mode,** because it waits for the lock while the two
+  phai-sql writers keep retrying. It still writes and reads there, so the mix is tested.
