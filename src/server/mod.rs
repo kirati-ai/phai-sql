@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use auth::set_password;
+pub use auth::{set_password, set_user, UserRole};
 
 /// The version string clients see: it names the engine, and the guide never calls it MySQL.
 pub const VERSION: &str = "8.0.0-phai-sql-0.1";

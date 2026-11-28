@@ -111,6 +111,7 @@ struct Session<'a> {
     cfg: &'a Config,
     id: u32,
     user: String,
+    role: auth::UserRole,
     caps: u32,
     db_name: Option<String>,
     db: Option<Database>,
@@ -164,7 +165,8 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         answer = c.read()?;
     }
     let kept = auth::lookup(&cfg.dir, &user).map_err(|e| io::Error::other(e.to_string()))?;
-    let ok = kept.as_deref().is_some_and(|k| auth::check(k, &scramble, &answer));
+    let ok = kept.as_ref().is_some_and(|(k, _)| auth::check(k, &scramble, &answer));
+    let role = kept.map_or(auth::UserRole::Guest, |(_, r)| r);
     if !ok {
         // A wrong password costs time, the same for a user that isn't there.
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -176,7 +178,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         // caching_sha2_password's "fast authentication succeeded".
         c.write(&[0x01, 0x03])?;
     }
-    let mut s = Session { cfg, id, user, caps: caps & SERVER_CAPS, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None };
+    let mut s = Session { cfg, id, user, role, caps: caps & SERVER_CAPS, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -417,6 +419,13 @@ impl Session<'_> {
             return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
         }
         let db = Database::open_writable(&path).map_err(|e| mysql_error(&e, Some(name)))?;
+        // An AI's or a guest's connection: reads only, private columns masked, and the
+        // blueprint's limits for the role (1,000 rows, 5 seconds per statement).
+        if self.role != auth::UserRole::Owner {
+            db.set_role(if self.role == auth::UserRole::Ai { crate::database::Role::Ai } else { crate::database::Role::Guest });
+            db.set_max_rows(Some(1000));
+            db.set_time_limit(Some(std::time::Duration::from_secs(5)));
+        }
         if let Some(old) = &self.db {
             if old.in_explicit() {
                 let _ = old.execute("COMMIT", &[]);
@@ -764,6 +773,9 @@ impl Session<'_> {
         let name = unquote(st.iter().filter(|t| t.k != mysql::K::Space).nth(at).map(|t| t.t.as_str()).unwrap_or(""));
         let path = db_file(&self.cfg.dir, &name)?;
         if w[0] == "CREATE" {
+            if self.role != auth::UserRole::Owner {
+                return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}' to database '{name}' (this user only reads)", self.user)));
+            }
             if path.exists() {
                 if if_x {
                     return self.ok(c, 0, 0, more);

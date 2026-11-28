@@ -8,7 +8,7 @@
 
 mod common;
 
-use phai_sql::server::{set_password, Config, Server};
+use phai_sql::server::{set_password, set_user, Config, Server, UserRole};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -125,6 +125,24 @@ food	2
     let c = rusqlite::Connection::open(&file).unwrap();
     let names: Vec<String> = c.prepare("SELECT name FROM items ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
     assert_eq!(names, ["ข้าวผัด", "ต้มยำ", "ชาเย็น"]);
+    drop(c);
+    // A user with the role ai: reads, sees the private column masked, writes nothing.
+    mysql(&bin, port, Some("shop"), "ลับ-123", "CREATE TABLE _phai_columns(`table` TEXT, `column` TEXT, label TEXT, mask TEXT); INSERT INTO _phai_columns VALUES ('items', 'name', 'personal', 'keep:2,0')").unwrap();
+    set_user(&dir, "agent", "เอไอ", Some(UserRole::Ai)).unwrap();
+    let as_ai = |sql: &str| {
+        let mut cmd = Command::new(&bin);
+        cmd.args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "agent", "--password=เอไอ", "--batch", "--default-character-set=utf8mb4", "-D", "shop", "-e", sql]);
+        let out = cmd.output().unwrap();
+        (String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (out, _) = as_ai("SELECT id, name, price FROM items ORDER BY id");
+    assert_eq!(out, "id\tname\tprice\n1\tข้*****\t45.5\n2\tต้***\t160\n4\tชา****\tNULL\n");
+    let (out, err) = as_ai("SELECT id FROM items WHERE name LIKE 'ข%'");
+    assert!(out.is_empty() && err.contains("private"), "{out} {err}");
+    let (out, err) = as_ai("DELETE FROM items WHERE id = 1");
+    assert!(out.is_empty() && err.contains("only reads"), "{out} {err}");
+    let (_, err) = as_ai("CREATE DATABASE other");
+    assert!(err.contains("1044"), "{err}");
 }
 
 const PHP: &str = r#"<?php

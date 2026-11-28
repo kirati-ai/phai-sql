@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64]
-//! phai-dbserver <folder> --set-password <user>     (the password from PHAI_PASSWORD, or the first line of stdin)
+//! phai-dbserver <folder> --set-password <user> [--role owner|ai|guest]
+//!     (the password from PHAI_PASSWORD, or the first line of stdin)
 //! ```
 //!
 //! It listens on 127.0.0.1 unless told otherwise. There is no TLS yet: keep it on this computer,
@@ -24,7 +25,17 @@ fn main() {
             let _ = std::io::stdin().lock().read_line(&mut line);
             line.trim_end_matches(['\r', '\n']).to_string()
         });
-        match phai_sql::server::set_password(std::path::Path::new(dir), &user, &password) {
+        let role = match flag("--role") {
+            Some(r) => match phai_sql::server::UserRole::parse(&r) {
+                Some(r) => Some(r),
+                None => {
+                    eprintln!("--role {r}: owner, ai or guest");
+                    std::process::exit(2);
+                }
+            },
+            None => None,
+        };
+        match phai_sql::server::set_user(std::path::Path::new(dir), &user, &password, role) {
             Ok(()) => println!("{user}: password set"),
             Err(e) => {
                 eprintln!("{e}");

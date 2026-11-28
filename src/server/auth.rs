@@ -1,6 +1,9 @@
 //! Users and their passwords, checked as MySQL's `caching_sha2_password` checks them on its fast
 //! path. The users live in `_users.phdb` in the served folder (an ordinary phai-sql file):
-//! `users(name TEXT PRIMARY KEY, auth BLOB)`, where `auth` is SHA-256(SHA-256(password)).
+//! `users(name TEXT PRIMARY KEY, auth BLOB, role TEXT)`, where `auth` is
+//! SHA-256(SHA-256(password)) and `role` is `owner`, `ai` or `guest` (docs/blueprint.md, "Users and
+//! roles": an `ai` or `guest` user reads only, sees private columns masked, and gets at most
+//! 1,000 rows and 5 seconds per statement).
 //!
 //! The client answers the 20-byte scramble with
 //! `SHA256(password) XOR SHA256(SHA256(SHA256(password)) || scramble)`, so the server finds
@@ -70,29 +73,70 @@ pub(crate) fn check(kept: &[u8], scramble: &[u8], response: &[u8]) -> bool {
     sha(&[&h1]).iter().zip(kept).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }
 
-/// The verifier kept for `user`, if there is such a user.
-pub(crate) fn lookup(dir: &Path, user: &str) -> Result<Option<Vec<u8>>> {
+/// What a user may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserRole {
+    Owner,
+    Ai,
+    Guest,
+}
+
+impl UserRole {
+    pub fn parse(s: &str) -> Option<UserRole> {
+        match s.to_ascii_lowercase().as_str() {
+            "owner" => Some(UserRole::Owner),
+            "ai" => Some(UserRole::Ai),
+            "guest" => Some(UserRole::Guest),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            UserRole::Owner => "owner",
+            UserRole::Ai => "ai",
+            UserRole::Guest => "guest",
+        }
+    }
+}
+
+/// The verifier kept for `user`, and the user's role, if there is such a user.
+pub(crate) fn lookup(dir: &Path, user: &str) -> Result<Option<(Vec<u8>, UserRole)>> {
     let path = dir.join(USERS_FILE);
     if !path.exists() {
         return Ok(None);
     }
     let db = Database::open(&path)?;
-    let r = db.query("SELECT auth FROM users WHERE name = ?", &[Value::Text(user.to_string())])?;
-    Ok(r.rows.into_iter().next().and_then(|row| match row.into_iter().next() {
-        Some(Value::Blob(b)) => Some(b),
+    let has_role = db.table("users").is_some_and(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("role")));
+    let sql = if has_role { "SELECT auth, role FROM users WHERE name = ?" } else { "SELECT auth, 'owner' FROM users WHERE name = ?" };
+    let r = db.query(sql, &[Value::Text(user.to_string())])?;
+    Ok(r.rows.into_iter().next().and_then(|row| match (&row[0], &row[1]) {
+        // A role it doesn't know reads as a guest's, never as more.
+        (Value::Blob(b), Value::Text(role)) => Some((b.clone(), UserRole::parse(role).unwrap_or(UserRole::Guest))),
         _ => None,
     }))
 }
 
-/// Adds a user, or gives one a new password.
+/// Adds a user (as an owner), or gives one a new password (keeping the role).
 pub fn set_password(dir: &Path, user: &str, password: &str) -> Result<()> {
+    set_user(dir, user, password, None)
+}
+
+/// Adds a user, or gives one a new password, and a role when one is given.
+pub fn set_user(dir: &Path, user: &str, password: &str, role: Option<UserRole>) -> Result<()> {
     if user.is_empty() || user.len() > 32 {
         return Err(Error::Sql("a user name is 1 to 32 bytes".into()));
     }
     let path = dir.join(USERS_FILE);
     let db = if path.exists() { Database::open_writable(&path)? } else { Database::create(&path)? };
-    db.execute("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, auth BLOB NOT NULL)", &[])?;
+    db.execute("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, auth BLOB NOT NULL, role TEXT NOT NULL DEFAULT 'owner')", &[])?;
+    if !db.table("users").is_some_and(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("role"))) {
+        db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'", &[])?;
+    }
     db.execute("INSERT INTO users(name, auth) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET auth = excluded.auth", &[Value::Text(user.to_string()), Value::Blob(verifier(password).to_vec())])?;
+    if let Some(r) = role {
+        db.execute("UPDATE users SET role = ?1 WHERE name = ?2", &[Value::Text(r.name().to_string()), Value::Text(user.to_string())])?;
+    }
     Ok(())
 }
 

@@ -2361,3 +2361,16 @@ Both soaked (10 minutes, rollback and WAL, phai-sql's writers with `SOAK_CACHE=1
 suite (37 test binaries) passes. Fuzzing, one hour each with nothing found: `sql` 49,081 inputs,
 `sidecar` 11,117, `mysql` 574,481.
 
+## 2026-11-28, night: the server's users get roles
+
+`_users.phdb`'s `users` gets a `role` column (`owner`, `ai`, `guest`; an old file gets it added,
+`owner` for the users already there; a role it doesn't know reads as `guest`, never as more).
+`phai-dbserver <folder> --set-password <user> --role ai`. An `ai` or `guest` user's database is
+opened with `Role::Ai` / `Role::Guest` and the blueprint's limits for the role, 1,000 rows and
+5 seconds per statement; such a user can't CREATE DATABASE (1044). Test: tests/server.rs, an `ai`
+user through the mysql command (the private column masked, a condition on it refused, a DELETE
+refused).
+
+Still to do for the blueprint's "Users and roles": SELECT only on the tables chosen per user (now
+every table), and *Share a copy*.
+
