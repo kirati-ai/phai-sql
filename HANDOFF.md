@@ -1868,3 +1868,29 @@ pragmas were refused, and only SQLite (in the tests) could check a file.
     added by writable_schema, swapped cells, a wrong fragment count, a short freelist, a cut
     overflow chain, an extra page, two tables on one root, an index short of entries.
   - 30 test binaries pass.
+
+## 2026-11-28: journal_mode TRUNCATE, PERSIST, MEMORY, OFF
+
+From sqlite.org/pragma.html#pragma_journal_mode. Before, only DELETE and WAL were done; the
+others were refused.
+- `Database::jmode` (`JournalMode`) holds the mode, per connection, as in SQLite. The commit's
+  last step, where the transaction counts as done, is the only part that differs:
+  - **DELETE:** deletes the journal.
+  - **TRUNCATE:** cuts it to 0 bytes and flushes it.
+  - **PERSIST:** zeroes its first 28 bytes (no longer hot) and flushes it.
+  - **MEMORY / OFF:** writes no journal at all. The originals stay in memory, so ROLLBACK still
+    works, but a crash mid-commit can damage the file, as in SQLite.
+- **As SQLite does:**
+  - Leaving PERSIST or TRUNCATE for a mode that keeps no journal deletes the journal left
+    beside the file.
+  - Inside a transaction the mode doesn't change (WAL either), and the pragma answers with the
+    one in use.
+  - A mode it doesn't know is ignored.
+  - Before, inside a transaction, switching to WAL failed; it now answers like SQLite.
+- **Tests:** `tests/journal_modes.rs`.
+  - Each mode against SQLite: what is left beside the file, ROLLBACK, COMMIT.
+  - Switching between modes, including WAL and inside a transaction.
+  - Files SQLite left in PERSIST/TRUNCATE mode read and written here, and the other way round.
+  - A power cut at each write of a TRUNCATE and a PERSIST commit leaves the file as it was
+    before or after, rolled back by either side.
+  - `tests/wal.rs` now expects SQLite's answers for these modes.

@@ -363,11 +363,11 @@ fn pragmas_answer_like_sqlite() {
         assert_eq!(ours(sql), sqlite3(sql), "{sql}");
     }
     assert_eq!(db.busy_timeout(), 1234);
-    // Not inside a transaction, and not modes it doesn't keep.
+    // Inside a transaction the mode stays (and the pragma says it), as SQLite does.
     db.execute("BEGIN", &[]).unwrap();
-    assert!(db.execute("PRAGMA journal_mode = WAL", &[]).is_err());
+    assert_eq!(db.query("PRAGMA journal_mode = WAL", &[]).unwrap().rows[0][0], phai_sql::Value::Text("delete".into()));
     db.execute("ROLLBACK", &[]).unwrap();
-    assert!(matches!(db.query("PRAGMA journal_mode = TRUNCATE", &[]), Err(phai_sql::Error::Unsupported(_))));
+    assert_eq!(db.query("PRAGMA journal_mode = TRUNCATE", &[]).unwrap().rows[0][0], phai_sql::Value::Text("truncate".into()));
     assert!(matches!(db.query("PRAGMA cache_spill", &[]), Err(phai_sql::Error::Unsupported(_))));
     // In WAL mode, wal_checkpoint says how many frames there are and how many are in the file.
     db.execute("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE u(x); INSERT INTO u VALUES (1);", &[]).unwrap();

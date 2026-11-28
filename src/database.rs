@@ -78,6 +78,23 @@ fn retry_io<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> 
     }
 }
 
+/// The rollback journal's modes (sqlite.org/pragma.html#pragma_journal_mode). WAL is kept apart,
+/// in the pager.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum JournalMode {
+    /// Deleted at each commit.
+    Delete,
+    /// Cut to nothing at each commit.
+    Truncate,
+    /// Kept, its header zeroed at each commit (so it isn't hot).
+    Persist,
+    /// None on disk: the originals are kept in memory only. A crash mid-commit can leave the
+    /// file damaged, as in SQLite.
+    Memory,
+    /// No journal at all: the same here (ROLLBACK still works, from memory).
+    Off,
+}
+
 /// Deletes a journal; one that is already gone is fine.
 fn remove_journal(path: &Path) -> std::io::Result<()> {
     retry_io(|| match std::fs::remove_file(path) {
@@ -155,6 +172,8 @@ pub struct Database {
     /// The file's path, and its rollback journal's (none for storage that isn't a file).
     path: Option<PathBuf>,
     journal: Option<PathBuf>,
+    /// What a commit does with the rollback journal (PRAGMA journal_mode, this connection's).
+    jmode: Cell<JournalMode>,
     /// Why this database can't be written, if it can't.
     read_only: Option<String>,
     /// Inside BEGIN ... COMMIT.
@@ -704,6 +723,7 @@ impl Database {
             schema: RefCell::new(Rc::new(schema)),
             path,
             journal,
+            jmode: Cell::new(JournalMode::Delete),
             read_only,
             explicit: Cell::new(false),
             held: Cell::new(Lock::None),
@@ -1360,7 +1380,8 @@ impl Database {
             self.pager.wal_commit(&dirty)?;
             return self.committed(true);
         }
-        if let Some(jpath) = &self.journal {
+        let on_disk = matches!(self.jmode.get(), JournalMode::Delete | JournalMode::Truncate | JournalMode::Persist);
+        if let Some(jpath) = self.journal.as_ref().filter(|_| on_disk) {
             let mut originals = dirty.iter().filter(|(n, _)| *n <= orig).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
             // A file that shrinks (VACUUM): the pages cut off go into the journal too, or a power
             // cut after the cut couldn't put them back.
@@ -1382,9 +1403,22 @@ impl Database {
             db.set_len(want)?;
         }
         db.sync()?;
-        if let Some(jpath) = &self.journal {
+        if let Some(jpath) = self.journal.as_ref().filter(|_| on_disk) {
             crate::testing::before_other()?;
-            remove_journal(jpath)?;
+            // The moment the transaction counts as done: the journal no longer hot.
+            match self.jmode.get() {
+                JournalMode::Truncate => {
+                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                    jf.set_len(0)?;
+                    jf.sync()?;
+                }
+                JournalMode::Persist => {
+                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                    jf.write_at(0, &[0u8; 28])?;
+                    jf.sync()?;
+                }
+                _ => remove_journal(jpath)?,
+            }
         }
         self.committed(false)
     }
@@ -1541,13 +1575,30 @@ impl Database {
             "journal_mode" => {
                 if let Some(v) = value.as_deref() {
                     if self.path.is_some() {
-                        match v {
-                            "wal" => self.to_wal()?,
-                            "delete" => self.to_rollback()?,
-                            "truncate" | "persist" | "memory" | "off" => {
-                                return Err(Error::Unsupported(format!(
-                                    "journal_mode = {v}: phai-sql keeps either a rollback journal it deletes after each commit (delete) or a WAL (wal)"
-                                )))
+                        let mode = match v {
+                            "delete" => Some(JournalMode::Delete),
+                            "truncate" => Some(JournalMode::Truncate),
+                            "persist" => Some(JournalMode::Persist),
+                            "memory" => Some(JournalMode::Memory),
+                            "off" => Some(JournalMode::Off),
+                            _ => None,
+                        };
+                        match (v, mode) {
+                            // Inside a transaction the mode stays, and the pragma says the one in
+                            // use (as SQLite does once the transaction has written).
+                            ("wal", _) | (_, Some(_)) if self.explicit.get() => {}
+                            ("wal", _) => self.to_wal()?,
+                            (_, Some(m)) => {
+                                self.to_rollback()?;
+                                let was = self.jmode.replace(m);
+                                // Leaving PERSIST or TRUNCATE for a mode that keeps none: the journal
+                                // left beside the file goes, as SQLite deletes it.
+                                let keeps = |m: JournalMode| matches!(m, JournalMode::Truncate | JournalMode::Persist);
+                                if keeps(was) && !keeps(m) {
+                                    if let Some(j) = &self.journal {
+                                        remove_journal(j)?;
+                                    }
+                                }
                             }
                             // SQLite ignores a mode it doesn't know and says the one in use.
                             _ => {}
@@ -1714,14 +1765,21 @@ impl Database {
         }
     }
 
-    /// "wal", "delete", or "memory" for a database that isn't a file.
+    /// "wal", the rollback journal's mode ("delete", "truncate", "persist", "memory", "off"), or
+    /// "memory" for a database that isn't a file.
     pub fn journal_mode(&self) -> &'static str {
         if self.path.is_none() {
             "memory"
         } else if self.pager.is_wal() {
             "wal"
         } else {
-            "delete"
+            match self.jmode.get() {
+                JournalMode::Delete => "delete",
+                JournalMode::Truncate => "truncate",
+                JournalMode::Persist => "persist",
+                JournalMode::Memory => "memory",
+                JournalMode::Off => "off",
+            }
         }
     }
 

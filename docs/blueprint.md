@@ -324,11 +324,14 @@ a team's year, and the MySQL server, phpMyAdmin and WebAssembly come after them.
   - The test: every function and operator in the engine applied to a labelled column must be
     refused for `ai`.
 - **Writing to a table with triggers would have left data wrong without a word.** In the code
-  this was already refused from stage 3: a table with triggers can't be written ("this stage
-  doesn't run triggers"), and `export_to` refuses a database with triggers.
+  this was already refused from stage 3: a table with triggers couldn't be written, and
+  `export_to` refused a database with triggers.
   - The review found the same class of hole elsewhere: **tables with generated columns** were
-    written without computing those columns. They are now refused too (tests/write.rs
-    `tables_it_cannot_keep_right_are_refused`).
+    written without computing those columns. They were then refused too.
+  - **Both are done now (2026-11-28):** triggers run as SQLite runs them, and generated columns
+    are worked out on every write (tests/trigger.rs, tests/more_dml.rs; tests/write.rs
+    `tables_with_triggers_and_generated_columns`). What is still refused: triggers on WITHOUT
+    ROWID tables, ALTER TABLE on a table with triggers.
 - **The rule:** whatever phai-sql can't keep exactly as SQLite would, it refuses, and says
   why. It never writes it differently.
 - **Foreign keys (done 2026-11-28):** enforced as SQLite does while a connection has
@@ -574,9 +577,9 @@ All of this works with no error on any page.
 
 ### After that, when people ask
 
-- Window functions
-- Triggers
-- `WITH RECURSIVE`
+- Window functions (done 2026-11-28, tests/window.rs)
+- Triggers (done 2026-11-28, tests/trigger.rs)
+- `WITH RECURSIVE` (done 2026-11-28)
 - A Thai collation (`THAI`, dictionary order with leading vowels). Files whose indexes use it
   can't be written by other SQLite tools, so it is only ever used when asked for, and the reason
   is shown when it is chosen.
