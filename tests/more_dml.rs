@@ -161,3 +161,35 @@ fn between_and_rowid_in() {
     }
     p.finish();
 }
+
+/// SQLite's math functions (lang_mathfunc.html), checked against what that page defines: the
+/// SQLite builds here (rusqlite's, and DB Browser's SQLCipher) leave them out
+/// (SQLITE_ENABLE_MATH_FUNCTIONS), so there is no SQLite to compare with.
+#[test]
+fn math_functions() {
+    let db = phai_sql::Database::in_memory().unwrap();
+    let one = |sql: &str| db.query(&format!("SELECT {sql}"), &[]).unwrap().rows.remove(0).remove(0);
+    use phai_sql::Value::{Integer as I, Null, Real as R, Text as T};
+    let cases: Vec<(&str, phai_sql::Value)> = vec![
+        ("sqrt(16)", R(4.0)), ("sqrt(-1)", Null), ("sqrt('9')", R(3.0)), ("sqrt('abc')", Null), ("sqrt(NULL)", Null),
+        ("ceil(2.5)", R(3.0)), ("ceiling(-2.5)", R(-2.0)), ("ceil(2)", I(2)), ("floor(-2.5)", R(-3.0)), ("floor('7')", I(7)), ("trunc(-2.7)", R(-2.0)), ("trunc(5)", I(5)),
+        ("log(100)", R(2.0)), ("log10(1000)", R(3.0)), ("log2(8)", R(3.0)), ("ln(1)", R(0.0)), ("log(2, 8)", R(3.0)), ("ln(0)", Null), ("log(-1)", Null), ("log(1, 5)", Null),
+        ("exp(0)", R(1.0)), ("pow(2, 10)", R(1024.0)), ("power(9, 0.5)", R(3.0)), ("mod(7, 3)", R(1.0)), ("mod(-7, 3)", R(-1.0)), ("mod(7.5, 2)", R(1.5)), ("mod(5, 0)", Null),
+        ("degrees(pi())", R(180.0)), ("radians(180) = pi()", I(1)), ("cos(0)", R(1.0)), ("sin(0)", R(0.0)), ("atan2(0, 1)", R(0.0)), ("acos(2)", Null), ("asin(1) * 2 = pi()", I(1)),
+        ("tanh(0)", R(0.0)), ("atanh(2)", Null), ("acosh(1)", R(0.0)), ("typeof(pi())", T("real".into())),
+    ];
+    for (sql, want) in cases {
+        assert_eq!(one(sql), want, "{sql}");
+    }
+    assert!((as_real(one("pi()")) - std::f64::consts::PI).abs() < 1e-15);
+    for bad in ["sqrt(1, 2)", "pi(1)", "atan2(1)", "log(1, 2, 3)"] {
+        assert!(db.query(&format!("SELECT {bad}"), &[]).is_err(), "{bad}");
+    }
+}
+
+fn as_real(v: phai_sql::Value) -> f64 {
+    match v {
+        phai_sql::Value::Real(r) => r,
+        _ => f64::NAN,
+    }
+}

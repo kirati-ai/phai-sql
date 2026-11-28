@@ -1693,3 +1693,19 @@ figure below is the best of the 3, in ms, SQLite then phai-sql. The raw output i
   - the WITHOUT ROWID key index's number when UNIQUE constraints come before the key;
   - cache_size, synchronous, and the other pragmas that set behaviour.
 - **Tests:** `tests/introspection.rs`, against SQLite. 27 test binaries pass.
+
+## 2026-11-28: math functions
+
+sqlite.org/lang_mathfunc.html, in `func.rs` (`is_math`, `math`):
+- **The functions:** acos, acosh, asin, asinh, atan, atan2, atanh, ceil / ceiling, cos, cosh,
+  degrees, exp, floor, ln, log(X) (base 10) and log(B, X), log10, log2, mod, pi, pow / power,
+  radians, sin, sinh, sqrt, tan, tanh, trunc.
+- **As the page defines them:**
+  - an argument is taken with numeric affinity: `'9'` is 9, `'abc'` gives NULL, NULL gives
+    NULL;
+  - outside the domain the result is NULL (sqrt(-1), ln(0), acos(2), mod(x, 0));
+  - ceil / floor / trunc keep an integer an integer.
+- **Not checked against SQLite.** The SQLite builds here (rusqlite's bundled one, DB Browser's
+  SQLCipher) are built without SQLITE_ENABLE_MATH_FUNCTIONS, so `tests/more_dml.rs`
+  `math_functions` checks the page's definitions instead: exact values, NULLs, types, arity
+  errors.
