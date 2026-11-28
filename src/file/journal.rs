@@ -53,6 +53,74 @@ pub(crate) fn write(journal: &dyn Storage, page_size: usize, orig_pages: u32, or
     Ok(())
 }
 
+/// A journal written in parts: when a transaction's changed pages no longer fit in memory, some
+/// of them go into the database file before the commit (a "spill", as SQLite's pager does), and
+/// the originals of those pages must be in the journal, flushed, first. The journal then grows by
+/// each spill and finally by the commit.
+///
+/// The first part is written as `write` writes a whole journal (header and records in one write,
+/// one flush). Each later part: its records appended and flushed, then the header's record count
+/// raised and flushed. A power cut before the count is raised leaves the new records uncounted,
+/// and they are for pages not yet written to the database.
+pub(crate) struct Writer {
+    file: crate::storage::FileStorage,
+    page_size: usize,
+    init: u32,
+    records: u32,
+    end: u64,
+    /// Where each journaled page's original starts in the journal.
+    at: std::collections::HashMap<u32, u64>,
+}
+
+impl Writer {
+    /// Starts the journal at `file` (emptied) with these originals, flushed.
+    pub(crate) fn create(file: crate::storage::FileStorage, page_size: usize, orig_pages: u32, originals: &[(u32, Vec<u8>)]) -> Result<Writer> {
+        write(&file, page_size, orig_pages, originals)?;
+        let mut head = [0u8; 16];
+        file.read_at(0, &mut head)?;
+        let init = u32::from_be_bytes([head[12], head[13], head[14], head[15]]);
+        let mut w = Writer { file, page_size, init, records: originals.len() as u32, end: SECTOR as u64, at: std::collections::HashMap::new() };
+        for (n, _) in originals {
+            w.at.insert(*n, w.end + 4);
+            w.end += page_size as u64 + 8;
+        }
+        Ok(w)
+    }
+
+    pub(crate) fn has(&self, n: u32) -> bool {
+        self.at.contains_key(&n)
+    }
+
+    /// Adds originals of pages not journaled yet, flushed, then counted in the header, flushed.
+    pub(crate) fn append(&mut self, originals: &[(u32, Vec<u8>)]) -> Result<()> {
+        let originals: Vec<&(u32, Vec<u8>)> = originals.iter().filter(|(n, _)| !self.at.contains_key(n)).collect();
+        if originals.is_empty() {
+            return Ok(());
+        }
+        let mut out = Vec::with_capacity(originals.len() * (self.page_size + 8));
+        for (n, data) in &originals {
+            out.extend_from_slice(&n.to_be_bytes());
+            out.extend_from_slice(data);
+            out.extend_from_slice(&checksum(self.init, data).to_be_bytes());
+        }
+        self.file.write_at(self.end, &out)?;
+        self.file.sync()?;
+        let records = self.records + originals.len() as u32;
+        self.file.write_at(8, &records.to_be_bytes())?;
+        self.file.sync()?;
+        for (n, _) in &originals {
+            self.at.insert(*n, self.end + 4);
+            self.end += self.page_size as u64 + 8;
+        }
+        self.records = records;
+        Ok(())
+    }
+
+    pub(crate) fn storage(&self) -> &dyn Storage {
+        &self.file
+    }
+}
+
 /// Whether these journal bytes hold a transaction to roll back.
 pub(crate) fn is_hot(journal: &dyn Storage) -> bool {
     let mut head = [0u8; 8];

@@ -10,6 +10,17 @@ thread_local! {
     static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
     static CRASHED: Cell<bool> = const { Cell::new(false) };
     static WRITES: Cell<u64> = const { Cell::new(0) };
+    static SPILLS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Spills of a transaction's pages (into the file or the WAL) on this thread so far.
+#[doc(hidden)]
+pub fn spills() -> u64 {
+    SPILLS.with(Cell::get)
+}
+
+pub(crate) fn spilled() {
+    SPILLS.with(|s| s.set(s.get() + 1));
 }
 
 fn crashed() -> io::Error {

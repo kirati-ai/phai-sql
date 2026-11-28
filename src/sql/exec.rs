@@ -258,6 +258,13 @@ pub(crate) struct SelPlan {
     correlated: bool,
 }
 
+impl SelPlan {
+    /// The result's columns: names, and each one's affinity when it is a table's column.
+    pub(crate) fn columns(&self) -> Vec<(String, Option<Affinity>)> {
+        self.names.iter().cloned().zip(self.affs.iter().copied().chain(std::iter::repeat(None))).collect()
+    }
+}
+
 // ---------------------------------------------------------------- scopes
 
 #[derive(Clone)]

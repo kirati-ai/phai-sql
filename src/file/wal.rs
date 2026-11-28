@@ -182,6 +182,22 @@ pub(crate) struct Wal {
     /// The page number in each committed frame an unindexed scan found, in order (to build the
     /// wal-index from).
     frame_pages: Vec<u32>,
+    /// Frames this write transaction spilled into the WAL before its commit, none marked as the
+    /// commit: no reader or recovery takes them, and this connection reads its pages there.
+    pending: Option<Pending>,
+}
+
+/// Frames appended by the transaction in progress: from frame `base` + 1, with the running
+/// checksum after the last.
+struct Pending {
+    base: u32,
+    salts: [u8; 8],
+    big: bool,
+    sum: (u32, u32),
+    /// The page in each frame, in order.
+    frames: Vec<u32>,
+    /// Page number to its newest frame among them.
+    map: HashMap<u32, u32>,
 }
 
 fn side(db: &Path, ext: &str) -> PathBuf {
@@ -233,6 +249,7 @@ impl Wal {
             map_upto: 0,
             scanned: None,
             frame_pages: Vec::new(),
+            pending: None,
         })
     }
 
@@ -261,6 +278,9 @@ impl Wal {
 
     /// Where page `n` is in the -wal file, if this read takes it from there.
     pub(crate) fn frame_of(&self, n: u32) -> Option<u64> {
+        if let Some(&f) = self.pending.as_ref().and_then(|p| p.map.get(&n)) {
+            return Some(self.frame_at(f) + FRAME_HEADER);
+        }
         if !self.use_wal {
             return None;
         }
@@ -565,6 +585,7 @@ impl Wal {
 
     /// The writing ends (committed or not): the WRITE lock goes, unless the read needs it.
     pub(crate) fn end_write(&mut self) {
+        self.pending = None;
         self.writing = false;
         self.release_write();
     }
@@ -743,75 +764,117 @@ impl Wal {
         r.map(|()| true)
     }
 
-    /// Appends a transaction's pages to the WAL as frames, flushes it, and brings the wal-index up
-    /// to date. `n_page` is the database's size after it.
-    pub(crate) fn commit(&mut self, pages: &[(u32, Rc<[u8]>)], n_page: u32) -> Result<()> {
-        debug_assert!(self.writing);
-        let mut h = self.hdr.ok_or_else(|| corrupt("writing without a wal-index"))?;
-        let ps = self.page_size;
+    /// Where this transaction's frames go: after those it spilled, or after the WAL's last commit.
+    /// A WAL starting over gets its new header now, with new salts so that frames left from
+    /// before can't be taken for this WAL's.
+    fn begin_frames(&mut self) -> Result<Pending> {
+        if let Some(p) = self.pending.take() {
+            return Ok(p);
+        }
+        let h = self.hdr.ok_or_else(|| corrupt("writing without a wal-index"))?;
         let committed = le(&h, 16);
-        let mut buf = Vec::with_capacity(pages.len() * (FRAME_HEADER as usize + ps) + WAL_HEADER as usize);
-        let (mut sum, big, salts, at) = if committed == 0 {
-            // A WAL starting over: a new header, with new salts so that frames left from before
-            // can't be taken for this WAL's.
-            let w = self.writer()?;
-            let mut old = [0u8; WAL_HEADER as usize];
-            let seq = if w.len()? >= WAL_HEADER && w.read_at(0, &mut old).is_ok() && (be(&old, 0) & !1) == 0x377f_0682 { be(&old, 12).wrapping_add(1) } else { 0 };
-            let salt1 = u32::from_be_bytes(h[32..36].try_into().expect("4 bytes")).wrapping_add(1);
-            let mut wh = [0u8; WAL_HEADER as usize];
-            wh[0..4].copy_from_slice(&0x377f_0682u32.to_be_bytes());
-            wh[4..8].copy_from_slice(&VERSION.to_be_bytes());
-            wh[8..12].copy_from_slice(&(ps as u32).to_be_bytes());
-            wh[12..16].copy_from_slice(&seq.to_be_bytes());
-            wh[16..20].copy_from_slice(&salt1.to_be_bytes());
-            wh[20..24].copy_from_slice(&random_u32().to_be_bytes());
-            let s = checksum(false, &wh[..24], (0, 0));
-            wh[24..28].copy_from_slice(&s.0.to_be_bytes());
-            wh[28..32].copy_from_slice(&s.1.to_be_bytes());
-            buf.extend_from_slice(&wh);
-            let salts: [u8; 8] = wh[16..24].try_into().expect("8 bytes");
-            (s, false, salts, 0)
-        } else {
-            ((le(&h, 24), le(&h, 28)), h[13] == 1, h[32..40].try_into().expect("8 bytes"), self.frame_at(committed + 1))
-        };
+        if committed > 0 {
+            return Ok(Pending { base: committed, salts: h[32..40].try_into().expect("8 bytes"), big: h[13] == 1, sum: (le(&h, 24), le(&h, 28)), frames: Vec::new(), map: HashMap::new() });
+        }
+        let ps = self.page_size;
+        let w = self.writer()?;
+        let mut old = [0u8; WAL_HEADER as usize];
+        let seq = if w.len()? >= WAL_HEADER && w.read_at(0, &mut old).is_ok() && (be(&old, 0) & !1) == 0x377f_0682 { be(&old, 12).wrapping_add(1) } else { 0 };
+        let salt1 = u32::from_be_bytes(h[32..36].try_into().expect("4 bytes")).wrapping_add(1);
+        let mut wh = [0u8; WAL_HEADER as usize];
+        wh[0..4].copy_from_slice(&0x377f_0682u32.to_be_bytes());
+        wh[4..8].copy_from_slice(&VERSION.to_be_bytes());
+        wh[8..12].copy_from_slice(&(ps as u32).to_be_bytes());
+        wh[12..16].copy_from_slice(&seq.to_be_bytes());
+        wh[16..20].copy_from_slice(&salt1.to_be_bytes());
+        wh[20..24].copy_from_slice(&random_u32().to_be_bytes());
+        let s = checksum(false, &wh[..24], (0, 0));
+        wh[24..28].copy_from_slice(&s.0.to_be_bytes());
+        wh[28..32].copy_from_slice(&s.1.to_be_bytes());
+        w.write_at(0, &wh)?;
+        Ok(Pending { base: 0, salts: wh[16..24].try_into().expect("8 bytes"), big: false, sum: s, frames: Vec::new(), map: HashMap::new() })
+    }
+
+    /// Appends frames after `p`'s, one write per frame as SQLite writes them (a power cut tears at
+    /// most the frame being written, which its checksum then shows). The last is marked as the
+    /// commit, with the database's size, when `commit` is given. `p` moves on only once all are
+    /// written.
+    fn write_frames(&mut self, p: &mut Pending, pages: &[(u32, Rc<[u8]>)], commit: Option<u32>) -> Result<()> {
+        let ps = self.page_size;
+        let frame = FRAME_HEADER as usize + ps;
+        let first = p.base + p.frames.len() as u32 + 1;
+        let at = self.frame_at(first);
+        let mut buf = Vec::with_capacity(pages.len() * frame);
+        let mut sum = p.sum;
         for (k, (pgno, data)) in pages.iter().enumerate() {
             let mut fh = [0u8; FRAME_HEADER as usize];
             fh[0..4].copy_from_slice(&pgno.to_be_bytes());
-            let commit = if k + 1 == pages.len() { n_page } else { 0 };
-            fh[4..8].copy_from_slice(&commit.to_be_bytes());
-            fh[8..16].copy_from_slice(&salts);
-            sum = checksum(big, &fh[..8], sum);
-            sum = checksum(big, data, sum);
+            let mark = if k + 1 == pages.len() { commit.unwrap_or(0) } else { 0 };
+            fh[4..8].copy_from_slice(&mark.to_be_bytes());
+            fh[8..16].copy_from_slice(&p.salts);
+            sum = checksum(p.big, &fh[..8], sum);
+            sum = checksum(p.big, data, sum);
             fh[16..20].copy_from_slice(&sum.0.to_be_bytes());
             fh[20..24].copy_from_slice(&sum.1.to_be_bytes());
             buf.extend_from_slice(&fh);
             buf.extend_from_slice(data);
         }
-        // One write per frame (and one for a new WAL's header), as SQLite writes them: a power
-        // cut tears at most the frame being written, which its checksum then shows.
         let w = self.writer()?;
-        let mut pos = 0;
         let mut off = at;
-        if committed == 0 {
-            w.write_at(off, &buf[..WAL_HEADER as usize])?;
-            pos = WAL_HEADER as usize;
-            off += WAL_HEADER;
-        }
-        let frame = FRAME_HEADER as usize + ps;
-        while pos < buf.len() {
-            w.write_at(off, &buf[pos..pos + frame])?;
-            pos += frame;
+        for f in buf.chunks(frame) {
+            w.write_at(off, f)?;
             off += frame as u64;
         }
-        w.sync()?;
-        let mut cur = None;
+        p.sum = sum;
         for (k, (pgno, _)) in pages.iter().enumerate() {
+            p.frames.push(*pgno);
+            p.map.insert(*pgno, first + k as u32);
+        }
+        Ok(())
+    }
+
+    /// Spills pages of the write transaction in progress into the WAL, as frames not marked as a
+    /// commit (not flushed: the commit flushes them with its own).
+    pub(crate) fn spill(&mut self, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
+        debug_assert!(self.writing);
+        let mut p = self.begin_frames()?;
+        let r = self.write_frames(&mut p, pages, None);
+        self.pending = Some(p);
+        r?;
+        self.open_wal()?;
+        Ok(())
+    }
+
+    /// The transaction rolled back: the frames it spilled are forgotten (the next writer writes
+    /// over them).
+    pub(crate) fn discard_pending(&mut self) {
+        self.pending = None;
+    }
+
+    /// Appends a transaction's pages to the WAL as frames (after any it spilled), flushes it, and
+    /// brings the wal-index up to date. `n_page` is the database's size after it.
+    pub(crate) fn commit(&mut self, pages: &[(u32, Rc<[u8]>)], n_page: u32) -> Result<()> {
+        debug_assert!(self.writing);
+        let mut h = self.hdr.ok_or_else(|| corrupt("writing without a wal-index"))?;
+        let mut p = self.begin_frames()?;
+        let committed = p.base;
+        if let Err(e) = self.write_frames(&mut p, pages, Some(n_page)) {
+            self.pending = Some(p);
+            return Err(e);
+        }
+        if let Err(e) = self.writer()?.sync() {
+            self.pending = Some(p);
+            return Err(e.into());
+        }
+        let mut cur = None;
+        for (k, pgno) in p.frames.iter().enumerate() {
             self.index_frame(&mut cur, committed + 1 + k as u32, *pgno, committed)?;
         }
         if let Some(done) = cur.take() {
             self.write_block(&done)?;
         }
-        let mx = committed + pages.len() as u32;
+        let mx = committed + p.frames.len() as u32;
+        let (sum, salts, big) = (p.sum, p.salts, p.big);
         h[13] = big as u8;
         h[16..20].copy_from_slice(&mx.to_le_bytes());
         h[20..24].copy_from_slice(&n_page.to_le_bytes());
@@ -833,7 +896,7 @@ impl Wal {
             self.map.clear();
             self.map_salts = salts;
         }
-        for (k, (pgno, _)) in pages.iter().enumerate() {
+        for (k, pgno) in p.frames.iter().enumerate() {
             self.map.insert(*pgno, committed + 1 + k as u32);
         }
         self.map_upto = mx;

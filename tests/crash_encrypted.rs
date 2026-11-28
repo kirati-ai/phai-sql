@@ -88,7 +88,9 @@ fn cut(cut_at: u64, step: impl FnOnce() -> phai_sql::Result<()>) -> bool {
 /// plays the journal back, or reads the WAL, and copies the WAL in when it closes last.
 #[test]
 fn power_cut_at_every_write_of_an_encrypted_commit() {
-    for (wal, autocheckpoint) in [(false, 0), (true, 0), (true, 1)] {
+    // The last two with a cache of 10 pages: the transaction spills before its commit.
+    for (wal, autocheckpoint, small) in [(false, 0, false), (true, 0, false), (true, 1, false), (false, 0, true), (true, 0, true)] {
+        let txn = if small { format!("PRAGMA cache_size = 10; {TXN}") } else { TXN.to_string() };
         let base = temp("commit-base");
         {
             let db = Database::create_encrypted(&base, &OLD).unwrap();
@@ -104,7 +106,7 @@ fn power_cut_at_every_write_of_an_encrypted_commit() {
         {
             let db = Database::open_writable_encrypted(&full, &OLD).unwrap();
             db.set_wal_autocheckpoint(autocheckpoint);
-            db.execute(TXN, &[]).unwrap();
+            db.execute(&txn, &[]).unwrap();
         }
         let after = rows(&Database::open_encrypted(&full, &OLD).unwrap());
         assert_ne!(before, after);
@@ -114,7 +116,7 @@ fn power_cut_at_every_write_of_an_encrypted_commit() {
             copy_all(&base, &p);
             let db = Database::open_writable_encrypted(&p, &OLD).unwrap();
             db.set_wal_autocheckpoint(autocheckpoint);
-            let crashed = cut(cut_at, || db.execute(TXN, &[]).map(|_| ()));
+            let crashed = cut(cut_at, || db.execute(&txn, &[]).map(|_| ()));
             drop(db);
             if !crashed {
                 assert_eq!(rows(&Database::open_encrypted(&p, &OLD).unwrap()), after);
@@ -131,7 +133,7 @@ fn power_cut_at_every_write_of_an_encrypted_commit() {
             integrity(&p, &OLD);
         }
         assert!(cuts > 5, "only {cuts} cuts");
-        eprintln!("WAL {wal}, autocheckpoint {autocheckpoint}: {cuts} cuts, all recovered");
+        eprintln!("WAL {wal}, autocheckpoint {autocheckpoint}, small cache {small}: {cuts} cuts, all recovered");
     }
 }
 

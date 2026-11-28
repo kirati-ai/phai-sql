@@ -2071,3 +2071,64 @@ is 1cc2a6c, pushed to GitHub `main`, and there are no uncommitted changes.
   - every file written must pass integrity_check;
   - run the 10-minute soak after changes to wal.rs, pager.rs or the B-tree writer;
   - ask before downloading.
+
+## 2026-11-28, night: spilling, and PRAGMA cache_size
+
+Done because the owner asked for it ("ทำให้หมดเลย"): item 1 of "Next, in this order".
+
+**What was wrong.** A write transaction kept every page it changed in memory until COMMIT, so
+loading 10M rows in one transaction took 1.4 GB, and 100M rows could not be done within the
+memory budget at all.
+
+**What it does now, as SQLite's pager does** (src/file/pager.rs, the top of the file):
+- When a transaction has changed more pages than the cache holds (`PRAGMA cache_size`, 2,000
+  pages by default), all of them are **spilled**: written out of memory before the commit. It is
+  checked on every page asked for, so a transaction that only appends spills too.
+- **Rollback journal** (DELETE, TRUNCATE, PERSIST): the originals of the pages that existed
+  before the transaction go into the journal and are flushed, then the pages are written into the
+  database file (not flushed; the commit flushes). The connection takes EXCLUSIVE for that and
+  keeps it, as SQLite does. While other programs are reading (EXCLUSIVE can't be had), the pages
+  stay in memory and the spill is tried again later, as SQLite's pager leaves them when the file
+  is busy. The journal grows in parts (`journal::Writer`): the first part is written as before
+  (header and records together, one flush); each later part appends its records, flushes, then
+  raises the header's record count and flushes again, so a cut before the count is raised leaves
+  only records for pages not yet written.
+- **COMMIT** after spills journals only the pages not journaled yet, then writes the rest; a
+  **ROLLBACK** plays the journal back into the file (as a hot journal's playback would) and cuts
+  the file to its old size.
+- **WAL:** the pages are appended to the -wal as frames with no commit mark (`Wal::spill`).
+  Readers and recovery never take frames past the last commit frame, and this connection reads
+  its pages from them. The commit appends the rest, marks the last, flushes once and indexes all
+  of them in the -shm. A rollback forgets them; the next writer writes over them.
+- **SAVEPOINTs and a statement inside BEGIN** still go back exactly: before a page is spilled,
+  each savepoint or statement that would need it back as the file held it gets a copy in a
+  **sub-journal** (SQLite's statement journal: a temporary file, encrypted when the database is,
+  deleted when the transaction ends). `ROLLBACK TO` and a failed statement read them back from
+  there.
+- A statement outside BEGIN keeps no undo record any more (a failure rolls the whole transaction
+  back anyway), so a big INSERT ... SELECT copies nothing into the sub-journal.
+- With the journal in memory or off (MEMORY, OFF), and for a database that isn't a file, pages
+  stay in memory, as before.
+
+**PRAGMA cache_size**, as SQLite: reads back what was set (`-2000` by default, SQLite's default),
+`N` pages or `-N` KiB. A file whose header suggests a cache size (the old `default_cache_size`)
+gets it. What differs, said here: phai-sql's own default cache is still 2,000 pages (8 MB with
+4 KB pages) while it reports -2000 (SQLite's 2,000 KiB); setting `-2000` gives about 500 pages, as
+in SQLite. The cache keeps at least 32 pages, and a transaction spills at more than 10 pages at
+the least.
+
+**Found on the way:** the first tests used `generate_series`, which neither engine has here, and
+passed because both failed with the same message. They use recursive CTEs now, and each one
+checks that a spill really happened (`phai_sql::testing::spills()`). The first version checked
+for a spill only when a page not yet changed was read, so inserting into a table with no index
+(touching only pages already changed) never spilled; it is checked on every page now.
+
+Tests: `tests/spill.rs` (against SQLite, with the same small cache: commit, rollback, ROLLBACK TO
+two savepoints, a statement failing on its last row after spilling, a table only appended to, a
+reader in the way, encrypted files in both modes, and a power cut at every write while spilling
+in both modes); `tests/crash_encrypted.rs` got two rounds with a cache of 10 pages.
+
+The soak (10 minutes, rollback and WAL) passed twice: as it was, and with `SOAK_CACHE=10` (a new
+switch: phai-sql's writers get a cache of 10 pages). Whether the soak's transactions are big
+enough to spill with 10 pages wasn't measured; the spill tests above are what show spilling
+itself.

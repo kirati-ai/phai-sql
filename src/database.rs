@@ -176,6 +176,11 @@ pub struct Database {
     jmode: Cell<JournalMode>,
     /// Why this database can't be written, if it can't.
     read_only: Option<String>,
+    /// `PRAGMA cache_size`, as set (negative: KiB), as SQLite reports it.
+    cache_size: Cell<i64>,
+    /// The rowid of the last row an INSERT (not one inside a trigger) added, as SQLite's
+    /// sqlite3_last_insert_rowid.
+    pub(crate) last_rowid: Cell<i64>,
     /// Inside BEGIN ... COMMIT.
     explicit: Cell<bool>,
     /// The lock this connection holds on the file.
@@ -720,6 +725,16 @@ impl Database {
         if header.largest_root != 0 {
             pager.set_auto_vacuum(header.usable_size() as usize);
         }
+        // The cache size a file suggests in its header (the old PRAGMA default_cache_size), as
+        // SQLite takes it; otherwise SQLite's default is reported (-2000, 2,000 KiB) while
+        // phai-sql keeps `cache_pages` pages.
+        let cache_size = match header.default_cache_size.unsigned_abs() {
+            0 => -2000,
+            n => {
+                pager.set_cache_pages(n as usize);
+                i64::from(n)
+            }
+        };
         let schema = load_schema(&pager, &header)?;
         Ok(Database {
             temp_memory: Cell::new(DEFAULT_TEMP_MEMORY),
@@ -729,6 +744,8 @@ impl Database {
             path,
             journal,
             jmode: Cell::new(JournalMode::Delete),
+            cache_size: Cell::new(cache_size),
+            last_rowid: Cell::new(0),
             read_only,
             explicit: Cell::new(false),
             held: Cell::new(Lock::None),
@@ -820,9 +837,9 @@ impl Database {
     }
 
     pub(crate) fn undo_statement(&self) -> Result<()> {
-        self.pager.undo_statement();
+        self.pager.undo_statement()?;
         if let Some(t) = self.temp() {
-            t.pager.undo_statement();
+            t.pager.undo_statement()?;
             t.reload_schema()?;
         }
         Ok(())
@@ -1021,6 +1038,29 @@ impl Database {
     /// Takes RESERVED before a statement changes anything: one writer at a time, readers still
     /// welcome.
     pub(crate) fn begin_write(&self) -> Result<()> {
+        let r = self.take_write_lock();
+        if r.is_ok() {
+            self.pager.set_spill_to(self.spill_target());
+        }
+        r
+    }
+
+    /// Where a transaction's pages go when they no longer fit in the cache: the rollback journal
+    /// on disk takes their originals, or the WAL takes them as frames. With the journal in memory
+    /// or none at all (and for a database that isn't a file) they stay in memory.
+    fn spill_target(&self) -> crate::file::pager::SpillTo {
+        use crate::file::pager::SpillTo;
+        if self.pager.is_wal() {
+            return SpillTo::Wal;
+        }
+        let on_disk = matches!(self.jmode.get(), JournalMode::Delete | JournalMode::Truncate | JournalMode::Persist);
+        match &self.journal {
+            Some(j) if on_disk && self.path.is_some() => SpillTo::Journal(j.clone()),
+            _ => SpillTo::Off,
+        }
+    }
+
+    fn take_write_lock(&self) -> Result<()> {
         if self.pager.is_wal() {
             return self.begin_wal_write();
         }
@@ -1171,11 +1211,40 @@ impl Database {
         crate::sql::exec::run_stmt(self, stmt, params, f)
     }
 
+    /// A SELECT's result columns (name, and the affinity of a column taken straight from a
+    /// table), without running it: None for any other statement. The plan is kept, so running
+    /// the same text next costs no planning.
+    pub(crate) fn describe(&self, sql: &str) -> Result<Option<Vec<(String, Option<crate::schema::Affinity>)>>> {
+        if let Some((cookie, plan)) = self.plans.borrow().get(sql).cloned() {
+            let _read = self.begin_read()?;
+            if cookie == self.header.borrow().schema_cookie {
+                return Ok(Some(plan.columns()));
+            }
+        }
+        let stmt = crate::sql::parser::parse(sql)?;
+        let crate::sql::ast::Stmt::Select(s) = &stmt else { return Ok(None) };
+        let _read = self.begin_read()?;
+        let plan = crate::sql::exec::compile_select(self, s)?;
+        let cols = plan.columns();
+        let mut plans = self.plans.borrow_mut();
+        if plans.len() >= 256 {
+            plans.clear();
+        }
+        plans.insert(sql.to_string(), (self.header.borrow().schema_cookie, plan));
+        Ok(Some(cols))
+    }
+
     /// Runs statements that change the database (CREATE, DROP, INSERT, UPDATE, DELETE, BEGIN,
     /// COMMIT, ROLLBACK), separated by `;`. Outside BEGIN ... COMMIT each statement is its own
     /// transaction. Gives how many rows the last statement changed.
     pub fn execute(&self, sql: &str, params: &[Value]) -> Result<usize> {
         crate::sql::dml::execute(self, sql, params)
+    }
+
+    /// The rowid of the last row an INSERT on this connection added (0 before any), as SQLite's
+    /// `sqlite3_last_insert_rowid`: rows added by triggers don't count.
+    pub fn last_insert_rowid(&self) -> i64 {
+        self.last_rowid.get()
     }
 
     /// Whether this database can be written, and if not, why.
@@ -1392,19 +1461,28 @@ impl Database {
             return self.committed(true);
         }
         let on_disk = matches!(self.jmode.get(), JournalMode::Delete | JournalMode::Truncate | JournalMode::Persist);
+        let spilled = self.pager.take_journal();
         if let Some(jpath) = self.journal.as_ref().filter(|_| on_disk) {
-            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
+            // Pages a spill already journaled are in the journal (and the file holds them as
+            // they will be): only the others' originals go in.
+            let fresh = |n: u32| !spilled.as_ref().is_some_and(|j| j.has(n));
+            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig && fresh(*n)).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
             // A file that shrinks (VACUUM): the pages cut off go into the journal too, or a power
             // cut after the cut couldn't put them back.
             let lock = crate::file::pager::lock_page(ps);
-            for n in (self.pager.page_count() + 1..=orig).filter(|&n| n != lock) {
+            for n in (self.pager.page_count() + 1..=orig).filter(|&n| n != lock && fresh(n)) {
                 originals.push((n, self.pager.original(n)?));
             }
-            let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
-            drop(j);
-            let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
-            journal::write(&jf, ps, orig, &originals)?;
-            drop(jf);
+            match spilled {
+                Some(mut j) => j.append(&originals)?,
+                None => {
+                    let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
+                    drop(j);
+                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                    journal::write(&jf, ps, orig, &originals)?;
+                    drop(jf);
+                }
+            }
         }
         for (n, data) in &dirty {
             db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
@@ -1417,21 +1495,28 @@ impl Database {
         if let Some(jpath) = self.journal.as_ref().filter(|_| on_disk) {
             crate::testing::before_other()?;
             // The moment the transaction counts as done: the journal no longer hot.
-            match self.jmode.get() {
-                JournalMode::Truncate => {
-                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
-                    jf.set_len(0)?;
-                    jf.sync()?;
-                }
-                JournalMode::Persist => {
-                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
-                    jf.write_at(0, &[0u8; 28])?;
-                    jf.sync()?;
-                }
-                _ => remove_journal(jpath)?,
-            }
+            self.finish_journal(jpath)?;
         }
         self.committed(false)
+    }
+
+    /// The journal no longer hot, as the journal mode leaves it: deleted, emptied, or its header
+    /// zeroed.
+    fn finish_journal(&self, jpath: &Path) -> Result<()> {
+        match self.jmode.get() {
+            JournalMode::Truncate => {
+                let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                jf.set_len(0)?;
+                jf.sync()?;
+            }
+            JournalMode::Persist => {
+                let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                jf.write_at(0, &[0u8; 28])?;
+                jf.sync()?;
+            }
+            _ => remove_journal(jpath)?,
+        }
+        Ok(())
     }
 
     fn committed(&self, wal: bool) -> Result<()> {
@@ -1487,6 +1572,22 @@ impl Database {
                 t.rollback()?;
             }
         }
+        // Pages spilled into the file: the journal puts every original back, as a hot journal's
+        // playback would, and the file is cut to its old size.
+        let mut undone = Ok(());
+        if let Some(j) = self.pager.take_journal() {
+            undone = journal::play_back(j.storage(), self.pager.storage()).map(|_| ());
+            drop(j);
+            if undone.is_ok() {
+                if let Some(jpath) = &self.journal {
+                    undone = self.finish_journal(jpath);
+                }
+            }
+            if undone.is_err() {
+                // The journal stays hot: the next read plays it back.
+                self.stale.set(true);
+            }
+        }
         self.pager.rolled_back();
         self.fk_deferred.set(0);
         self.fk_statement.set(0);
@@ -1494,7 +1595,7 @@ impl Database {
         // After a commit that failed halfway, the file is read again on the next read instead.
         let r = if self.stale.get() { Ok(()) } else { self.reload_schema() };
         self.unlock_if_idle();
-        r
+        undone.and(r)
     }
 }
 
@@ -1639,6 +1740,20 @@ impl Database {
                     self.autocheckpoint.set(number(v)?.clamp(0, i64::from(u32::MAX)) as u32);
                 }
                 Ok(one("wal_autocheckpoint", Value::Integer(i64::from(self.autocheckpoint.get()))))
+            }
+            "cache_size" => {
+                if let Some(v) = value.as_deref() {
+                    // SQLite reads the number as atoi does: its leading digits, else 0.
+                    let t = v.trim();
+                    let digits = t.char_indices().take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && (*c == '-' || *c == '+'))).count();
+                    let n = t[..digits].parse::<i64>().unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+                    self.cache_size.set(n);
+                    let ps = self.pager.page_size() as i64;
+                    let pages = if n >= 0 { n } else { n.saturating_neg().saturating_mul(1024) / ps };
+                    self.pager.set_cache_pages(pages.clamp(0, 1 << 30) as usize);
+                    return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
+                }
+                Ok(one("cache_size", Value::Integer(self.cache_size.get())))
             }
             "busy_timeout" => {
                 if let Some(v) = value.as_deref() {

@@ -6,18 +6,38 @@
 //! - **A scan that reads pages in order gets them 16 at a time** in one read from the operating
 //!   system.
 //! - **Page numbers are hashed with one multiplication.**
+//!
+//! **A write transaction's pages stay in memory until there are more of them than the cache
+//! holds** (`PRAGMA cache_size`). Then they are all written out before the commit, as SQLite's
+//! pager "spills" them, so a transaction of any size needs no more memory than that:
+//! - **Rollback journal:** the originals of the pages that existed before the transaction go into
+//!   the journal and are flushed, then the pages are written into the database file (not
+//!   flushed). The connection holds EXCLUSIVE from then on, as SQLite does. A power cut leaves
+//!   the journal hot, and the next open puts every original back; a ROLLBACK does the same.
+//!   When readers are still there (EXCLUSIVE can't be had), the pages stay in memory for now, as
+//!   SQLite's pager leaves them when its spill finds the file busy.
+//! - **WAL:** the pages are appended to the -wal as frames with no commit mark, which no reader
+//!   and no recovery takes; the commit adds the rest and marks the last.
+//! - **SAVEPOINTs and a statement that may be undone** must still find each page as it was when
+//!   they began. A spilled page they had not seen change is copied, as it was, into a
+//!   sub-journal (a temporary file, SQLite's statement journal) first, encrypted when the
+//!   database is.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::ErrorKind;
-use std::rc::Rc;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 
 use crate::error::{corrupt, Error, Result};
-use crate::storage::Storage;
+use crate::storage::{Lock, Storage};
 
 /// Pages read at once when reading goes forward page by page.
 const READ_AHEAD: u32 = 16;
+
+/// The fewest pages a transaction keeps before it spills (SQLite's cache has at least 10).
+const MIN_SPILL: usize = 10;
 
 /// Fibonacci hashing of a page number: enough for keys that are small integers.
 #[derive(Default)]
@@ -39,13 +59,88 @@ impl Hasher for PageHasher {
     }
 }
 
-/// A write transaction's pages at one moment (a SAVEPOINT), to go back to.
 /// The pages a write transaction changed, by number.
 type DirtyPages = HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>;
 
-pub(crate) struct Snapshot {
+/// A write transaction's pages at one moment (a SAVEPOINT), to go back to.
+pub(crate) struct Snapshot(Rc<SnapInner>);
+
+struct SnapInner {
     dirty: DirtyPages,
     count: u32,
+    /// Pages spilled since, as they were at the snapshot: where the sub-journal holds them.
+    sub: RefCell<HashMap<u32, u64>>,
+}
+
+/// What a page was before the statement first changed it.
+enum Before {
+    /// Not changed in this transaction: as the file (or the WAL) holds it.
+    Clean,
+    /// Changed earlier in the transaction: these bytes.
+    Mem(Rc<[u8]>),
+    /// As the file held it, before a spill wrote over it: in the sub-journal, here.
+    Sub(u64),
+}
+
+/// Where a transaction's pages may go before its commit.
+#[derive(Clone)]
+pub(crate) enum SpillTo {
+    /// Nowhere: they stay in memory (no journal on disk, or a database in memory).
+    Off,
+    /// Into the database file, the originals into the rollback journal at this path.
+    Journal(PathBuf),
+    /// Into the WAL, as frames not yet committed.
+    Wal,
+}
+
+struct Spill {
+    to: SpillTo,
+    /// More changed pages than this, and they are spilled.
+    limit: usize,
+    /// After a spill found the file busy: the count of changed pages to try again at.
+    next_try: usize,
+    /// The rollback journal, once a spill started it.
+    journal: Option<crate::file::journal::Writer>,
+    /// Pages of this transaction are in the file or the WAL.
+    spilled: bool,
+    sub: Option<SubJournal>,
+}
+
+/// SQLite's statement journal: pages kept for a SAVEPOINT or a statement, out of memory. A
+/// temporary file, deleted when the transaction ends.
+struct SubJournal {
+    file: Option<crate::storage::FileStorage>,
+    path: PathBuf,
+    end: u64,
+}
+
+impl SubJournal {
+    fn new() -> Result<SubJournal> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("phai-sql-{}-{k}.stmt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let file = crate::storage::FileStorage::create_new(&path)?;
+        Ok(SubJournal { file: Some(file), path, end: 0 })
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<u64> {
+        let at = self.end;
+        self.file.as_ref().expect("open").write_at(at, data)?;
+        self.end += data.len() as u64;
+        Ok(at)
+    }
+
+    fn read(&self, at: u64, buf: &mut [u8]) -> Result<()> {
+        Ok(self.file.as_ref().expect("open").read_at(at, buf)?)
+    }
+}
+
+impl Drop for SubJournal {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 pub(crate) struct Pager {
@@ -56,12 +151,16 @@ pub(crate) struct Pager {
     /// Pages in the file when the write transaction began.
     orig_count: Cell<u32>,
     cache: RefCell<Cache>,
-    /// The write transaction's pages, as they will be: readers see these first. Nothing reaches
-    /// the file before the commit.
-    dirty: RefCell<HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>>,
+    /// The write transaction's pages, as they will be, that are not written out yet: readers see
+    /// these first.
+    dirty: RefCell<DirtyPages>,
     /// While a statement runs inside a transaction: each page it changed, as it was before the
-    /// statement (None: not changed in this transaction before), and the page count then.
-    undo: RefCell<Option<(HashMap<u32, Option<Rc<[u8]>>, BuildHasherDefault<PageHasher>>, u32)>>,
+    /// statement, and the page count then.
+    undo: RefCell<Option<(HashMap<u32, Before, BuildHasherDefault<PageHasher>>, u32)>>,
+    /// The SAVEPOINTs alive, which a spill must keep pages for.
+    snaps: RefCell<Vec<Weak<SnapInner>>>,
+    spill: RefCell<Spill>,
+    spilling: Cell<bool>,
     /// In WAL mode: the -wal and -shm files, and the read's snapshot of them.
     wal: RefCell<Option<crate::file::wal::Wal>>,
     /// An encrypted file: pages are decrypted as they are read from the file or the WAL, and
@@ -102,23 +201,59 @@ impl Cache {
         }
         None
     }
+
+    /// Keeps a page, the oldest going if the cache is full.
+    fn insert(&mut self, n: u32, p: Rc<[u8]>) {
+        while self.pages.len() >= self.capacity {
+            let Some(old) = self.order.pop_front() else { break };
+            self.pages.remove(&old);
+        }
+        if self.pages.insert(n, p).is_none() {
+            self.order.push_back(n);
+        }
+    }
 }
 
 impl Pager {
     pub(crate) fn new(storage: Box<dyn Storage>, page_size: usize, page_count: u32, capacity: usize) -> Pager {
-        let capacity = capacity.max(READ_AHEAD as usize * 2);
-        Pager {
+        let pager = Pager {
             storage,
             page_size,
             page_count: Cell::new(page_count),
             orig_count: Cell::new(page_count),
-            cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity, next_in_order: 0, scratch: Vec::new() }),
+            cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity: 0, next_in_order: 0, scratch: Vec::new() }),
             dirty: RefCell::new(HashMap::default()),
             undo: RefCell::new(None),
+            snaps: RefCell::new(Vec::new()),
+            spill: RefCell::new(Spill { to: SpillTo::Off, limit: 0, next_try: 0, journal: None, spilled: false, sub: None }),
+            spilling: Cell::new(false),
             wal: RefCell::new(None),
             codec: None,
             ptrmap: Cell::new(0),
+        };
+        pager.set_cache_pages(capacity);
+        pager
+    }
+
+    /// The cache holds `pages` pages (at least 32, so reading ahead works), and a transaction
+    /// spills when it has changed more than `pages` (at least 10).
+    pub(crate) fn set_cache_pages(&self, pages: usize) {
+        self.cache.borrow_mut().capacity = pages.max(READ_AHEAD as usize * 2);
+        self.spill.borrow_mut().limit = pages.max(MIN_SPILL);
+    }
+
+    /// Where this write transaction's pages may spill to (set as it begins).
+    pub(crate) fn set_spill_to(&self, to: SpillTo) {
+        let mut s = self.spill.borrow_mut();
+        if !s.spilled {
+            s.to = to;
         }
+    }
+
+    /// The rollback journal a spill started, for the commit to go on with or a rollback to play
+    /// back.
+    pub(crate) fn take_journal(&self) -> Option<crate::file::journal::Writer> {
+        self.spill.borrow_mut().journal.take()
     }
 
     /// The file is auto-vacuum (`usable`: its usable page size), or not (0).
@@ -162,7 +297,10 @@ impl Pager {
         self.cache.borrow_mut().pages.remove(&n);
         let before = self.dirty.borrow_mut().insert(n, Rc::from(data));
         if let Some((pages, _)) = self.undo.borrow_mut().as_mut() {
-            pages.entry(n).or_insert(before);
+            pages.entry(n).or_insert(match before {
+                Some(p) => Before::Mem(p),
+                None => Before::Clean,
+            });
         }
     }
 
@@ -266,16 +404,18 @@ impl Pager {
         }
     }
 
-    /// Commits the transaction's pages as WAL frames.
+    /// The pages as they go to the file or the WAL: encrypted when the file is.
+    fn encrypt_all(&self, pages: &[(u32, Rc<[u8]>)]) -> Result<Option<Vec<(u32, Rc<[u8]>)>>> {
+        match &self.codec {
+            Some(c) => Ok(Some(pages.iter().map(|(n, p)| Ok((*n, Rc::from(c.encrypted(*n, p)?)))).collect::<Result<_>>()?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Commits the transaction's pages as WAL frames (after any it spilled there).
     pub(crate) fn wal_commit(&self, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
-        let encrypted: Vec<(u32, Rc<[u8]>)>;
-        let pages = match &self.codec {
-            Some(c) => {
-                encrypted = pages.iter().map(|(n, p)| Ok((*n, Rc::from(c.encrypted(*n, p)?)))).collect::<Result<_>>()?;
-                &encrypted
-            }
-            None => pages,
-        };
+        let encrypted = self.encrypt_all(pages)?;
+        let pages = encrypted.as_deref().unwrap_or(pages);
         let mut w = self.wal.borrow_mut();
         w.as_mut().expect("in WAL mode").commit(pages, self.page_count.get())
     }
@@ -322,22 +462,34 @@ impl Pager {
         self.orig_count.set(count);
     }
 
-    /// The transaction's pages, in page order (kept in a hash map for speed, sorted here once).
+    /// The transaction's pages not yet written out, in page order (kept in a hash map for speed,
+    /// sorted here once).
     pub(crate) fn dirty_pages(&self) -> Vec<(u32, Rc<[u8]>)> {
         let mut v: Vec<(u32, Rc<[u8]>)> = self.dirty.borrow().iter().map(|(n, p)| (*n, p.clone())).collect();
         v.sort_unstable_by_key(|(n, _)| *n);
         v
     }
 
+    /// The transaction changed something (in memory, or spilled).
     pub(crate) fn has_changes(&self) -> bool {
-        !self.dirty.borrow().is_empty()
+        !self.dirty.borrow().is_empty() || self.spill.borrow().spilled
     }
 
-    /// Page `n` as the file holds it, before this transaction.
+    /// Page `n` as the file holds it, before this transaction (only for a page no spill wrote).
     pub(crate) fn original(&self, n: u32) -> Result<Vec<u8>> {
         let mut buf = vec![0u8; self.page_size];
         self.storage.read_at(u64::from(n - 1) * self.page_size as u64, &mut buf)?;
         Ok(buf)
+    }
+
+    /// The transaction's spill state is over: no journal, no sub-journal, nothing spilled.
+    fn end_spill(&self) {
+        let mut s = self.spill.borrow_mut();
+        s.journal = None;
+        s.spilled = false;
+        s.sub = None;
+        s.next_try = 0;
+        self.snaps.borrow_mut().clear();
     }
 
     /// The transaction reached the file: its pages become ordinary cached pages.
@@ -350,18 +502,32 @@ impl Pager {
                 c.order.push_back(n);
             }
         }
+        drop(c);
         self.orig_count.set(self.page_count.get());
+        self.end_spill();
     }
 
-    /// The transaction is dropped: its pages are forgotten.
+    /// The transaction is dropped: its pages are forgotten. If some were spilled, the cache may
+    /// hold them, so it is emptied (the caller has put the file back, or the WAL forgets them).
     pub(crate) fn rolled_back(&self) {
         let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
-        for n in dirty.keys() {
-            c.pages.remove(n);
+        if self.spill.borrow().spilled {
+            c.pages.clear();
+            c.order.clear();
+            c.next_in_order = 0;
+            if let Some(w) = self.wal.borrow_mut().as_mut() {
+                w.discard_pending();
+            }
+        } else {
+            for n in dirty.keys() {
+                c.pages.remove(n);
+            }
+            c.order.retain(|n| !dirty.contains_key(n));
         }
-        c.order.retain(|n| !dirty.contains_key(n));
+        drop(c);
         self.page_count.set(self.orig_count.get());
+        self.end_spill();
     }
 
     /// Starts remembering what this statement changes, so it alone can be undone.
@@ -372,12 +538,38 @@ impl Pager {
     /// The transaction's pages as they are now, for a SAVEPOINT. Cheap: the pages are shared, and
     /// one changed later is copied first (it is no longer held only by the transaction).
     pub(crate) fn snapshot(&self) -> Snapshot {
-        Snapshot { dirty: self.dirty.borrow().clone(), count: self.page_count.get() }
+        let inner = Rc::new(SnapInner { dirty: self.dirty.borrow().clone(), count: self.page_count.get(), sub: RefCell::new(HashMap::new()) });
+        let mut snaps = self.snaps.borrow_mut();
+        snaps.retain(|w| w.strong_count() > 0);
+        snaps.push(Rc::downgrade(&inner));
+        Snapshot(inner)
+    }
+
+    /// A page from the sub-journal.
+    fn read_sub(&self, n: u32, at: u64) -> Result<Rc<[u8]>> {
+        let s = self.spill.borrow();
+        let sub = s.sub.as_ref().ok_or_else(|| corrupt("a kept page is missing"))?;
+        let mut raw = vec![0u8; self.page_size];
+        sub.read(at, &mut raw)?;
+        Ok(match &self.codec {
+            Some(c) => {
+                let mut plain = vec![0u8; self.page_size];
+                c.decrypt(n, &raw, &mut plain)?;
+                Rc::from(plain)
+            }
+            None => Rc::from(raw),
+        })
     }
 
     /// ROLLBACK TO: the transaction's pages as they were at `s`. A page changed only since then
-    /// isn't in the cache (it left it when first changed), so it is read from the file again.
-    pub(crate) fn restore(&self, s: &Snapshot) {
+    /// isn't in the cache (it left it when first changed), so it is read from the file again;
+    /// one spilled since comes back from the sub-journal.
+    pub(crate) fn restore(&self, s: &Snapshot) -> Result<()> {
+        let s = &s.0;
+        let mut back = Vec::new();
+        for (&n, &at) in s.sub.borrow().iter() {
+            back.push((n, self.read_sub(n, at)?));
+        }
         let mut dirty = self.dirty.borrow_mut();
         let mut c = self.cache.borrow_mut();
         for n in dirty.keys().chain(s.dirty.keys()) {
@@ -385,7 +577,12 @@ impl Pager {
         }
         c.order.retain(|n| !dirty.contains_key(n) && !s.dirty.contains_key(n));
         *dirty = s.dirty.clone();
+        for (n, p) in back {
+            c.pages.remove(&n);
+            dirty.insert(n, p);
+        }
         self.page_count.set(s.count);
+        Ok(())
     }
 
     /// The statement succeeded: forget how to undo it.
@@ -394,11 +591,20 @@ impl Pager {
     }
 
     /// The statement failed: every page it changed goes back to what it was before it.
-    pub(crate) fn undo_statement(&self) {
-        let Some((pages, count)) = self.undo.borrow_mut().take() else { return };
+    pub(crate) fn undo_statement(&self) -> Result<()> {
+        let Some((pages, count)) = self.undo.borrow_mut().take() else { return Ok(()) };
+        let mut back = Vec::new();
+        for (n, before) in pages {
+            let p = match before {
+                Before::Clean => None,
+                Before::Mem(p) => Some(p),
+                Before::Sub(at) => Some(self.read_sub(n, at)?),
+            };
+            back.push((n, p));
+        }
         let mut dirty = self.dirty.borrow_mut();
         let mut c = self.cache.borrow_mut();
-        for (n, before) in pages {
+        for (n, before) in back {
             c.pages.remove(&n);
             match before {
                 Some(p) => {
@@ -410,6 +616,7 @@ impl Pager {
             }
         }
         self.page_count.set(count);
+        Ok(())
     }
 
     /// Page `n`, counting from 1.
@@ -418,9 +625,138 @@ impl Pager {
         if n == 0 || n > count {
             return Err(corrupt(format!("page {n} is outside the file's {count} pages")));
         }
+        // Checked on every page asked for, changed or not: a transaction that only appends
+        // touches no page outside the ones it changed.
+        self.maybe_spill()?;
         if let Some(p) = self.dirty.borrow().get(&n) {
             return Ok(p.clone());
         }
+        self.clean_page(n)
+    }
+
+    /// Spills the transaction's pages when there are more than the cache holds.
+    fn maybe_spill(&self) -> Result<()> {
+        let n = self.dirty.borrow().len();
+        let (limit, next, off) = {
+            let s = self.spill.borrow();
+            (s.limit, s.next_try, matches!(s.to, SpillTo::Off))
+        };
+        if off || n <= limit.max(next) || self.spilling.get() {
+            return Ok(());
+        }
+        self.spilling.set(true);
+        let r = self.spill_now();
+        self.spilling.set(false);
+        r
+    }
+
+    /// Writes every page the transaction changed out of memory (see the top of this file).
+    fn spill_now(&self) -> Result<()> {
+        let to = self.spill.borrow().to.clone();
+        if let SpillTo::Journal(_) = to {
+            // The file is about to change: EXCLUSIVE first. Readers still there: not now.
+            if !self.storage.lock(Lock::Exclusive)? {
+                let mut s = self.spill.borrow_mut();
+                s.next_try = self.dirty.borrow().len() + s.limit;
+                return Ok(());
+            }
+        }
+        let pages = self.dirty_pages();
+        self.keep_for_undo(&pages)?;
+        match &to {
+            SpillTo::Off => return Ok(()),
+            SpillTo::Journal(path) => self.spill_to_file(path, &pages)?,
+            SpillTo::Wal => {
+                let encrypted = self.encrypt_all(&pages)?;
+                let out = encrypted.as_deref().unwrap_or(&pages);
+                self.wal.borrow_mut().as_mut().ok_or_else(|| corrupt("spilling to a WAL that isn't open"))?.spill(out)?;
+            }
+        }
+        let mut s = self.spill.borrow_mut();
+        s.spilled = true;
+        s.next_try = 0;
+        drop(s);
+        crate::testing::spilled();
+        // The pages are where readers find them now: from memory into the cache.
+        self.dirty.borrow_mut().clear();
+        let mut c = self.cache.borrow_mut();
+        for (n, p) in pages {
+            c.insert(n, p);
+        }
+        c.next_in_order = 0;
+        Ok(())
+    }
+
+    /// Originals into the journal (flushed), then the pages into the file (not flushed: the
+    /// commit flushes, and until then the journal can put everything back).
+    fn spill_to_file(&self, path: &std::path::Path, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
+        let ps = self.page_size;
+        let orig = self.orig_count.get();
+        let mut s = self.spill.borrow_mut();
+        let mut originals = Vec::new();
+        for (n, _) in pages {
+            if *n <= orig && !s.journal.as_ref().is_some_and(|j| j.has(*n)) {
+                originals.push((*n, self.original(*n)?));
+            }
+        }
+        match s.journal.as_mut() {
+            Some(j) => j.append(&originals)?,
+            None => {
+                drop(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?);
+                let f = crate::storage::FileStorage::open_read_write(path)?;
+                s.journal = Some(crate::file::journal::Writer::create(f, ps, orig, &originals)?);
+            }
+        }
+        drop(s);
+        for (n, data) in pages {
+            self.storage.write_at(u64::from(n - 1) * ps as u64, &self.to_disk(*n, data)?)?;
+        }
+        Ok(())
+    }
+
+    /// Before pages are spilled: each one a SAVEPOINT or the running statement would need back
+    /// as the file holds it now is copied into the sub-journal.
+    fn keep_for_undo(&self, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
+        let snaps: Vec<Rc<SnapInner>> = self.snaps.borrow().iter().filter_map(Weak::upgrade).collect();
+        let mut need = Vec::new();
+        {
+            let undo = self.undo.borrow();
+            for (n, _) in pages {
+                let for_undo = undo.as_ref().is_some_and(|(m, count)| *n <= *count && matches!(m.get(n), Some(Before::Clean)));
+                let for_snap = snaps.iter().any(|s| *n <= s.count && !s.dirty.contains_key(n) && !s.sub.borrow().contains_key(n));
+                if for_undo || for_snap {
+                    need.push(*n);
+                }
+            }
+        }
+        for n in need {
+            let data = self.clean_page(n)?;
+            let disk = self.to_disk(n, &data)?.into_owned();
+            let at = {
+                let mut s = self.spill.borrow_mut();
+                if s.sub.is_none() {
+                    s.sub = Some(SubJournal::new()?);
+                }
+                s.sub.as_mut().expect("made").write(&disk)?
+            };
+            if let Some((m, count)) = self.undo.borrow_mut().as_mut() {
+                if n <= *count {
+                    if let Some(b @ Before::Clean) = m.get_mut(&n) {
+                        *b = Before::Sub(at);
+                    }
+                }
+            }
+            for s in &snaps {
+                if n <= s.count && !s.dirty.contains_key(&n) {
+                    s.sub.borrow_mut().entry(n).or_insert(at);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Page `n` as the file (or the WAL) holds it, through the cache.
+    fn clean_page(&self, n: u32) -> Result<Rc<[u8]>> {
         let mut c = self.cache.borrow_mut();
         if let Some(p) = c.pages.get(&n) {
             return Ok(p.clone());
@@ -473,7 +809,7 @@ impl Pager {
             c.next_in_order = 0;
             drop(c);
             drop(wal);
-            return self.page(n);
+            return self.clean_page(n);
         }
         let mut first = None;
         for k in 0..count {

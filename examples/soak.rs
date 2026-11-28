@@ -77,7 +77,7 @@ const CHECK: &str = "SELECT count(*), total(x), (SELECT count(*) FROM t WHERE x 
 
 /// Switches for narrowing a failure down: SOAK_MODES=wal|rollback, SOAK_PHAI_WRITER=0,
 /// SOAK_SQLITE_WRITER=0, SOAK_CKPT=0 (no checkpoints but the automatic ones), SOAK_AUTO=0 (none
-/// automatic either).
+/// automatic either), SOAK_CACHE=n (phai-sql's writers spill).
 fn every() -> u64 {
     std::env::var("SOAK_CKPT_EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(200)
 }
@@ -130,6 +130,11 @@ fn phai_writer(path: PathBuf, wal: bool, stop: Arc<AtomicBool>, st: Arc<Stats>, 
     db.set_busy_timeout(10_000);
     let mut rng = Rng(seed);
     db.set_wal_autocheckpoint(if flag("SOAK_AUTO") { 50 + rng.below(500) as u32 } else { 0 });
+    // SOAK_CACHE=n: phai-sql's cache_size, small enough that its transactions spill (pages
+    // written out before the commit) while the others work on the file.
+    if let Ok(n) = std::env::var("SOAK_CACHE") {
+        db.execute(&format!("PRAGMA cache_size = {n}"), &[]).unwrap();
+    }
     let mut max_id = 0u64;
     let mut n = 0u64;
     while !stop.load(Ordering::Relaxed) {

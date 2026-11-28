@@ -105,9 +105,9 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             let mut sps = db.savepoints.borrow_mut();
             sps.truncate(at + 1);
             let (_, snap, tsnap, fk) = &sps[at];
-            db.pager().restore(snap);
+            db.pager().restore(snap)?;
             if let (Some(t), Some(ts)) = (db.temp(), tsnap) {
-                t.pager().restore(ts);
+                t.pager().restore(ts)?;
                 t.reload_schema()?;
             }
             db.fk_deferred.set(*fk);
@@ -139,8 +139,10 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             // has changed nothing and needs no record for undoing it - unless AUTOINCREMENT moved
             // the sequence first. Anything else keeps one, and so does every statement while
             // foreign keys are on (they are checked when the statement ends).
+            // Outside BEGIN ... COMMIT the statement is the transaction, and a failure rolls all of
+            // it back: no record is needed (and a big statement doesn't copy pages for one).
             let undoable = db.fk_on.get() || !w.single_row_insert(change, params);
-            if undoable {
+            if undoable && db.in_explicit() {
                 db.begin_statement();
             }
             db.fk_statement.set(0);
@@ -1787,6 +1789,9 @@ impl<'d> W<'d> {
             self.tree(t.root, false).insert_row_encoded(rowid, cell, at)?;
             for ix in ixs {
                 self.add_entry(ix, &vals, rowid)?;
+            }
+            if self.db.in_trigger.get() == 0 {
+                self.db.last_rowid.set(rowid);
             }
             self.returned(t, &vals, rowid)?;
             if trig {
