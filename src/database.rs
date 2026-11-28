@@ -709,8 +709,9 @@ impl Database {
         let page_size = header.as_ref().map_or(crate::file::crypt::DEFAULT_PAGE_SIZE, |h| h.page_size as usize);
         let page_count = match &header {
             // A size in the header past the file's end is a damaged file, as SQLite takes it (in
-            // WAL mode the WAL may hold the pages past it: its own count is used below).
-            Some(h) if h.page_count_valid() && h.page_count > file_pages && !h.wal() => {
+            // WAL mode the WAL may hold the pages past it: its own count is used below; a
+            // database that isn't a file has no WAL to hold them).
+            Some(h) if h.page_count_valid() && h.page_count > file_pages && (!h.wal() || path.is_none()) => {
                 return Err(corrupt(format!("the header says {} pages, the file holds {file_pages}", h.page_count)));
             }
             Some(h) if h.page_count_valid() => h.page_count,
@@ -731,6 +732,11 @@ impl Database {
                 }
             }
             pager.reset(pager.wal_page_count().unwrap_or(page_count));
+            // No frames in the WAL: the file's own size counts, as SQLite's does, and a header
+            // saying more is damaged (found by cargo-fuzz: 6 million pages claimed in 1.5 KB).
+            if pager.wal_page_count().is_none() && page_count > file_pages {
+                return Err(corrupt(format!("the header says {page_count} pages, the file holds {file_pages}")));
+            }
             let page1 = match pager.page(1) {
                 Ok(p) => p,
                 // Not in the WAL either: the key is wrong after all.

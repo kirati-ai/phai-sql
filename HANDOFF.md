@@ -2374,3 +2374,15 @@ refused).
 Still to do for the blueprint's "Users and roles": SELECT only on the tables chosen per user (now
 every table), and *Share a copy*.
 
+## 2026-11-28, night: the second hour of fuzzing `file`
+
+The `file` target, started again on the fixed build, stopped after about 25 minutes on a
+**timeout**: a 1,494-byte file whose header says WAL mode and 6,291,459 pages. The open refused a
+page count past the file's end only in rollback mode (fuzz finding 4); in WAL mode it trusted the
+count, as the WAL may hold the pages past the end. But there was no WAL to hold them (the file
+was in memory), so integrity_check walked six million pages (1.4 s, ten times that under ASan).
+SQLite takes the size from the WAL only when the WAL has frames, else from the file, and calls a
+larger header count damaged; now phai-sql does too, both without a WAL and with one that has no
+frames. SQLite 3.50 says "database disk image is malformed" for the file; phai-sql now refuses it
+on opening. The two older artifacts (an OOM and a timeout from the first fuzzing) stay fixed.
+
