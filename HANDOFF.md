@@ -384,8 +384,7 @@ Next, if more speed is wanted:
 - tables with triggers, partial indexes or indexes on expressions
 - auto-vacuum files
 
-**Constraints:** foreign keys are not enforced. SQLite doesn't enforce them either unless
-`PRAGMA foreign_keys = ON`, which isn't supported yet.
+**Constraints:** ~~foreign keys are not enforced~~: done 2026-11-28, see the end of this file.
 
 **Speed and memory:**
 - `CREATE INDEX` inserts entries one by one. The blueprint's bottom-up build would be faster.
@@ -1132,3 +1131,54 @@ enc-rollback.db and enc-wal.db, with a raw key.
   Both files: cipher_integrity_check ok, integrity_check ok, sum 0.
 - **Few SQLCipher commits in rollback mode,** because it waits for the lock while the two
   phai-sql writers keep retrying. It still writes and reads there, so the mix is tested.
+
+## 2026-11-28: foreign keys
+
+Written from sqlite.org/foreignkeys.html, in `src/sql/fkey.rs`, enforced while
+`PRAGMA foreign_keys` is on (off by default, and changed only outside a transaction, as in
+SQLite).
+- **Read from CREATE TABLE** (`schema.rs`): `REFERENCES` on a column and `FOREIGN KEY (...)
+  REFERENCES` as a table constraint, with ON DELETE / ON UPDATE (NO ACTION, RESTRICT, SET NULL,
+  SET DEFAULT, CASCADE), MATCH, and [NOT] DEFERRABLE [INITIALLY DEFERRED | IMMEDIATE]. They are
+  in `Table::foreign_keys`. `Table::primary_key` is new too (the PK's columns in order).
+  - A column's `REFERENCES ... ON DELETE SET DEFAULT` used to be taken for the column's own
+    DEFAULT. It is read whole now.
+- **How violations are counted** (the module comment has it in full):
+  - A child with no parent adds one; a parent removed with children adds one per child; a
+    change that mends one takes one off.
+  - Immediate keys count per statement (`Database::fk_statement`), checked when it ends.
+    Deferred ones count per transaction (`fk_deferred`), checked at COMMIT; a failed COMMIT
+    leaves the transaction open.
+  - Checks run before the row is written. Actions run after it, as statements of their own
+    (recursion up to 1000 deep), so a cascade into a cascade is counted like anything else.
+  - RESTRICT fails at once.
+  - Every statement keeps its undo record while foreign keys are on.
+- **The parent key** must be the PRIMARY KEY, a UNIQUE constraint or a UNIQUE index (any order
+  of its columns). Otherwise: `foreign key mismatch - "child" referencing "parent"`. A missing
+  parent table gives `no such table: main.parent`.
+- **Comparing keys:** the parent column's affinity and collation. Lookups are SQL, so an index
+  on the child's columns is used.
+- **DROP TABLE of a parent** first deletes its rows (actions run, violations count; a mismatch
+  is ignored), as SQLite does.
+- **PRAGMA foreign_key_list(t)** and **foreign_key_check[(t)]**: SQLite's columns, keys
+  numbered from the last one written.
+- **Tests:** `tests/foreign_keys.rs`, 8 tests against SQLite. Each statement must succeed on
+  both or fail on both with the same message, and the files must end the same, ours passing
+  integrity_check. They cover:
+  - a child without its parent;
+  - every action, on delete and on update;
+  - deferred keys and COMMIT;
+  - a tree that refers to itself, with cascades;
+  - composite keys, mismatches and a missing parent table;
+  - DROP TABLE;
+  - the pragma off, on, and inside a transaction;
+  - 600 random statements, checked every 50.
+
+  With enforcement switched off on purpose, all 8 fail.
+- **Not done:**
+  - `PRAGMA defer_foreign_keys`.
+  - Violations already in the file when foreign keys were turned on aren't counted: mending
+    one doesn't take it off.
+  - Speed: each row checked runs a planned SELECT (not kept between rows), and the keys are
+    worked out again for every row.
+- 98 tests pass. Clippy: nothing new in the library.

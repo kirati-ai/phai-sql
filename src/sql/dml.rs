@@ -24,9 +24,10 @@ fn sql_err(s: impl Into<String>) -> Error {
     Error::Sql(s.into())
 }
 
-pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
+/// The statements of `sql`, parsed once and kept by their text.
+pub(super) fn parsed(db: &Database, sql: &str) -> Result<std::rc::Rc<Vec<Stmt>>> {
     let cached = db.parsed.borrow().get(sql).cloned();
-    let stmts = match cached {
+    Ok(match cached {
         Some(s) => s,
         None => {
             let s = std::rc::Rc::new(parse_all(sql)?);
@@ -37,7 +38,11 @@ pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usiz
             p.insert(sql.to_string(), s.clone());
             s
         }
-    };
+    })
+}
+
+pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
+    let stmts = parsed(db, sql)?;
     let mut changed = 0;
     for st in stmts.iter() {
         changed = run_one(db, st, params)?;
@@ -64,6 +69,8 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             if !db.in_explicit() {
                 return Err(sql_err("cannot commit - no transaction is active"));
             }
+            // A deferred foreign key still violated: nothing is written, the transaction stays.
+            super::fkey::commit_check(db)?;
             db.set_explicit(false);
             if let Err(e) = db.commit() {
                 if matches!(e, Error::Busy(_)) {
@@ -98,12 +105,19 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             let w = W::new(db);
             // A one-row INSERT checks every constraint before it writes anything, so if it fails it
             // has changed nothing and needs no record for undoing it - unless AUTOINCREMENT moved
-            // the sequence first. Anything else keeps one.
-            let undoable = !w.single_row_insert(change, params);
+            // the sequence first. Anything else keeps one, and so does every statement while
+            // foreign keys are on (they are checked when the statement ends).
+            let undoable = db.fk_on.get() || !w.single_row_insert(change, params);
             if undoable {
                 db.pager().begin_statement();
             }
-            let r = w.change(change, params);
+            db.fk_statement.set(0);
+            let deferred_before = db.fk_deferred.get();
+            let r = w.change(change, params).and_then(|n| super::fkey::statement_end(db).map(|()| n));
+            if r.is_err() {
+                // The statement's own deferred violations go with it.
+                db.fk_deferred.set(deferred_before);
+            }
             match r {
                 Ok(n) => {
                     db.pager().end_statement();
@@ -356,17 +370,19 @@ fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-struct W<'d> {
-    db: &'d Database,
+pub(super) struct W<'d> {
+    pub(super) db: &'d Database,
     usable: usize,
     enc: TextEncoding,
     small_ints: bool,
+    /// How deep foreign key actions have gone (statements run inside this one).
+    pub(super) depth: std::cell::Cell<u32>,
 }
 
 impl<'d> W<'d> {
-    fn new(db: &'d Database) -> W<'d> {
+    pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4 }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0) }
     }
 
     fn tree(&self, root: u32, index: bool) -> Tree<'d> {
@@ -391,7 +407,7 @@ impl<'d> W<'d> {
         one_row && self.info(table).is_ok_and(|i| !i.autoinc)
     }
 
-    fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
+    pub(super) fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
         match st {
             Stmt::Insert { conflict, table, columns, source } => self.insert(*conflict, table, columns, source, params),
             Stmt::Update { conflict, table, sets, filter } => self.update(*conflict, table, sets.clone(), filter.clone(), params),
@@ -535,6 +551,7 @@ impl<'d> W<'d> {
                 if t.name.to_ascii_lowercase().starts_with("sqlite_") {
                     return Err(sql_err(format!("table {} may not be dropped", t.name)));
                 }
+                self.fk_before_drop(&t.name)?;
                 let s = self.db.schema();
                 for ix in s.indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
                     self.tree(ix.root, true).free_all()?;
@@ -779,12 +796,16 @@ impl<'d> W<'d> {
         self.delete_with(t, ixs, rowid, &vals)
     }
 
-    /// Deletes a row whose values are known (its index entries go with it).
+    /// Deletes a row whose values are known (its index entries go with it), with its foreign
+    /// keys' checks before and actions after.
     fn delete_with(&self, t: &Table, ixs: &[Ix], rowid: i64, vals: &[Value]) -> Result<bool> {
+        let pending = self.fk_delete(t, vals, rowid)?;
         for ix in ixs {
             self.remove_entry(ix, &vals, rowid)?;
         }
-        self.tree(t.root, false).delete_row(rowid)
+        let done = self.tree(t.root, false).delete_row(rowid)?;
+        self.fk_actions(pending)?;
+        Ok(done)
     }
 
     /// A table's stored record (values in storage order, the rowid column stored as NULL), made
@@ -1044,6 +1065,7 @@ impl<'d> W<'d> {
             if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict, fresh)? {
                 return Ok(false);
             }
+            self.fk_insert(t, &vals)?;
             let (cell, at) = self.record_cell(t, &vals, rowid);
             self.tree(t.root, false).insert_row_encoded(rowid, cell, at)?;
             for ix in ixs {
@@ -1139,6 +1161,7 @@ impl<'d> W<'d> {
             if !self.resolve_conflicts(t, ixs, &vals, new_id, Some(old_id), conflict, false)? {
                 continue;
             }
+            let pending = self.fk_update(t, &old, &vals, old_id)?;
             for ix in ixs {
                 self.remove_entry(ix, &old, old_id)?;
             }
@@ -1151,6 +1174,7 @@ impl<'d> W<'d> {
             for ix in ixs {
                 self.add_entry(ix, &vals, new_id)?;
             }
+            self.fk_actions(pending)?;
             n += 1;
         }
         Ok(n)

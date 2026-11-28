@@ -73,7 +73,47 @@ pub struct Table {
     /// The column sets SQLite keeps its own indexes for (`sqlite_autoindex_<table>_<n>`, n from
     /// 1 in this order): UNIQUE constraints and a PRIMARY KEY that isn't the rowid.
     pub uniques: Vec<Vec<String>>,
+    /// The PRIMARY KEY's columns in its order (empty: none declared).
+    pub primary_key: Vec<String>,
+    /// The table's foreign keys, in the order written.
+    pub foreign_keys: Vec<ForeignKey>,
     pub sql: String,
+}
+
+/// What happens to the child rows when their parent row is deleted or its key changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FkAction {
+    NoAction,
+    Restrict,
+    SetNull,
+    SetDefault,
+    Cascade,
+}
+
+impl FkAction {
+    /// As PRAGMA foreign_key_list names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            FkAction::NoAction => "NO ACTION",
+            FkAction::Restrict => "RESTRICT",
+            FkAction::SetNull => "SET NULL",
+            FkAction::SetDefault => "SET DEFAULT",
+            FkAction::Cascade => "CASCADE",
+        }
+    }
+}
+
+/// `FOREIGN KEY (columns) REFERENCES parent (parent_columns) ...`, or `REFERENCES` on a column.
+#[derive(Clone, Debug)]
+pub struct ForeignKey {
+    pub columns: Vec<String>,
+    pub parent: String,
+    /// Empty: the parent's PRIMARY KEY.
+    pub parent_columns: Vec<String>,
+    pub on_delete: FkAction,
+    pub on_update: FkAction,
+    /// `DEFERRABLE INITIALLY DEFERRED`: checked at COMMIT, not at the end of each statement.
+    pub deferred: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -388,6 +428,70 @@ pub(crate) struct Parsed {
     /// PRIMARY KEY (true) and UNIQUE constraints in the order written: SQLite makes its own
     /// indexes for them, numbered in that order.
     pub uniques: Vec<(Vec<String>, bool)>,
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
+/// The rest of a foreign key from `REFERENCES` (at `item[k]`): the parent, its columns, and the
+/// clauses after them (ON DELETE / ON UPDATE actions, MATCH, [NOT] DEFERRABLE [INITIALLY ...]),
+/// as foreignkeys.html gives them. Gives where it stopped.
+fn references(item: &[Tok], mut k: usize, columns: Vec<String>) -> Result<(ForeignKey, usize), String> {
+    k += 1;
+    let parent = ident(item.get(k)).ok_or("REFERENCES names no table")?;
+    k += 1;
+    let mut parent_columns = Vec::new();
+    if item.get(k) == Some(&Tok::P('(')) {
+        parent_columns = name_list(item, k + 1)?.into_iter().map(|(n, _)| n).collect();
+        while k < item.len() && item[k] != Tok::P(')') {
+            k += 1;
+        }
+        k += 1;
+    }
+    let mut fk = ForeignKey { columns, parent, parent_columns, on_delete: FkAction::NoAction, on_update: FkAction::NoAction, deferred: false };
+    loop {
+        if is(item.get(k), "ON") && (is(item.get(k + 1), "DELETE") || is(item.get(k + 1), "UPDATE")) {
+            let delete = is(item.get(k + 1), "DELETE");
+            k += 2;
+            let action = if is(item.get(k), "SET") && is(item.get(k + 1), "NULL") {
+                k += 2;
+                FkAction::SetNull
+            } else if is(item.get(k), "SET") && is(item.get(k + 1), "DEFAULT") {
+                k += 2;
+                FkAction::SetDefault
+            } else if is(item.get(k), "CASCADE") {
+                k += 1;
+                FkAction::Cascade
+            } else if is(item.get(k), "RESTRICT") {
+                k += 1;
+                FkAction::Restrict
+            } else if is(item.get(k), "NO") && is(item.get(k + 1), "ACTION") {
+                k += 2;
+                FkAction::NoAction
+            } else {
+                return Err("has a foreign key action this stage doesn't know".into());
+            };
+            if delete {
+                fk.on_delete = action;
+            } else {
+                fk.on_update = action;
+            }
+        } else if is(item.get(k), "MATCH") {
+            k += 2;
+        } else if is(item.get(k), "NOT") && is(item.get(k + 1), "DEFERRABLE") {
+            // NOT DEFERRABLE [INITIALLY DEFERRED] is still immediate.
+            k += 2;
+            if is(item.get(k), "INITIALLY") {
+                k += 2;
+            }
+        } else if is(item.get(k), "DEFERRABLE") {
+            k += 1;
+            if is(item.get(k), "INITIALLY") {
+                fk.deferred = is(item.get(k + 1), "DEFERRED");
+                k += 2;
+            }
+        } else {
+            return Ok((fk, k));
+        }
+    }
 }
 
 /// The column names in `( a COLLATE x DESC, b ... )` starting at `item[k]` (just after '(').
@@ -476,6 +580,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     let mut column_pk: Vec<(usize, bool)> = Vec::new();
     let mut table_pk: Vec<(String, bool)> = Vec::new();
     let mut uniques: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut foreign_keys: Vec<ForeignKey> = Vec::new();
     for item in &items {
         if item.is_empty() {
             return Err("has an empty item in its column list".into());
@@ -493,6 +598,10 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             } else if is(item.get(k), "UNIQUE") && item.get(k + 1) == Some(&Tok::P('(')) {
                 let names = name_list(item, k + 2)?;
                 uniques.push((names.into_iter().map(|(n, _)| n).collect(), false));
+            } else if is(item.get(k), "FOREIGN") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
+                let names: Vec<String> = name_list(item, k + 3)?.into_iter().map(|(n, _)| n).collect();
+                let at = item.iter().position(|t| is(Some(t), "REFERENCES")).ok_or("has FOREIGN KEY without REFERENCES")?;
+                foreign_keys.push(references(item, at, names)?.0);
             }
             continue;
         }
@@ -547,6 +656,12 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             } else if is(item.get(k), "NOT") && is(item.get(k + 1), "NULL") {
                 col.not_null = true;
                 k += 2;
+            } else if is(item.get(k), "REFERENCES") {
+                // Read whole, so that its SET NULL / SET DEFAULT / NOT DEFERRABLE aren't taken
+                // for the column's own NOT NULL or DEFAULT.
+                let (fk, next) = references(item, k, vec![col.name.clone()])?;
+                foreign_keys.push(fk);
+                k = next;
             } else if is(item.get(k), "AS") {
                 k += 1;
                 if item.get(k) == Some(&Tok::P('(')) {
@@ -576,7 +691,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     } else {
         (column_pk, true)
     };
-    Ok(Parsed { columns, pk, pk_on_column, without_rowid, strict, uniques })
+    Ok(Parsed { columns, pk, pk_on_column, without_rowid, strict, uniques, foreign_keys })
 }
 
 /// A table from its sqlite_schema row.
@@ -592,6 +707,8 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         unsupported: None,
         virtual_module: None,
         uniques: Vec::new(),
+        primary_key: Vec::new(),
+        foreign_keys: Vec::new(),
         sql: sql.clone(),
     };
     if let Ok(toks) = tokenize(&sql) {
@@ -634,6 +751,8 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         t.storage = (0..p.columns.len()).filter(|&c| p.columns[c].generated != Some(Generated::Virtual)).collect();
     }
     t.uniques = p.uniques.into_iter().filter(|(_, pk)| !(*pk && (t.rowid_alias.is_some() || t.without_rowid))).map(|(c, _)| c).collect();
+    t.primary_key = p.pk.iter().map(|&(c, _)| p.columns[c].name.clone()).collect();
+    t.foreign_keys = p.foreign_keys;
     t.columns = p.columns;
     t
 }

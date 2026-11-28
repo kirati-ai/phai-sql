@@ -178,6 +178,12 @@ pub struct Database {
     /// What writing needs to know about each table, worked out once (cleared when the schema
     /// changes).
     pub(crate) memo: RefCell<std::collections::HashMap<String, Rc<dyn std::any::Any>>>,
+    /// `PRAGMA foreign_keys`: off by default, as in SQLite.
+    pub(crate) fk_on: Cell<bool>,
+    /// Foreign key violations outstanding: of immediate keys in the statement running, and of
+    /// deferred keys in the transaction (checked at COMMIT). See sql/fkey.rs.
+    pub(crate) fk_statement: Cell<i64>,
+    pub(crate) fk_deferred: Cell<i64>,
 }
 
 /// One row of a table.
@@ -597,6 +603,9 @@ impl Database {
             parsed: RefCell::new(std::collections::HashMap::new()),
             plans: RefCell::new(std::collections::HashMap::new()),
             memo: RefCell::new(std::collections::HashMap::new()),
+            fk_on: Cell::new(false),
+            fk_statement: Cell::new(0),
+            fk_deferred: Cell::new(0),
         })
     }
 
@@ -1184,6 +1193,8 @@ impl Database {
     /// Drops the transaction's changes and, outside BEGIN ... COMMIT, its locks.
     pub(crate) fn rollback(&self) -> Result<()> {
         self.pager.rolled_back();
+        self.fk_deferred.set(0);
+        self.fk_statement.set(0);
         // After a commit that failed halfway, the file is read again on the next read instead.
         let r = if self.stale.get() { Ok(()) } else { self.reload_schema() };
         self.unlock_if_idle();
@@ -1329,6 +1340,28 @@ impl Database {
                     _ => {}
                 }
                 Ok(one("locking_mode", Value::Text(if self.keep_locks.get() { "exclusive" } else { "normal" }.into())))
+            }
+            "foreign_keys" => {
+                // As in SQLite: changed only outside a transaction (inside one it does nothing).
+                if let Some(v) = value.as_deref() {
+                    if !self.explicit.get() {
+                        match v {
+                            "1" | "on" | "true" | "yes" => self.fk_on.set(true),
+                            "0" | "off" | "false" | "no" => self.fk_on.set(false),
+                            _ => {}
+                        }
+                    }
+                    return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
+                }
+                Ok(one("foreign_keys", Value::Integer(self.fk_on.get() as i64)))
+            }
+            "foreign_key_list" => {
+                let t = value.as_deref().ok_or_else(|| Error::Sql("foreign_key_list needs a table".into()))?;
+                crate::sql::fkey::list(self, t)
+            }
+            "foreign_key_check" => {
+                let _read = self.begin_read()?;
+                crate::sql::fkey::check(self, value.as_deref())
             }
             _ => Err(Error::Unsupported(format!("PRAGMA {name} (a later stage)"))),
         }

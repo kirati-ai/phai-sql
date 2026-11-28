@@ -331,10 +331,10 @@ a team's year, and the MySQL server, phpMyAdmin and WebAssembly come after them.
     `tables_it_cannot_keep_right_are_refused`).
 - **The rule:** whatever phai-sql can't keep exactly as SQLite would, it refuses, and says
   why. It never writes it differently.
-- **Still open, documented rather than refused:** foreign keys. SQLite enforces them only
-  when a connection turns `PRAGMA foreign_keys` on, and phai-sql doesn't enforce them yet.
-  A program that relies on `ON DELETE CASCADE` through its own SQLite connection will see
-  phai-sql's deletes not cascade.
+- **Foreign keys (done 2026-11-28):** enforced as SQLite does while a connection has
+  `PRAGMA foreign_keys` on, off by default as in SQLite. That covers immediate and deferred
+  keys, and ON DELETE / ON UPDATE CASCADE, SET NULL, SET DEFAULT and RESTRICT. A connection
+  with them off doesn't enforce them, in phai-sql as in SQLite.
 
 **3. MySQL's SQL over SQLite's behaviour.** The plan didn't say how the differences are
 handled. Before stage 5 starts, a **dialect contract** is written: one table, with each

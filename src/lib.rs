@@ -30,7 +30,7 @@ pub use database::{CheckpointMode, Database, Key, IndexEntries, QueryResult, Row
 pub use error::{Error, Result};
 pub use keyslots::{KeySlots, SlotInfo, SlotKind};
 pub use file::header::{Header, TextEncoding, PHAI_APPLICATION_ID};
-pub use schema::{affinity_of, Affinity, Column, Generated, Index, IndexColumn, Table, View};
+pub use schema::{affinity_of, Affinity, Column, FkAction, ForeignKey, Generated, Index, IndexColumn, Table, View};
 #[cfg(any(windows, unix))]
 pub use storage::FileStorage;
 pub use storage::{Lock, MemoryStorage, Storage};
