@@ -4,3 +4,6 @@
 *.phdb-shm
 # Agents' worktrees and local tool settings
 /.claude/
+/fuzz/target
+/fuzz/artifacts
+/fuzz/corpus-run

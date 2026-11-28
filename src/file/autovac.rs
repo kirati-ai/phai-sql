@@ -33,8 +33,14 @@ fn corrupt(s: impl Into<String>) -> Error {
     Error::Corrupt(s.into())
 }
 
-fn be32(b: &[u8], at: usize) -> u32 {
-    u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+/// A u32 read from a page: past its end, the file is damaged (an error, not a panic).
+fn be32(b: &[u8], at: usize) -> Result<u32> {
+    crate::file::u32_at(b, at).ok_or_else(|| corrupt("a pointer is past the end of its page"))
+}
+
+/// A u16 read from a page, the same way.
+fn be16(b: &[u8], at: usize) -> Result<usize> {
+    crate::file::u16_at(b, at).map(usize::from).ok_or_else(|| corrupt("a page is cut short"))
 }
 
 fn set32(b: &mut [u8], at: usize, v: u32) {
@@ -74,7 +80,7 @@ fn walk_tree(pager: &Pager, usable: usize, root: u32, out: &mut Map) -> Result<(
         }
         let p = pager.page(pg)?;
         let hdr = if pg == 1 { 100 } else { 0 };
-        let kind = p[hdr];
+        let kind = *p.get(hdr).ok_or_else(|| corrupt("a page is cut short"))?;
         let (interior, index) = match kind {
             13 => (false, false),
             5 => (true, false),
@@ -82,18 +88,18 @@ fn walk_tree(pager: &Pager, usable: usize, root: u32, out: &mut Map) -> Result<(
             2 => (true, true),
             _ => return Err(corrupt(format!("page {pg} has type {kind}"))),
         };
-        let n = usize::from(u16::from_be_bytes([p[hdr + 3], p[hdr + 4]]));
+        let n = be16(&p, hdr + 3)?;
         let hsize = if interior { 12 } else { 8 };
         if interior {
-            let right = be32(&p, hdr + 8);
+            let right = be32(&p, hdr + 8)?;
             out.insert(right, (BTREE, pg));
             stack.push(right);
         }
         for i in 0..n {
             let at0 = hdr + hsize + 2 * i;
-            let mut at = usize::from(u16::from_be_bytes([p[at0], p[at0 + 1]]));
+            let mut at = be16(&p, at0)?;
             if interior {
-                let child = be32(&p, at);
+                let child = be32(&p, at)?;
                 out.insert(child, (BTREE, pg));
                 stack.push(child);
                 at += 4;
@@ -110,7 +116,7 @@ fn walk_tree(pager: &Pager, usable: usize, root: u32, out: &mut Map) -> Result<(
             let size = size as usize;
             let local = local_size(size, usable, !interior && !index);
             if local < size {
-                let mut ov = be32(&p, at + local);
+                let mut ov = be32(&p, at + local)?;
                 out.insert(ov, (OVERFLOW1, pg));
                 let mut hops = 0;
                 loop {
@@ -118,7 +124,7 @@ fn walk_tree(pager: &Pager, usable: usize, root: u32, out: &mut Map) -> Result<(
                     if hops > limit {
                         return Err(corrupt("an overflow chain loops"));
                     }
-                    let next = be32(&pager.page(ov)?, 0);
+                    let next = be32(&pager.page(ov)?, 0)?;
                     if next == 0 {
                         break;
                     }
@@ -134,7 +140,7 @@ fn walk_tree(pager: &Pager, usable: usize, root: u32, out: &mut Map) -> Result<(
 /// The freelist's pages: each trunk and its leaves.
 fn freelist(pager: &Pager) -> Result<Vec<u32>> {
     let p1 = pager.page(1)?;
-    let mut trunk = be32(&p1, 32);
+    let mut trunk = be32(&p1, 32)?;
     let mut out = Vec::new();
     let mut hops = 0;
     while trunk != 0 {
@@ -144,11 +150,11 @@ fn freelist(pager: &Pager) -> Result<Vec<u32>> {
         }
         out.push(trunk);
         let t = pager.page(trunk)?;
-        let n = be32(&t, 4) as usize;
+        let n = be32(&t, 4)? as usize;
         for i in 0..n {
-            out.push(be32(&t, 8 + 4 * i));
+            out.push(be32(&t, 8 + 4 * i)?);
         }
-        trunk = be32(&t, 0);
+        trunk = be32(&t, 0)?;
     }
     Ok(out)
 }
@@ -222,7 +228,7 @@ fn move_page(pager: &Pager, usable: usize, m: &mut Map, from: u32, to: u32) -> R
     let point = |b: &mut Vec<u8>| -> Result<bool> {
         match t {
             OVERFLOW2 => {
-                if be32(b, 0) == from {
+                if be32(b, 0)? == from {
                     set32(b, 0, to);
                     return Ok(true);
                 }
@@ -231,20 +237,20 @@ fn move_page(pager: &Pager, usable: usize, m: &mut Map, from: u32, to: u32) -> R
             _ => {
                 // A B-tree page: a child pointer, its right pointer, or a cell's overflow pointer.
                 let hdr = if parent == 1 { 100 } else { 0 };
-                let kind = b[hdr];
+                let kind = *b.get(hdr).ok_or_else(|| corrupt("a page is cut short"))?;
                 let interior = kind == 2 || kind == 5;
                 let index = kind == 2 || kind == 10;
-                let n = usize::from(u16::from_be_bytes([b[hdr + 3], b[hdr + 4]]));
+                let n = be16(b, hdr + 3)?;
                 let hsize = if interior { 12 } else { 8 };
-                if t == BTREE && interior && be32(b, hdr + 8) == from {
+                if t == BTREE && interior && be32(b, hdr + 8)? == from {
                     set32(b, hdr + 8, to);
                     return Ok(true);
                 }
                 for i in 0..n {
                     let at0 = hdr + hsize + 2 * i;
-                    let mut at = usize::from(u16::from_be_bytes([b[at0], b[at0 + 1]]));
+                    let mut at = be16(b, at0)?;
                     if interior {
-                        if t == BTREE && be32(b, at) == from {
+                        if t == BTREE && be32(b, at)? == from {
                             set32(b, at, to);
                             return Ok(true);
                         }
@@ -264,7 +270,7 @@ fn move_page(pager: &Pager, usable: usize, m: &mut Map, from: u32, to: u32) -> R
                     }
                     let size = size as usize;
                     let local = local_size(size, usable, !interior && !index);
-                    if local < size && be32(b, at + local) == from {
+                    if local < size && be32(b, at + local)? == from {
                         set32(b, at + local, to);
                         return Ok(true);
                     }
@@ -364,7 +370,12 @@ pub(crate) fn pack(pager: &Pager, usable: usize, limit: Option<usize>) -> Result
 pub(crate) fn alloc_root(pager: &Pager, usable: usize) -> Result<u32> {
     let ps = pager.page_size();
     let lock = lock_page(ps);
-    let largest = be32(&pager.page(1)?, 52);
+    let largest = be32(&pager.page(1)?, 52)?;
+    // The largest root is a page of the file; past its end, the header is damaged (and going on
+    // would grow the file to reach it).
+    if largest > pager.page_count() {
+        return Err(crate::error::corrupt(format!("the header's largest root page ({largest}) is past the end of the file")));
+    }
     let mut target = largest + 1;
     while is_ptrmap(target, usable, ps) || target == lock {
         target += 1;
@@ -409,7 +420,7 @@ pub(crate) fn alloc_root(pager: &Pager, usable: usize) -> Result<u32> {
 pub(crate) fn drop_root(pager: &Pager, usable: usize, r: u32) -> Result<Option<(u32, u32)>> {
     let ps = pager.page_size();
     let lock = lock_page(ps);
-    let mut largest = be32(&pager.page(1)?, 52);
+    let mut largest = be32(&pager.page(1)?, 52)?;
     if r > largest || largest <= 1 {
         return Ok(None);
     }

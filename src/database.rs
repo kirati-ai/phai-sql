@@ -672,6 +672,11 @@ impl Database {
         }
         let page_size = header.as_ref().map_or(crate::file::crypt::DEFAULT_PAGE_SIZE, |h| h.page_size as usize);
         let page_count = match &header {
+            // A size in the header past the file's end is a damaged file, as SQLite takes it (in
+            // WAL mode the WAL may hold the pages past it: its own count is used below).
+            Some(h) if h.page_count_valid() && h.page_count > file_pages && !h.wal() => {
+                return Err(corrupt(format!("the header says {} pages, the file holds {file_pages}", h.page_count)));
+            }
             Some(h) if h.page_count_valid() => h.page_count,
             _ => file_pages,
         };
@@ -930,7 +935,13 @@ impl Database {
     fn notice_changes(&self, start: Instant, tries: &mut usize, timeout: u64) -> Result<()> {
         let s = self.pager.storage();
         let ps = self.pager.page_size();
-        let file_count = |h: &Header| -> Result<u32> { Ok(if h.page_count_valid() { h.page_count } else { (s.len()? / ps as u64) as u32 }) };
+        let file_count = |h: &Header| -> Result<u32> {
+            let on_disk = (s.len()? / ps as u64) as u32;
+            if h.page_count_valid() && h.page_count > on_disk && !h.wal() {
+                return Err(corrupt(format!("the header says {} pages, the file holds {on_disk}", h.page_count)));
+            }
+            Ok(if h.page_count_valid() { h.page_count } else { on_disk })
+        };
         if !self.pager.is_wal() {
             let h = self.file_header()?;
             let now: [u8; 20] = h[24..44].try_into().expect("20 bytes");

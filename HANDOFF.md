@@ -1894,3 +1894,70 @@ others were refused.
   - A power cut at each write of a TRUNCATE and a PERSIST commit leaves the file as it was
     before or after, rolled back by either side.
   - `tests/wal.rs` now expects SQLite's answers for these modes.
+
+## 2026-11-28: sqllogictest passes in full
+
+The owner allowed the download. sqlite.org's fossil server answers programs with a "you are a
+robot" check, so the corpus came from the GitHub mirror `gregrahn/sqllogictest`. That is 116 MB,
+1.1 GB unpacked, data files only. It is kept outside the repo, in
+`D:\Project.Rust\sqllogictest-dl`.
+- **`examples/slt.rs` runs it.**
+  - Each file runs on a fresh in-memory database, on all cores.
+  - `skipif sqlite` / `onlyif <other>` records are skipped, as SQLite's own runner does.
+  - Values are printed as the runner prints them for I, R and T columns, and results are
+    compared directly or by MD5 (RustCrypto's `md-5`, a dev-dependency).
+  - R values are printed with at most 16 significant digits, as the C library that made the
+    answers did.
+  - A query that errors where the file expects no rows passes. That is what SQLite's runner
+    gave for sum() overflowing.
+  - Run with: `cargo run --release --example slt -- <folder or files> [--fails N] [--log path]`
+- **The result:**
+  - 622 of 622 files clean: 5,729,093 queries and 210,786 statements, 0 wrong.
+  - 1,466,249 records are for other engines only.
+  - The whole corpus takes about 3 minutes on 22 threads.
+- **What it found, each fixed:**
+  - **`f(ALL x)`:** the same as f(x); not parsed before. This was most of the first run's
+    134,330 failures.
+  - **Joins in parentheses:** `FROM (a CROSS JOIN b)`. A group at the start of FROM is spliced
+    in whatever its joins are (joins go left to right). A later group is spliced in only when it
+    and the join before it are all inner.
+  - **`REINDEX [index | table | collation]`:** each index made again from its table's rows.
+    WITHOUT ROWID tables' indexes are left as they are.
+  - **Join order** (`sql/joinorder.rs`): select5 has 13- to 64-table joins written in a scattered
+    order, and our nested loops ran them as cross products. An inner-only join now takes the
+    tables in FROM's order, except that a table tied by no condition to those already taken
+    waits for one that is.
+    - FROM's order is kept wherever it already works: two tables, chains written in order, and
+      any SELECT with `*` or `t.*`.
+    - select5 went from not finishing to 0.5 s, and select4 from 90 s to 25 s.
+- The blueprint's "done when" for stages 2 and 3 named sqllogictest. It now passes.
+
+## 2026-11-28: cargo-fuzz, and what it found
+
+The owner allowed the download: the nightly toolchain and `cargo-fuzz` 0.13.2.
+- **Targets** in `fuzz/`:
+  - `file`: any bytes as a database file. It is read, checked (integrity_check), and written to
+    (DELETE, CREATE TABLE, INSERT).
+  - `sql`: any text as SQL, on a small database with tables, an index, a view and a WITHOUT
+    ROWID table.
+  - Seeds are in `fuzz/corpus/` (small test files; statements from sqllogictest). New finds go
+    to `fuzz/corpus-run/` and findings to `fuzz/artifacts/`; both are ignored by git.
+- **On Windows:**
+  - Only the address-sanitizer build links. `-s none` misses `__start___sancov_cntrs`.
+  - The ASan DLL must be on PATH, from
+    `C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64`.
+  - Run with: `cargo +nightly fuzz run --release file fuzz/corpus-run/file fuzz/corpus/file -- -max_total_time=600 -timeout=10 -rss_limit_mb=2048`
+- **Found and fixed, all on damaged files:**
+  1. `file/write.rs` panicked reading a freelist trunk whose leaf count runs past its page. Page
+     reads there now give a corruption error (`be32` returns Result; `cell32` is kept for cells
+     already read whole), and a freelist trunk claiming more leaves than fit is refused.
+  2. `file/autovac.rs` indexed pages without bounds. Its reads now give errors too.
+  3. A header whose largest root page is past the file's end made autovac's `alloc_root` grow
+     the file to reach it (18 s, then out of memory). It is now refused as damaged.
+  4. A header page count past the file's end (2.68 billion pages in 635 bytes) made
+     integrity_check allocate 2.6 GB. In rollback mode such a file is now refused as damaged, as
+     SQLite refuses it. In WAL mode the WAL's own count is used. A hot journal is rolled back
+     before this check, so a crash mid-commit still recovers.
+- **After the fixes:** 10 minutes of `file` (58,677 inputs) and 10 minutes of `sql` (20,733
+  inputs), no finding.
+- **To do:** fuzz for hours rather than minutes, and add a target for the WAL and the journal.

@@ -1,0 +1,30 @@
+[package]
+name = "phai-sql-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.phai-sql]
+path = ".."
+
+# Any bytes as a database file: read, checked and written to, never a panic.
+[[bin]]
+name = "file"
+path = "fuzz_targets/file.rs"
+test = false
+doc = false
+bench = false
+
+# Any text as SQL, on a small database: an error or an answer, never a panic.
+[[bin]]
+name = "sql"
+path = "fuzz_targets/sql.rs"
+test = false
+doc = false
+bench = false

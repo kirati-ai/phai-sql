@@ -46,8 +46,15 @@ impl std::ops::Deref for Path {
     }
 }
 
-fn be32(b: &[u8], at: usize) -> u32 {
-    u32_at(b, at).expect("in the page")
+/// A u32 read from a page: past its end, the file is damaged (an error, not a panic).
+fn be32(b: &[u8], at: usize) -> Result<u32> {
+    u32_at(b, at).ok_or_else(|| corrupt("a pointer is past the end of its page"))
+}
+
+/// A u32 at the start of a cell already read whole (a child pointer: every interior cell has
+/// one).
+fn cell32(b: &[u8], at: usize) -> u32 {
+    u32_at(b, at).expect("an interior cell starts with its child")
 }
 
 fn set32(b: &mut [u8], at: usize, v: u32) {
@@ -59,18 +66,21 @@ fn set32(b: &mut [u8], at: usize, v: u32) {
 /// A page for new content: from the freelist if it has one, else at the end of the file.
 pub(crate) fn alloc(pager: &Pager) -> Result<u32> {
     let p1 = pager.page(1)?;
-    let trunk = be32(&p1, 32);
-    let count = be32(&p1, 36);
+    let trunk = be32(&p1, 32)?;
+    let count = be32(&p1, 36)?;
     if trunk == 0 || count == 0 {
         return Ok(pager.append());
     }
     let t = pager.page(trunk)?;
-    let next = be32(&t, 0);
-    let leaves = be32(&t, 4) as usize;
+    let next = be32(&t, 0)?;
+    let leaves = be32(&t, 4)? as usize;
+    if leaves > pager.page_size() / 4 - 2 {
+        return Err(corrupt(format!("freelist trunk page {trunk} claims {leaves} leaves")));
+    }
     let mut h = p1.to_vec();
     set32(&mut h, 36, count - 1);
     let got = if leaves > 0 {
-        let leaf = be32(&t, 8 + 4 * (leaves - 1));
+        let leaf = be32(&t, 8 + 4 * (leaves - 1))?;
         let mut tb = t.to_vec();
         set32(&mut tb, 4, (leaves - 1) as u32);
         pager.put(trunk, tb);
@@ -91,13 +101,13 @@ pub(crate) fn alloc(pager: &Pager) -> Result<u32> {
 /// Puts a page on the freelist.
 pub(crate) fn free(pager: &Pager, usable: usize, pgno: u32) -> Result<()> {
     let p1 = pager.page(1)?;
-    let trunk = be32(&p1, 32);
-    let count = be32(&p1, 36);
+    let trunk = be32(&p1, 32)?;
+    let count = be32(&p1, 36)?;
     let mut h = p1.to_vec();
-    set32(&mut h, 36, count + 1);
+    set32(&mut h, 36, count.wrapping_add(1));
     if trunk != 0 {
         let t = pager.page(trunk)?;
-        let leaves = be32(&t, 4) as usize;
+        let leaves = be32(&t, 4)? as usize;
         // Older SQLites read at most usable/4 - 8 leaves per trunk; stay within that.
         if leaves < usable / 4 - 8 {
             let mut tb = t.to_vec();
@@ -338,7 +348,7 @@ impl<'a> Tree<'a> {
         };
         let n = usize::from(u16_at(&page, hdr + 3).ok_or_else(|| corrupt("a page header is cut short"))?);
         let hsize = if leaf { 8 } else { 12 };
-        let right = if leaf { 0 } else { be32(&page, hdr + 8) };
+        let right = if leaf { 0 } else { be32(&page, hdr + 8)? };
         let mut cells = Vec::with_capacity(n);
         for i in 0..n {
             let off = usize::from(u16_at(&page, hdr + hsize + 2 * i).ok_or_else(|| corrupt("a cell pointer is cut short"))?);
@@ -464,7 +474,7 @@ impl<'a> Tree<'a> {
             let pg = self.pager.page(ovfl)?;
             let take = (p - out.len()).min(self.usable - 4);
             out.extend_from_slice(&pg[4..4 + take]);
-            ovfl = be32(&pg, 0);
+            ovfl = be32(&pg, 0)?;
         }
         Ok(out)
     }
@@ -481,7 +491,7 @@ impl<'a> Tree<'a> {
             if hops > self.pager.page_count() {
                 return Err(corrupt("an overflow chain loops"));
             }
-            let next = be32(&self.pager.page(ovfl)?, 0);
+            let next = be32(&self.pager.page(ovfl)?, 0)?;
             free(self.pager, self.usable, ovfl)?;
             ovfl = next;
         }
@@ -509,7 +519,7 @@ impl<'a> Tree<'a> {
 
     fn child(n: &Node, i: usize) -> u32 {
         if i < n.cells.len() {
-            be32(&n.cells[i], 0)
+            cell32(&n.cells[i], 0)
         } else {
             n.right
         }
@@ -635,7 +645,7 @@ impl<'a> Tree<'a> {
             if leaf || hit {
                 return Ok((path, pg, lo, hit, leaf));
             }
-            let child = if lo < n { be32(&page, Self::cell_at(&page, hdr, hsize, lo)?) } else { be32(&page, hdr + 8) };
+            let child = if lo < n { be32(&page, Self::cell_at(&page, hdr, hsize, lo)?)? } else { be32(&page, hdr + 8)? };
             path.push((pg, lo))?;
             pg = child;
         }
@@ -819,7 +829,7 @@ impl<'a> Tree<'a> {
             if leaf {
                 return if n == 0 { Ok(None) } else { Self::key_at(&page, Self::cell_at(&page, hdr, hsize, n - 1)?, true).map(Some) };
             }
-            pg = be32(&page, hdr + 8);
+            pg = be32(&page, hdr + 8)?;
         }
         Err(corrupt("a B-tree is deeper than any real one"))
     }
@@ -957,7 +967,7 @@ impl<'a> Tree<'a> {
             }
             // In an interior page: take the entry just before it (the largest in its left
             // subtree, always in a leaf) out first, then put that in its place.
-            let mut pg = be32(&node.cells[i], 0);
+            let mut pg = cell32(&node.cells[i], 0);
             let pred = loop {
                 let n = self.read(pg)?;
                 if n.leaf {
@@ -979,7 +989,7 @@ impl<'a> Tree<'a> {
                 self.insert_entry(&pred, cmp)?;
                 return Ok(true);
             }
-            let child = be32(&node.cells[i], 0);
+            let child = cell32(&node.cells[i], 0);
             let old = std::mem::replace(&mut node.cells[i], {
                 let mut c = child.to_be_bytes().to_vec();
                 c.extend_from_slice(&self.make_cell(None, &pred)?);
@@ -1123,7 +1133,7 @@ impl<'a> Tree<'a> {
             let right = if leaf {
                 0
             } else if g + 1 < ngroups {
-                be32(&divs[g], 0)
+                cell32(&divs[g], 0)
             } else {
                 last_right
             };
@@ -1202,7 +1212,7 @@ impl<'a> Tree<'a> {
                 self.free_overflow(c, n.leaf)?;
             }
             if !n.leaf {
-                Tree::new(self.pager, self.usable, be32(c, 0), self.index).free_all()?;
+                Tree::new(self.pager, self.usable, cell32(c, 0), self.index).free_all()?;
             }
         }
         if !n.leaf {
@@ -1225,7 +1235,7 @@ impl<'a> Tree<'a> {
                     self.free_overflow(c, n.leaf)?;
                 }
                 if !n.leaf {
-                    todo.push(be32(c, 0));
+                    todo.push(cell32(c, 0));
                 }
             }
             if !n.leaf {
