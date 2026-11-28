@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -105,6 +106,7 @@ impl Eq for Key {}
 
 // ---------------------------------------------------------------- plans
 
+#[derive(Clone)]
 enum CE {
     Lit(Value),
     Param(usize),
@@ -133,6 +135,7 @@ struct AggSpec {
     coll: Coll,
 }
 
+#[derive(Clone)]
 enum Src {
     Table(Rc<Table>),
     Sub(Rc<SelPlan>),
@@ -158,6 +161,7 @@ struct RecPlan {
     offset: Option<CE>,
 }
 
+#[derive(Clone)]
 enum Access {
     Scan,
     Rowid { eq: Option<CE>, lo: Option<CE>, hi: Option<CE> },
@@ -177,11 +181,17 @@ enum Access {
     },
 }
 
+#[derive(Clone)]
 struct Level {
     src: Src,
     offset: usize,
     width: usize,
     left: bool,
+    /// The right side of a RIGHT or FULL JOIN: the rows that matched (their rowid, or their
+    /// place in a subquery's rows), so that afterwards the others can be given with NULLs.
+    seen: Option<Rc<RefCell<HashSet<i64>>>>,
+    /// That afterwards: the rows to leave out (those that matched).
+    skip: Option<Rc<RefCell<HashSet<i64>>>>,
     on: Vec<CE>,
     filters: Vec<CE>,
     access: Access,
@@ -194,6 +204,10 @@ struct Level {
 struct CorePlan {
     values: Option<Vec<Vec<CE>>>,
     levels: Vec<Level>,
+    /// For each RIGHT or FULL JOIN, its level and the level that gives its unmatched rows: a
+    /// whole scan, the rows that matched left out, the left side all NULL, and the WHERE of the
+    /// levels up to it checked (its ON not: those rows matched nothing).
+    right: Vec<(usize, Level)>,
     width: usize,
     pre: Vec<CE>,
     result: Vec<CE>,
@@ -628,6 +642,7 @@ impl<'d> Compiler<'d> {
                 let plan = CorePlan {
                     values: Some(out),
                     levels: Vec::new(),
+                    right: Vec::new(),
                     width: 0,
                     pre: Vec::new(),
                     result: Vec::new(),
@@ -652,7 +667,7 @@ impl<'d> Compiler<'d> {
 
         // Sources.
         let mut scope = Scope { srcs: Vec::new(), parent, outer_used: Cell::new(false) };
-        let mut drafts: Vec<(Src, bool, Vec<Expr>)> = Vec::new();
+        let mut drafts: Vec<(Src, bool, bool, Vec<Expr>)> = Vec::new();
         let mut width = 0;
         if let Some(f) = from {
             let all: Vec<(&Source, Option<&Join>)> = std::iter::once((&f.first, None)).chain(f.joins.iter().map(|j| (&j.src, Some(j)))).collect();
@@ -674,8 +689,10 @@ impl<'d> Compiler<'d> {
                 };
                 let mut on = Vec::new();
                 let mut left = false;
+                let mut right = false;
                 if let Some(j) = join {
-                    left = j.kind == JoinKind::Left;
+                    left = matches!(j.kind, JoinKind::Left | JoinKind::Full);
+                    right = matches!(j.kind, JoinKind::Right | JoinKind::Full);
                     let mut using = j.using.clone();
                     if j.natural {
                         for c in &cols {
@@ -702,7 +719,7 @@ impl<'d> Compiler<'d> {
                 let n = cols.len();
                 scope.srcs.push(SrcInfo { name: alias, cols, offset: width, rowid, alias: alias_col });
                 width += n + 1;
-                drafts.push((s, left, on));
+                drafts.push((s, left, right, on));
             }
         }
         let nlevels = drafts.len();
@@ -760,7 +777,7 @@ impl<'d> Compiler<'d> {
                 conds.push((self.expr(&p, &row_cx)?.e, None));
             }
         }
-        for (i, (_, _, on)) in drafts.iter().enumerate() {
+        for (i, (_, _, _, on)) in drafts.iter().enumerate() {
             for p in on {
                 let ce = self.expr(p, &row_cx)?.e;
                 if max_level(&ce, &level_of, nlevels.saturating_sub(1)).is_some_and(|m| m > i) {
@@ -870,7 +887,16 @@ impl<'d> Compiler<'d> {
             }
         }
         let mut levels = Vec::new();
-        for (i, ((src, left, _), (on, filters))) in drafts.into_iter().zip(on_at.into_iter().zip(filters_at)).enumerate() {
+        let rights: Vec<bool> = drafts.iter().map(|d| d.2).collect();
+        // A RIGHT or FULL JOIN can make the rows to its left NULL, and its matches are decided by
+        // ON alone: a WHERE condition on those rows waits until after the join.
+        for l in 0..nlevels {
+            if let Some(k) = (l + 1..nlevels).filter(|&k| rights[k]).max() {
+                let moved = std::mem::take(&mut filters_at[l]);
+                filters_at[k].extend(moved);
+            }
+        }
+        for (i, ((src, left, _, _), (on, filters))) in drafts.into_iter().zip(on_at.into_iter().zip(filters_at)).enumerate() {
             let info = &scope.srcs[i];
             let (access, enforced) = match &src {
                 Src::Table(t) if !t.without_rowid => {
@@ -887,7 +913,7 @@ impl<'d> Compiler<'d> {
                 Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
                 Src::Sub(_) | Src::Rec(_) | Src::Queue(_) => Vec::new(),
             };
-            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, on, filters, access, wanted: None, real_cols });
+            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, seen: None, skip: None, on, filters, access, wanted: None, real_cols });
         }
         // Which columns each table's rows must give: those any expression of this query reads.
         // A correlated subquery may read any, so then all are read.
@@ -937,6 +963,24 @@ impl<'d> Compiler<'d> {
                 }
             }
         }
+        // RIGHT and FULL JOIN: the pass for their unmatched rows (see CorePlan::right).
+        let mut right = Vec::new();
+        for (k, is_right) in rights.iter().enumerate() {
+            if !*is_right {
+                continue;
+            }
+            let seen = Rc::new(RefCell::new(HashSet::new()));
+            levels[k].seen = Some(seen.clone());
+            let mut alt = levels[k].clone();
+            alt.left = false;
+            alt.seen = None;
+            alt.skip = Some(seen);
+            alt.on = Vec::new();
+            alt.filters = levels[..=k].iter().flat_map(|l| l.filters.iter().cloned()).collect();
+            alt.access = Access::Scan;
+            alt.wanted = None;
+            right.push((k, alt));
+        }
         let needs_rep = {
             let mut cols = vec![false; width];
             let mut any_all = false;
@@ -949,6 +993,7 @@ impl<'d> Compiler<'d> {
         let plan = CorePlan {
             values: None,
             levels,
+            right,
             width,
             pre,
             result,
@@ -2018,7 +2063,7 @@ impl<'d> Runner<'d> {
             // The sort keys are worked out into one reused vector; a row turned away (most rows,
             // under ORDER BY ... LIMIT) costs no new one.
             let mut kbuf: Vec<Value> = Vec::with_capacity(c.order.len());
-            self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
+            self.join_all(c, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
                 kbuf.clear();
                 for e in &c.order {
@@ -2069,7 +2114,7 @@ impl<'d> Runner<'d> {
         if count_seek {
             self.counted.set(0);
             self.counting.set(true);
-            let r = self.join(c, 0, &mut row, &subs, outer, params, &mut |_| Ok(true));
+            let r = self.join_all(c, &mut row, &subs, outer, params, &mut |_| Ok(true));
             self.counting.set(false);
             r?;
             let mut g = new_group(vec![Value::Null; c.width]);
@@ -2097,7 +2142,7 @@ impl<'d> Runner<'d> {
         // With no GROUP BY there is one group: kept here, not looked up in the map every row.
         let mut single: Option<Group> = None;
         if pre_ok && !count_seek && !(count_only && !groups.is_empty()) {
-            self.join(c, 0, &mut row, &subs, outer, params, &mut |r| {
+            self.join_all(c, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
                 let g = if c.group.is_empty() {
                     single.get_or_insert_with(|| new_group(r.to_vec()))
@@ -2171,16 +2216,48 @@ impl<'d> Runner<'d> {
         Ok(())
     }
 
+    /// The whole join: the nested loops, then for each RIGHT or FULL JOIN its unmatched rows.
+    #[allow(clippy::too_many_arguments)]
+    fn join_all(&self, c: &CorePlan, row: &mut Vec<Value>, subs: &[Option<Rc<Vec<Vec<Value>>>>], outer: Option<&Env>, params: &[Value], f: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<bool> {
+        for (k, _) in &c.right {
+            if let Some(s) = &c.levels[*k].seen {
+                s.borrow_mut().clear();
+            }
+        }
+        if !self.join(c, 0, row, subs, outer, params, f)? {
+            return Ok(false);
+        }
+        for (k, alt) in &c.right {
+            for v in row[..alt.offset].iter_mut() {
+                *v = Value::Null;
+            }
+            if !self.join_at(c, *k, alt, row, subs, outer, params, f)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// The nested loops: level `i` and everything after it.
     #[allow(clippy::too_many_arguments)]
     fn join(&self, c: &CorePlan, i: usize, row: &mut Vec<Value>, subs: &[Option<Rc<Vec<Vec<Value>>>>], outer: Option<&Env>, params: &[Value], f: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<bool> {
         if i == c.levels.len() {
             return f(row);
         }
-        let lv = &c.levels[i];
+        self.join_at(c, i, &c.levels[i], row, subs, outer, params, f)
+    }
+
+    /// Level `i`, as `lv` (the plan's own, or a RIGHT JOIN's pass for its unmatched rows).
+    #[allow(clippy::too_many_arguments)]
+    fn join_at(&self, c: &CorePlan, i: usize, lv: &Level, row: &mut Vec<Value>, subs: &[Option<Rc<Vec<Vec<Value>>>>], outer: Option<&Env>, params: &[Value], f: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<bool> {
         let mut matched = false;
         // The row's slots for this level are filled; check the conditions and go on.
         let mut each = |row: &mut Vec<Value>, matched: &mut bool| -> Result<bool> {
+            if let (Some(skip), Value::Integer(id)) = (&lv.skip, &row[lv.offset]) {
+                if skip.borrow().contains(id) {
+                    return Ok(true);
+                }
+            }
             let pass = {
                 let env = Env { row, aggs: &[], outer, params };
                 let mut ok = true;
@@ -2192,6 +2269,9 @@ impl<'d> Runner<'d> {
                 }
                 if ok {
                     *matched = true;
+                    if let (Some(seen), Value::Integer(id)) = (&lv.seen, &env.row[lv.offset]) {
+                        seen.borrow_mut().insert(*id);
+                    }
                     for w in &lv.filters {
                         if truth(&self.eval(w, &env)?) != Some(true) {
                             ok = false;
@@ -2209,8 +2289,9 @@ impl<'d> Runner<'d> {
         match &lv.src {
             Src::Sub(_) | Src::Rec(_) | Src::Queue(_) => {
                 let rows = subs[i].clone().expect("made at the start");
-                for r in rows.iter() {
-                    row[lv.offset] = Value::Null;
+                for (n, r) in rows.iter().enumerate() {
+                    // Its place in the rows, for a RIGHT JOIN to know which matched.
+                    row[lv.offset] = if lv.seen.is_some() || lv.skip.is_some() { Value::Integer(n as i64) } else { Value::Null };
                     for (k, v) in r.iter().enumerate() {
                         row[lv.offset + 1 + k] = v.clone();
                     }

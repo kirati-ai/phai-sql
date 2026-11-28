@@ -206,7 +206,7 @@ the fix.
 ### Not done yet in stage 2
 
 **SQL:**
-- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), RIGHT and FULL joins, row values, the JSON
+- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), ~~RIGHT and FULL joins~~ (done 2026-11-28), row values, the JSON
   operators `->` / `->>` and json functions
 - the 'localtime' and 'utc' modifiers, which need the time zone
 - EXPLAIN QUERY PLAN
@@ -1348,3 +1348,27 @@ From sqlite.org/lang_with.html (`exec.rs`: `RecPlan`, `Compiler::recursive_cte`,
   - a graph with a cycle, and two recursive parts;
   - inside INSERT and UPDATE ... IN.
 - 116 tests pass.
+
+## 2026-11-28: RIGHT and FULL OUTER JOIN
+
+`exec.rs`: `CorePlan::right`, `Runner::join_all`, `Level::seen` / `skip`.
+- **The main loops:** a RIGHT JOIN's right side runs as an inner join, a FULL JOIN's as a LEFT
+  JOIN. Each right-side row that matches its ON is marked: by rowid, or by its place in a
+  subquery's rows.
+- **Then, for each RIGHT or FULL JOIN in turn:** its source is scanned whole and the marked rows
+  are left out. The rest come out with everything to their left NULL, and the joins after it
+  run on them.
+- **Which conditions apply where:**
+  - The unmatched rows are checked against the WHERE of every level up to the join, not its
+    ON (they matched nothing).
+  - A WHERE condition on tables to the left of a RIGHT or FULL JOIN moves to that join's level.
+    Matches are decided by ON alone; WHERE comes after the NULL rows are made. Before this move,
+    `a RIGHT JOIN b ... WHERE a.id IS NULL` gave b's matched rows twice.
+- **Not done:** RIGHT / FULL JOIN with USING. The column shown is the left one, which is NULL
+  in an unmatched row.
+- **Tests:** `tests/joins.rs`, 2 tests against SQLite. They cover:
+  - WHERE on either side, `IS NULL`, and extra ON terms;
+  - count, coalesce and LIMIT;
+  - a subquery on the right;
+  - three tables, mixing RIGHT, FULL, inner and LEFT joins.
+- 118 tests pass.

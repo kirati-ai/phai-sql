@@ -727,8 +727,12 @@ impl<'a> Parser<'a> {
                 let kind = if self.eat_kw("LEFT") {
                     self.eat_kw("OUTER");
                     JoinKind::Left
-                } else if self.is_kw("RIGHT") || self.is_kw("FULL") {
-                    return Err(Error::Unsupported("RIGHT and FULL joins (a later stage)".into()));
+                } else if self.eat_kw("RIGHT") {
+                    self.eat_kw("OUTER");
+                    JoinKind::Right
+                } else if self.eat_kw("FULL") {
+                    self.eat_kw("OUTER");
+                    JoinKind::Full
                 } else {
                     if !self.eat_kw("INNER") {
                         self.eat_kw("CROSS");
@@ -736,7 +740,7 @@ impl<'a> Parser<'a> {
                     JoinKind::Inner
                 };
                 if !self.eat_kw("JOIN") {
-                    if natural || kind == JoinKind::Left {
+                    if natural || kind != JoinKind::Inner {
                         return Err(self.syntax());
                     }
                     break;
