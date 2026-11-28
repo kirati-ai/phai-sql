@@ -221,3 +221,18 @@ fn generated_columns() {
     p.same("PRAGMA table_xinfo(item)");
     p.finish();
 }
+
+/// A CHECK's error names the constraint when it has a name (on the column or the table), else
+/// gives its expression, as SQLite's message does.
+#[test]
+fn check_constraint_names_in_errors() {
+    let p = Pair::new("check-names");
+    p.run("CREATE TABLE t(a TEXT CONSTRAINT \"len a\" CHECK (length(a) <= 3), b INT CHECK (b > 0), c INT, CONSTRAINT c_pos CHECK (c >= 0))");
+    p.run("INSERT INTO t VALUES ('abcd', 1, 0)");
+    p.run("INSERT INTO t VALUES ('ab', 0, 0)");
+    p.run("INSERT INTO t VALUES ('ab', 1, -1)");
+    p.run("INSERT INTO t VALUES ('ab', 1, 1)");
+    p.same("SELECT * FROM t");
+    p.finish();
+}
+

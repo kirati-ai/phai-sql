@@ -479,7 +479,9 @@ struct Info {
     t: Table,
     ixs: Vec<Ix>,
     autoinc: bool,
-    checks: Vec<String>,
+    /// Each CHECK's expression, and what its error names: the constraint's name, else the
+    /// expression (as SQLite's message does).
+    checks: Vec<(String, String)>,
 }
 
 /// VALUES rows of literals and parameters, filled in without planning a SELECT.
@@ -545,10 +547,10 @@ fn default_sql(table_sql: &str, column: &str) -> Option<String> {
 
 /// The CHECK constraints' expressions in a CREATE TABLE.
 pub(super) fn checks_pub(table_sql: &str) -> Vec<String> {
-    checks_of(table_sql)
+    checks_of(table_sql).into_iter().map(|(e, _)| e).collect()
 }
 
-fn checks_of(table_sql: &str) -> Vec<String> {
+fn checks_of(table_sql: &str) -> Vec<(String, String)> {
     let Ok(toks) = tokenize(table_sql) else { return Vec::new() };
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
@@ -560,7 +562,11 @@ fn checks_of(table_sql: &str) -> Vec<String> {
                 } else if u.k == K::Op && u.text == ")" {
                     depth -= 1;
                     if depth == 0 {
-                        out.push(table_sql[toks[i + 1].end..u.start].trim().to_string());
+                        let expr = table_sql[toks[i + 1].end..u.start].trim().to_string();
+                        // CONSTRAINT name CHECK (...), on a column or the table.
+                        let named = i >= 2 && toks[i - 2].k == K::Word && toks[i - 2].text.eq_ignore_ascii_case("CONSTRAINT") && matches!(toks[i - 1].k, K::Word | K::Quoted);
+                        let label = if named { toks[i - 1].text.clone() } else { expr.clone() };
+                        out.push((expr, label));
                         break;
                     }
                 }
@@ -1514,7 +1520,7 @@ impl<'d> W<'d> {
 
     /// Checks a row against NOT NULL, STRICT types and CHECK constraints. Ok(false): skip the row
     /// (OR IGNORE).
-    fn check_row(&self, t: &Table, checks: &[String], vals: &mut [Value], conflict: Conflict) -> Result<bool> {
+    fn check_row(&self, t: &Table, checks: &[(String, String)], vals: &mut [Value], conflict: Conflict) -> Result<bool> {
         for (i, c) in t.columns.iter().enumerate() {
             if Some(i) == t.rowid_alias {
                 continue;
@@ -1549,16 +1555,15 @@ impl<'d> W<'d> {
         }
         if !checks.is_empty() {
             let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
-            for ck in checks {
+            for (ck, label) in checks {
                 let q = format!("SELECT ({ck}) FROM (SELECT {})", cols.join(", "));
-                let ck = ck.as_str();
                 let r = self.db.query(&q, vals)?;
                 let v = r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null);
                 if truth(&v) == Some(false) {
                     if conflict == Conflict::Ignore {
                         return Ok(false);
                     }
-                    return Err(sql_err(format!("CHECK constraint failed: {ck}")));
+                    return Err(sql_err(format!("CHECK constraint failed: {label}")));
                 }
             }
         }
@@ -1987,6 +1992,12 @@ impl<'d> W<'d> {
             self.fk_actions(pending)?;
             self.returned(t, &vals, new_id)?;
             n += 1;
+            if self.depth.get() == 0 {
+                // MySQL counts an UPDATE's rows by those whose values changed (the server asks).
+                let (seen, changed) = self.db.update_rows.get();
+                let same = new_id == old_id && vals == old;
+                self.db.update_rows.set((seen + 1, changed + u64::from(!same)));
+            }
             if trig {
                 self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &targets)?;
             }

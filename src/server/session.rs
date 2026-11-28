@@ -64,6 +64,22 @@ fn mysql_error(e: &Error, db: Option<&str>) -> MyErr {
             if m.starts_with("FOREIGN KEY constraint failed") {
                 return MyErr::new(1452, "23000", "Cannot add or update a child row: a foreign key constraint fails");
             }
+            // The CHECKs the CREATE TABLE rewrite adds for MySQL's types (server/mysql.rs).
+            if let Some(c) = after(m, "CHECK constraint failed:") {
+                let c = c.trim_matches('"');
+                if let Some(col) = c.strip_prefix("phai_len_") {
+                    return MyErr::new(1406, "22001", format!("Data too long for column '{col}' at row 1"));
+                }
+                if let Some(col) = c.strip_prefix("phai_int_") {
+                    return MyErr::new(1264, "22003", format!("Out of range value for column '{col}' at row 1 (or not an integer)"));
+                }
+                if let Some(col) = c.strip_prefix("phai_date_") {
+                    return MyErr::new(1292, "22007", format!("Incorrect datetime value for column '{col}' at row 1"));
+                }
+                if let Some(col) = c.strip_prefix("phai_enum_") {
+                    return MyErr::new(1265, "01000", format!("Data truncated for column '{col}' at row 1"));
+                }
+            }
             if let Some(c) = after(m, "CHECK constraint failed:") {
                 return MyErr::new(3819, "HY000", format!("Check constraint '{c}' is violated."));
             }
@@ -532,9 +548,16 @@ impl Session<'_> {
             return self.rows(c, db, &sqls[0], params, more, binary.is_some(), dbname.as_deref());
         }
         let before = db.last_insert_rowid();
+        let (seen0, changed0) = db.update_rows.get();
         let mut changed = 0;
         for s in sqls {
             changed = db.execute(s, params).map_err(|e| mysql_error(&e, dbname.as_deref()))?;
+        }
+        // An UPDATE's affected rows are those it changed, unless the client asked for the rows
+        // it found (CLIENT_FOUND_ROWS), as MySQL counts them (docs/dialect.md, 17).
+        let (seen1, changed1) = db.update_rows.get();
+        if first == "UPDATE" && seen1 > seen0 && self.caps & CLIENT_FOUND_ROWS == 0 {
+            changed = (changed1 - changed0) as usize;
         }
         let after = db.last_insert_rowid();
         let id = if after != before { after.max(0) as u64 } else { 0 };

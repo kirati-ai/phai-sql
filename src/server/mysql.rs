@@ -345,6 +345,16 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
         if t[i].k == K::Punct && t[i].t == "||" {
             return Err(unsupported("|| (in MySQL it is OR, in SQLite it joins text): write OR, or CONCAT()"));
         }
+        // `/` divides as reals, as MySQL's does (7 / 2 is 3.5, not 3): `a * 1.0 / b` keeps the
+        // precedence, * and / being one level, left to right (docs/dialect.md, 4).
+        if t[i].k == K::Punct && t[i].t == "/" {
+            t.splice(i..=i, [punct("*"), sp(), Tok { k: K::Num, t: "1.0".into() }, sp(), word("/")]);
+            i += 5;
+            continue;
+        }
+        if t[i].is("DIV") {
+            return Err(unsupported("DIV (write CAST(a / b AS INTEGER) for integers)"));
+        }
         if t[i].k == K::Word {
             let call = next_solid(&t, i + 1).filter(|&j| t[j].k == K::Punct && t[j].t == "(");
             let up = t[i].t.to_ascii_uppercase();
@@ -636,7 +646,8 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             let c = close_of(&cd, p)?;
             let values = join(&cd[p + 1..c]);
             let colname = solid[0].t.clone();
-            cd.splice(e..=c, [word("TEXT"), sp(), word("CHECK"), sp(), punct("("), word(&colname), sp(), word("IN"), sp(), punct("("), Tok { k: K::Punct, t: values }, punct(")"), punct(")")]);
+            let cname = format!("\"phai_enum_{}\"", colname.trim_matches('"').replace('"', ""));
+            cd.splice(e..=c, [word("TEXT"), sp(), word("CONSTRAINT"), sp(), word(&cname), sp(), word("CHECK"), sp(), punct("("), word(&colname), sp(), word("IN"), sp(), punct("("), Tok { k: K::Punct, t: values }, punct(")"), punct(")")]);
         }
         if has(&cd, "AUTO_INCREMENT") {
             let name = solid[0].t.trim_matches('"').to_ascii_uppercase();
@@ -687,7 +698,8 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             auto_pk_done = true;
             continue;
         }
-        out_defs.push(join(&cd));
+        let checks = type_checks(&cd)?;
+        out_defs.push(format!("{}{checks}", join(&cd)));
     }
     // A table-level PRIMARY KEY seen before the AUTO_INCREMENT column: dropped above only when it
     // came after; take it out here too.
@@ -697,6 +709,58 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
     let mut out = vec![format!("{} ({})", join(&head), out_defs.join(", "))];
     out.extend(extra_index);
     Ok(out)
+}
+
+/// MySQL's strict mode for a column's type, as named CHECK constraints kept in the table
+/// (docs/dialect.md, 1, 3 and 6): a text longer than VARCHAR(n) / CHAR(n), an integer column
+/// given something that isn't an integer or is out of its type's range, a DATE / DATETIME that
+/// isn't a valid date in MySQL's form. The names say which rule (phai_len_, phai_int_,
+/// phai_date_), so the error can carry MySQL's number. SQLite enforces them too, for whoever
+/// opens the file.
+fn type_checks(cd: &[Tok]) -> Result<String> {
+    let solid: Vec<&Tok> = cd.iter().filter(|x| x.k != K::Space).collect();
+    let (Some(name), Some(ty)) = (solid.first(), solid.get(1)) else { return Ok(String::new()) };
+    // An ENUM already has its CHECK of the values.
+    if ty.k != K::Word || solid.iter().any(|x| x.t.starts_with("\"phai_enum_")) {
+        return Ok(String::new());
+    }
+    let col = &name.t;
+    let bare = col.trim_matches('"').replace('"', "");
+    let ty = ty.t.to_ascii_uppercase();
+    let arg = (solid.get(2).is_some_and(|x| x.t == "(")).then(|| solid.get(3).and_then(|x| x.t.parse::<u64>().ok())).flatten();
+    let unsigned = solid.iter().any(|x| x.is("UNSIGNED"));
+    let named = |kind: &str, cond: String| format!(" CONSTRAINT \"phai_{kind}_{bare}\" CHECK ({cond})");
+    let int = |lo: i128, hi: i128| {
+        let (lo, hi) = if unsigned { (0, hi * 2 + 1) } else { (lo, hi) };
+        let range = if hi > i64::MAX as i128 { format!("{col} >= 0") } else if lo < i64::MIN as i128 + 1 { "1".to_string() } else { format!("{col} BETWEEN {lo} AND {hi}") };
+        named("int", format!("{col} IS NULL OR (typeof({col}) = 'integer' AND {range})"))
+    };
+    Ok(match ty.as_str() {
+        "VARCHAR" | "CHAR" | "NVARCHAR" | "NCHAR" | "VARBINARY" | "BINARY" => match arg {
+            Some(n) => named("len", format!("length({col}) <= {n}")),
+            None if ty == "CHAR" || ty == "BINARY" => named("len", format!("length({col}) <= 1")),
+            None => return Err(syntax(format!("{ty} needs a length"))),
+        },
+        "TINYTEXT" | "TINYBLOB" => named("len", format!("length(CAST({col} AS BLOB)) <= 255")),
+        "TEXT" | "BLOB" => named("len", format!("length(CAST({col} AS BLOB)) <= 65535")),
+        "MEDIUMTEXT" | "MEDIUMBLOB" => named("len", format!("length(CAST({col} AS BLOB)) <= 16777215")),
+        "TINYINT" | "BOOL" | "BOOLEAN" => int(-128, 127),
+        "SMALLINT" => int(-32768, 32767),
+        "MEDIUMINT" => int(-8_388_608, 8_388_607),
+        "INT" | "INTEGER" => int(-2_147_483_648, 2_147_483_647),
+        "BIGINT" => {
+            if unsigned {
+                named("int", format!("{col} IS NULL OR (typeof({col}) = 'integer' AND {col} >= 0)"))
+            } else {
+                named("int", format!("{col} IS NULL OR typeof({col}) = 'integer'"))
+            }
+        }
+        "DATE" => named("date", format!("{col} IS NULL OR (typeof({col}) = 'text' AND date({col}) IS NOT NULL AND date({col}) = {col})")),
+        "DATETIME" | "TIMESTAMP" => named("date", format!("{col} IS NULL OR (typeof({col}) = 'text' AND datetime({col}) IS NOT NULL AND (datetime({col}) = {col} OR (length({col}) > 20 AND datetime({col}) = substr({col}, 1, 19) AND substr({col}, 20, 1) = '.')))")),
+        "YEAR" => named("int", format!("{col} IS NULL OR (typeof({col}) = 'integer' AND ({col} = 0 OR {col} BETWEEN 1901 AND 2155))")),
+        "TIME" => named("date", format!("{col} IS NULL OR (typeof({col}) = 'text' AND time({col}) IS NOT NULL)")),
+        _ => String::new(),
+    })
 }
 
 /// The number of `?` in a statement.
@@ -729,6 +793,7 @@ y', "col`1" FROM "t""#]);
     fn functions() {
         assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT ((a) || ( 'x') || ( b)), octet_length(n), datetime('now'), 'shop', 42"]);
         assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(name ,'; ') FROM t"]);
+        assert_eq!(tr("SELECT 7 / 2, a/b"), ["SELECT 7 * 1.0 / 2, a* 1.0 /b"]);
         let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v" };
         assert!(translate(split(tokens("SELECT a || b").unwrap()).remove(0), &cx).is_err());
     }
@@ -738,7 +803,7 @@ y', "col`1" FROM "t""#]);
         assert_eq!(
             tr("CREATE TABLE `items` (`id` int(11) unsigned NOT NULL AUTO_INCREMENT, `name` varchar(50) NOT NULL DEFAULT '' COMMENT 'ชื่อ', `kind` enum('a','b') DEFAULT 'a', PRIMARY KEY (`id`), KEY `items_name` (`name`(10)), UNIQUE KEY `u` (`kind`, `name`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"),
             [
-                r#"CREATE TABLE "items" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "name" varchar(50) NOT NULL DEFAULT '', "kind" TEXT CHECK ("kind" IN ('a','b')) DEFAULT 'a')"#,
+                r#"CREATE TABLE "items" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "name" varchar(50) NOT NULL DEFAULT '' CONSTRAINT "phai_len_name" CHECK (length("name") <= 50), "kind" TEXT CONSTRAINT "phai_enum_kind" CHECK ("kind" IN ('a','b')) DEFAULT 'a')"#,
                 r#"CREATE INDEX "items_name" ON "items"("name")"#,
                 r#"CREATE UNIQUE INDEX "u" ON "items"("kind", "name")"#,
             ]

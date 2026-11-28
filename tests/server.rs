@@ -75,9 +75,26 @@ fn the_mysql_command() {
     assert!(out.starts_with("Tables_in_shop\nitems\n"), "{out}");
     assert!(out.contains("id\tinteger\tNO\tPRI\tNULL\tauto_increment"), "{out}");
     assert!(out.contains("name\tvarchar(50)\tNO\tMUL\tNULL\t"), "{out}");
-    // An ENUM value it doesn't list, and a duplicate key: MySQL's error numbers.
-    let e = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO items(name, kind) VALUES ('x', 'other')").unwrap_err();
-    assert!(e.contains("3819"), "{e}");
+    // MySQL's strict mode, with its error numbers: an ENUM value it doesn't list, a text longer
+    // than the VARCHAR, an INT out of range or not an integer, a date that isn't one, a duplicate.
+    mysql(&bin, port, Some("shop"), "ลับ-123", "CREATE TABLE typed (n INT, u TINYINT UNSIGNED, d DATE, at DATETIME, s CHAR(3))").unwrap();
+    for (sql, code) in [
+        ("INSERT INTO items(name, kind) VALUES ('x', 'other')", "1265"),
+        ("INSERT INTO items(name) VALUES ('ยาวเกินห้าสิบตัวอักษร ยาวเกินห้าสิบตัวอักษร ยาวเกินห้าสิบตัวอักษร')", "1406"),
+        ("INSERT INTO typed(n) VALUES (2147483648)", "1264"),
+        ("INSERT INTO typed(n) VALUES ('12abc')", "1264"),
+        ("INSERT INTO typed(u) VALUES (-1)", "1264"),
+        ("INSERT INTO typed(d) VALUES ('2024-02-30')", "1292"),
+        ("INSERT INTO typed(at) VALUES ('yesterday')", "1292"),
+        ("INSERT INTO typed(s) VALUES ('abcd')", "1406"),
+    ] {
+        let e = mysql(&bin, port, Some("shop"), "ลับ-123", sql).unwrap_err();
+        assert!(e.contains(code), "{sql}: {e}");
+    }
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO typed VALUES (-5, 255, '2024-02-29', '2024-02-29 23:59:59', 'กขค'); SELECT n, u, d, at, s, 7 / 2 AS half FROM typed").unwrap();
+    assert_eq!(out, "n	u	d	at	s	half
+-5	255	2024-02-29	2024-02-29 23:59:59	กขค	3.5
+");
     let e = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO items(id, name) VALUES (1, 'x')").unwrap_err();
     assert!(e.contains("1062"), "{e}");
     let e = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT * FROM nothing").unwrap_err();
@@ -121,6 +138,8 @@ $r = $m->query("SELECT name FROM people WHERE name LIKE 'A%'");
 echo "plain ", $r->fetch_row()[0], "\n";
 $m->query("UPDATE people SET age = age + 1 WHERE id <= 2");
 echo "affected ", $m->affected_rows, "\n";
+$m->query("UPDATE people SET age = age WHERE id <= 2");
+echo "unchanged ", $m->affected_rows, "\n";
 foreach ([true, false] as $emulate) {
     $pdo = new PDO("mysql:host=127.0.0.1;port=$port;dbname=app;charset=utf8mb4", 'phai', 'ลับ-123', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => $emulate]);
     $q = $pdo->prepare('SELECT name, age FROM people WHERE name = :n');
@@ -153,7 +172,7 @@ fn php_mysqli_and_pdo() {
     assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         stdout,
-        "insert_id 3\n1|สมชาย|integer41|0001ff|9.5\n3|O'Brien|integer55|78|-1\nplain Anna\naffected 2\npdo emulated สมชาย 42\npdo error 1062\npdo server สมชาย 42\npdo error 1062\ncount 3\n"
+        "insert_id 3\n1|สมชาย|integer41|0001ff|9.5\n3|O'Brien|integer55|78|-1\nplain Anna\naffected 2\nunchanged 0\npdo emulated สมชาย 42\npdo error 1062\npdo server สมชาย 42\npdo error 1062\ncount 3\n"
     );
     common::integrity(&dir.join("app.phdb"));
 }

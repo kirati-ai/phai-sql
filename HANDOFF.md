@@ -2227,3 +2227,28 @@ arguments to the console's code page; from a file or a program it arrives whole.
 Unit tests in each server file (the protocol's numbers, the password check, the rewrites, the
 LIKE of SHOW, database names that can't leave the folder).
 
+## 2026-11-28, night: MySQL's strict mode in the server, and CHECK names as SQLite gives them
+
+**docs/dialect.md rows 1, 3, 4, 6, 17 done:**
+- A CREATE TABLE through the server puts MySQL's strict mode for each column's type into the
+  table as named CHECK constraints: `phai_len_<col>` (VARCHAR/CHAR/BINARY(n), TEXT and BLOB's
+  64 KB), `phai_int_<col>` (an integer, in the type's range, UNSIGNED too), `phai_date_<col>`
+  (DATE / DATETIME / TIMESTAMP / TIME that are valid, in MySQL's full form), and the ENUM's
+  `phai_enum_<col>`. Their names give MySQL's errors: 1406 Data too long, 1264 Out of range,
+  1292 Incorrect datetime value, 1265 Data truncated. Because they are in the table, SQLite
+  enforces them too for whoever opens the file. Where it still differs (in the contract): MySQL
+  rounds 3.7 into an INT, the CHECK refuses it; MySQL takes `2024-1-5` and writes `2024-01-05`,
+  the CHECK refuses it.
+- `a / b` is written `a * 1.0 / b` (MySQL's `/` never divides as integers); `DIV` is refused for
+  now.
+- An UPDATE's affected rows are the rows whose values changed (MySQL's count), unless the client
+  sets CLIENT_FOUND_ROWS; only for tables with a rowid so far.
+
+**An engine fix found on the way** (a difference from SQLite, so in the engine, not the
+server): a CHECK's error never gave the constraint's name. SQLite says `CHECK constraint failed:
+<name>` for a named constraint (on the column or the table) and the expression otherwise; so
+does phai-sql now (`tests/more_dml.rs`, check_constraint_names_in_errors).
+
+Tests: `tests/server.rs` (each strict error through the mysql command, the values that pass, 7 / 2,
+and mysqli's affected rows of an UPDATE that changes nothing).
+
