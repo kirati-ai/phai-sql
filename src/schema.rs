@@ -75,6 +75,8 @@ pub struct Table {
     pub uniques: Vec<Vec<String>>,
     /// The PRIMARY KEY's columns in its order (empty: none declared).
     pub primary_key: Vec<String>,
+    /// Which of them are DESC (a WITHOUT ROWID table is ordered so).
+    pub pk_desc: Vec<bool>,
     /// The table's foreign keys, in the order written.
     pub foreign_keys: Vec<ForeignKey>,
     pub sql: String,
@@ -708,6 +710,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         virtual_module: None,
         uniques: Vec::new(),
         primary_key: Vec::new(),
+        pk_desc: Vec::new(),
         foreign_keys: Vec::new(),
         sql: sql.clone(),
     };
@@ -752,6 +755,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
     }
     t.uniques = p.uniques.into_iter().filter(|(_, pk)| !(*pk && (t.rowid_alias.is_some() || t.without_rowid))).map(|(c, _)| c).collect();
     t.primary_key = p.pk.iter().map(|&(c, _)| p.columns[c].name.clone()).collect();
+    t.pk_desc = p.pk.iter().map(|&(_, d)| d).collect();
     t.foreign_keys = p.foreign_keys;
     t.columns = p.columns;
     t

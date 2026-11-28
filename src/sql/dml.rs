@@ -245,6 +245,9 @@ struct Ix {
     /// An index on expressions, or a partial one (with WHERE): the entry's values are worked out
     /// from the row (see `Computed`), and a partial index holds only the rows its WHERE takes.
     computed: Option<Rc<Computed>>,
+    /// On a WITHOUT ROWID table: the primary key's columns the entry ends with, in place of the
+    /// rowid (those not already in the index, as SQLite keeps them).
+    tail: Vec<usize>,
     /// Which of the entry's values are in REAL columns (stored as integers when whole).
     reals: Vec<bool>,
     colls: Vec<Coll>,
@@ -899,11 +902,11 @@ impl<'d> W<'d> {
         }
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
         if t.without_rowid {
-            return Err(Error::Unsupported("indexes on WITHOUT ROWID tables (a later stage)".into()));
+            return self.wr_create_index(&t, name, unique, sql);
         }
         let (cols, partial) = schema::parse_index(sql);
         let mut ix = match (cols, partial) {
-            (Some(_), false) => Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique },
+            (Some(_), false) => Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, tail: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique },
             _ => {
                 let ix = self.computed_index(&t, name, 0, sql, unique)?;
                 // Its terms must make sense for the table (an unknown column fails here).
@@ -1070,9 +1073,6 @@ impl<'d> W<'d> {
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
-        if t.without_rowid {
-            return Err(Error::Unsupported(format!("writing to WITHOUT ROWID table {} (a later stage)", t.name)));
-        }
         if self.db.schema().triggers.iter().any(|(_, tb)| tb.eq_ignore_ascii_case(&t.name)) {
             return Err(Error::Unsupported(format!("table {} has triggers, which this stage doesn't run", t.name)));
         }
@@ -1085,6 +1085,17 @@ impl<'d> W<'d> {
     }
 
     fn indexes(&self, t: &Table) -> Result<Vec<Ix>> {
+        let mut out = self.indexes_plain(t)?;
+        if t.without_rowid {
+            let wr = self.wr(t)?;
+            for ix in &mut out {
+                self.wr_tail(t, &wr, ix)?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn indexes_plain(&self, t: &Table) -> Result<Vec<Ix>> {
         let mut out = Vec::new();
         for ix in self.db.schema().indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
             if let (Some(sql), true) = (&ix.sql, ix.partial || ix.columns.is_none()) {
@@ -1111,7 +1122,7 @@ impl<'d> W<'d> {
             }
             let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().starts_with("CREATE UNIQUE"));
             let reals = cols.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
-            out.push(Ix { name: ix.name.clone(), root: ix.root, cols, computed: None, reals, colls, descs, unique });
+            out.push(Ix { name: ix.name.clone(), root: ix.root, cols, computed: None, tail: Vec::new(), reals, colls, descs, unique });
         }
         Ok(out)
     }
@@ -1150,7 +1161,7 @@ impl<'d> W<'d> {
         }
         let select = format!("SELECT {} FROM (SELECT {}) AS {}", exprs.join(", "), inner.join(", "), quote(&t.name));
         let computed = Computed { sql: select, partial: filter.is_some(), rowids: free.len(), terms: terms.iter().map(|(t, _, _)| t.clone()).collect() };
-        Ok(Ix { name: name.to_string(), root, cols: Vec::new(), computed: Some(Rc::new(computed)), reals, colls, descs, unique })
+        Ok(Ix { name: name.to_string(), root, cols: Vec::new(), computed: Some(Rc::new(computed)), tail: Vec::new(), reals, colls, descs, unique })
     }
 
     /// An index's key for a row: its columns' values, or (an index on expressions, a partial
@@ -1504,6 +1515,13 @@ impl<'d> W<'d> {
     /// its index entries. False: OR IGNORE (or a CHECK under it) skipped it.
     fn insert_values(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>, explicit_rowid: Option<Value>, params: &[Value]) -> Result<bool> {
         let t = &info.t;
+        if t.without_rowid {
+            if explicit_rowid.is_some() {
+                return Err(sql_err(format!("table {} has no column named rowid", t.name)));
+            }
+            let _ = params;
+            return self.wr_insert(info, conflict, vals);
+        }
         let ixs = &info.ixs;
         let autoinc = info.autoinc;
         {
@@ -1581,6 +1599,9 @@ impl<'d> W<'d> {
 
     fn delete(&self, table: &str, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
         let info = self.info(table)?;
+        if info.t.without_rowid {
+            return self.wr_delete(&info, filter, params);
+        }
         let (t, ixs) = (&info.t, &info.ixs);
         // DELETE without WHERE (nor RETURNING, nor foreign keys to keep): the table and its
         // indexes emptied page by page, not row by row, as SQLite's truncate optimization does.
@@ -1616,6 +1637,12 @@ impl<'d> W<'d> {
 
     fn update(&self, conflict: Conflict, table: &str, sets: Vec<(String, Expr)>, from: Option<&From>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
         let info = self.info(table)?;
+        if info.t.without_rowid {
+            if from.is_some() {
+                return Err(Error::Unsupported("UPDATE ... FROM of a WITHOUT ROWID table (a later stage)".into()));
+            }
+            return self.wr_update(&info, conflict, sets, filter, params);
+        }
         let (t, ixs) = (&info.t, &info.ixs);
         let mut targets = Vec::new();
         let mut exprs = Vec::new();
@@ -1683,5 +1710,378 @@ impl<'d> W<'d> {
             n += 1;
         }
         Ok(n)
+    }
+}
+
+// ------------------------------------------------------------ WITHOUT ROWID tables
+//
+// sqlite.org/withoutrowid.html: the table is a B-tree of the index kind, each row a record of its
+// values with the PRIMARY KEY's columns first, ordered and found by them (their collations, DESC
+// as declared). Its other indexes' entries end with the primary key's columns they don't
+// already hold, in place of a rowid. The primary key's columns are NOT NULL.
+// Not done here: foreign keys on such tables, upsert, UPDATE ... FROM, indexes on expressions.
+
+/// The first `n` values of two records against each other (each with its collation, DESC
+/// reversed): a WITHOUT ROWID table's rows by their primary key.
+fn cmp_prefix(a: &[u8], b: &[u8], n: usize, colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
+    let mut ia = record::RawIter::new(a)?;
+    let mut ib = record::RawIter::new(b)?;
+    for i in 0..n {
+        match (ia.next(), ib.next()) {
+            (Some(x), Some(y)) => {
+                let mut o = raw_cmp(&x?, &y?, colls[i], enc);
+                if descs[i] {
+                    o = o.reverse();
+                }
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
+            (None, None) => return Ok(Ordering::Equal),
+            (None, Some(_)) => return Ok(Ordering::Less),
+            (Some(_), None) => return Ok(Ordering::Greater),
+        }
+    }
+    Ok(Ordering::Equal)
+}
+
+/// A WITHOUT ROWID table's primary key: its columns, their collations and DESC, and for each
+/// stored value whether it is a REAL (kept as an integer when whole).
+struct Wr {
+    pk: Vec<usize>,
+    colls: Vec<Coll>,
+    descs: Vec<bool>,
+    reals: Vec<bool>,
+}
+
+impl W<'_> {
+    fn wr(&self, t: &Table) -> Result<Wr> {
+        let pk: Vec<usize> = t.primary_key.iter().map(|n| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(n))).collect::<Option<_>>().ok_or_else(|| sql_err(format!("table {}: its PRIMARY KEY names no column", t.name)))?;
+        let colls = pk.iter().map(|&c| Coll::from_name(t.columns[c].collation.as_deref().unwrap_or("BINARY")).unwrap_or(Coll::Binary)).collect();
+        let descs = (0..pk.len()).map(|i| t.pk_desc.get(i).copied().unwrap_or(false)).collect();
+        let reals = t.storage.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
+        Ok(Wr { pk, colls, descs, reals })
+    }
+
+    /// The end an index entry of a WITHOUT ROWID table has: its primary key columns.
+    fn wr_tail(&self, t: &Table, wr: &Wr, ix: &mut Ix) -> Result<()> {
+        if ix.computed.is_some() {
+            return Err(Error::Unsupported(format!("an index on expressions or a partial index ({}) on WITHOUT ROWID table {} (a later stage)", ix.name, t.name)));
+        }
+        for (k, &c) in wr.pk.iter().enumerate() {
+            if !ix.cols.contains(&c) {
+                ix.tail.push(c);
+                ix.colls.push(wr.colls[k]);
+                ix.descs.push(wr.descs[k]);
+                ix.reals.push(t.columns[c].affinity == Affinity::Real);
+            }
+        }
+        Ok(())
+    }
+
+    fn wr_record(&self, t: &Table, wr: &Wr, vals: &[Value]) -> Vec<u8> {
+        record::encode_fields(t.storage.len(), |i| &vals[t.storage[i]], self.enc, self.small_ints, &|i| wr.reals.get(i).copied().unwrap_or(false))
+    }
+
+    fn wr_key(&self, wr: &Wr, vals: &[Value]) -> Vec<Value> {
+        wr.pk.iter().map(|&c| vals[c].clone()).collect()
+    }
+
+    /// Two primary keys equal, as the table compares them.
+    fn wr_same(&self, wr: &Wr, a: &[Value], b: &[Value]) -> bool {
+        a.iter().zip(b).zip(&wr.colls).all(|((x, y), c)| compare(x, y, *c) == Ordering::Equal)
+    }
+
+    /// The row with primary key `key`, if there is one.
+    fn wr_find(&self, t: &Table, wr: &Wr, key: &[Value]) -> Result<Option<Vec<Value>>> {
+        let enc = self.enc;
+        let prefix = |p: &[u8]| -> Result<Ordering> {
+            let v = record::decode(p, enc)?;
+            for (i, k) in key.iter().enumerate() {
+                let Some(x) = v.get(i) else { return Ok(Ordering::Less) };
+                let mut o = compare(x, k, wr.colls[i]);
+                if wr.descs[i] {
+                    o = o.reverse();
+                }
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
+            Ok(Ordering::Equal)
+        };
+        let mut scan = Scan::new(self.db.pager(), self.usable, t.root, true);
+        scan.seek_index(&prefix)?;
+        if let Some(e) = scan.next() {
+            let e = e?;
+            if prefix(&e.payload)? == Ordering::Equal {
+                return Ok(Some(assemble(t, 0, record::decode(&e.payload, enc)?)?.values));
+            }
+        }
+        Ok(None)
+    }
+
+    fn wr_ix_entry(&self, ix: &Ix, vals: &[Value]) -> Vec<u8> {
+        let fields: Vec<&Value> = ix.cols.iter().chain(&ix.tail).map(|&c| &vals[c]).collect();
+        record::encode_fields(fields.len(), |i| fields[i], self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
+    }
+
+    fn wr_ix_add(&self, ix: &Ix, vals: &[Value]) -> Result<()> {
+        let e = self.wr_ix_entry(ix, vals);
+        let enc = self.enc;
+        self.tree(ix.root, true).insert_entry(&e, &|a: &[u8], b: &[u8]| cmp_entries(a, b, &ix.colls, &ix.descs, enc))
+    }
+
+    fn wr_ix_remove(&self, ix: &Ix, vals: &[Value]) -> Result<()> {
+        let e = self.wr_ix_entry(ix, vals);
+        let enc = self.enc;
+        self.tree(ix.root, true).delete_entry(&e, &|a: &[u8], b: &[u8]| cmp_entries(a, b, &ix.colls, &ix.descs, enc))?;
+        Ok(())
+    }
+
+    /// The primary keys of the rows a UNIQUE index already has `vals`'s key for, but for `own`.
+    fn wr_unique(&self, ix: &Ix, wr: &Wr, vals: &[Value], own: Option<&[Value]>) -> Result<Vec<Vec<Value>>> {
+        let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+        if key.iter().any(|v| matches!(v, Value::Null)) {
+            return Ok(Vec::new());
+        }
+        let enc = self.enc;
+        let prefix = |p: &[u8]| -> Result<Ordering> {
+            let v = record::decode(p, enc)?;
+            for (i, k) in key.iter().enumerate() {
+                let Some(x) = v.get(i) else { return Ok(Ordering::Less) };
+                let mut o = compare(x, k, ix.colls[i]);
+                if ix.descs[i] {
+                    o = o.reverse();
+                }
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
+            Ok(Ordering::Equal)
+        };
+        let mut scan = Scan::new(self.db.pager(), self.usable, ix.root, true);
+        scan.seek_index(&prefix)?;
+        let mut out = Vec::new();
+        for e in scan {
+            let e = e?;
+            if prefix(&e.payload)? != Ordering::Equal {
+                break;
+            }
+            let v = record::decode(&e.payload, enc)?;
+            // The primary key, from the index's columns and its tail.
+            let mut row = vec![Value::Null; vals.len()];
+            for (i, &c) in ix.cols.iter().chain(&ix.tail).enumerate() {
+                if let Some(x) = v.get(i) {
+                    row[c] = x.clone();
+                }
+            }
+            let pk = self.wr_key(wr, &row);
+            if !own.is_some_and(|o| self.wr_same(wr, o, &pk)) {
+                out.push(pk);
+            }
+        }
+        Ok(out)
+    }
+
+    fn wr_pk_names(&self, t: &Table, wr: &Wr) -> String {
+        wr.pk.iter().map(|&c| format!("{}.{}", t.name, t.columns[c].name)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The row's PRIMARY KEY and UNIQUE conflicts dealt with (`own`: the row's own key, for an
+    /// UPDATE). False: OR IGNORE skips the row.
+    fn wr_conflicts(&self, info: &Info, wr: &Wr, vals: &[Value], own: Option<&[Value]>, conflict: Conflict) -> Result<bool> {
+        let t = &info.t;
+        let key = self.wr_key(wr, vals);
+        let mut victims: Vec<Vec<Value>> = Vec::new();
+        if !own.is_some_and(|o| self.wr_same(wr, o, &key)) && self.wr_find(t, wr, &key)?.is_some() {
+            match conflict {
+                Conflict::Ignore => return Ok(false),
+                Conflict::Replace => victims.push(key.clone()),
+                _ => return Err(sql_err(format!("UNIQUE constraint failed: {}", self.wr_pk_names(t, wr)))),
+            }
+        }
+        for ix in info.ixs.iter().filter(|i| i.unique) {
+            let hits = self.wr_unique(ix, wr, vals, own)?;
+            if !hits.is_empty() {
+                match conflict {
+                    Conflict::Ignore => return Ok(false),
+                    Conflict::Replace => victims.extend(hits),
+                    _ => return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix)))),
+                }
+            }
+        }
+        for v in victims {
+            if let Some(row) = self.wr_find(t, wr, &v)? {
+                self.wr_remove_row(info, wr, &row)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn wr_write_row(&self, info: &Info, wr: &Wr, vals: &[Value]) -> Result<()> {
+        let rec = self.wr_record(&info.t, wr, vals);
+        let (n, enc) = (wr.pk.len(), self.enc);
+        self.tree(info.t.root, true).insert_entry(&rec, &|a: &[u8], b: &[u8]| cmp_prefix(a, b, n, &wr.colls, &wr.descs, enc))?;
+        for ix in &info.ixs {
+            self.wr_ix_add(ix, vals)?;
+        }
+        Ok(())
+    }
+
+    fn wr_remove_row(&self, info: &Info, wr: &Wr, vals: &[Value]) -> Result<()> {
+        for ix in &info.ixs {
+            self.wr_ix_remove(ix, vals)?;
+        }
+        let rec = self.wr_record(&info.t, wr, vals);
+        let (n, enc) = (wr.pk.len(), self.enc);
+        self.tree(info.t.root, true).delete_entry(&rec, &|a: &[u8], b: &[u8]| cmp_prefix(a, b, n, &wr.colls, &wr.descs, enc))?;
+        Ok(())
+    }
+
+    fn wr_refuse_fks(&self, t: &Table) -> Result<()> {
+        if self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty()) {
+            return Err(Error::Unsupported(format!("foreign keys on WITHOUT ROWID table {} (a later stage)", t.name)));
+        }
+        if self.upsert.borrow().as_ref().is_some_and(|u| u.0.eq_ignore_ascii_case(&t.name)) {
+            return Err(Error::Unsupported(format!("ON CONFLICT ... DO on WITHOUT ROWID table {} (a later stage)", t.name)));
+        }
+        Ok(())
+    }
+
+    /// The PRIMARY KEY's columns may not be NULL in a WITHOUT ROWID table.
+    fn wr_not_null(&self, t: &Table, wr: &Wr, vals: &[Value]) -> Result<()> {
+        if let Some(&c) = wr.pk.iter().find(|&&c| matches!(vals[c], Value::Null)) {
+            return Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, t.columns[c].name)));
+        }
+        Ok(())
+    }
+
+    fn wr_insert(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>) -> Result<bool> {
+        let t = &info.t;
+        self.wr_refuse_fks(t)?;
+        let wr = self.wr(t)?;
+        for (i, c) in t.columns.iter().enumerate() {
+            vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
+        }
+        if !self.check_row(t, &info.checks, &mut vals, conflict)? {
+            return Ok(false);
+        }
+        self.wr_not_null(t, &wr, &vals)?;
+        if !self.wr_conflicts(info, &wr, &vals, None, conflict)? {
+            return Ok(false);
+        }
+        self.wr_write_row(info, &wr, &vals)?;
+        self.returned(t, &vals, 0)?;
+        Ok(true)
+    }
+
+    /// The rows a WHERE picks (all read before any changes): for each, the SET values, then
+    /// the row.
+    fn wr_pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+        let mut cols: Vec<ResultCol> = extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())).collect();
+        cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
+        let sel = Select {
+            with: Vec::new(),
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            rest: Vec::new(),
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+        };
+        super::exec::select_rows(self.db, &sel, params)
+    }
+
+    fn wr_update(&self, info: &Info, conflict: Conflict, sets: Vec<(String, Expr)>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        let t = &info.t;
+        self.wr_refuse_fks(t)?;
+        let wr = self.wr(t)?;
+        let mut targets = Vec::new();
+        let mut exprs = Vec::new();
+        for (name, e) in sets {
+            let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&name)).ok_or_else(|| sql_err(format!("no such column: {name}")))?;
+            targets.push(ci);
+            exprs.push(e);
+        }
+        let k = exprs.len();
+        let mut n = 0;
+        for mut r in self.wr_pick(t, exprs, filter, params)? {
+            let old = r.split_off(k);
+            let own = self.wr_key(&wr, &old);
+            // Rows changed earlier in this statement may have moved this one (OR REPLACE): only
+            // a row still there is changed.
+            if self.wr_find(t, &wr, &own)?.is_none() {
+                continue;
+            }
+            let mut vals = old.clone();
+            for (j, &ci) in targets.iter().enumerate() {
+                vals[ci] = std::mem::replace(&mut r[j], Value::Null);
+            }
+            for (i, c) in t.columns.iter().enumerate() {
+                vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
+            }
+            if !self.check_row(t, &info.checks, &mut vals, conflict)? {
+                continue;
+            }
+            self.wr_not_null(t, &wr, &vals)?;
+            if !self.wr_conflicts(info, &wr, &vals, Some(&own), conflict)? {
+                continue;
+            }
+            self.wr_remove_row(info, &wr, &old)?;
+            self.wr_write_row(info, &wr, &vals)?;
+            self.returned(t, &vals, 0)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    fn wr_delete(&self, info: &Info, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        let t = &info.t;
+        self.wr_refuse_fks(t)?;
+        let wr = self.wr(t)?;
+        if filter.is_none() && self.ret.borrow().is_none() {
+            let n = Scan::new(self.db.pager(), self.usable, t.root, true).count();
+            self.tree(t.root, true).clear()?;
+            for ix in &info.ixs {
+                self.tree(ix.root, true).clear()?;
+            }
+            return Ok(n);
+        }
+        let mut n = 0;
+        for old in self.wr_pick(t, Vec::new(), filter, params)? {
+            self.returned(t, &old, 0)?;
+            self.wr_remove_row(info, &wr, &old)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// CREATE INDEX on a WITHOUT ROWID table: its entries end with the primary key.
+    fn wr_create_index(&self, t: &Table, name: &str, unique: bool, sql: &str) -> Result<usize> {
+        let (cols, partial) = schema::parse_index(sql);
+        let Some(cols) = cols.filter(|_| !partial) else {
+            return Err(Error::Unsupported(format!("an index on expressions or a partial index on WITHOUT ROWID table {} (a later stage)", t.name)));
+        };
+        let wr = self.wr(t)?;
+        let mut ix = Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, tail: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique };
+        for c in &cols {
+            let ci = t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(&c.name)).ok_or_else(|| sql_err(format!("no such column: {}", c.name)))?;
+            ix.cols.push(ci);
+            ix.reals.push(t.columns[ci].affinity == Affinity::Real);
+            ix.colls.push(Coll::from_name(c.collation.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).ok_or_else(|| sql_err("no such collation sequence"))?);
+            ix.descs.push(c.desc);
+        }
+        self.wr_tail(t, &wr, &mut ix)?;
+        ix.root = alloc(self.db.pager())?;
+        self.tree(ix.root, true).init_root(ix.root)?;
+        self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
+        let rows: Vec<Vec<Value>> = Scan::new(self.db.pager(), self.usable, t.root, true).map(|e| e.and_then(|e| Ok(assemble(t, 0, record::decode(&e.payload, self.enc)?)?.values))).collect::<Result<_>>()?;
+        for vals in rows {
+            if unique && !self.wr_unique(&ix, &wr, &vals, Some(&self.wr_key(&wr, &vals)))?.is_empty() {
+                return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, &ix))));
+            }
+            self.wr_ix_add(&ix, &vals)?;
+        }
+        self.schema_changed()?;
+        Ok(0)
     }
 }

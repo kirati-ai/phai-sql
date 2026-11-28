@@ -43,7 +43,15 @@ pub fn contents(path: &Path) -> Vec<String> {
     let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
     let mut out = Vec::new();
     for t in tables {
-        let mut st = c.prepare(&format!("SELECT rowid, * FROM \"{t}\" ORDER BY rowid")).unwrap();
+        // A WITHOUT ROWID table has no rowid: in the order of all its columns.
+        let sql: String = c.query_row("SELECT sql FROM sqlite_schema WHERE name = ?1", [&t], |r| r.get(0)).unwrap_or_default();
+        let q = if sql.to_ascii_uppercase().contains("WITHOUT ROWID") {
+            let n: usize = c.prepare(&format!("SELECT * FROM \"{t}\"")).unwrap().column_count();
+            format!("SELECT * FROM \"{t}\" ORDER BY {}", (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join(", "))
+        } else {
+            format!("SELECT rowid, * FROM \"{t}\" ORDER BY rowid")
+        };
+        let mut st = c.prepare(&q).unwrap();
         let n = st.column_count();
         out.push(format!("table {t}"));
         for row in st.query_map([], |r| Ok((0..n).map(|i| key(r.get_ref(i).unwrap())).collect::<Vec<_>>().join("|"))).unwrap() {

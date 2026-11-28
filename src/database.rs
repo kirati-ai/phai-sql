@@ -255,9 +255,7 @@ impl Database {
             if let Some(why) = &t.unsupported {
                 return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
             }
-            if t.without_rowid {
-                return Err(Error::Unsupported(format!("copying WITHOUT ROWID table {} (a later stage)", t.name)));
-            }
+
         }
         let out = match key {
             Some(k) => Database::create_encrypted(dest.as_ref(), k)?,
@@ -281,8 +279,12 @@ impl Database {
                 out.execute(&t.sql, &[])?;
                 let cols: Vec<&str> = t.columns.iter().filter(|c| c.generated.is_none()).map(|c| c.name.as_str()).collect();
                 let names: Vec<String> = cols.iter().map(|c| q(c)).collect();
-                let insert = format!("INSERT INTO {}(rowid, {}) VALUES (?{})", q(&t.name), names.join(", "), ", ?".repeat(cols.len()));
-                let select = format!("SELECT rowid, {} FROM {}", names.join(", "), q(&t.name));
+                // A WITHOUT ROWID table has no rowid to keep.
+                let (insert, select) = if t.without_rowid {
+                    (format!("INSERT INTO {}({}) VALUES (?{})", q(&t.name), names.join(", "), ", ?".repeat(cols.len().saturating_sub(1))), format!("SELECT {} FROM {}", names.join(", "), q(&t.name)))
+                } else {
+                    (format!("INSERT INTO {}(rowid, {}) VALUES (?{})", q(&t.name), names.join(", "), ", ?".repeat(cols.len())), format!("SELECT rowid, {} FROM {}", names.join(", "), q(&t.name)))
+                };
                 let mut err = None;
                 self.query_each(&select, &[], &mut |row| match out.execute(&insert, row) {
                     Ok(_) => true,

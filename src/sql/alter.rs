@@ -361,6 +361,9 @@ impl W<'_> {
     /// ALTER TABLE t DROP [COLUMN] c.
     pub(super) fn drop_column(&self, table: &str, column: &str) -> Result<usize> {
         let t = self.table_for_alter(table)?;
+        if t.without_rowid {
+            return Err(Error::Unsupported(format!("DROP COLUMN on WITHOUT ROWID table {} (a later stage)", t.name)));
+        }
         let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(column)).ok_or_else(|| sql_err(format!("no such column: \"{column}\"")))?;
         let c = t.columns[ci].name.clone();
         let refused = |why: &str| Err(sql_err(format!("cannot drop {why} column: \"{c}\"")));

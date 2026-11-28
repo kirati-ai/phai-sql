@@ -380,7 +380,7 @@ Next, if more speed is wanted:
 - ~~OR FAIL and OR ROLLBACK behave like ABORT~~ (done 2026-11-28)
 
 **Tables and indexes it refuses to write rather than get wrong:**
-- WITHOUT ROWID tables
+- ~~WITHOUT ROWID tables~~ (written since 2026-11-28; see below)
 - tables with triggers (~~partial indexes or indexes on expressions~~: done 2026-11-28)
 - auto-vacuum files
 
@@ -1527,4 +1527,35 @@ integrity_check.
 - **Tests:** `tests/json.rs` `json_each_and_json_tree`, against SQLite. It covers:
   - arrays, objects, scalars, empty arrays, paths, a missing path;
   - each doc's tags, EXISTS, GROUP BY, and LEFT JOIN json_tree.
+- All 24 test binaries pass.
+
+## 2026-11-28: writing WITHOUT ROWID tables
+
+From sqlite.org/withoutrowid.html. `dml.rs`, the end of the file: `Wr`, `wr_*`, `cmp_prefix`.
+- **The table** is a B-tree of the index kind. Each row is a record of its values in storage
+  order, the PRIMARY KEY's columns first (`Table::storage`). Rows are found and ordered by those
+  columns with their collations and DESC (`Table::pk_desc` is new).
+- **The table's other indexes** end each entry with the primary key's columns they don't
+  already hold, in place of a rowid (`Ix::tail`), as SQLite keeps them. integrity_check checks
+  them.
+- **What works:**
+  - INSERT, with OR IGNORE / OR REPLACE on the key or a UNIQUE index;
+  - CHECK and NOT NULL, and the key's columns NOT NULL, as SQLite requires in these tables;
+  - UPDATE, the key too, as the row out and the row in;
+  - DELETE, and DELETE without WHERE emptied at once;
+  - RETURNING;
+  - CREATE [UNIQUE] INDEX over rows already there;
+  - VACUUM and encrypting or decrypting a file, which copy these tables now
+    (`export_into` inserts them without a rowid).
+- **Refused, with the reason:**
+  - foreign keys on such a table, upsert, UPDATE ... FROM;
+  - indexes on expressions and partial indexes on such a table;
+  - DROP COLUMN on such a table.
+- **Tests:** `tests/without_rowid.rs`, against SQLite, including integrity_check. It covers:
+  - Thai keys, a two-column key with NOCASE and DESC, UNIQUE, the key's errors;
+  - REPLACE, 64× growth by INSERT ... SELECT, rows with overflow pages;
+  - UPDATE of the key, RETURNING, DELETE;
+  - CREATE UNIQUE INDEX, VACUUM, DELETE without WHERE.
+
+  `tests/common` reads such tables in the order of all their columns (they have no rowid).
 - All 24 test binaries pass.
