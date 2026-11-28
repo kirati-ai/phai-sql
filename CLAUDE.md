@@ -1,0 +1,63 @@
+# phai-sql: read this first
+
+phai-sql is a database engine in Rust that reads and writes SQLite files, compatible both ways,
+and encrypts them as SQLCipher 4 does. It doesn't wrap SQLite's code. SQLite (through
+`rusqlite`, bundled 3.54.1) is only the referee in the tests. The owner writes in Thai; answer
+in Thai.
+
+## Before any work
+
+1. Read **HANDOFF.md's last section**, "2026-11-28, end of the day: where the whole project
+   stands" (or a newer end-of-day section, if there is one). It says where each stage is and
+   what comes next, in order.
+2. Read **docs/positioning.md**: what phai-sql competes on, who would use it, and the owner's
+   questions still open. Their answers may change the order of the work.
+3. **docs/blueprint.md** is the plan, with its stages. **docs/facts.md** holds the measured facts
+   and numbers for the website (phai-sql.monrak.net). Keep it true: every number with its
+   source and its limits.
+
+When the owner says "ทำต่อ" ("carry on"), take the next item of HANDOFF's "Next, in this order"
+and work through it without asking at each step. Write a HANDOFF section for each finished
+item, and commit.
+
+## Rules (the owner's; they always hold)
+
+- **Commit locally. Push only when the owner says so.**
+- **Ask before downloading** anything from outside (crates, toolchains, test corpora).
+- **Never read MySQL or MariaDB code** (GPL). SQLite's source is public domain and may be read.
+- **Cryptography from RustCrypto only.**
+- **Every file phai-sql writes must pass SQLite's `PRAGMA integrity_check`.**
+- **After changing `src/file/wal.rs`, `src/file/pager.rs` or the B-tree writer
+  (`src/file/write.rs`, `src/file/autovac.rs`):** run the 10-minute soak (below) before
+  committing.
+- **What phai-sql can't do exactly as SQLite does, it refuses with a clear error**
+  (`Error::Unsupported`). It never does it differently without a word.
+- **Behaviour matches SQLite 3.54.1:** results, error messages, the file. A test runs the same
+  statements on both (`tests/common/mod.rs`, `Pair`).
+- **Stage 5 (the MySQL server) is set aside** until the owner asks for it.
+- **Claims are never made without evidence.** When a number looks too good (as the "3 times
+  faster writes" did), find out why before writing it down.
+
+## Building and testing
+
+- `cargo test --offline --release`: the whole suite, about 10 minutes. Run it in the background.
+- **sqllogictest** (all 622 files pass; keep it so):
+  `cargo run --release --example slt -- D:\Project.Rust\sqllogictest-dl\src\sqllogictest-master\test`
+  The corpus is outside the repo.
+- **The soak:** copy `target/release/examples/soak.exe` (from `cargo build --release --example soak`)
+  to a scratch folder, then run `SOAK_DIR=<folder> ./soak.exe 10` there.
+- **Fuzzing** (nightly toolchain; the MSVC ASan DLL on PATH):
+  `cargo +nightly fuzz run --release file fuzz/corpus-run/file fuzz/corpus/file -- -max_total_time=600 -timeout=10 -rss_limit_mb=2048`.
+  HANDOFF's "cargo-fuzz, and what it found" has the PATH and how to make the seed corpus.
+- **One query asked of both SQLite and phai-sql:**
+  `cargo run --release --example ask -- "<setup sql>" "<query>"`
+- **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
+  `--only sqlite|ours` so each side's peak memory is its own). docs/facts.md has the commands.
+
+## Editing tips that saved time
+
+- Some source files use CRLF line endings, and `src/sql/func.rs` holds NUL characters. For
+  edits spanning several lines, a small Python script that normalises the line endings, replaces
+  and restores them is safer than shell quoting.
+- Write a HANDOFF section in the style of the ones before it: what was done, as SQLite does it,
+  what is not done yet, and the tests.
