@@ -1078,3 +1078,32 @@ Still slower, in the profile now: the index comparisons (still ~20% with the fas
 (~18%), the WHERE scan's eval. Not done: a last-page cache in `Pager::page` (2.9% in the
 profile). `sprof` must not be pinned to one core: its sampling thread then shares the core and
 makes the program ~45× slower, which is what made the earlier profile look wrong.
+
+### Third round: tried, nothing kept but the profiler's fixes
+
+- **Tried and taken out again,** each timed pinned, best of 10, against the build before it:
+  - index probes kept on the stack (`Unpacked`, up to 8 values) instead of a Vec: two
+    allocations fewer a row;
+  - a table scan reading a record no further than its last wanted value.
+
+  Neither moved the UPDATE (60-63 ms either way), so neither was kept.
+- **Why the heap looked so big:** an allocation costs ~50 ns here, so two fewer a row is
+  ~1 ms, below the noise. The heap's share in the profile is spread over the 12.5 allocations
+  a row that are left. Making a difference would take removing most of them: the row vectors
+  of the WHERE scan, the encoded cells, the entries.
+- **No page is read from disk** during bench_write's UPDATE or DELETE (counted). The
+  `NtReadFile` in the --update profile comes from its ROLLBACK: `put` takes a changed page out
+  of the cache, and the rollback drops the changes, so the next run reads those pages again.
+- **sprof fixed:**
+  - Its sampler could hang for good. It grew its sample vector while the main thread was
+    suspended, which can wait forever on a heap lock that thread holds. The vector is now
+    reserved up front. This was also behind the earlier stalls and slow runs.
+  - With --update it samples only during the statement, not the BEGIN or the ROLLBACK.
+  - Symbols are loaded for every module, so ntdll and vcruntime show by function. Now:
+    RtlSizeHeap / RtlFreeHeap ~11%, memcmp ~6%.
+- **Where the UPDATE's time goes now,** by the profile: index comparisons (`cmp_at`, `locate`,
+  `cmp_unpacked`, memcmp) ~25%, the heap ~11%, the WHERE scan's eval and fill ~10%,
+  `Pager::page` ~4%. None is one change away from a big gain. The next real step would be
+  structural:
+  - the UPDATE read the B-tree once for the WHERE and walked it again per row (3 `locate`s);
+  - SQLite updates through the cursor it is already on.

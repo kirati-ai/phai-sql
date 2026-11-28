@@ -35,6 +35,10 @@ extern "system" {
 #[repr(C, align(16))]
 struct Ctx([u8; 1232]);
 
+/// Samples are kept only while this is set: with --update, only during the statement itself
+/// (not the BEGIN and the ROLLBACK around it, which free and copy whole pages).
+static SAMPLING: AtomicBool = AtomicBool::new(true);
+
 fn main() {
     // (Pin with `start /affinity` from cmd if needed.)
     let args: Vec<String> = std::env::args().collect();
@@ -65,6 +69,9 @@ fn main() {
     // --update: the SQL is run inside BEGIN ... ROLLBACK, n times, on bench_write's table of
     // 100,000 rows in WAL mode (--sqlite: the same in SQLite).
     let update = args.iter().any(|a| a == "--update");
+    if update {
+        SAMPLING.store(false, Ordering::Relaxed);
+    }
     let (udb, uc) = if update {
         let p = std::env::temp_dir().join("phai-sprof-update.db");
         let q = std::env::temp_dir().join("phai-sprof-update-sqlite.db");
@@ -95,10 +102,16 @@ fn main() {
         if let (Some(w), Some(c2)) = (&udb, &uc) {
             for _ in 0..n {
                 if sqlite {
-                    c2.execute_batch(&format!("BEGIN; {sql}; ROLLBACK")).unwrap();
+                    c2.execute_batch("BEGIN").unwrap();
+                    SAMPLING.store(true, Ordering::Relaxed);
+                    c2.execute_batch(&sql).unwrap();
+                    SAMPLING.store(false, Ordering::Relaxed);
+                    c2.execute_batch("ROLLBACK").unwrap();
                 } else {
                     w.execute("BEGIN", &[]).unwrap();
+                    SAMPLING.store(true, Ordering::Relaxed);
                     w.execute(&sql, &[]).unwrap();
+                    SAMPLING.store(false, Ordering::Relaxed);
                     w.execute("ROLLBACK", &[]).unwrap();
                 }
             }
@@ -133,7 +146,9 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
     let sampler = std::thread::spawn(move || {
-        let mut rips = Vec::new();
+        // Room for every sample made first: growing the vector while the main thread is
+        // suspended could wait forever on the heap lock that thread holds.
+        let mut rips: Vec<u64> = Vec::with_capacity(4_000_000);
         let mut ctx = Box::new(Ctx([0; 1232]));
         while !s2.load(Ordering::Relaxed) {
             let t = Instant::now();
@@ -146,8 +161,10 @@ fn main() {
                 }
                 // ContextFlags at 0x30: CONTEXT_CONTROL
                 ctx.0[0x30..0x34].copy_from_slice(&0x0010_0001u32.to_le_bytes());
-                if GetThreadContext(h as isize, ctx.0.as_mut_ptr() as *mut c_void) != 0 {
-                    rips.push(u64::from_le_bytes(ctx.0[0xF8..0x100].try_into().unwrap()));
+                if SAMPLING.load(Ordering::Relaxed) && GetThreadContext(h as isize, ctx.0.as_mut_ptr() as *mut c_void) != 0 {
+                    if rips.len() < rips.capacity() {
+                        rips.push(u64::from_le_bytes(ctx.0[0xF8..0x100].try_into().unwrap()));
+                    }
                 }
                 ResumeThread(h as isize);
             }
@@ -163,7 +180,7 @@ fn main() {
     unsafe {
         SymSetOptions(0x2 | 0x10 | 0x40); // UNDNAME | LOAD_LINES | LOAD_ANYTHING
         let dir = format!("{}\0", std::env::current_exe().unwrap().parent().unwrap().display());
-        let ok = SymInitialize(GetCurrentProcess(), dir.as_ptr(), 0);
+        let ok = SymInitialize(GetCurrentProcess(), dir.as_ptr(), 1);
         let exe = format!("{}\0", std::env::current_exe().unwrap().display());
         let b = SymLoadModuleEx(GetCurrentProcess(), 0, exe.as_ptr(), std::ptr::null(), GetModuleHandleA(std::ptr::null()) as u64, 0, std::ptr::null(), 0);
         println!("SymInitialize {ok}, load {b:x} {}", GetLastError());
