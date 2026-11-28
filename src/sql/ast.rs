@@ -139,6 +139,15 @@ pub enum Conflict {
     Rollback,
 }
 
+/// `ON CONFLICT [(columns)] DO NOTHING | DO UPDATE SET ... [WHERE ...]` (lang_upsert.html).
+#[derive(Clone, Debug)]
+pub struct Upsert {
+    /// The UNIQUE or PRIMARY KEY columns it is for; empty: any.
+    pub target: Vec<String>,
+    /// None: DO NOTHING.
+    pub update: Option<(Vec<(String, Expr)>, Option<Expr>)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum InsertSource {
     Select(Select),
@@ -160,9 +169,10 @@ pub enum Stmt {
     ShowTables,
     /// MySQL's SHOW COLUMNS FROM t, DESCRIBE t.
     ShowColumns(String),
-    Insert { conflict: Conflict, table: String, columns: Vec<String>, source: InsertSource },
-    Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, filter: Option<Expr> },
-    Delete { table: String, filter: Option<Expr> },
+    /// `returning`: the text after RETURNING (its expressions), worked out on each row changed.
+    Insert { conflict: Conflict, table: String, alias: Option<String>, columns: Vec<String>, source: InsertSource, upsert: Vec<Upsert>, returning: Option<String> },
+    Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, filter: Option<Expr>, returning: Option<String> },
+    Delete { table: String, filter: Option<Expr>, returning: Option<String> },
     /// `sql` is the statement as sqlite_schema keeps it: "CREATE TABLE name(...)".
     CreateTable { name: String, if_not_exists: bool, sql: String },
     CreateIndex { name: String, table: String, unique: bool, if_not_exists: bool, sql: String },

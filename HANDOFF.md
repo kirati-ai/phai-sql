@@ -375,7 +375,7 @@ Next, if more speed is wanted:
 ### Not done yet in stage 3
 
 **SQL:**
-- ALTER TABLE RENAME / DROP COLUMN, VACUUM, ~~SAVEPOINT~~ (done 2026-11-28), upsert (ON CONFLICT), RETURNING,
+- ALTER TABLE RENAME / DROP COLUMN, VACUUM, ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
   UPDATE ... FROM, CREATE TABLE ... AS, TEMP tables
 - OR FAIL and OR ROLLBACK behave like ABORT
 
@@ -1205,4 +1205,36 @@ From sqlite.org/lang_savepoint.html.
   - repeated names;
   - schema changes and 4,096 rows rolled back;
   - deferred foreign keys rolled back with a savepoint.
-- 102 tests pass.
+- 102 tests pass. A 10-minute soak on this build passed (pager.rs changed).
+
+## 2026-11-28: upsert and RETURNING
+
+From sqlite.org/lang_upsert.html and lang_returning.html.
+
+**Upsert** (`INSERT ... ON CONFLICT [(columns)] DO NOTHING | DO UPDATE SET ... [WHERE ...]`,
+several clauses allowed):
+- **Which constraint:** the first one the row would break, checked in SQLite's order (the
+  rowid, then each UNIQUE index). The first clause whose target is that constraint's columns,
+  or that has no target, takes it.
+- **DO NOTHING** skips the row. **DO UPDATE** is an UPDATE of the row in the way, through the
+  usual UPDATE, so constraints, foreign keys and RETURNING apply. In it, `excluded.x` is the
+  value the row would have had, and the table's own name or the INSERT's `AS` alias means the
+  row in the way.
+- **Everything else as usual:** a conflict no clause covers is handled by the statement's
+  conflict mode. NOT NULL and CHECK aren't upsert's.
+- **A target that is no PRIMARY KEY or UNIQUE constraint** gives SQLite's error.
+- **Not done:** `ON CONFLICT (...) WHERE` (partial indexes aren't written yet, so it is
+  refused).
+
+**RETURNING** on INSERT, UPDATE and DELETE:
+- **How:** the text after RETURNING becomes a SELECT over one row, with the table's columns as
+  parameters, plus rowid / oid / _rowid_ when no column has the name. It runs on each row the
+  statement changes: the new values, or the old ones for DELETE. An upsert's update counts; a
+  row deleted by REPLACE or by a foreign key action doesn't, as in SQLite.
+- **Where the rows come out:** `Database::query` runs the statement and hands out the rows;
+  `execute` changes the same and drops them.
+- **Not done:** a RETURNING that matches no row gives no column names (SQLite gives them).
+
+**Also:** RETURNING is a reserved word now (not taken as a table alias).
+
+**Tests:** `tests/upsert_returning.rs`, 3 tests against SQLite. 105 tests pass.

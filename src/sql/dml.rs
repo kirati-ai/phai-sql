@@ -5,13 +5,15 @@
 //! when it ends; a statement that fails leaves no trace (inside BEGIN, the transaction goes back to
 //! where it was before that statement).
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use super::ast::*;
 use super::convert::{apply_affinity, compare, truth, Coll};
 use super::lexer::{tokenize, K};
 use super::parser::parse_all;
-use crate::database::{assemble, Database};
+use crate::database::{assemble, Database, QueryResult};
 use crate::error::{Error, Result};
 use crate::file::btree::Scan;
 use crate::file::header::TextEncoding;
@@ -142,6 +144,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             match r {
                 Ok(n) => {
                     db.pager().end_statement();
+                    *db.returned.borrow_mut() = w.ret.borrow_mut().take().map(|r| QueryResult { columns: r.columns, rows: r.rows });
                     if !db.in_explicit() {
                         if let Err(e) = db.commit() {
                             let _ = db.rollback();
@@ -410,6 +413,11 @@ fn has_word(sql: &str, word: &str) -> bool {
     tokenize(sql).is_ok_and(|t| t.iter().any(|t| t.k == K::Word && t.text.eq_ignore_ascii_case(word)))
 }
 
+/// The same column names, in any order, ignoring case.
+fn same_names(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && b.iter().all(|n| a.iter().any(|x| x.eq_ignore_ascii_case(n)))
+}
+
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -421,12 +429,162 @@ pub(super) struct W<'d> {
     small_ints: bool,
     /// How deep foreign key actions have gone (statements run inside this one).
     pub(super) depth: std::cell::Cell<u32>,
+    /// The statement's RETURNING, and the rows it has given so far.
+    pub(super) ret: RefCell<Option<Returning>>,
+    /// The INSERT's ON CONFLICT clauses: its table, the clauses, the table's alias.
+    upsert: RefCell<Option<Rc<(String, Vec<Upsert>, Option<String>)>>>,
+}
+
+/// RETURNING: a SELECT of its expressions over one row (the row's values as parameters, named as
+/// the table's columns), run on each row the statement changes.
+pub(super) struct Returning {
+    table: String,
+    sql: String,
+    /// How many rowid parameters follow the columns' (rowid, oid, _rowid_ that no column is named).
+    rowids: usize,
+    pub(super) columns: Vec<String>,
+    pub(super) rows: Vec<Vec<Value>>,
+}
+
+/// `e` with each part `f` gives a replacement for replaced (subqueries left as they are).
+fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
+    if let Some(x) = f(e) {
+        return x;
+    }
+    let m = |x: &Expr| Box::new(map_expr(x, f));
+    match e {
+        Expr::Unary(op, a) => Expr::Unary(*op, m(a)),
+        Expr::Bin(op, a, b) => Expr::Bin(*op, m(a), m(b)),
+        Expr::Is { l, r, not } => Expr::Is { l: m(l), r: m(r), not: *not },
+        Expr::Between { e, lo, hi, not } => Expr::Between { e: m(e), lo: m(lo), hi: m(hi), not: *not },
+        Expr::InList { e, list, not } => Expr::InList { e: m(e), list: list.iter().map(|x| map_expr(x, f)).collect(), not: *not },
+        Expr::InSelect { e, sel, not } => Expr::InSelect { e: m(e), sel: sel.clone(), not: *not },
+        Expr::Like { e, pat, esc, not, glob } => Expr::Like { e: m(e), pat: m(pat), esc: esc.as_deref().map(m), not: *not, glob: *glob },
+        Expr::Case { base, whens, otherwise } => Expr::Case { base: base.as_deref().map(m), whens: whens.iter().map(|(a, b)| (map_expr(a, f), map_expr(b, f))).collect(), otherwise: otherwise.as_deref().map(m) },
+        Expr::Cast(a, t) => Expr::Cast(m(a), t.clone()),
+        Expr::Func { name, args, star, distinct } => Expr::Func { name: name.clone(), args: args.iter().map(|x| map_expr(x, f)).collect(), star: *star, distinct: *distinct },
+        Expr::Collate(a, c) => Expr::Collate(m(a), c.clone()),
+        other => other.clone(),
+    }
 }
 
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), ret: RefCell::new(None), upsert: RefCell::new(None) }
+    }
+
+    /// Readies RETURNING for the statement about to run on `table` (not for statements run
+    /// inside it, such as foreign key actions).
+    fn start_returning(&self, table: &str, text: Option<&str>) -> Result<()> {
+        let Some(text) = text else { return Ok(()) };
+        if self.depth.get() > 0 {
+            return Ok(());
+        }
+        let info = self.info(table)?;
+        let t = &info.t;
+        let cols: Vec<String> = t.columns.iter().map(|c| quote(&c.name)).collect();
+        let list = if text.trim() == "*" { cols.join(", ") } else { text.to_string() };
+        let mut inner: Vec<String> = cols.iter().enumerate().map(|(i, c)| format!("?{} AS {c}", i + 1)).collect();
+        let free: Vec<&str> = ["rowid", "oid", "_rowid_"].into_iter().filter(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n))).collect();
+        for (k, n) in free.iter().enumerate() {
+            inner.push(format!("?{} AS {n}", cols.len() + 1 + k));
+        }
+        let sql = format!("SELECT {list} FROM (SELECT {}) AS {}", inner.join(", "), quote(&t.name));
+        *self.ret.borrow_mut() = Some(Returning { table: t.name.clone(), sql, rowids: free.len(), columns: Vec::new(), rows: Vec::new() });
+        Ok(())
+    }
+
+    /// A row the statement changed (its values after, or before for a DELETE), for RETURNING.
+    fn returned(&self, t: &Table, vals: &[Value], rowid: i64) -> Result<()> {
+        if self.depth.get() > 0 {
+            return Ok(());
+        }
+        let mut guard = self.ret.borrow_mut();
+        let Some(r) = guard.as_mut().filter(|r| r.table.eq_ignore_ascii_case(&t.name)) else { return Ok(()) };
+        let mut params = vals.to_vec();
+        params.extend(std::iter::repeat_n(Value::Integer(rowid), r.rowids));
+        let stmts = parsed(self.db, &r.sql)?;
+        let Some(stmt @ Stmt::Select(_)) = stmts.first() else { return Err(sql_err("RETURNING")) };
+        let mut rows = Vec::new();
+        r.columns = super::exec::run_stmt(self.db, stmt.clone(), &params, &mut |row| {
+            rows.push(row.to_vec());
+            true
+        })?;
+        r.rows.extend(rows);
+        Ok(())
+    }
+
+    /// Each ON CONFLICT target must be a PRIMARY KEY or UNIQUE constraint's columns.
+    fn check_upsert_targets(&self, table: &str, clauses: &[Upsert]) -> Result<()> {
+        let info = self.info(table)?;
+        for c in clauses.iter().filter(|c| !c.target.is_empty()) {
+            if !self.unique_sets(&info).iter().any(|set| same_names(set, &c.target)) {
+                return Err(sql_err("ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The table's uniqueness constraints as column names: the rowid's (INTEGER PRIMARY KEY),
+    /// then each UNIQUE index in the order they are checked.
+    fn unique_sets(&self, info: &Info) -> Vec<Vec<String>> {
+        let t = &info.t;
+        let mut out = vec![vec![t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone())]];
+        for ix in info.ixs.iter().filter(|i| i.unique) {
+            out.push(ix.cols.iter().map(|&c| t.columns[c].name.clone()).collect());
+        }
+        out
+    }
+
+    /// INSERT ... ON CONFLICT: the first uniqueness constraint the row would break, if an ON
+    /// CONFLICT clause covers it, is dealt with here: DO NOTHING, or DO UPDATE of the row in the
+    /// way (with `excluded.x` the value the row would have had). Gives None when there's nothing
+    /// for upsert to do (no conflict, or one no clause covers: the usual conflict handling).
+    fn try_upsert(&self, info: &Info, vals: &[Value], rowid: i64, fresh: bool, params: &[Value]) -> Result<Option<bool>> {
+        let up = self.upsert.borrow().clone();
+        let Some(up) = up else { return Ok(None) };
+        let (table, clauses, alias) = &*up;
+        let t = &info.t;
+        if !table.eq_ignore_ascii_case(&t.name) || self.depth.get() > 0 {
+            return Ok(None);
+        }
+        let sets = self.unique_sets(info);
+        let mut first: Option<(usize, i64)> = None;
+        if !fresh && self.read_row(t, rowid)?.is_some() {
+            first = Some((0, rowid));
+        } else {
+            for (k, ix) in info.ixs.iter().filter(|i| i.unique).enumerate() {
+                let key: Vec<Value> = ix.cols.iter().map(|&c| vals[c].clone()).collect();
+                if let Some(&hit) = self.conflicts(ix, &key, None)?.first() {
+                    first = Some((k + 1, hit));
+                    break;
+                }
+            }
+        }
+        let Some((which, victim)) = first else { return Ok(None) };
+        let Some(clause) = clauses.iter().find(|c| c.target.is_empty() || same_names(&sets[which], &c.target)) else { return Ok(None) };
+        let Some((set_list, filter)) = &clause.update else { return Ok(Some(false)) };
+        // excluded.x: the value the row would have had; the table's own name (or alias): the row
+        // in the way, as an UPDATE of it sees it.
+        let fix = |e: &Expr| -> Option<Expr> {
+            let Expr::Col { table: Some(q), name } = e else { return None };
+            if q.eq_ignore_ascii_case("excluded") {
+                let v = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)).map(|i| vals[i].clone()).or_else(|| super::exec::is_rowid_name_pub(name).then_some(Value::Integer(rowid)))?;
+                return Some(Expr::Lit(v));
+            }
+            if q.eq_ignore_ascii_case(&t.name) || alias.as_deref().is_some_and(|a| q.eq_ignore_ascii_case(a)) {
+                return Some(Expr::Col { table: None, name: name.clone() });
+            }
+            None
+        };
+        let sets: Vec<(String, Expr)> = set_list.iter().map(|(c, e)| (c.clone(), map_expr(e, &fix))).collect();
+        let rid = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
+        let mut cond = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: None, name: rid }), Box::new(Expr::Lit(Value::Integer(victim))));
+        if let Some(f) = filter {
+            cond = Expr::Bin(BinOp::And, Box::new(cond), Box::new(map_expr(f, &fix)));
+        }
+        Ok(Some(self.update(Conflict::Abort, &t.name, sets, Some(cond), params)? > 0))
     }
 
     fn tree(&self, root: u32, index: bool) -> Tree<'d> {
@@ -443,6 +601,11 @@ impl<'d> W<'d> {
         // Literals and parameters only: what plain_values takes, without making the values here
         // only to throw them away.
         let _ = params;
+        if let Stmt::Insert { upsert, returning, .. } = st {
+            if !upsert.is_empty() || returning.is_some() {
+                return false;
+            }
+        }
         let one_row = s.with.is_empty()
             && s.rest.is_empty()
             && s.order.is_empty()
@@ -453,9 +616,25 @@ impl<'d> W<'d> {
 
     pub(super) fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
         match st {
-            Stmt::Insert { conflict, table, columns, source } => self.insert(*conflict, table, columns, source, params),
-            Stmt::Update { conflict, table, sets, filter } => self.update(*conflict, table, sets.clone(), filter.clone(), params),
-            Stmt::Delete { table, filter } => self.delete(table, filter.clone(), params),
+            Stmt::Insert { conflict, table, alias, columns, source, upsert, returning } => {
+                self.start_returning(table, returning.as_deref())?;
+                let up = if upsert.is_empty() { None } else { Some(Rc::new((table.clone(), upsert.clone(), alias.clone()))) };
+                if let Some(u) = &up {
+                    self.check_upsert_targets(table, &u.1)?;
+                }
+                let saved = self.upsert.replace(up);
+                let r = self.insert(*conflict, table, columns, source, params);
+                self.upsert.replace(saved);
+                r
+            }
+            Stmt::Update { conflict, table, sets, filter, returning } => {
+                self.start_returning(table, returning.as_deref())?;
+                self.update(*conflict, table, sets.clone(), filter.clone(), params)
+            }
+            Stmt::Delete { table, filter, returning } => {
+                self.start_returning(table, returning.as_deref())?;
+                self.delete(table, filter.clone(), params)
+            }
             Stmt::CreateTable { name, if_not_exists, sql } => self.create_table(name, *if_not_exists, sql),
             Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
             Stmt::CreateView { name, if_not_exists, sql } => {
@@ -1044,7 +1223,7 @@ impl<'d> W<'d> {
                     });
                 }
                 let explicit = map.iter().position(|&m| m == ROWID_COL).and_then(|k| plain_value(&row[k], params));
-                return Ok(self.insert_values(&info, conflict, vals, explicit)? as usize);
+                return Ok(self.insert_values(&info, conflict, vals, explicit, params)? as usize);
             }
         }
         let rows: Vec<Vec<Value>> = match source {
@@ -1067,7 +1246,7 @@ impl<'d> W<'d> {
                 });
             }
             let explicit = map.iter().position(|&m| m == ROWID_COL).filter(|_| !r.is_empty()).map(|k| std::mem::replace(&mut r[k], Value::Null));
-            if self.insert_values(&info, conflict, vals, explicit)? {
+            if self.insert_values(&info, conflict, vals, explicit, params)? {
                 n += 1;
             }
         }
@@ -1076,7 +1255,7 @@ impl<'d> W<'d> {
 
     /// One row's values in table order, put in: the rowid, affinities, constraints, the row and
     /// its index entries. False: OR IGNORE (or a CHECK under it) skipped it.
-    fn insert_values(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>, explicit_rowid: Option<Value>) -> Result<bool> {
+    fn insert_values(&self, info: &Info, conflict: Conflict, mut vals: Vec<Value>, explicit_rowid: Option<Value>, params: &[Value]) -> Result<bool> {
         let t = &info.t;
         let ixs = &info.ixs;
         let autoinc = info.autoinc;
@@ -1106,6 +1285,9 @@ impl<'d> W<'d> {
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 return Ok(false);
             }
+            if let Some(done) = self.try_upsert(info, &vals, rowid, fresh, params)? {
+                return Ok(done);
+            }
             if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict, fresh)? {
                 return Ok(false);
             }
@@ -1115,6 +1297,7 @@ impl<'d> W<'d> {
             for ix in ixs {
                 self.add_entry(ix, &vals, rowid)?;
             }
+            self.returned(t, &vals, rowid)?;
         }
         Ok(true)
     }
@@ -1149,6 +1332,13 @@ impl<'d> W<'d> {
         let whole = t.columns.iter().all(|c| c.generated.is_none());
         for r in self.pick(t, Vec::new(), filter, params, whole)? {
             if let Some(Value::Integer(rowid)) = r.first() {
+                if self.ret.borrow().is_some() && self.depth.get() == 0 {
+                    // RETURNING gives the row as it was.
+                    let old = if whole { Some(r[1..].to_vec()) } else { self.read_row(t, *rowid)? };
+                    if let Some(old) = old {
+                        self.returned(t, &old, *rowid)?;
+                    }
+                }
                 let done = if whole { self.delete_with(t, ixs, *rowid, &r[1..])? } else { self.delete_full(t, ixs, *rowid)? };
                 if done {
                     n += 1;
@@ -1219,6 +1409,7 @@ impl<'d> W<'d> {
                 self.add_entry(ix, &vals, new_id)?;
             }
             self.fk_actions(pending)?;
+            self.returned(t, &vals, new_id)?;
             n += 1;
         }
         Ok(n)

@@ -189,6 +189,8 @@ pub struct Database {
     pub(crate) savepoints: RefCell<Vec<(String, crate::file::pager::Snapshot, i64)>>,
     /// The transaction was started by a SAVEPOINT (releasing the outermost one commits it).
     pub(crate) savepoint_began: Cell<bool>,
+    /// The rows of the last statement's RETURNING, for `query` to hand out.
+    pub(crate) returned: RefCell<Option<QueryResult>>,
 }
 
 /// One row of a table.
@@ -613,6 +615,7 @@ impl Database {
             fk_deferred: Cell::new(0),
             savepoints: RefCell::new(Vec::new()),
             savepoint_began: Cell::new(false),
+            returned: RefCell::new(None),
         })
     }
 
@@ -945,6 +948,17 @@ impl Database {
             plans.insert(sql.to_string(), (self.header.borrow().schema_cookie, plan.clone()));
             drop(plans);
             return crate::sql::exec::run_plan(self, &plan, params, f);
+        }
+        // INSERT / UPDATE / DELETE ... RETURNING: run as a change, then its rows.
+        if let crate::sql::ast::Stmt::Insert { returning: Some(_), .. } | crate::sql::ast::Stmt::Update { returning: Some(_), .. } | crate::sql::ast::Stmt::Delete { returning: Some(_), .. } = &stmt {
+            crate::sql::dml::execute(self, sql, params)?;
+            let r = self.returned.borrow_mut().take().unwrap_or(QueryResult { columns: Vec::new(), rows: Vec::new() });
+            for row in &r.rows {
+                if !f(row) {
+                    break;
+                }
+            }
+            return Ok(r.columns);
         }
         if let crate::sql::ast::Stmt::Pragma { name, value } = &stmt {
             // A pragma may change how the file is opened (journal_mode): no read around it.

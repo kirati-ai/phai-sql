@@ -10,6 +10,7 @@ use crate::value::Value;
 const RESERVED: &[&str] = &[
     "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "INTERSECT", "EXCEPT", "ON", "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "AS", "AND", "OR", "NOT",
     "IS", "IN", "LIKE", "GLOB", "BETWEEN", "ESCAPE", "COLLATE", "ASC", "DESC", "SELECT", "VALUES", "WINDOW", "CASE", "WHEN", "THEN", "ELSE", "END", "NULLS", "ISNULL", "NOTNULL", "INDEXED",
+    "RETURNING",
 ];
 
 pub fn parse(sql: &str) -> Result<Stmt> {
@@ -182,15 +183,15 @@ impl<'a> Parser<'a> {
                 return Err(Error::Unsupported("UPDATE ... FROM (a later stage)".into()));
             }
             let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
-            self.no_returning()?;
-            return Ok(Stmt::Update { conflict, table, sets, filter });
+            let returning = self.returning();
+            return Ok(Stmt::Update { conflict, table, sets, filter, returning });
         }
         if self.eat_kw("DELETE") {
             self.expect_kw("FROM")?;
             let table = self.table_name()?;
             let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
-            self.no_returning()?;
-            return Ok(Stmt::Delete { table, filter });
+            let returning = self.returning();
+            return Ok(Stmt::Delete { table, filter, returning });
         }
         if self.is_kw("CREATE") {
             return self.create();
@@ -342,11 +343,31 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn no_returning(&mut self) -> Result<()> {
-        if self.is_kw("RETURNING") {
-            return Err(Error::Unsupported("RETURNING (a later stage)".into()));
+    /// `RETURNING expr, ...`: its text, to the end of the statement (worked out later on each
+    /// row changed, as a SELECT over that row).
+    fn returning(&mut self) -> Option<String> {
+        if !self.eat_kw("RETURNING") {
+            return None;
         }
-        Ok(())
+        let start = self.peek().start;
+        let end = self.skip_statement();
+        Some(self.sql[start..end.max(start)].to_string())
+    }
+
+    /// `SET a = x, b = y` (after SET).
+    fn sets(&mut self) -> Result<Vec<(String, Expr)>> {
+        let mut sets = Vec::new();
+        loop {
+            if self.is_op("(") {
+                return Err(Error::Unsupported("SET (a, b) = (...) (a later stage)".into()));
+            }
+            let col = self.name()?;
+            self.expect_op("=")?;
+            sets.push((col, self.expr()?));
+            if !self.eat_op(",") {
+                return Ok(sets);
+            }
+        }
     }
 
     fn insert(&mut self) -> Result<Stmt> {
@@ -358,9 +379,7 @@ impl<'a> Parser<'a> {
         };
         self.expect_kw("INTO")?;
         let table = self.table_name()?;
-        if self.eat_kw("AS") {
-            self.name()?;
-        }
+        let alias = if self.eat_kw("AS") { Some(self.name()?) } else { None };
         let mut columns = Vec::new();
         if self.eat_op("(") {
             loop {
@@ -377,11 +396,43 @@ impl<'a> Parser<'a> {
         } else {
             InsertSource::Select(self.select()?)
         };
-        if self.is_kw("ON") {
-            return Err(Error::Unsupported("INSERT ... ON CONFLICT (upsert, a later stage)".into()));
+        let mut upsert = Vec::new();
+        while self.eat_kw("ON") {
+            self.expect_kw("CONFLICT")?;
+            let mut target = Vec::new();
+            if self.eat_op("(") {
+                loop {
+                    target.push(self.name()?);
+                    // COLLATE / ASC / DESC on a target column change nothing here.
+                    if self.eat_kw("COLLATE") {
+                        self.name()?;
+                    }
+                    if !self.eat_kw("ASC") {
+                        self.eat_kw("DESC");
+                    }
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+                self.expect_op(")")?;
+                if self.is_kw("WHERE") {
+                    return Err(Error::Unsupported("ON CONFLICT (...) WHERE (partial indexes, a later stage)".into()));
+                }
+            }
+            self.expect_kw("DO")?;
+            let update = if self.eat_kw("NOTHING") {
+                None
+            } else {
+                self.expect_kw("UPDATE")?;
+                self.expect_kw("SET")?;
+                let sets = self.sets()?;
+                let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
+                Some((sets, filter))
+            };
+            upsert.push(Upsert { target, update });
         }
-        self.no_returning()?;
-        Ok(Stmt::Insert { conflict, table, columns, source })
+        let returning = self.returning();
+        Ok(Stmt::Insert { conflict, table, alias, columns, source, upsert, returning })
     }
 
     fn create(&mut self) -> Result<Stmt> {
