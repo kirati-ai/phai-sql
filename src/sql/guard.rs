@@ -13,6 +13,11 @@
 //! - when a name could be a labelled column (the same name in two tables, a qualifier this check
 //!   can't follow), it counts as labelled: refused rather than leaked.
 //!
+//! **The owner's exception:** `_phai_columns.lookups_per_minute` (an optional column) lets such a
+//! connection look a labelled column up by exact value, `WHERE phone = '0812345678'` (one of the
+//! WHERE's AND-ed conditions, against a constant or a parameter), at most that many times a minute;
+//! each lookup tells whether the value is there, so the limit is what keeps guessing slow.
+//!
 //! The rule is stored, never a masked copy: the real value stays in the file, under the file's
 //! encryption, and the mask is applied as each answer is made.
 
@@ -94,14 +99,21 @@ impl Mask {
 }
 
 /// The labelled columns: (table, column) lower-cased, and the mask.
-pub(crate) struct Labels(Vec<(String, String, Mask)>);
+pub(crate) struct Labels(Vec<(String, String, Mask)>, Vec<(String, String, u32)>);
 
 impl Labels {
     pub(crate) fn load(db: &Database) -> Result<Labels> {
-        if db.cached_table(COLUMNS_TABLE).is_none() {
-            return Ok(Labels(Vec::new()));
-        }
-        let r = db.query_unguarded(&format!("SELECT \"table\", \"column\", label, mask FROM {COLUMNS_TABLE}"))?;
+        let Some(t) = db.cached_table(COLUMNS_TABLE) else { return Ok(Labels(Vec::new(), Vec::new())) };
+        let lookups = if t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("lookups_per_minute")) { "lookups_per_minute" } else { "0" };
+        let r = db.query_unguarded(&format!("SELECT \"table\", \"column\", label, mask, {lookups} FROM {COLUMNS_TABLE}"))?;
+        let allowed: Vec<(String, String, u32)> = r
+            .rows
+            .iter()
+            .filter_map(|row| match (&row[0], &row[1], &row[4]) {
+                (Value::Text(t), Value::Text(c), Value::Integer(n)) if *n > 0 => Some((t.to_ascii_lowercase(), c.to_ascii_lowercase(), (*n).min(i64::from(u32::MAX)) as u32)),
+                _ => None,
+            })
+            .collect();
         let text = |v: &Value| match v {
             Value::Text(s) => Some(s.clone()),
             _ => None,
@@ -114,6 +126,7 @@ impl Labels {
                     Some((t.to_ascii_lowercase(), c.to_ascii_lowercase(), Mask::parse(&l, text(&row[3]).as_deref())))
                 })
                 .collect(),
+            allowed,
         ))
     }
 
@@ -149,6 +162,19 @@ struct Check<'a> {
     db: &'a Database,
     labels: &'a Labels,
     scope: Scope,
+    /// The exact-match lookups the statement makes (table.column, and its limit a minute).
+    lookups: Vec<(String, u32)>,
+}
+
+/// The AND-ed conditions of a WHERE.
+fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match e {
+        Expr::Bin(crate::sql::ast::BinOp::And, a, b) => {
+            conjuncts(a, out);
+            conjuncts(b, out);
+        }
+        e => out.push(e),
+    }
 }
 
 impl Check<'_> {
@@ -269,8 +295,23 @@ impl Check<'_> {
         }
     }
 
+    /// `labelled = constant` on a column the owner allows lookups on: the column and its limit.
+    fn lookup(&self, e: &Expr) -> Option<(String, u32)> {
+        let Expr::Bin(crate::sql::ast::BinOp::Eq, a, b) = e else { return None };
+        let (col, other) = match (&**a, &**b) {
+            (Expr::Col { table, name }, o) | (o, Expr::Col { table, name }) => ((table, name), o),
+            _ => return None,
+        };
+        if !matches!(other, Expr::Lit(v) if !matches!(v, crate::value::Value::Null)) && !matches!(other, Expr::Param(_)) {
+            return None;
+        }
+        let (full, _) = self.labelled(col.0, col.1)?;
+        let (t, c) = full.split_once('.')?;
+        self.labels.1.iter().find(|(lt, lc, _)| lt.eq_ignore_ascii_case(t) && lc.eq_ignore_ascii_case(c)).map(|(_, _, n)| (full.clone(), *n))
+    }
+
     fn inner(&self, sel: &Select) -> Result<()> {
-        let mut c = Check { db: self.db, labels: self.labels, scope: Scope { tables: self.scope.tables.clone(), ctes: self.scope.ctes.clone() } };
+        let mut c = Check { db: self.db, labels: self.labels, scope: Scope { tables: self.scope.tables.clone(), ctes: self.scope.ctes.clone() }, lookups: Vec::new() };
         c.select(sel, false).map(|_| ())
     }
 
@@ -308,7 +349,18 @@ impl Check<'_> {
                 }
             }
             if let Some(w) = filter {
-                self.expr(w)?;
+                let mut conds = Vec::new();
+                conjuncts(w, &mut conds);
+                for cnd in conds {
+                    // The owner's exception, in the statement's own WHERE only.
+                    if top && !compound && k == 0 {
+                        if let Some(hit) = self.lookup(cnd) {
+                            self.lookups.push(hit);
+                            continue;
+                        }
+                    }
+                    self.expr(cnd)?;
+                }
             }
             for g in group {
                 self.expr(g)?;
@@ -381,9 +433,12 @@ impl Check<'_> {
 }
 
 /// For a connection with the role `ai` or `guest`: the statement's result masks, or the refusal.
-pub(crate) fn check_select(db: &Database, labels: &Labels, sel: &Select) -> Result<Vec<Option<Mask>>> {
-    let mut c = Check { db, labels, scope: Scope { tables: Vec::new(), ctes: HashSet::new() } };
-    c.select(sel, true)
+/// For a connection with the role `ai` or `guest`: the statement's result masks and the lookups
+/// it makes (for the caller to count against their limits), or the refusal.
+pub(crate) fn check_select(db: &Database, labels: &Labels, sel: &Select) -> Result<(Vec<Option<Mask>>, Vec<(String, u32)>)> {
+    let mut c = Check { db, labels, scope: Scope { tables: Vec::new(), ctes: HashSet::new() }, lookups: Vec::new() };
+    let masks = c.select(sel, true)?;
+    Ok((masks, c.lookups))
 }
 
 #[cfg(test)]

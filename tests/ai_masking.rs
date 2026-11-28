@@ -234,3 +234,26 @@ fn a_copy_to_share() {
     let raw = String::from_utf8_lossy(&std::fs::read(&dest).unwrap()).into_owned();
     clean("the shared copy", &raw);
 }
+
+/// The owner's exception: exact-match lookups of one private column, a few a minute.
+#[test]
+fn exact_match_lookups_when_the_owner_allows_them() {
+    let p = setup("mask-lookups");
+    {
+        let owner = Database::open_writable(&p).unwrap();
+        owner.execute("ALTER TABLE _phai_columns ADD COLUMN lookups_per_minute INTEGER; UPDATE _phai_columns SET lookups_per_minute = 3 WHERE \"column\" = 'phone';", &[]).unwrap();
+    }
+    let db = ai(&p);
+    let r = db.query("SELECT id, name, phone FROM customers WHERE phone = '0812345678'", &[]).unwrap();
+    assert_eq!(r.rows, vec![vec![Value::Integer(1), Value::Text("สมชาย".into()), Value::Text("081*****78".into())]]);
+    assert_eq!(db.query("SELECT count(*) FROM customers WHERE id > 0 AND phone = ?", &[Value::Text("0000000000".into())]).unwrap().rows[0][0], Value::Integer(0));
+    assert_eq!(db.query("SELECT id FROM customers WHERE ? = phone", &[Value::Text(REAL[1].into())]).unwrap().rows.len(), 1);
+    // The fourth in a minute is refused.
+    let e = db.query("SELECT id FROM customers WHERE phone = '0812345678'", &[]).unwrap_err().to_string();
+    assert!(e.contains("limited to 3 a minute"), "{e}");
+    // Only exact matches, only as an AND-ed condition of the statement's own WHERE, only for that column.
+    for sql in ["SELECT id FROM customers WHERE phone LIKE '081%'", "SELECT id FROM customers WHERE phone = '1' OR id = 2", "SELECT id FROM customers WHERE email = 'x'", "SELECT id FROM orders WHERE customer_id IN (SELECT id FROM customers WHERE phone = '1')", "SELECT id FROM customers WHERE phone = national_id"] {
+        let e = db.query(sql, &[]).unwrap_err().to_string();
+        assert!(e.contains("private"), "{sql}: {e}");
+    }
+}

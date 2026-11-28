@@ -2458,6 +2458,19 @@ rewrite, and tests/server.rs (an INSERT with 10 / 0, an INSERT ... SELECT 1 / (2
 Tests: tests/ai_masking.rs (only_the_tables_shared; a_copy_to_share, which also searches the
 copy's bytes for the real values), tests/server.rs (an ai user refused a table not granted).
 
-**What is left of the blueprint's AI table:** the owner's per-column exact-match exception with
-its rate limit; column encryption with the user's key (set aside for later by the owner).
+**What is left of the blueprint's AI table:** column encryption with the user's key (set aside
+for later by the owner). The exact-match exception is done (next section).
+
+## 2026-11-29, early: the owner's exact-match exception for a private column
+
+`_phai_columns` may have a column `lookups_per_minute`. When it is above 0 for a column, an `ai` /
+`guest` connection may look that column up by exact value - `col = <constant or parameter>`, as
+one of the AND-ed conditions of the statement's own WHERE - at most that many times a minute per
+connection; the next is refused until a minute has passed. Each lookup tells whether the value
+is there, so the limit is what keeps guessing slow. Anything else on the column (LIKE, OR, a
+comparison with another column, inside a subquery) stays refused; a selected value still comes
+back masked. Test: tests/ai_masking.rs, exact_match_lookups_when_the_owner_allows_them.
+
+With this, every row of the blueprint's "AI agents and private data" table is done except column
+encryption with the user's key, which the owner set aside for later.
 

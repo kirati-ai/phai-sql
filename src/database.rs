@@ -199,6 +199,8 @@ pub struct Database {
     role: Cell<Role>,
     /// For an AI's or a guest's connection: the tables and views it may read (None: all).
     readable: RefCell<Option<Vec<String>>>,
+    /// When this connection made each exact-match lookup of a private column, by column.
+    lookups: RefCell<std::collections::HashMap<String, std::collections::VecDeque<Instant>>>,
     /// Calls of query / execute in progress: the limits are the outermost one's (the engine's
     /// own queries inside a statement don't count rows or start a deadline of their own).
     api_depth: Cell<u32>,
@@ -795,6 +797,7 @@ impl Database {
             api_depth: Cell::new(0),
             role: Cell::new(Role::Owner),
             readable: RefCell::new(None),
+            lookups: RefCell::new(std::collections::HashMap::new()),
             read_only,
             explicit: Cell::new(false),
             held: Cell::new(Lock::None),
@@ -1222,7 +1225,23 @@ impl Database {
                 crate::sql::ast::Stmt::Select(sel) => {
                     let labels = crate::sql::guard::Labels::load(self)?;
                     let _read = self.begin_read()?;
-                    crate::sql::guard::check_select(self, &labels, &sel)?
+                    let (masks, lookups) = crate::sql::guard::check_select(self, &labels, &sel)?;
+                    // The owner's exception for exact-match lookups: at most so many a minute.
+                    let now = Instant::now();
+                    let mut done = self.lookups.borrow_mut();
+                    for (col, limit) in &lookups {
+                        let times = done.entry(col.clone()).or_default();
+                        while times.front().is_some_and(|t| now.duration_since(*t) >= std::time::Duration::from_secs(60)) {
+                            times.pop_front();
+                        }
+                        if times.len() >= *limit as usize {
+                            return Err(Error::Sql(format!("this connection may not use private data that way: lookups of {col} are limited to {limit} a minute")));
+                        }
+                    }
+                    for (col, _) in &lookups {
+                        done.entry(col.clone()).or_default().push_back(now);
+                    }
+                    masks
                 }
                 _ => Vec::new(),
             }
