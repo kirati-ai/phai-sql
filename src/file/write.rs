@@ -182,7 +182,8 @@ fn free_space(b: &mut [u8], hdr: usize, off: usize, len: usize, content: usize, 
     let rd = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
     let mut start = off;
     let mut end = off + len;
-    if end > usable {
+    // A freeblock holds at least its own 4-byte header.
+    if end > usable || len < 4 {
         return false;
     }
     // The freeblock before the new one (or the header's pointer) and the one after it.
@@ -206,6 +207,10 @@ fn free_space(b: &mut [u8], hdr: usize, off: usize, len: usize, content: usize, 
         if cur <= end + 3 {
             frag += cur - end;
             end = cur + rd(b, cur + 2);
+            // A damaged page's freeblock may claim to run past the page (found by cargo-fuzz).
+            if end > usable {
+                return false;
+            }
             cur = rd(b, cur);
         }
     }

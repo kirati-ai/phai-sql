@@ -2273,3 +2273,18 @@ some queries it takes are refused here, never answered differently. Test: tests/
   LocalFree, as phai-sql's own copies are zeroized.
 - The server added none.
 
+## 2026-11-28, night: fuzzing for an hour, and what it found
+
+Hardening, item 3: two new targets (`fuzz/fuzz_targets/sidecar.rs`: a hot journal or a -wal of
+any bytes beside a good file, opened, checked and written to; `mysql.rs`: what the server's
+clients send first, through the MySQL rewrite and the binary parameters), seeds made by
+`examples/fuzz_seeds.rs` (real hot journals cut at different writes, real -wal files, MySQL
+statements as mysqldump writes them, parameters of each type). All four targets ran in parallel.
+
+**Found:** after 39,000 inputs of `file`, `file/write.rs` `free_space` panicked on a damaged page:
+the next freeblock's size was taken from the page unchecked, so the merged block could run past
+the page (slice end 57,856 on a 512-byte page). Now it is checked (the page is then rewritten
+whole, as for any free space that doesn't add up), and a block under 4 bytes is refused too.
+Windows' fail-fast abort kept libFuzzer from saving the input, so the fix comes from reading the
+code; the `file` target was started again on the fixed build. Soak after the fix: 10 minutes, OK.
+
