@@ -138,8 +138,8 @@ pub(crate) struct Schema {
     pub tables: Vec<Rc<Table>>,
     pub indexes: Vec<Rc<Index>>,
     pub views: Vec<View>,
-    /// Triggers' names and their tables.
-    pub triggers: Vec<(String, String)>,
+    /// Triggers' names, their tables, and their CREATE TRIGGER text.
+    pub triggers: Vec<(String, String, String)>,
 }
 
 /// A SAVEPOINT: its name, the file's pages then, the temporary database's, and the deferred
@@ -184,6 +184,8 @@ pub struct Database {
     pub(crate) memo: RefCell<std::collections::HashMap<String, Rc<dyn std::any::Any>>>,
     /// `PRAGMA foreign_keys`: off by default, as in SQLite.
     pub(crate) fk_on: Cell<bool>,
+    /// How many triggers are running (RAISE() is only for them).
+    pub(crate) in_trigger: Cell<u32>,
     /// Foreign key violations outstanding: of immediate keys in the statement running, and of
     /// deferred keys in the transaction (checked at COMMIT). See sql/fkey.rs.
     pub(crate) fk_statement: Cell<i64>,
@@ -249,17 +251,14 @@ impl Database {
     /// `key` or plain without one, as SQLCipher's sqlcipher_export does: each table made with its
     /// own CREATE statement and its rows copied with their rowids, then the indexes and views,
     /// the AUTOINCREMENT counters and the header's user_version and application_id. Tables
-    /// phai-sql can't write yet (WITHOUT ROWID, virtual) and triggers are refused rather
-    /// than left out.
+    /// phai-sql can't write yet (WITHOUT ROWID, virtual) are refused rather than left out.
+    /// Triggers are made last, so the rows copied don't fire them.
     #[cfg(any(windows, unix))]
     pub fn export_to(&self, dest: impl AsRef<std::path::Path>, key: Option<&Key>) -> Result<()> {
         let schema = {
             let _read = self.begin_read()?;
             self.schema()
         };
-        if let Some((name, _)) = schema.triggers.first() {
-            return Err(Error::Unsupported(format!("copying a database with triggers ({name}): triggers aren't kept yet")));
-        }
         for t in schema.tables.iter() {
             if let Some(why) = &t.unsupported {
                 return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
@@ -313,6 +312,10 @@ impl Database {
             }
             for v in schema.views.iter() {
                 out.execute(&v.sql, &[])?;
+            }
+            // Triggers last: the rows copied above mustn't fire them.
+            for (_, _, sql) in schema.triggers.iter() {
+                out.execute(sql, &[])?;
             }
             if self.cached_table("sqlite_sequence").is_some() {
                 for row in self.query("SELECT name, seq FROM sqlite_sequence", &[])?.rows {
@@ -714,6 +717,7 @@ impl Database {
             plans: RefCell::new(std::collections::HashMap::new()),
             memo: RefCell::new(std::collections::HashMap::new()),
             fk_on: Cell::new(false),
+            in_trigger: Cell::new(0),
             fk_statement: Cell::new(0),
             fk_deferred: Cell::new(0),
             savepoints: RefCell::new(Vec::new()),
@@ -1500,7 +1504,7 @@ fn load_schema(pager: &Pager, header: &Header) -> Result<Schema> {
                 s.indexes.push(Rc::new(Index { name, table: tbl_name, root, sql, columns, partial }))
             }
             "view" => s.views.push(View { name, sql: sql.unwrap_or_default() }),
-            "trigger" => s.triggers.push((name, tbl_name)),
+            "trigger" => s.triggers.push((name, tbl_name, sql.unwrap_or_default())),
             _ => {}
         }
     }

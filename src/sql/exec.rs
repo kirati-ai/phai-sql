@@ -109,6 +109,8 @@ impl Eq for Key {}
 #[derive(Clone)]
 enum CE {
     Lit(Value),
+    /// RAISE(...) in a trigger: fails with what the trigger's caller looks for.
+    Raise(RaiseKind, String),
     Param(usize),
     Col { depth: usize, idx: usize },
     Agg(usize),
@@ -1313,6 +1315,12 @@ impl<'d> Compiler<'d> {
     fn expr(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
         Ok(match e {
             Expr::Row(_) => return Err(sql_err("row value misused")),
+            Expr::Raise(k, m) => {
+                if self.db.in_trigger.get() == 0 {
+                    return Err(sql_err("RAISE() may only be used within a trigger-program"));
+                }
+                typed(CE::Raise(*k, m.clone()))
+            }
             Expr::Window { func, .. } => {
                 let name = if let Expr::Func { name, .. } = &**func { name.as_str() } else { "" };
                 return Err(sql_err(format!("misuse of window function {name}()")));
@@ -1649,6 +1657,15 @@ impl<'d> Runner<'d> {
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
         Ok(match e {
             CE::Lit(v) => v.clone(),
+            CE::Raise(k, m) => {
+                use super::trigger::{FAIL, IGNORE, ROLLBACK};
+                return Err(Error::Sql(match k {
+                    RaiseKind::Ignore => IGNORE.to_string(),
+                    RaiseKind::Rollback => format!("{ROLLBACK}{m}"),
+                    RaiseKind::Abort => m.clone(),
+                    RaiseKind::Fail => format!("{FAIL}{m}"),
+                }));
+            }
             CE::Param(n) => env.params.get(*n).cloned().unwrap_or(Value::Null),
             CE::Col { depth, idx } => {
                 let mut en = env;
@@ -2879,12 +2896,13 @@ fn plain_expr(e: &CE) -> bool {
         CE::InList(a, list, _) => plain_expr(a) && list.iter().all(|(x, _)| plain_expr(x)),
         CE::Like { e, pat, esc, .. } => plain_expr(e) && plain_expr(pat) && esc.as_deref().is_none_or(plain_expr),
         CE::Case { base, whens, otherwise } => base.as_deref().is_none_or(plain_expr) && whens.iter().all(|(a, b, _)| plain_expr(a) && plain_expr(b)) && otherwise.as_deref().is_none_or(plain_expr),
-        CE::Agg(_) | CE::InSub(..) | CE::Func(..) | CE::Exists(..) | CE::Scalar(..) => false,
+        CE::Agg(_) | CE::InSub(..) | CE::Func(..) | CE::Exists(..) | CE::Scalar(..) | CE::Raise(..) => false,
     }
 }
 
 fn collect_cols(e: &CE, read: &mut [bool], all: &mut bool) {
     match e {
+        CE::Raise(..) => {}
         CE::Col { depth: 0, idx } => {
             if let Some(r) = read.get_mut(*idx) {
                 *r = true;

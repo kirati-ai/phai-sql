@@ -173,7 +173,7 @@ impl W<'_> {
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
-        if self.db.schema().triggers.iter().any(|(_, tb)| tb.eq_ignore_ascii_case(&t.name)) {
+        if self.db.schema().triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&t.name)) {
             return Err(Error::Unsupported(format!("table {} has triggers, which ALTER TABLE would have to rewrite (a later stage)", t.name)));
         }
         Ok(t)

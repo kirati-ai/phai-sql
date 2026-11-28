@@ -23,6 +23,21 @@ pub fn parse(sql: &str) -> Result<Stmt> {
     Ok(stmt)
 }
 
+/// A trigger's definition from its CREATE TRIGGER text (as sqlite_schema keeps it).
+pub(crate) fn trigger_def(sql: &str) -> Result<TriggerDef> {
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    p.expect_kw("CREATE")?;
+    if !p.eat_kw("TEMP") {
+        p.eat_kw("TEMPORARY");
+    }
+    p.expect_kw("TRIGGER")?;
+    if p.eat_kw("IF") {
+        p.expect_kw("NOT")?;
+        p.expect_kw("EXISTS")?;
+    }
+    p.trigger_rest()
+}
+
 /// Every statement in `sql`, separated by `;`.
 pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
     let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
@@ -487,7 +502,9 @@ impl<'a> Parser<'a> {
             "INDEX"
         } else if self.eat_kw("VIEW") && !unique {
             "VIEW"
-        } else if self.is_kw("VIRTUAL") || self.is_kw("TRIGGER") {
+        } else if self.eat_kw("TRIGGER") && !unique {
+            return self.create_trigger(temp);
+        } else if self.is_kw("VIRTUAL") {
             let w = self.next().text.to_ascii_uppercase();
             self.skip_statement();
             return Ok(Stmt::Other(format!("CREATE {w}")));
@@ -529,6 +546,109 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::CreateView { name, if_not_exists, sql, temp })
             }
         }
+    }
+
+    /// After CREATE [TEMP] TRIGGER.
+    fn create_trigger(&mut self, mut temp: bool) -> Result<Stmt> {
+        let if_not_exists = self.eat_kw("IF");
+        if if_not_exists {
+            self.expect_kw("NOT")?;
+            self.expect_kw("EXISTS")?;
+        }
+        if self.peek().k == K::Word && self.peek().text.eq_ignore_ascii_case("temp") && self.is_op_at(1, ".") {
+            temp = true;
+        }
+        // Kept as SQLite keeps it: "CREATE TRIGGER " and the text from the name to END.
+        let start = self.peek().start;
+        let def = self.trigger_rest()?;
+        let end = self.toks[self.pos - 1].end;
+        Ok(Stmt::CreateTrigger { def, if_not_exists, sql: format!("CREATE TRIGGER {}", &self.sql[start..end]), temp })
+    }
+
+    /// A trigger from its name to END.
+    fn trigger_rest(&mut self) -> Result<TriggerDef> {
+        let name = self.table_name()?;
+        let timing = if self.eat_kw("BEFORE") {
+            Timing::Before
+        } else if self.eat_kw("AFTER") {
+            Timing::After
+        } else if self.eat_kw("INSTEAD") {
+            self.expect_kw("OF")?;
+            Timing::InsteadOf
+        } else {
+            Timing::Before
+        };
+        let event = if self.eat_kw("INSERT") {
+            TriggerEvent::Insert
+        } else if self.eat_kw("DELETE") {
+            TriggerEvent::Delete
+        } else {
+            self.expect_kw("UPDATE")?;
+            let mut cols = Vec::new();
+            if self.eat_kw("OF") {
+                loop {
+                    cols.push(self.name()?);
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+            }
+            TriggerEvent::Update(cols)
+        };
+        self.expect_kw("ON")?;
+        let table = self.table_name()?;
+        if self.eat_kw("FOR") {
+            self.expect_kw("EACH")?;
+            if !self.eat_kw("ROW") {
+                // FOR EACH STATEMENT: SQLite has none.
+                return Err(self.syntax());
+            }
+        }
+        let when = if self.eat_kw("WHEN") {
+            let s = self.pos;
+            self.expr()?;
+            Some(self.pieces(s, self.pos))
+        } else {
+            None
+        };
+        self.expect_kw("BEGIN")?;
+        let mut body = Vec::new();
+        loop {
+            if !body.is_empty() && self.eat_kw("END") {
+                break;
+            }
+            let s = self.pos;
+            let st = self.statement()?;
+            if !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. } | Stmt::Select(_)) {
+                return Err(Error::Sql(format!("near \"{}\": syntax error", &self.sql[self.toks[s].start..self.toks[s].end])));
+            }
+            body.push(self.pieces(s, self.pos));
+            self.expect_op(";")?;
+        }
+        Ok(TriggerDef { name, table, timing, event, when, body })
+    }
+
+    /// The text of tokens s..e, with each NEW.x and OLD.x taken out as a reference.
+    fn pieces(&self, s: usize, e: usize) -> Vec<Piece> {
+        let mut out = Vec::new();
+        let Some(first) = self.toks.get(s) else { return out };
+        let mut cur = first.start;
+        let mut i = s;
+        while i < e {
+            let t = &self.toks[i];
+            let is_ref = t.k == K::Word && (t.text.eq_ignore_ascii_case("new") || t.text.eq_ignore_ascii_case("old")) && i + 2 < e && self.toks[i + 1].k == K::Op && self.toks[i + 1].text == "." && matches!(self.toks[i + 2].k, K::Word | K::Quoted);
+            if is_ref {
+                out.push(Piece::Text(self.sql[cur..t.start].to_string()));
+                out.push(Piece::Ref { new: t.text.eq_ignore_ascii_case("new"), col: self.toks[i + 2].text.clone() });
+                cur = self.toks[i + 2].end;
+                i += 3;
+                continue;
+            }
+            i += 1;
+        }
+        let end = if e > s { self.toks[e - 1].end } else { cur };
+        out.push(Piece::Text(self.sql[cur..end.max(cur)].to_string()));
+        out
     }
 
     fn select(&mut self) -> Result<Select> {
@@ -1273,7 +1393,30 @@ impl<'a> Parser<'a> {
                         self.expect_op(")")?;
                         return Ok(Expr::Exists(Box::new(sel)));
                     }
-                    "RAISE" => return Err(Error::Unsupported("RAISE outside a trigger".into())),
+                    "RAISE" if self.peek_at(1).text == "(" => {
+                        self.pos += 2;
+                        let kind = if self.eat_kw("IGNORE") {
+                            RaiseKind::Ignore
+                        } else if self.eat_kw("ROLLBACK") {
+                            RaiseKind::Rollback
+                        } else if self.eat_kw("ABORT") {
+                            RaiseKind::Abort
+                        } else {
+                            self.expect_kw("FAIL")?;
+                            RaiseKind::Fail
+                        };
+                        let mut msg = String::new();
+                        if kind != RaiseKind::Ignore {
+                            self.expect_op(",")?;
+                            let t = self.next();
+                            if t.k != K::Str {
+                                return Err(Error::Sql(format!("near \"{}\": syntax error", &self.sql[t.start..t.end])));
+                            }
+                            msg = t.text;
+                        }
+                        self.expect_op(")")?;
+                        return Ok(Expr::Raise(kind, msg));
+                    }
                     _ => {}
                 }
                 if self.peek_at(1).k == K::Op && self.peek_at(1).text == "(" {

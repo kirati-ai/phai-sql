@@ -58,6 +58,51 @@ pub enum Expr {
     Row(Vec<Expr>),
     /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`; `func` is an `Expr::Func`.
     Window { func: Box<Expr>, filter: Option<Box<Expr>>, over: WindowOver },
+    /// RAISE(IGNORE) (no message) or RAISE(ROLLBACK | ABORT | FAIL, message), in a trigger.
+    Raise(RaiseKind, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RaiseKind {
+    Ignore,
+    Rollback,
+    Abort,
+    Fail,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timing {
+    Before,
+    After,
+    InsteadOf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TriggerEvent {
+    Insert,
+    Delete,
+    /// UPDATE [OF columns]: empty for any column.
+    Update(Vec<String>),
+}
+
+/// Part of a trigger's text: as written, or a NEW.x / OLD.x reference (the row's value, put in
+/// as a parameter when the trigger runs).
+#[derive(Clone, Debug)]
+pub enum Piece {
+    Text(String),
+    Ref { new: bool, col: String },
+}
+
+/// A trigger as its CREATE TRIGGER defines it (lang_createtrigger.html).
+#[derive(Clone, Debug)]
+pub struct TriggerDef {
+    pub name: String,
+    pub table: String,
+    pub timing: Timing,
+    pub event: TriggerEvent,
+    pub when: Option<Vec<Piece>>,
+    /// Its statements: INSERT, UPDATE, DELETE or SELECT.
+    pub body: Vec<Vec<Piece>>,
 }
 
 #[derive(Clone, Debug)]
@@ -253,6 +298,7 @@ pub enum Stmt {
     CreateTableAs { name: String, if_not_exists: bool, select: Box<Select>, temp: bool },
     CreateIndex { name: String, table: String, unique: bool, if_not_exists: bool, sql: String },
     CreateView { name: String, if_not_exists: bool, sql: String, temp: bool },
+    CreateTrigger { def: TriggerDef, if_not_exists: bool, sql: String, temp: bool },
     Drop { kind: DropKind, name: String, if_exists: bool },
     AddColumn { table: String, column: String },
     RenameTable { table: String, to: String },

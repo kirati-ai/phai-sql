@@ -419,11 +419,10 @@ fn rows_growing_a_byte_at_a_time() {
     mirror("grow-a-byte-4k", 4096, &statements);
 }
 
-/// What phai-sql can't keep right it refuses to write, rather than leave wrong without a
-/// word: tables with triggers. (Tables with generated columns are written since 2026-11-28:
-/// the generated value is worked out, which this checks too.)
+/// Tables that once were refused, written now: tables with triggers (their triggers run, since
+/// 2026-11-28) and tables with generated columns (the generated value worked out).
 #[test]
-fn tables_it_cannot_keep_right_are_refused() {
+fn tables_with_triggers_and_generated_columns() {
     let p = temp("refused");
     {
         let c = Connection::open(&p).unwrap();
@@ -436,7 +435,7 @@ fn tables_it_cannot_keep_right_are_refused() {
     }
     let db = Database::open_writable(&p).unwrap();
     for sql in ["INSERT INTO a VALUES (1, 2)", "UPDATE a SET x = 1", "DELETE FROM a"] {
-        assert!(matches!(db.execute(sql, &[]), Err(phai_sql::Error::Unsupported(_))), "{sql} wasn't refused");
+        db.execute(sql, &[]).unwrap();
     }
     db.execute("INSERT INTO ok VALUES (1)", &[]).unwrap();
     db.execute("INSERT INTO g(price, qty) VALUES (2.5, 4)", &[]).unwrap();
@@ -446,4 +445,6 @@ fn tables_it_cannot_keep_right_are_refused() {
     let c = Connection::open(&p).unwrap();
     let total: f64 = c.query_row("SELECT total FROM g", [], |r| r.get(0)).unwrap();
     assert_eq!(total, 15.0);
+    let added: i64 = c.query_row("SELECT count(*) FROM log WHERE m = 'added'", [], |r| r.get(0)).unwrap();
+    assert_eq!(added, 1);
 }

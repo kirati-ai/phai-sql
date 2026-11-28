@@ -146,12 +146,18 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             db.fk_statement.set(0);
             let deferred_before = db.fk_deferred.get();
             let r = w.change(change, params).and_then(|n| super::fkey::statement_end(db).map(|()| n));
+            // RAISE(ROLLBACK | FAIL, msg) from a trigger: as OR ROLLBACK / OR FAIL would end it.
+            let (r, raised) = match r {
+                Err(Error::Sql(m)) if m.starts_with(super::trigger::ROLLBACK) => (Err(Error::Sql(m[super::trigger::ROLLBACK.len()..].to_string())), Some(Conflict::Rollback)),
+                Err(Error::Sql(m)) if m.starts_with(super::trigger::FAIL) => (Err(Error::Sql(m[super::trigger::FAIL.len()..].to_string())), Some(Conflict::Fail)),
+                r => (r, None),
+            };
             // OR FAIL / OR ROLLBACK, for a UNIQUE, NOT NULL or CHECK constraint (lang_conflict.html):
             // FAIL keeps what the statement did before the row that failed (committed, outside a
             // transaction); ROLLBACK undoes the whole transaction.
             if let Err(Error::Sql(m)) = &r {
-                let constraint = ["UNIQUE constraint failed", "NOT NULL constraint failed", "CHECK constraint failed"].iter().any(|c| m.starts_with(c));
-                match conflict_of(change) {
+                let constraint = raised.is_some() || ["UNIQUE constraint failed", "NOT NULL constraint failed", "CHECK constraint failed"].iter().any(|c| m.starts_with(c));
+                match raised.or(conflict_of(change)) {
                     Some(Conflict::Fail) if constraint => {
                         db.end_statement();
                         if !db.in_explicit() {
@@ -574,6 +580,10 @@ fn ident_put(z: &str) -> String {
     if plain { z.to_string() } else { quote(z) }
 }
 
+pub(super) fn quote_pub(name: &str) -> String {
+    quote(name)
+}
+
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -591,6 +601,8 @@ pub(super) struct W<'d> {
     pub(super) ret: RefCell<Option<Returning>>,
     /// The INSERT's ON CONFLICT clauses: its table, the clauses, the table's alias.
     upsert: RefCell<Option<Rc<UpsertOf>>>,
+    /// The triggers running now, innermost last (none fires again while it runs).
+    pub(super) firing: RefCell<Vec<String>>,
 }
 
 /// An INSERT's ON CONFLICT clauses: its table, the clauses, and the table's alias.
@@ -632,7 +644,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -811,7 +823,7 @@ impl<'d> W<'d> {
     }
 
     /// The schema of the database the table being changed is in.
-    fn own_schema(&self) -> Rc<crate::database::Schema> {
+    pub(super) fn own_schema(&self) -> Rc<crate::database::Schema> {
         self.db.schema_for(self.temp.get())
     }
 
@@ -821,11 +833,13 @@ impl<'d> W<'d> {
         let temp = match st {
             Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::CreateIndex { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => is_temp(table),
             Stmt::CreateTable { temp, .. } | Stmt::CreateTableAs { temp, .. } | Stmt::CreateView { temp, .. } => *temp,
+            // A trigger on a TEMP table is TEMP too.
+            Stmt::CreateTrigger { temp, def, .. } => *temp || is_temp(&def.table),
             Stmt::Drop { kind, name, .. } => match kind {
                 DropKind::Table => is_temp(name),
                 _ => self.db.temp().is_some_and(|t| {
                     let s = t.schema();
-                    s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name))
+                    s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) || s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name))
                 }),
             },
             _ => false,
@@ -837,7 +851,13 @@ impl<'d> W<'d> {
     }
 
     fn change_here(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
+        if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
+            if self.db.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
+                return self.view_change(table, st, params);
+            }
+        }
         match st {
+            Stmt::CreateTrigger { def, if_not_exists, sql, .. } => self.create_trigger(def, *if_not_exists, sql),
             Stmt::Insert { conflict, table, alias, columns, source, upsert, returning } => {
                 self.start_returning(table, returning.as_deref())?;
                 let up = if upsert.is_empty() { None } else { Some(Rc::new((table.clone(), upsert.clone(), alias.clone()))) };
@@ -903,7 +923,7 @@ impl<'d> W<'d> {
         self.db.reload_schema()
     }
 
-    fn insert_schema_row(&self, kind: &str, name: &str, table: &str, root: u32, sql: Option<&str>) -> Result<()> {
+    pub(super) fn insert_schema_row(&self, kind: &str, name: &str, table: &str, root: u32, sql: Option<&str>) -> Result<()> {
         let t = self.tree(1, false);
         let rowid = t.max_rowid()?.unwrap_or(0) + 1;
         let rec = self.encode(&[Value::Text(kind.into()), Value::Text(name.into()), Value::Text(table.into()), Value::Integer(i64::from(root)), sql.map_or(Value::Null, |s| Value::Text(s.into()))]);
@@ -1111,6 +1131,10 @@ impl<'d> W<'d> {
                     return missing(k);
                 }
                 self.delete_schema_rows(|v| !(matches!(v.first(), Some(Value::Text(x)) if x == k) && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(name))))?;
+                if kind == DropKind::View {
+                    // Its INSTEAD OF triggers go with it.
+                    self.delete_schema_rows(|v| !(matches!(v.first(), Some(Value::Text(x)) if x == "trigger") && matches!(v.get(2), Some(Value::Text(x)) if x.eq_ignore_ascii_case(name))))?;
+                }
             }
         }
         self.schema_changed()?;
@@ -1189,9 +1213,6 @@ impl<'d> W<'d> {
         let t = self.db.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
-        }
-        if self.db.schema().triggers.iter().any(|(_, tb)| tb.eq_ignore_ascii_case(&t.name)) {
-            return Err(Error::Unsupported(format!("table {} has triggers, which this stage doesn't run", t.name)));
         }
         Ok(t)
     }
@@ -1649,6 +1670,23 @@ impl<'d> W<'d> {
         }
         let ixs = &info.ixs;
         let autoinc = info.autoinc;
+        let trig = self.has_triggers(&t.name);
+        let names: Vec<String> = if trig { t.columns.iter().map(|c| c.name.clone()).collect() } else { Vec::new() };
+        if trig {
+            // BEFORE INSERT sees the values with their affinities, and a rowid of -1 when none
+            // is given yet (as in SQLite).
+            let given = t.rowid_alias.map(|a| vals[a].clone()).or(explicit_rowid.clone());
+            let rid = match given.map(|v| apply_affinity(v, Affinity::Integer)) {
+                Some(Value::Integer(i)) => Value::Integer(i),
+                Some(Value::Null) | None => Value::Integer(-1),
+                Some(v) => v,
+            };
+            let mut nv: Vec<Value> = t.columns.iter().enumerate().map(|(i, c)| if Some(i) == t.rowid_alias { rid.clone() } else { apply_affinity(vals[i].clone(), c.affinity) }).collect();
+            self.fill_generated(t, &mut nv)?;
+            if !self.fire(&t.name, &names, Timing::Before, super::trigger::Ev::Insert, None, Some((&nv, rid)), &[])? {
+                return Ok(false);
+            }
+        }
         {
             // The rowid: the INTEGER PRIMARY KEY's value, or the next one.
             let given = t.rowid_alias.map(|a| vals[a].clone()).or(explicit_rowid);
@@ -1689,6 +1727,9 @@ impl<'d> W<'d> {
                 self.add_entry(ix, &vals, rowid)?;
             }
             self.returned(t, &vals, rowid)?;
+            if trig {
+                self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Insert, None, Some((&vals, Value::Integer(rowid))), &[])?;
+            }
         }
         Ok(true)
     }
@@ -1732,7 +1773,8 @@ impl<'d> W<'d> {
         // DELETE without WHERE (nor RETURNING, nor foreign keys to keep): the table and its
         // indexes emptied page by page, not row by row, as SQLite's truncate optimization does.
         let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
-        if filter.is_none() && self.ret.borrow().is_none() && !fks {
+        let trig = self.has_triggers(&t.name) && (self.fires(&t.name, Timing::Before, super::trigger::Ev::Delete)? || self.fires(&t.name, Timing::After, super::trigger::Ev::Delete)?);
+        if filter.is_none() && self.ret.borrow().is_none() && !fks && !trig {
             let n = Scan::new(self.pager(), self.usable, t.root, false).count();
             self.tree(t.root, false).clear()?;
             for ix in ixs {
@@ -1742,9 +1784,27 @@ impl<'d> W<'d> {
         }
         let mut n = 0;
         // Deleting a row deletes no other: the values read by the WHERE scan still hold.
-        let whole = t.columns.iter().all(|c| c.generated.is_none());
+        let whole = !trig && t.columns.iter().all(|c| c.generated.is_none());
+        let names: Vec<String> = if trig { t.columns.iter().map(|c| c.name.clone()).collect() } else { Vec::new() };
         for r in self.pick(t, Vec::new(), None, filter, params, whole)? {
             if let Some(Value::Integer(rowid)) = r.first() {
+                if trig {
+                    // The row as it is now (an earlier row's triggers may have changed or
+                    // deleted it), then BEFORE, the delete, AFTER.
+                    let Some(old) = self.read_row(t, *rowid)? else { continue };
+                    if !self.fire(&t.name, &names, Timing::Before, super::trigger::Ev::Delete, Some((&old, Value::Integer(*rowid))), None, &[])? {
+                        continue;
+                    }
+                    let Some(old) = self.read_row(t, *rowid)? else { continue };
+                    if self.ret.borrow().is_some() && self.depth.get() == 0 {
+                        self.returned(t, &old, *rowid)?;
+                    }
+                    if self.delete_full(t, ixs, *rowid)? {
+                        n += 1;
+                        self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Delete, Some((&old, Value::Integer(*rowid))), None, &[])?;
+                    }
+                    continue;
+                }
                 if self.ret.borrow().is_some() && self.depth.get() == 0 {
                     // RETURNING gives the row as it was.
                     let old = if whole { Some(r[1..].to_vec()) } else { self.read_row(t, *rowid)? };
@@ -1783,7 +1843,9 @@ impl<'d> W<'d> {
         let mut n = 0;
         // The row's values come with the WHERE scan, unless OR REPLACE may delete rows picked
         // later (then each is looked up again, and one gone is skipped).
-        let whole = conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
+        let trig = self.has_triggers(&t.name);
+        let names: Vec<String> = if trig { t.columns.iter().map(|c| c.name.clone()).collect() } else { Vec::new() };
+        let whole = !trig && conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
         let mut done = std::collections::HashSet::new();
         for mut r in self.pick(t, exprs, from, filter, params, whole)? {
@@ -1816,6 +1878,21 @@ impl<'d> W<'d> {
                 vals[i] = if Some(i) == t.rowid_alias { Value::Integer(new_id) } else { apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity) };
             }
             self.fill_generated(t, &mut vals)?;
+            let mut old = old;
+            if trig {
+                if !self.fire(&t.name, &names, Timing::Before, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &targets)? {
+                    continue;
+                }
+                // The triggers may have changed the row: its other columns are read again.
+                let Some(now) = self.read_row(t, old_id)? else { continue };
+                for (ci, c) in t.columns.iter().enumerate() {
+                    if !targets.contains(&ci) && c.generated.is_none() && Some(ci) != t.rowid_alias {
+                        vals[ci] = now[ci].clone();
+                    }
+                }
+                self.fill_generated(t, &mut vals)?;
+                old = now;
+            }
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
@@ -1838,6 +1915,9 @@ impl<'d> W<'d> {
             self.fk_actions(pending)?;
             self.returned(t, &vals, new_id)?;
             n += 1;
+            if trig {
+                self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &targets)?;
+            }
         }
         Ok(n)
     }
@@ -2069,6 +2149,9 @@ impl W<'_> {
     }
 
     fn wr_refuse_fks(&self, t: &Table) -> Result<()> {
+        if self.has_triggers(&t.name) {
+            return Err(Error::Unsupported(format!("triggers on a WITHOUT ROWID table ({}) (a later stage)", t.name)));
+        }
         if self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty()) {
             return Err(Error::Unsupported(format!("foreign keys on WITHOUT ROWID table {} (a later stage)", t.name)));
         }

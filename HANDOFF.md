@@ -1772,3 +1772,58 @@ From sqlite.org/windowfunctions.html. Before, OVER, FILTER and WINDOW were refus
 - **Tests:** `tests/window.rs`, against SQLite: 5 tests covering ranking, value functions,
   frames of every kind with EXCLUDE, FILTER, named windows, GROUP BY with windows, views,
   subqueries, ORDER BY/LIMIT/DISTINCT, the errors and column names. 28 test binaries pass.
+
+## 2026-11-28: triggers
+
+From sqlite.org/lang_createtrigger.html. Before, CREATE TRIGGER was refused, and a table with a
+trigger (made by SQLite) couldn't be written.
+- **What it covers:**
+  - BEFORE, AFTER and INSTEAD OF;
+  - INSERT, DELETE, UPDATE [OF columns];
+  - FOR EACH ROW and WHEN;
+  - bodies of INSERT, UPDATE, DELETE and SELECT;
+  - RAISE(IGNORE | ABORT | FAIL | ROLLBACK, msg);
+  - TEMP triggers.
+- **Kept as SQLite keeps it:** "CREATE TRIGGER " plus the text from the name to END, in
+  sqlite_schema with rootpage 0 (`Schema::triggers` now holds the text too).
+  - A trigger on a TEMP table is TEMP.
+  - DROP TABLE and DROP VIEW take their triggers with them.
+  - VACUUM / export make the triggers last, so the rows copied don't fire them.
+- **Running** (`sql/trigger.rs`):
+  - `parser::trigger_def` cuts the body and WHEN into text and NEW.x / OLD.x references (`Piece`).
+  - When a row changes, each reference becomes a parameter (`?1..?n` NEW, `?n+1` its rowid,
+    then OLD's). So each statement is parsed and planned once, like any other.
+  - Statements run through `W::change` one level deeper, as the foreign key actions do.
+  - The parsed definitions are kept in `memo`, which is cleared when the schema changes.
+- **Hooks in dml.rs:**
+  - `insert_values`: BEFORE, then AFTER once the row and its index entries are in.
+  - `delete`: the row read again before BEFORE and before the delete, since an earlier row's
+    trigger may have changed or deleted it. The page-by-page DELETE without WHERE is off while a
+    DELETE trigger exists.
+  - `update`: BEFORE, then the row's other columns read again, then AFTER.
+  - INSERT/UPDATE/DELETE on a view runs its INSTEAD OF triggers (`view_change`), or fails with
+    "cannot modify v because it is a view".
+- **As SQLite does:**
+  - triggers run newest first, the temporary database's before the file's;
+  - a trigger doesn't fire again while it runs (recursive_triggers off);
+  - BEFORE INSERT sees values with their affinities and rowid -1 when none is given yet;
+  - `RAISE(IGNORE)` leaves the row alone, and no later trigger runs on it;
+  - `RAISE(ABORT, m)` fails the statement;
+  - `RAISE(FAIL, m)` keeps the statement's earlier rows (as OR FAIL does);
+  - `RAISE(ROLLBACK, m)` undoes the transaction;
+  - RAISE outside a trigger fails with "RAISE() may only be used within a trigger-program".
+  - The errors match SQLite's: trigger already exists, no such table, INSTEAD OF on a table,
+    BEFORE/AFTER on a view, system table, an empty body, a body statement of the wrong kind.
+- **Not yet:**
+  - triggers on WITHOUT ROWID tables (refused, Unsupported);
+  - UPDATE triggers when an upsert's DO UPDATE runs;
+  - DELETE triggers for rows that OR REPLACE removes (SQLite fires them only with
+    recursive_triggers on, which isn't done either);
+  - UPDATE ... FROM on a view;
+  - ALTER TABLE on a table with triggers (still refused).
+- **Tests:**
+  - `tests/trigger.rs`: 7 tests against SQLite, covering each timing and event, UPDATE OF,
+    WHEN, order, triggers that change other tables and their own, chains of triggers, RAISE of
+    every kind, INSTEAD OF on views, CREATE/DROP errors, TEMP, VACUUM and RETURNING.
+  - `tests/write.rs`: the old refusal test now checks that SQLite's trigger runs.
+  - 29 test binaries pass.
