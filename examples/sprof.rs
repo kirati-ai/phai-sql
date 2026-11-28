@@ -38,7 +38,7 @@ struct Ctx([u8; 1232]);
 fn main() {
     // (Pin with `start /affinity` from cmd if needed.)
     let args: Vec<String> = std::env::args().collect();
-    let sql = args[1].clone();
+    let sql = if args[1] == "-" { "UPDATE items SET price = price * 2, name = name || 'x' WHERE id % 10 = 0".to_string() } else { args[1].clone() };
     let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
     let pages: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2000);
     let sqlite = args.iter().any(|a| a == "--sqlite");
@@ -62,7 +62,48 @@ fn main() {
         None
     };
     let words = ["ข้าว", "น้ำ", "ปลา", "ผัก", "ไก่", "หมู", "ไข่", "นม"];
+    // --update: the SQL is run inside BEGIN ... ROLLBACK, n times, on bench_write's table of
+    // 100,000 rows in WAL mode (--sqlite: the same in SQLite).
+    let update = args.iter().any(|a| a == "--update");
+    let (udb, uc) = if update {
+        let p = std::env::temp_dir().join("phai-sprof-update.db");
+        let q = std::env::temp_dir().join("phai-sprof-update-sqlite.db");
+        for f in [&p, &q] {
+            for ext in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{ext}", f.display()));
+            }
+        }
+        let schema = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL); CREATE INDEX items_name ON items(name);";
+        let w = phai_sql::Database::create(&p).unwrap();
+        w.execute("PRAGMA journal_mode = WAL", &[]).unwrap();
+        w.execute(schema, &[]).unwrap();
+        w.execute("BEGIN", &[]).unwrap();
+        let c2 = rusqlite::Connection::open(&q).unwrap();
+        c2.execute_batch(&format!("PRAGMA journal_mode = WAL; {schema} BEGIN")).unwrap();
+        for i in 0..100_000i64 {
+            let name = format!("{}{}", words[(i % 8) as usize], (i * 7919) % 100_000);
+            w.execute("INSERT INTO items(name, price) VALUES (?, ?)", &[phai_sql::Value::Text(name.clone()), phai_sql::Value::Real(i as f64 / 4.0)]).unwrap();
+            c2.execute("INSERT INTO items(name, price) VALUES (?1, ?2)", rusqlite::params![name, i as f64 / 4.0]).unwrap();
+        }
+        w.execute("COMMIT", &[]).unwrap();
+        c2.execute_batch("COMMIT").unwrap();
+        (Some(w), Some(c2))
+    } else {
+        (None, None)
+    };
     let run = |n: usize| {
+        if let (Some(w), Some(c2)) = (&udb, &uc) {
+            for _ in 0..n {
+                if sqlite {
+                    c2.execute_batch(&format!("BEGIN; {sql}; ROLLBACK")).unwrap();
+                } else {
+                    w.execute("BEGIN", &[]).unwrap();
+                    w.execute(&sql, &[]).unwrap();
+                    w.execute("ROLLBACK", &[]).unwrap();
+                }
+            }
+            return;
+        }
         if let Some(w) = &wdb {
             w.execute("BEGIN", &[]).unwrap();
             for i in 0..n as i64 {

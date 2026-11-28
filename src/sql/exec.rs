@@ -2052,12 +2052,14 @@ impl<'d> Runner<'d> {
                 let usable = self.db.cached_header().usable_size() as usize;
                 let enc = self.db.cached_header().text_encoding;
                 // A stored row written straight into this level's slots: no vectors in between.
-                let fill = |rowid: i64, payload: &[u8], row: &mut Vec<Value>| -> Result<()> {
+                // `only`: just these stored values (the WHERE's, before the rest of the row).
+                let fill_some = |rowid: i64, payload: &[u8], row: &mut Vec<Value>, only: Option<&[bool]>| -> Result<()> {
                     let base = lv.offset + 1;
                     row[lv.offset] = if t.without_rowid { Value::Null } else { Value::Integer(rowid) };
                     let wanted = lv.wanted.as_deref();
+                    let want = |k: usize| wanted.is_none_or(|w| w.get(k).copied().unwrap_or(true)) && only.is_none_or(|o| o.get(k).copied().unwrap_or(false));
                     let n = record::each_raw(payload, |k, v| {
-                        if wanted.is_none_or(|w| w.get(k).copied().unwrap_or(true)) {
+                        if want(k) {
                             if let Some(&col) = t.storage.get(k) {
                                 put_raw(&mut row[base + col], v, enc);
                             }
@@ -2066,7 +2068,7 @@ impl<'d> Runner<'d> {
                     })?;
                     // Columns added after the row was written read as their DEFAULT.
                     for (pos, &col) in t.storage.iter().enumerate().skip(n) {
-                        if wanted.is_none_or(|w| w[pos]) {
+                        if want(pos) {
                             let cdef = &t.columns[col];
                             if cdef.default_unreadable {
                                 return Err(Error::Unsupported(format!("column {} of {} has a DEFAULT this stage can't compute, and an older row needs it", cdef.name, t.name)));
@@ -2086,6 +2088,7 @@ impl<'d> Runner<'d> {
                     }
                     Ok(())
                 };
+                let fill = |rowid: i64, payload: &[u8], row: &mut Vec<Value>| fill_some(rowid, payload, row, None);
                 let key_env_eval = |e: &CE, row: &Vec<Value>| -> Result<Value> {
                     let env = Env { row, aggs: &[], outer, params };
                     self.eval(e, &env)
@@ -2124,6 +2127,25 @@ impl<'d> Runner<'d> {
                                 .collect()
                         };
                         let last_pre = pre.iter().map(|p| p.0).max();
+                        // The rest of the WHERE, on the columns it reads alone, before the row is
+                        // filled whole: a row it turns away has its other values (a name, say)
+                        // never made. Only for WHERE terms that are columns, constants and
+                        // operators, so that checking them twice (again in `each`) changes nothing.
+                        let early: Option<Vec<bool>> = (|| {
+                            if lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.filters.iter().all(plain_expr) {
+                                return None;
+                            }
+                            let mut read = vec![false; lv.offset + 1 + t.columns.len()];
+                            let mut all = false;
+                            for f in &lv.filters {
+                                collect_cols(f, &mut read, &mut all);
+                            }
+                            let mask: Vec<bool> = t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect();
+                            let wanted = |k: usize| lv.wanted.as_ref().is_none_or(|w| w.get(k).copied().unwrap_or(true));
+                            // Worth it only when the row has wanted values the WHERE doesn't read.
+                            let more = (0..t.storage.len()).any(|k| wanted(k) && !mask[k]);
+                            (!all && more).then_some(mask)
+                        })();
                         let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
                         while let Some((rowid, payload)) = scan.next_row()? {
                             if let Some(last) = last_pre {
@@ -2151,6 +2173,20 @@ impl<'d> Runner<'d> {
                                     k < last
                                 })?;
                                 if !pass {
+                                    continue;
+                                }
+                            }
+                            if let Some(mask) = &early {
+                                fill_some(rowid, payload, row, Some(mask))?;
+                                let env = Env { row, aggs: &[], outer, params };
+                                let mut ok = true;
+                                for w in &lv.filters {
+                                    if truth(&self.eval(w, &env)?) != Some(true) {
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                if !ok {
                                     continue;
                                 }
                             }
@@ -2365,6 +2401,21 @@ impl<'d> Runner<'d> {
 }
 
 /// Marks the columns of this query that an expression reads; `all` if it can't tell.
+/// An expression of columns, constants, parameters and operators only: the same every time it is
+/// worked out on the same row, and with no effect but its value.
+fn plain_expr(e: &CE) -> bool {
+    match e {
+        CE::Lit(_) | CE::Param(_) | CE::Col { .. } => true,
+        CE::Unary(_, a) | CE::Cast(a, _) => plain_expr(a),
+        CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => plain_expr(a) && plain_expr(b),
+        CE::Between(a, b, c, ..) => plain_expr(a) && plain_expr(b) && plain_expr(c),
+        CE::InList(a, list, _) => plain_expr(a) && list.iter().all(|(x, _)| plain_expr(x)),
+        CE::Like { e, pat, esc, .. } => plain_expr(e) && plain_expr(pat) && esc.as_deref().is_none_or(plain_expr),
+        CE::Case { base, whens, otherwise } => base.as_deref().is_none_or(plain_expr) && whens.iter().all(|(a, b, _)| plain_expr(a) && plain_expr(b)) && otherwise.as_deref().is_none_or(plain_expr),
+        CE::Agg(_) | CE::InSub(..) | CE::Func(..) | CE::Exists(..) | CE::Scalar(..) => false,
+    }
+}
+
 fn collect_cols(e: &CE, read: &mut [bool], all: &mut bool) {
     match e {
         CE::Col { depth: 0, idx } => {

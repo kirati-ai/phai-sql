@@ -1015,3 +1015,37 @@ Still open here:
 - **What the crash test doesn't cover:** like the earlier crash tests, it simulates a process
   killed mid-write, not the OS losing writes that were never flushed. Renames are trusted to be
   atomic, and the folder isn't flushed after a rename.
+
+## 2026-11-28: the WAL UPDATE, looked into
+
+bench_write's WAL UPDATE (a tenth of 100,000 rows, the name indexed and grown by a byte) was
+about 1.9× SQLite's. What was found, by timing each part (pinned to one core, best of 10, the
+statement alone inside BEGIN ... ROLLBACK):
+- **SQLite's statement takes 32 ms in WAL mode but 77 ms in rollback mode**: in rollback mode it
+  writes original pages to the journal as it goes. phai-sql journals only at commit, so its time
+  is the same in both modes. So bench_write's WAL ratio is mostly SQLite being quick there, not
+  phai-sql being slow there. The commit and the checkpoint cost the same in both engines.
+- **Changed: a page's one freeblock joins the gap in one move** (`insert_in_place`, step 3). A
+  row grown by a byte doesn't fit its old place, so 7,055 of the 20,000 cell inserts were
+  rewriting the page whole, every cell measured and copied. Now, when the page has one freeblock,
+  the cells before it are moved up over it with one `copy_within` and the pointers below it
+  shifted, as SQLite's defragmentPage does in that case. Whole rewrites: 552. The statement:
+  90 → 76 ms in WAL mode, 95 → 75 ms in rollback mode (now SQLite's 77).
+  Test: `tests/write.rs` `rows_growing_a_byte_at_a_time`. It fails when the pointer shift is
+  broken on purpose.
+- **Changed: a table scan checks the WHERE before filling the whole row** (`exec.rs`, the rowid
+  scan; `plain_expr`). Only for WHERE terms made of columns, constants and operators (checked
+  again in `each`, so twice for a row that passes), not on the right of a LEFT JOIN, and only
+  when the query reads columns the WHERE doesn't. Saves ~2 ms here: 90,000 names not made.
+- **What is left, by part, in phai-sql's 76 ms:** the WHERE scan and row values 15-21 ms,
+  removing index entries ~20 ms, writing the table rows ~17 ms, adding index entries ~16 ms.
+  About 2 µs per B-tree change, against SQLite's ~0.7. No one cause; candidates: `locate`'s
+  comparisons (each `cmp_unpacked` parses the cell's record header again), `Pager::page`'s
+  RefCell and hash lookups (~15 per row), and allocations per row (the entry, the probe, the
+  cell, the row's values).
+- **sprof is unreliable for this:** under it a run takes 3.3 s instead of 76 ms (not
+  understood), so its percentages may be skewed. `sprof - N 2000 --update` was added for it
+  anyway (`-`: bench_write's UPDATE).
+- bench_write after: WAL update 107-137 ms against SQLite's 60-63 (was 120-124), rollback update
+  103-115 against 90-97. Tests: 90 pass. Clippy: no new warnings. A 10-minute soak passed in
+  both modes (integrity_check ok, sums 0).

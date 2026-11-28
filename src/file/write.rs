@@ -638,6 +638,7 @@ impl<'a> Tree<'a> {
         // The freeblocks, checked as they are walked (a damaged chain means: leave it to settle).
         let mut blocks = 0usize;
         let mut found = None;
+        let mut first = None;
         let (mut prev, mut fb) = (hdr + 1, rd(&page, hdr + 1));
         let mut guard = 0;
         while fb != 0 {
@@ -651,6 +652,9 @@ impl<'a> Tree<'a> {
             }
             if found.is_none() && size >= space {
                 found = Some((prev, fb, next, size));
+            }
+            if guard == 1 {
+                first = Some((fb, size));
             }
             blocks += size;
             prev = fb;
@@ -677,7 +681,31 @@ impl<'a> Tree<'a> {
                 return Ok(true);
             }
         }
-        // 3. Room enough in all: the cells moved together at the end of the page, then the gap.
+        // 3. Just one freeblock, and it with the gap is room enough: the cells before it move up
+        // over it in one move, so it joins the gap (as SQLite's defragmentPage does in this case).
+        // This is the usual case of a row grown by a few bytes: its old place is the one block.
+        // Fragments stay where they are, and counted.
+        if let (1, Some((fb, size))) = (guard, first) {
+            if fb >= content && (content - ptr_end) + size >= space + 2 {
+                drop(page);
+                self.pager.modify(pgno, |b| {
+                    b.copy_within(content..fb, content + size);
+                    for k in 0..n {
+                        let p = hdr + hsize + 2 * k;
+                        let off = usize::from(u16::from_be_bytes([b[p], b[p + 1]]));
+                        if off < fb {
+                            b[p..p + 2].copy_from_slice(&((off + size) as u16).to_be_bytes());
+                        }
+                    }
+                    b[hdr + 1..hdr + 3].fill(0);
+                    b[ptr_end..content + size].fill(0);
+                    let start = content + size - space;
+                    put(b, start, start);
+                })?;
+                return Ok(true);
+            }
+        }
+        // 4. Room enough in all: the cells moved together at the end of the page, then the gap.
         if (content - ptr_end) + blocks + frag < space + 2 {
             return Ok(false);
         }

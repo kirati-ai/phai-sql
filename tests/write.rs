@@ -400,6 +400,25 @@ fn rows_growing_and_shrinking_in_place() {
     }
 }
 
+/// Rows that grow by a character at a time, many on each page: each one's old place is then the
+/// page's one freeblock, and the cells before it are moved up over it (insert_in_place's third
+/// way). Fragments are made on the way by rows shrinking by a byte or two.
+#[test]
+fn rows_growing_a_byte_at_a_time() {
+    let mut s = vec!["CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, price REAL)".to_string(), "CREATE INDEX items_name ON items(name)".to_string()];
+    for i in 0..600 {
+        s.push(format!("INSERT INTO items(name, price) VALUES ('{}', {})", thai(3 + i % 7, i), i));
+    }
+    for round in 0..6 {
+        s.push(format!("UPDATE items SET price = price * 2, name = name || 'x' WHERE id % 10 = {round}"));
+        s.push(format!("UPDATE items SET name = substr(name, 1, length(name) - 1) WHERE id % 7 = {round}"));
+        s.push(format!("UPDATE items SET name = name || 'ab' WHERE id % 3 = {}", round % 3));
+    }
+    let statements: Vec<&str> = s.iter().map(String::as_str).collect();
+    mirror("grow-a-byte", 512, &statements);
+    mirror("grow-a-byte-4k", 4096, &statements);
+}
+
 /// What phai-sql can't keep right it refuses to write, rather than leave wrong without a
 /// word: tables with triggers, and tables with generated columns (values not computed yet).
 #[test]
