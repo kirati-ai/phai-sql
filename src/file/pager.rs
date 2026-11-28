@@ -39,6 +39,12 @@ impl Hasher for PageHasher {
     }
 }
 
+/// A write transaction's pages at one moment (a SAVEPOINT), to go back to.
+pub(crate) struct Snapshot {
+    dirty: HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>,
+    count: u32,
+}
+
 pub(crate) struct Pager {
     storage: Box<dyn Storage>,
     page_size: usize,
@@ -334,6 +340,25 @@ impl Pager {
     /// Starts remembering what this statement changes, so it alone can be undone.
     pub(crate) fn begin_statement(&self) {
         *self.undo.borrow_mut() = Some((HashMap::default(), self.page_count.get()));
+    }
+
+    /// The transaction's pages as they are now, for a SAVEPOINT. Cheap: the pages are shared, and
+    /// one changed later is copied first (it is no longer held only by the transaction).
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        Snapshot { dirty: self.dirty.borrow().clone(), count: self.page_count.get() }
+    }
+
+    /// ROLLBACK TO: the transaction's pages as they were at `s`. A page changed only since then
+    /// isn't in the cache (it left it when first changed), so it is read from the file again.
+    pub(crate) fn restore(&self, s: &Snapshot) {
+        let mut dirty = self.dirty.borrow_mut();
+        let mut c = self.cache.borrow_mut();
+        for n in dirty.keys().chain(s.dirty.keys()) {
+            c.pages.remove(n);
+        }
+        c.order.retain(|n| !dirty.contains_key(n) && !s.dirty.contains_key(n));
+        *dirty = s.dirty.clone();
+        self.page_count.set(s.count);
     }
 
     /// The statement succeeded: forget how to undo it.

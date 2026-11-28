@@ -239,10 +239,18 @@ impl<'a> Parser<'a> {
         }
         if self.eat_kw("ROLLBACK") {
             self.eat_kw("TRANSACTION");
-            if self.is_kw("TO") {
-                return Err(Error::Unsupported("ROLLBACK TO a savepoint (a later stage)".into()));
+            if self.eat_kw("TO") {
+                self.eat_kw("SAVEPOINT");
+                return Ok(Stmt::RollbackTo(self.name()?));
             }
             return Ok(Stmt::Rollback);
+        }
+        if self.eat_kw("SAVEPOINT") {
+            return Ok(Stmt::Savepoint(self.name()?));
+        }
+        if self.eat_kw("RELEASE") {
+            self.eat_kw("SAVEPOINT");
+            return Ok(Stmt::Release(self.name()?));
         }
         if self.eat_kw("PRAGMA") {
             let mut name = self.name()?;
@@ -263,7 +271,7 @@ impl<'a> Parser<'a> {
             };
             return Ok(Stmt::Pragma { name: name.to_ascii_lowercase(), value });
         }
-        for w in ["VACUUM", "ATTACH", "DETACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE"] {
+        for w in ["VACUUM", "ATTACH", "DETACH", "REINDEX", "ANALYZE"] {
             if self.is_kw(w) {
                 self.skip_statement();
                 return Ok(Stmt::Other(w.to_string()));

@@ -184,6 +184,11 @@ pub struct Database {
     /// deferred keys in the transaction (checked at COMMIT). See sql/fkey.rs.
     pub(crate) fk_statement: Cell<i64>,
     pub(crate) fk_deferred: Cell<i64>,
+    /// SAVEPOINTs, oldest first: each name, the transaction's pages then, and the deferred
+    /// foreign key count then.
+    pub(crate) savepoints: RefCell<Vec<(String, crate::file::pager::Snapshot, i64)>>,
+    /// The transaction was started by a SAVEPOINT (releasing the outermost one commits it).
+    pub(crate) savepoint_began: Cell<bool>,
 }
 
 /// One row of a table.
@@ -606,6 +611,8 @@ impl Database {
             fk_on: Cell::new(false),
             fk_statement: Cell::new(0),
             fk_deferred: Cell::new(0),
+            savepoints: RefCell::new(Vec::new()),
+            savepoint_began: Cell::new(false),
         })
     }
 
@@ -1061,6 +1068,12 @@ impl Database {
         self.explicit.set(on);
     }
 
+    /// The transaction ended: no savepoints are left.
+    pub(crate) fn end_savepoints(&self) {
+        self.savepoints.borrow_mut().clear();
+        self.savepoint_began.set(false);
+    }
+
     /// Reads the schema again (after CREATE, DROP or ALTER).
     pub(crate) fn reload_schema(&self) -> Result<()> {
         let h = Header::parse(self.pager.page(1)?[..100].try_into().expect("100 bytes"))?;
@@ -1195,6 +1208,7 @@ impl Database {
         self.pager.rolled_back();
         self.fk_deferred.set(0);
         self.fk_statement.set(0);
+        self.end_savepoints();
         // After a commit that failed halfway, the file is read again on the next read instead.
         let r = if self.stale.get() { Ok(()) } else { self.reload_schema() };
         self.unlock_if_idle();

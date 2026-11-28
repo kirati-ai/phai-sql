@@ -172,6 +172,10 @@ pub enum Stmt {
     Begin,
     Commit,
     Rollback,
+    /// SAVEPOINT name, RELEASE [SAVEPOINT] name, ROLLBACK [TRANSACTION] TO [SAVEPOINT] name.
+    Savepoint(String),
+    Release(String),
+    RollbackTo(String),
     /// PRAGMA name, PRAGMA name = value, PRAGMA name(value). The name is in lower case.
     Pragma { name: String, value: Option<String> },
     /// A statement this stage doesn't do, kept for a clear error.

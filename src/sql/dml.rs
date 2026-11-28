@@ -69,18 +69,39 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             if !db.in_explicit() {
                 return Err(sql_err("cannot commit - no transaction is active"));
             }
-            // A deferred foreign key still violated: nothing is written, the transaction stays.
-            super::fkey::commit_check(db)?;
-            db.set_explicit(false);
-            if let Err(e) = db.commit() {
-                if matches!(e, Error::Busy(_)) {
-                    // Nothing was written: the transaction stays, and COMMIT can be tried again.
-                    db.set_explicit(true);
-                    return Err(e);
-                }
-                let _ = db.rollback();
-                return Err(e);
+            commit_explicit(db)?;
+            Ok(0)
+        }
+        Stmt::Savepoint(name) => {
+            db.check_writable()?;
+            // Outside a transaction, a SAVEPOINT starts one (as BEGIN DEFERRED would).
+            if !db.in_explicit() {
+                db.set_explicit(true);
+                db.savepoint_began.set(true);
             }
+            db.savepoints.borrow_mut().push((name.clone(), db.pager().snapshot(), db.fk_deferred.get()));
+            Ok(0)
+        }
+        Stmt::Release(name) => {
+            let at = find_savepoint(db, name)?;
+            if at == 0 && db.savepoint_began.get() {
+                // The outermost savepoint of a transaction it began: releasing it commits.
+                commit_explicit(db)?;
+            } else {
+                db.savepoints.borrow_mut().truncate(at);
+            }
+            Ok(0)
+        }
+        Stmt::RollbackTo(name) => {
+            let at = find_savepoint(db, name)?;
+            // Back to the savepoint, which stays (with any older ones): the transaction goes on.
+            let mut sps = db.savepoints.borrow_mut();
+            sps.truncate(at + 1);
+            let (_, snap, fk) = &sps[at];
+            db.pager().restore(snap);
+            db.fk_deferred.set(*fk);
+            drop(sps);
+            db.reload_schema()?;
             Ok(0)
         }
         Stmt::Rollback => {
@@ -147,6 +168,29 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             }
         }
     }
+}
+
+/// COMMIT of the transaction BEGIN (or a SAVEPOINT) started. A deferred foreign key still
+/// violated, or another program holding the file (BUSY), writes nothing and leaves the
+/// transaction open; any other failure rolls it back.
+fn commit_explicit(db: &Database) -> Result<()> {
+    super::fkey::commit_check(db)?;
+    db.set_explicit(false);
+    if let Err(e) = db.commit() {
+        if matches!(e, Error::Busy(_)) {
+            db.set_explicit(true);
+            return Err(e);
+        }
+        let _ = db.rollback();
+        return Err(e);
+    }
+    db.end_savepoints();
+    Ok(())
+}
+
+/// The newest savepoint of that name (names compared as SQLite does, ignoring case).
+fn find_savepoint(db: &Database, name: &str) -> Result<usize> {
+    db.savepoints.borrow().iter().rposition(|(n, _, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("no such savepoint: {name}")))
 }
 
 /// In an INSERT's column map: the rowid itself, named rowid/oid/_rowid_ in a table that has no

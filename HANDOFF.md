@@ -375,7 +375,7 @@ Next, if more speed is wanted:
 ### Not done yet in stage 3
 
 **SQL:**
-- ALTER TABLE RENAME / DROP COLUMN, VACUUM, SAVEPOINT, upsert (ON CONFLICT), RETURNING,
+- ALTER TABLE RENAME / DROP COLUMN, VACUUM, ~~SAVEPOINT~~ (done 2026-11-28), upsert (ON CONFLICT), RETURNING,
   UPDATE ... FROM, CREATE TABLE ... AS, TEMP tables
 - OR FAIL and OR ROLLBACK behave like ABORT
 
@@ -1182,3 +1182,27 @@ SQLite).
   - Speed: each row checked runs a planned SELECT (not kept between rows), and the keys are
     worked out again for every row.
 - 98 tests pass. Clippy: nothing new in the library.
+
+## 2026-11-28: SAVEPOINT, RELEASE, ROLLBACK TO
+
+From sqlite.org/lang_savepoint.html.
+- **Each savepoint keeps a copy of the transaction's dirty page map** (`Pager::snapshot`), with
+  the deferred foreign key count. The pages are shared through `Rc`, so the copy is cheap, and a
+  page changed later is copied before it changes.
+- **ROLLBACK TO** puts the map back (`Pager::restore`). A page changed only since then had
+  already left the cache, so it is read from the file again. Then the schema is read again.
+- **The rules followed:**
+  - Outside a transaction, SAVEPOINT starts one, and RELEASE of its outermost savepoint
+    commits. Inside BEGIN it never does.
+  - RELEASE also drops the newer savepoints. ROLLBACK TO keeps the savepoint and drops the newer
+    ones.
+  - Names ignore case; a repeated name means the newest.
+  - COMMIT and ROLLBACK end all of them. "no such savepoint: x" as SQLite says it.
+- **Tests:** `tests/savepoint.rs`, 4 tests against SQLite, through `tests/common` (the
+  side-by-side helper, shared from now on). They cover:
+  - nested savepoints;
+  - the transaction a savepoint starts;
+  - repeated names;
+  - schema changes and 4,096 rows rolled back;
+  - deferred foreign keys rolled back with a savepoint.
+- 102 tests pass.
