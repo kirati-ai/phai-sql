@@ -1219,7 +1219,7 @@ impl Database {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
         let (usable, enc) = (self.header.borrow().usable_size() as usize, self.header.borrow().text_encoding);
-        Ok(Rows { scan: Scan::new(&self.pager, usable, t.root, t.without_rowid), table: t, enc, _read: read })
+        Ok(Rows { db: self, scan: Scan::new(&self.pager, usable, t.root, t.without_rowid), table: t, enc, _read: read })
     }
 
     /// Every entry of an index in key order, as stored: the indexed values, then the rowid (or
@@ -1814,6 +1814,7 @@ impl Drop for ReadGuard<'_> {
 
 /// The rows of one table.
 pub struct Rows<'a> {
+    db: &'a Database,
     scan: Scan<'a>,
     table: Table,
     enc: TextEncoding,
@@ -1828,7 +1829,11 @@ impl Iterator for Rows<'_> {
             Ok(e) => e,
             Err(e) => return Some(Err(e)),
         };
-        Some(record::decode(&entry.payload, self.enc).and_then(|stored| assemble(&self.table, entry.rowid, stored)))
+        // VIRTUAL generated columns are worked out from the row, as a SELECT gives them.
+        Some(record::decode(&entry.payload, self.enc).and_then(|stored| assemble(&self.table, entry.rowid, stored)).and_then(|mut row| {
+            crate::sql::dml::generated_values(self.db, &self.table, &mut row.values, true)?;
+            Ok(row)
+        }))
     }
 }
 

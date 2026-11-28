@@ -214,6 +214,35 @@ fn conflict_of(st: &Stmt) -> Option<Conflict> {
     }
 }
 
+/// A row's generated columns (only the VIRTUAL ones: `only_virtual`) worked out from its other
+/// values, each pass letting one read another, with their columns' affinity, as SQLite gives
+/// them.
+pub(crate) fn generated_values(db: &Database, t: &Table, vals: &mut [Value], only_virtual: bool) -> Result<()> {
+    let gens: Vec<(usize, &str)> = t
+        .columns
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.generated.is_some() && (!only_virtual || c.generated == Some(schema::Generated::Virtual)))
+        .filter_map(|(i, c)| c.generated_expr.as_deref().map(|e| (i, e)))
+        .collect();
+    if gens.is_empty() {
+        return Ok(());
+    }
+    let cols: Vec<String> = t.columns.iter().map(|c| quote(&c.name)).collect();
+    let inner: Vec<String> = cols.iter().enumerate().map(|(i, c)| format!("?{} AS {c}", i + 1)).collect();
+    let list: Vec<String> = gens.iter().map(|(_, e)| format!("({e})")).collect();
+    let sql = format!("SELECT {} FROM (SELECT {}) AS {}", list.join(", "), inner.join(", "), quote(&t.name));
+    let stmts = parsed(db, &sql)?;
+    let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("a generated column")) };
+    for _ in 0..gens.len() {
+        let row = super::exec::select_rows(db, sel, vals)?.pop().unwrap_or_default();
+        for (k, &(i, _)) in gens.iter().enumerate() {
+            vals[i] = apply_affinity(row.get(k).cloned().unwrap_or(Value::Null), t.columns[i].affinity);
+        }
+    }
+    Ok(())
+}
+
 /// COMMIT of the transaction BEGIN (or a SAVEPOINT) started. A deferred foreign key still
 /// violated, or another program holding the file (BUSY), writes nothing and leaves the
 /// transaction open; any other failure rolls it back.
@@ -1164,11 +1193,6 @@ impl<'d> W<'d> {
         if self.db.schema().triggers.iter().any(|(_, tb)| tb.eq_ignore_ascii_case(&t.name)) {
             return Err(Error::Unsupported(format!("table {} has triggers, which this stage doesn't run", t.name)));
         }
-        // A generated column's value isn't computed here yet: writing would leave it wrong without
-        // a word, so the table is refused, like one with triggers.
-        if let Some(c) = t.columns.iter().find(|c| c.generated.is_some()) {
-            return Err(Error::Unsupported(format!("table {} has a generated column ({}), which this stage doesn't compute", t.name, c.name)));
-        }
         Ok(t)
     }
 
@@ -1355,7 +1379,11 @@ impl<'d> W<'d> {
 
     pub(super) fn read_row(&self, t: &Table, rowid: i64) -> Result<Option<Vec<Value>>> {
         match Scan::new(self.pager(), self.usable, t.root, false).lookup(rowid)? {
-            Some(e) => Ok(Some(assemble(t, rowid, record::decode(&e.payload, self.enc)?)?.values)),
+            Some(e) => {
+                let mut v = assemble(t, rowid, record::decode(&e.payload, self.enc)?)?.values;
+                self.fill_generated(t, &mut v)?;
+                Ok(Some(v))
+            }
             None => Ok(None),
         }
     }
@@ -1375,6 +1403,11 @@ impl<'d> W<'d> {
         let done = self.tree(t.root, false).delete_row(rowid)?;
         self.fk_actions(pending)?;
         Ok(done)
+    }
+
+    /// The row's generated columns worked out from its other values (see `generated_values`).
+    fn fill_generated(&self, t: &Table, vals: &mut [Value]) -> Result<()> {
+        generated_values(self.db, t, vals, false)
     }
 
     /// A table's stored record (values in storage order, the rowid column stored as NULL), made
@@ -1531,8 +1564,12 @@ impl<'d> W<'d> {
     fn insert(&self, conflict: Conflict, table: &str, columns: &[String], source: &InsertSource, params: &[Value]) -> Result<usize> {
         let info = self.info(table)?;
         let t = &info.t;
+        if let Some(c) = columns.iter().find_map(|n| t.columns.iter().find(|c| c.generated.is_some() && c.name.eq_ignore_ascii_case(n))) {
+            return Err(sql_err(format!("cannot INSERT into generated column \"{}\"", c.name)));
+        }
+        // No column list: values for the columns that aren't generated.
         let map: Vec<usize> = if columns.is_empty() {
-            (0..t.columns.len()).collect()
+            (0..t.columns.len()).filter(|&i| t.columns[i].generated.is_none()).collect()
         } else {
             columns
                 .iter()
@@ -1549,7 +1586,7 @@ impl<'d> W<'d> {
         };
         let count_err = |got: usize| {
             sql_err(if columns.is_empty() {
-                format!("table {} has {} columns but {} values were supplied", t.name, t.columns.len(), got)
+                format!("table {} has {} columns but {} values were supplied", t.name, t.columns.iter().filter(|c| c.generated.is_none()).count(), got)
             } else {
                 format!("{got} values for {} columns", map.len())
             })
@@ -1630,6 +1667,7 @@ impl<'d> W<'d> {
                     vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
                 }
             }
+            self.fill_generated(t, &mut vals)?;
             // With AUTOINCREMENT a rowid once handed out is used up, even by a row that OR IGNORE
             // then skips (as in SQLite).
             if autoinc {
@@ -1736,6 +1774,9 @@ impl<'d> W<'d> {
         let mut exprs = Vec::new();
         for (name, e) in sets {
             let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&name)).or_else(|| if super::exec::is_rowid_name_pub(&name) { t.rowid_alias } else { None }).ok_or_else(|| sql_err(format!("no such column: {name}")))?;
+            if t.columns[ci].generated.is_some() {
+                return Err(sql_err(format!("cannot UPDATE generated column \"{}\"", t.columns[ci].name)));
+            }
             targets.push(ci);
             exprs.push(e);
         }
@@ -1774,6 +1815,7 @@ impl<'d> W<'d> {
             for (i, c) in t.columns.iter().enumerate() {
                 vals[i] = if Some(i) == t.rowid_alias { Value::Integer(new_id) } else { apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity) };
             }
+            self.fill_generated(t, &mut vals)?;
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
@@ -2051,6 +2093,7 @@ impl W<'_> {
         for (i, c) in t.columns.iter().enumerate() {
             vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
         }
+        self.fill_generated(t, &mut vals)?;
         if !self.check_row(t, &info.checks, &mut vals, conflict)? {
             return Ok(false);
         }
@@ -2107,6 +2150,7 @@ impl W<'_> {
             for (i, c) in t.columns.iter().enumerate() {
                 vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
             }
+            self.fill_generated(t, &mut vals)?;
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }

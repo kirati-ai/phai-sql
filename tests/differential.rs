@@ -306,9 +306,8 @@ fn stored_and_virtual_generated_columns() {
     )
     .unwrap();
     drop(c);
-    assert_eq!(compare(&p), 1);
-    let db = Database::open(&p).unwrap();
-    assert!(matches!(db.rows("v"), Err(Error::Unsupported(_))));
+    // Both tables now: the VIRTUAL column is worked out when read (since 2026-11-28).
+    assert_eq!(compare(&p), 2);
 }
 
 #[test]

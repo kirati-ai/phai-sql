@@ -50,6 +50,8 @@ pub struct Column {
     pub(crate) default_unreadable: bool,
     pub primary_key: bool,
     pub generated: Option<Generated>,
+    /// A generated column's expression, as written between its parentheses.
+    pub generated_expr: Option<String>,
     /// COLLATE on the column, if any (BINARY when None).
     pub collation: Option<String>,
     pub not_null: bool,
@@ -635,6 +637,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             default_unreadable: false,
             primary_key: false,
             generated: None,
+            generated_expr: None,
             collation: None,
             not_null: false,
         };
@@ -734,8 +737,11 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
     };
     t.without_rowid = p.without_rowid;
     t.strict = p.strict;
-    if p.columns.iter().any(|c| c.generated == Some(Generated::Virtual)) {
-        t.unsupported = Some("it has a virtual generated column, which is computed when read (stage 2)".into());
+    let mut p = p;
+    for (name, expr) in generated_texts(&sql) {
+        if let Some(c) = p.columns.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&name)) {
+            c.generated_expr = Some(expr);
+        }
     }
     if p.without_rowid {
         if p.pk.is_empty() {
@@ -817,10 +823,57 @@ mod tests {
     #[test]
     fn what_this_stage_refuses() {
         assert!(table("v".into(), 0, "CREATE VIRTUAL TABLE v USING fts5(a)".into()).unsupported.is_some());
-        assert!(table("g".into(), 2, "CREATE TABLE g(a, b AS (a * 2))".into()).unsupported.is_some());
+        // A VIRTUAL generated column is read since 2026-11-28: its expression is kept.
+        assert_eq!(table("g".into(), 2, "CREATE TABLE g(a, b AS (a * 2))".into()).columns[1].generated_expr.as_deref(), Some("a * 2"));
         assert!(table("g".into(), 2, "CREATE TABLE g(a, b AS (a * 2) STORED)".into()).unsupported.is_none());
         assert!(table("x".into(), 2, "CREATE TABLE x(a".into()).unsupported.is_some());
         let t = table("d".into(), 2, "CREATE TABLE d(a, b DEFAULT (1 + 1))".into());
         assert!(t.columns[1].default_unreadable);
     }
+}
+
+/// Each generated column's expression (`[GENERATED ALWAYS] AS ( expr )`), by column name, cut
+/// from the CREATE TABLE's text.
+fn generated_texts(sql: &str) -> Vec<(String, String)> {
+    use crate::sql::lexer::{tokenize as lex, K};
+    let Ok(toks) = lex(sql) else { return Vec::new() };
+    let op = |i: usize, o: &str| toks.get(i).is_some_and(|t| t.k == K::Op && t.text == o);
+    let Some(open) = (0..toks.len()).find(|&i| op(i, "(")) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut depth = 0;
+    let mut item_start = open + 1;
+    let mut i = open;
+    while i < toks.len() {
+        if op(i, "(") {
+            depth += 1;
+        } else if op(i, ")") {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else if depth == 1 && op(i, ",") {
+            item_start = i + 1;
+        } else if depth == 1 && toks[i].k == K::Word && toks[i].text.eq_ignore_ascii_case("AS") && op(i + 1, "(") {
+            // The expression between this parenthesis and its match.
+            let mut d = 0;
+            let mut e = i + 1;
+            while e < toks.len() {
+                if op(e, "(") {
+                    d += 1;
+                } else if op(e, ")") {
+                    d -= 1;
+                    if d == 0 {
+                        break;
+                    }
+                }
+                e += 1;
+            }
+            if e < toks.len() {
+                out.push((toks[item_start].text.clone(), sql[toks[i + 1].end..toks[e].start].trim().to_string()));
+            }
+            i = e;
+        }
+        i += 1;
+    }
+    out
 }

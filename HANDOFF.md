@@ -1709,3 +1709,27 @@ sqlite.org/lang_mathfunc.html, in `func.rs` (`is_math`, `math`):
   SQLCipher) are built without SQLITE_ENABLE_MATH_FUNCTIONS, so `tests/more_dml.rs`
   `math_functions` checks the page's definitions instead: exact values, NULLs, types, arity
   errors.
+
+## 2026-11-28: generated columns, read and written
+
+From sqlite.org/gencol.html. Before, a table with a VIRTUAL generated column couldn't be read,
+and a table with either kind couldn't be written.
+- **Each generated column's expression** is cut from the CREATE TABLE's text
+  (`schema::generated_texts`, `Column::generated_expr`).
+- **Reading:** a VIRTUAL column is compiled against its own table's columns
+  (`Compiler::virtual_columns`, `Level::gen`). It is worked out in `fill` once the stored values
+  are in, with the column's affinity. A table with such columns is decoded whole (its `wanted`
+  stays all), and the WHERE-first partial decode is off for it. `Database::rows()` works them
+  out too (`dml::generated_values`).
+- **Writing:** INSERT and UPDATE work every generated value out from the row (a SELECT over the
+  row's values, one pass per generated column so one may read another), then CHECK and the
+  indexes run on them. STORED values go into the record, VIRTUAL ones don't (`Table::storage`
+  leaves them out). The old row read for an UPDATE or DELETE has its values worked out too, so
+  indexes on generated columns stay right. WITHOUT ROWID tables do the same.
+- **As in SQLite:**
+  - `cannot INSERT into generated column "x"`, `cannot UPDATE generated column "x"`;
+  - INSERT without a column list takes values for the other columns only.
+- **Tests:** `tests/more_dml.rs` `generated_columns`, against SQLite. It covers STORED and
+  VIRTUAL, a VIRTUAL one reading a STORED one, indexes on both, CHECK on one, UPDATE, DELETE,
+  the errors, and table_xinfo. `tests/write.rs` and `tests/differential.rs` now expect these
+  tables to be written and read instead of refused. 27 test binaries pass.

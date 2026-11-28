@@ -193,3 +193,31 @@ fn as_real(v: phai_sql::Value) -> f64 {
         _ => f64::NAN,
     }
 }
+
+/// Generated columns, STORED and VIRTUAL (gencol.html), against SQLite: read, written,
+/// indexed, checked, and their errors.
+#[test]
+fn generated_columns() {
+    let p = Pair::new("gencol");
+    p.run("CREATE TABLE item(id INTEGER PRIMARY KEY, price REAL, qty INT, total REAL GENERATED ALWAYS AS (price * qty) STORED, label TEXT AS (upper(name) || ':' || qty), name TEXT, big INT AS (total > 100) VIRTUAL CHECK (big IN (0, 1)))");
+    p.run("CREATE INDEX item_total ON item(total)");
+    p.run("CREATE INDEX item_label ON item(label)");
+    p.run("INSERT INTO item(price, qty, name) VALUES (2.5, 4, 'pen'), (50, 3, 'ink'), (1, NULL, 'x')");
+    p.run("INSERT INTO item VALUES (NULL, 9, 9, 'ข้าว')");
+    p.same("SELECT * FROM item ORDER BY id");
+    p.same("SELECT id, label FROM item WHERE big = 1");
+    p.same("SELECT id FROM item WHERE total > 5 ORDER BY total");
+    p.same("SELECT label FROM item WHERE label LIKE 'INK%'");
+    p.run("UPDATE item SET qty = qty + 1 WHERE price > 2");
+    p.run("UPDATE item SET name = 'pencil' WHERE id = 1");
+    p.same("SELECT * FROM item ORDER BY id");
+    p.same("SELECT id FROM item WHERE label = 'PENCIL:5'");
+    p.run("DELETE FROM item WHERE big = 1");
+    // Generated columns can't be given values.
+    p.run("INSERT INTO item(price, qty, total) VALUES (1, 1, 5)");
+    p.run("UPDATE item SET label = 'no'");
+    p.run("INSERT INTO item VALUES (NULL, 1, 1, 'a', 'b')");
+    p.same("SELECT * FROM item ORDER BY id");
+    p.same("PRAGMA table_xinfo(item)");
+    p.finish();
+}

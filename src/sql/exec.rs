@@ -207,6 +207,9 @@ struct Level {
     wanted: Option<Vec<bool>>,
     /// The REAL columns, whose integer-stored values read as reals.
     real_cols: Vec<usize>,
+    /// VIRTUAL generated columns: each one's slot, expression and affinity, worked out from the
+    /// row once its stored values are in.
+    gen: Vec<(usize, CE, Option<Affinity>)>,
 }
 
 struct CorePlan {
@@ -572,6 +575,30 @@ impl<'d> Compiler<'d> {
         };
         let colls = Rc::new(cols.iter().map(|c| c.coll.unwrap_or(Coll::Binary)).collect());
         Ok((Rc::new(RecPlan { init, steps, union_all, queue, colls, limit, offset }), cols))
+    }
+
+    /// A table's VIRTUAL generated columns, compiled against its own columns only.
+    fn virtual_columns(&mut self, src: &Src, info: &SrcInfo) -> Result<Vec<(usize, CE, Option<Affinity>)>> {
+        let Src::Table(t) = src else { return Ok(Vec::new()) };
+        let mut out = Vec::new();
+        for (i, c) in t.columns.iter().enumerate() {
+            if c.generated != Some(crate::schema::Generated::Virtual) {
+                continue;
+            }
+            let Some(text) = &c.generated_expr else { return Err(Error::Unsupported(format!("generated column {} of {}: its expression couldn't be read", c.name, t.name))) };
+            let sel = match super::parser::parse(&format!("SELECT {text}"))? {
+                Stmt::Select(s) => s,
+                _ => return Err(sql_err("a generated column's expression")),
+            };
+            let Core::Select { cols, .. } = &sel.first else { return Err(sql_err("a generated column's expression")) };
+            let Some(ResultCol::Expr(e, ..)) = cols.first() else { return Err(sql_err("a generated column's expression")) };
+            let own = Scope { srcs: vec![SrcInfo { name: info.name.clone(), cols: info.cols.clone(), offset: info.offset, rowid: info.rowid, alias: info.alias }], parent: None, outer_used: Cell::new(false) };
+            let no_aliases: Vec<(String, Expr)> = Vec::new();
+            let expanding = RefCell::new(Vec::new());
+            let cx = Cx { scope: &own, aggs: None, aliases: &no_aliases, expanding: &expanding };
+            out.push((info.offset + 1 + i, self.expr(e, &cx)?.e, Some(c.affinity)));
+        }
+        Ok(out)
     }
 
     /// A table, view or CTE by name, as a source.
@@ -965,7 +992,8 @@ impl<'d> Compiler<'d> {
                 Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
                 Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) => Vec::new(),
             };
-            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, seen: None, skip: None, on, filters, access, wanted: None, real_cols });
+            let gen = self.virtual_columns(&src, info)?;
+            levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, seen: None, skip: None, on, filters, access, wanted: None, real_cols, gen });
         }
         // Which columns each table's rows must give: those any expression of this query reads.
         // A correlated subquery may read any, so then all are read.
@@ -1015,7 +1043,7 @@ impl<'d> Compiler<'d> {
             }
         }
         if !all {
-            for lv in &mut levels {
+            for lv in levels.iter_mut().filter(|l| l.gen.is_empty()) {
                 if let Src::Table(t) = &lv.src {
                     // Stored order: t.storage maps each stored value to its column.
                     lv.wanted = Some(t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect());
@@ -2460,6 +2488,17 @@ impl<'d> Runner<'d> {
                             row[base + col] = Value::Real(x as f64);
                         }
                     }
+                    // VIRTUAL generated columns, from the row (again as often as there are of
+                    // them, for one that reads another).
+                    for _ in 0..lv.gen.len() {
+                        for (slot, e, aff) in &lv.gen {
+                            let v = self.eval(e, &Env { row, aggs: &[], outer, params })?;
+                            row[*slot] = match aff {
+                                Some(a) => super::convert::apply_affinity(v, *a),
+                                None => v,
+                            };
+                        }
+                    }
                     Ok(())
                 };
                 let fill = |rowid: i64, payload: &[u8], row: &mut Vec<Value>| fill_some(rowid, payload, row, None);
@@ -2506,7 +2545,7 @@ impl<'d> Runner<'d> {
                         // never made. Only for WHERE terms that are columns, constants and
                         // operators, so that checking them twice (again in `each`) changes nothing.
                         let early: Option<Vec<bool>> = (|| {
-                            if lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.filters.iter().all(plain_expr) {
+                            if lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.gen.is_empty() || !lv.filters.iter().all(plain_expr) {
                                 return None;
                             }
                             let mut read = vec![false; lv.offset + 1 + t.columns.len()];
