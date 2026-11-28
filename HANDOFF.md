@@ -375,7 +375,7 @@ Next, if more speed is wanted:
 ### Not done yet in stage 3
 
 **SQL:**
-- ALTER TABLE RENAME / DROP COLUMN, VACUUM, ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
+- ~~ALTER TABLE RENAME / DROP COLUMN~~ (done 2026-11-28), VACUUM, ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
   UPDATE ... FROM, CREATE TABLE ... AS, TEMP tables
 - OR FAIL and OR ROLLBACK behave like ABORT
 
@@ -1238,3 +1238,37 @@ several clauses allowed):
 **Also:** RETURNING is a reserved word now (not taken as a table alias).
 
 **Tests:** `tests/upsert_returning.rs`, 3 tests against SQLite. 105 tests pass.
+
+## 2026-11-28: ALTER TABLE RENAME TO, RENAME COLUMN, DROP COLUMN
+
+`src/sql/alter.rs`, from sqlite.org/lang_altertable.html. The CREATE statements in
+sqlite_schema are rewritten token by token, and the tests check that the text comes out as
+SQLite's own.
+- **RENAME TO.** The new name goes in double quotes, as SQLite writes it:
+  - in the table's own statement, and its self-references;
+  - in its indexes' `ON`, and SQLite's `sqlite_autoindex_<table>_N`;
+  - in other tables' `REFERENCES`;
+  - in views, where the name follows FROM, JOIN or a FROM comma, or comes before a `.`;
+  - in `sqlite_sequence`.
+- **RENAME COLUMN.** The new name is written bare where the old token was bare and the new name
+  was given bare; otherwise it goes in quotes (SQLite's rule). It changes:
+  - the column's definition, and inside parentheses (CHECK, GENERATED, table constraints);
+  - this table's indexes;
+  - `REFERENCES this(cols)` in any table;
+  - views reading the table, except names after AS.
+
+  A column's type is never touched.
+- **DROP COLUMN.** It is refused, with SQLite's messages, when the column is:
+  - the PRIMARY KEY, UNIQUE, or the last column;
+  - indexed, or named in a table-level FOREIGN KEY;
+  - named in a CHECK or generated value of another column, or in a view reading the table.
+
+  A column's own REFERENCES goes away with it, as in SQLite. Otherwise its definition is cut
+  from the CREATE TABLE and every row is written again without the value. Rows written before
+  an ADD COLUMN are read with their defaults.
+- **Not done:**
+  - Tables with triggers are refused (the triggers would need rewriting).
+  - Views are rewritten by these token rules, not by a full parse as SQLite does them.
+- **Tests:** `tests/alter.rs`, 3 tests against SQLite, checking the rows and sqlite_schema's
+  text. `tests/common` now drops rusqlite's " in <sql> at offset N" from SQLite's messages, and
+  has `same_by_sqlite` for what phai-sql can't query itself (sqlite_schema). 108 tests pass.

@@ -179,6 +179,10 @@ pub enum Stmt {
     CreateView { name: String, if_not_exists: bool, sql: String },
     Drop { kind: DropKind, name: String, if_exists: bool },
     AddColumn { table: String, column: String },
+    RenameTable { table: String, to: String },
+    /// `to_quoted`: the new name was written in quotes (it then goes in quotes everywhere).
+    RenameColumn { table: String, from: String, to: String, to_quoted: bool },
+    DropColumn { table: String, column: String },
     Begin,
     Commit,
     Rollback,

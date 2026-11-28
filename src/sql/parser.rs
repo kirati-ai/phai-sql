@@ -224,8 +224,21 @@ impl<'a> Parser<'a> {
                 let end = self.skip_statement();
                 return Ok(Stmt::AddColumn { table, column: self.sql[start..end].trim().to_string() });
             }
-            self.skip_statement();
-            return Ok(Stmt::Other("ALTER TABLE ... RENAME / DROP COLUMN".into()));
+            if self.eat_kw("RENAME") {
+                if self.eat_kw("TO") {
+                    return Ok(Stmt::RenameTable { table, to: self.name()? });
+                }
+                self.eat_kw("COLUMN");
+                let from = self.name()?;
+                self.expect_kw("TO")?;
+                let to_quoted = self.peek().k == K::Quoted;
+                return Ok(Stmt::RenameColumn { table, from, to: self.name()?, to_quoted });
+            }
+            if self.eat_kw("DROP") {
+                self.eat_kw("COLUMN");
+                return Ok(Stmt::DropColumn { table, column: self.name()? });
+            }
+            return Err(self.syntax());
         }
         if self.eat_kw("BEGIN") {
             if !(self.eat_kw("DEFERRED") || self.eat_kw("IMMEDIATE")) {

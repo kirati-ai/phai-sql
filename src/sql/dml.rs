@@ -424,8 +424,8 @@ fn quote(name: &str) -> String {
 
 pub(super) struct W<'d> {
     pub(super) db: &'d Database,
-    usable: usize,
-    enc: TextEncoding,
+    pub(super) usable: usize,
+    pub(super) enc: TextEncoding,
     small_ints: bool,
     /// How deep foreign key actions have gone (statements run inside this one).
     pub(super) depth: std::cell::Cell<u32>,
@@ -587,11 +587,11 @@ impl<'d> W<'d> {
         Ok(Some(self.update(Conflict::Abort, &t.name, sets, Some(cond), params)? > 0))
     }
 
-    fn tree(&self, root: u32, index: bool) -> Tree<'d> {
+    pub(super) fn tree(&self, root: u32, index: bool) -> Tree<'d> {
         Tree::new(self.db.pager(), self.usable, root, index)
     }
 
-    fn encode(&self, values: &[Value]) -> Vec<u8> {
+    pub(super) fn encode(&self, values: &[Value]) -> Vec<u8> {
         record::encode(values, self.enc, self.small_ints)
     }
 
@@ -647,6 +647,9 @@ impl<'d> W<'d> {
             }
             Stmt::Drop { kind, name, if_exists } => self.drop(*kind, name, *if_exists),
             Stmt::AddColumn { table, column } => self.add_column(table, column),
+            Stmt::RenameTable { table, to } => self.rename_table(table, to),
+            Stmt::RenameColumn { table, from, to, to_quoted } => self.rename_column(table, from, to, *to_quoted),
+            Stmt::DropColumn { table, column } => self.drop_column(table, column),
             _ => unreachable!("handled by run_one"),
         }
     }
@@ -658,7 +661,7 @@ impl<'d> W<'d> {
         s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name))
     }
 
-    fn schema_changed(&self) -> Result<()> {
+    pub(super) fn schema_changed(&self) -> Result<()> {
         self.db.bump_schema_cookie()?;
         self.db.reload_schema()
     }
@@ -671,7 +674,7 @@ impl<'d> W<'d> {
     }
 
     /// The rowid and values of each sqlite_schema row.
-    fn schema_rows(&self) -> Result<Vec<(i64, Vec<Value>)>> {
+    pub(super) fn schema_rows(&self) -> Result<Vec<(i64, Vec<Value>)>> {
         let mut out = Vec::new();
         for e in Scan::new(self.db.pager(), self.usable, 1, false) {
             let e = e?;
@@ -1007,7 +1010,7 @@ impl<'d> W<'d> {
         Ok(out)
     }
 
-    fn read_row(&self, t: &Table, rowid: i64) -> Result<Option<Vec<Value>>> {
+    pub(super) fn read_row(&self, t: &Table, rowid: i64) -> Result<Option<Vec<Value>>> {
         match Scan::new(self.db.pager(), self.usable, t.root, false).lookup(rowid)? {
             Some(e) => Ok(Some(assemble(t, rowid, record::decode(&e.payload, self.enc)?)?.values)),
             None => Ok(None),
@@ -1033,7 +1036,7 @@ impl<'d> W<'d> {
 
     /// A table's stored record (values in storage order, the rowid column stored as NULL), made
     /// inside its leaf cell's bytes; gives the cell and where the record starts in it.
-    fn record_cell(&self, t: &Table, vals: &[Value], rowid: i64) -> (Vec<u8>, usize) {
+    pub(super) fn record_cell(&self, t: &Table, vals: &[Value], rowid: i64) -> (Vec<u8>, usize) {
         const NULL: Value = Value::Null;
         record::encode_cell(
             t.storage.len(),

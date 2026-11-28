@@ -98,6 +98,8 @@ impl Pair {
             rusqlite::Error::SqliteFailure(_, Some(m)) => m,
             e => e.to_string(),
         });
+        // rusqlite adds where in the statement SQLite stopped: " in <sql> at offset N".
+        let a = a.map_err(|m| m.find(&format!(" in {sql}")).map_or(m.clone(), |i| m[..i].to_string()));
         let b = self.db.execute(sql, &[]).map(|_| ()).map_err(|e| e.to_string().trim_start_matches("SQL error: ").to_string());
         match (&a, &b) {
             (Ok(()), Ok(())) => {}
@@ -109,6 +111,13 @@ impl Pair {
     /// A query must give the same rows on both.
     pub fn same(&self, sql: &str) {
         assert_eq!(rows_sqlite(&self.c, sql), rows_ours(&self.db, sql), "{}: {sql}", self.name);
+    }
+
+    /// A query read by SQLite from both files (for what phai-sql can't query itself, such as
+    /// sqlite_schema).
+    pub fn same_by_sqlite(&self, sql: &str) {
+        let ours = Connection::open(&self.ours).unwrap();
+        assert_eq!(rows_sqlite(&self.c, sql), rows_sqlite(&ours, sql), "{}: {sql}", self.name);
     }
 
     /// Both files hold the same rows; ours passes integrity_check.
