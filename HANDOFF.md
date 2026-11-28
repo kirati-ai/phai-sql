@@ -2522,3 +2522,78 @@ refusals).
 - tests/server.rs's round trip has a trigger now: dumped, loaded back (after the rows, as
   mysqldump orders it), it runs in the copy; the second dump is the same as the first.
 
+## 2026-11-29, morning: where the whole project stands (after the night's work)
+
+For whoever picks this up next, and for the owner, who gave the night ("ทำให้หมดเลย", "ไม่ต้อง
+มาถาม", "ให้ทั้งคืน"). The sections since "2026-11-28, end of the day" have the details. Nothing
+was pushed; every piece is a local commit.
+
+### Done tonight
+
+- **Spilling and `PRAGMA cache_size`** (item 1): a transaction bigger than the cache writes its
+  pages out before the commit, to the file with their originals in the journal or to the WAL as
+  uncommitted frames; savepoints and statements keep what they need in a sub-journal. UPDATE and
+  DELETE keep the rows they pick on disk past temp_memory. **The 100M-row insert in one
+  transaction peaked at 35 MB** (the blueprint's budget: the 8 MB cache + 32 MB), and SQLite's
+  integrity_check of the 6.9 GB file says ok: stage 3's "done when" is met. Soaked, crash tested
+  (with a 10-page cache, plain and encrypted), sqllogictest still 622 of 622.
+- **The dialect contract** (docs/dialect.md, 27 rows) and **stage 5**: phai-dbserver speaks
+  MySQL's protocol; checked with MySQL 8.0's `mysql` and `mysqldump` and PHP 8.2's mysqli and PDO.
+  MySQL's strict mode (lengths, integer ranges, dates, division by zero), ONLY_FULL_GROUP_BY,
+  MySQL's `/`, UPDATE's affected rows, foreign keys enforced, MySQL's error numbers,
+  information_schema, SHOW CREATE TABLE / VIEW / TRIGGER in MySQL's form, and a mysqldump (tables,
+  a view, a trigger, foreign keys) that loads back into an identical database.
+- **Data safety for AI agents** (item 2), all of the blueprint's table but column encryption
+  (which the owner set aside): limits per connection, safe mode with the person's confirmation
+  token, the `_phai_audit` log (through a power cut at every write), `backup_to`, private columns
+  in `_phai_columns` masked for the roles `ai` / `guest` with every other use refused, the tables
+  chosen per AI, the owner's rate-limited exact-match exception, *Share a copy*; and in the
+  server, users with roles and grants.
+- **`COLLATE THAI`** (positioning, "ภาษาไทย"): Thai dictionary order in queries; refused in a
+  stored table or index, since SQLite couldn't check such a file.
+- **Hardening** (item 3): the 13 `unsafe` blocks reviewed (one fix: the DPAPI buffer holding the
+  file key is wiped now); fuzzing for hours on four targets (two new: a hostile journal / -wal
+  beside a good file, and what the server's clients send); two findings on damaged files, fixed.
+
+### For the owner to decide (nothing was decided for you on these)
+
+1. **docs/dialect.md**: every row is a proposal. Its questions at the end: comparing text with
+   numbers (row 14), collation `utf8mb4_bin` until a Thai one (2), `/` giving REAL rather than
+   DECIMAL (4), ENUM sorting as text (8), DECIMAL (25).
+2. **docs/positioning.md**'s two questions (who first, which picture of phai-sql) still stand;
+   they decide what comes after this.
+3. **TLS** (next item below) needs a certificate: making one changes this computer's
+   certificate store, which wasn't done without asking.
+
+### Next, in this order
+
+1. **TLS for the server** (SChannel, as the blueprint says), then the slow salted hash on disk
+   with the full authentication, as MySQL does. Needs: a certificate (a PFX the owner provides,
+   or permission to make a self-signed one in the certificate store).
+2. **The rest of stage 6**: phpMyAdmin 5.2 in Docker (a download: ask), HeidiSQL, DBeaver and
+   phai-data's `wire.rs` (none on this computer); triggers and views in MySQL's form (SHOW CREATE
+   TRIGGER / VIEW; mysqldump of a database with triggers is refused for now).
+3. **Thai** (positioning, "2"): full-text search that splits Thai words; and whether an index may
+   use COLLATE THAI (a file SQLite then can't check: the owner's call).
+4. **Speed of writing**: with the same 8 MB cache phai-sql writes about 1.3 times slower than
+   SQLite (facts.md).
+
+### Checked at the end of the night
+
+- The whole suite: 37 test binaries pass. sqllogictest: 622 of 622 files, 0 wrong. The soak
+  after every change to the pager, the WAL and the B-tree writer. Fuzzing: `file` three hours
+  (two findings, fixed), `sql`, `sidecar` and `mysql` an hour each (none).
+- The suite was last run before the last few server commits (views, triggers, CONCAT's
+  parentheses, COLLATE THAI); those were checked with their own tests (tests/server.rs,
+  tests/thai.rs) and the server's unit tests.
+
+### Things to know
+
+- tests/server.rs needs `D:\DesktopServer\mysql80\bin\mysql.exe`, `mysqldump.exe` and
+  `D:\DesktopServer\php82\php.exe` (or PHAI_MYSQL / PHAI_MYSQLDUMP / PHAI_PHP); without them it
+  skips with a note.
+- `examples/fuzz_seeds.rs` makes the seeds of the `sidecar` and `mysql` fuzz targets.
+- `SOAK_CACHE=10` makes the soak's phai-sql writers spill.
+- The owner's rules still hold: commit locally, push only when asked; ask before downloading;
+  never read MySQL / MariaDB code; RustCrypto only; integrity_check on every file written; the
+  soak after wal.rs, pager.rs or the B-tree writer.

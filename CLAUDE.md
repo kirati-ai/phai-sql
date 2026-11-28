@@ -34,7 +34,9 @@ item, and commit.
   (`Error::Unsupported`). It never does it differently without a word.
 - **Behaviour matches SQLite 3.54.1:** results, error messages, the file. A test runs the same
   statements on both (`tests/common/mod.rs`, `Pair`).
-- **Stage 5 (the MySQL server) is set aside** until the owner asks for it.
+- **Stage 5 (the MySQL server) was started on 2026-11-28 at the owner's word** (`src/server/`,
+  `src/bin/phai-dbserver.rs`). Its SQL follows docs/dialect.md, whose rows are still proposals
+  for the owner to confirm.
 - **Claims are never made without evidence.** When a number looks too good (as the "3 times
   faster writes" did), find out why before writing it down.
 
@@ -49,6 +51,8 @@ item, and commit.
 - **Fuzzing** (nightly toolchain; the MSVC ASan DLL on PATH):
   `cargo +nightly fuzz run --release file fuzz/corpus-run/file fuzz/corpus/file -- -max_total_time=600 -timeout=10 -rss_limit_mb=2048`.
   HANDOFF's "cargo-fuzz, and what it found" has the PATH and how to make the seed corpus.
+- **The server against real MySQL clients:** `tests/server.rs` runs `D:\DesktopServer`'s MySQL 8.0
+  `mysql` / `mysqldump` and PHP 8.2 (mysqli, PDO); skipped with a note when they aren't there.
 - **One query asked of both SQLite and phai-sql:**
   `cargo run --release --example ask -- "<setup sql>" "<query>"`
 - **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
