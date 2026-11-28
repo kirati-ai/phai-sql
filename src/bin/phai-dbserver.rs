@@ -1,7 +1,7 @@
 //! phai-dbserver: a folder of .phdb files served to MySQL's clients.
 //!
 //! ```text
-//! phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64]
+//! phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64] [--log]
 //! phai-dbserver <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
 //! phai-dbserver <folder> --set-password <user> [--role owner|ai|guest]
 //!     (the password from PHAI_PASSWORD, or the first line of stdin)
@@ -67,6 +67,7 @@ fn main() {
             eprintln!("warning: listening on {} lets other computers in, and there is no TLS yet: use a VPN", cfg.addr);
         }
     }
+    cfg.log = args.iter().any(|a| a == "--log");
     if let Some(n) = flag("--max-connections").and_then(|n| n.parse().ok()) {
         cfg.max_connections = n;
     }

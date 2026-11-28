@@ -112,6 +112,8 @@ impl FkAction {
 /// `FOREIGN KEY (columns) REFERENCES parent (parent_columns) ...`, or `REFERENCES` on a column.
 #[derive(Clone, Debug)]
 pub struct ForeignKey {
+    /// `CONSTRAINT name FOREIGN KEY ...`: the name given, if one was.
+    pub name: Option<String>,
     pub columns: Vec<String>,
     pub parent: String,
     /// Empty: the parent's PRIMARY KEY.
@@ -452,7 +454,7 @@ fn references(item: &[Tok], mut k: usize, columns: Vec<String>) -> Result<(Forei
         }
         k += 1;
     }
-    let mut fk = ForeignKey { columns, parent, parent_columns, on_delete: FkAction::NoAction, on_update: FkAction::NoAction, deferred: false };
+    let mut fk = ForeignKey { name: None, columns, parent, parent_columns, on_delete: FkAction::NoAction, on_update: FkAction::NoAction, deferred: false };
     loop {
         if is(item.get(k), "ON") && (is(item.get(k + 1), "DELETE") || is(item.get(k + 1), "UPDATE")) {
             let delete = is(item.get(k + 1), "DELETE");
@@ -607,7 +609,11 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             } else if is(item.get(k), "FOREIGN") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
                 let names: Vec<String> = name_list(item, k + 3)?.into_iter().map(|(n, _)| n).collect();
                 let at = item.iter().position(|t| is(Some(t), "REFERENCES")).ok_or("has FOREIGN KEY without REFERENCES")?;
-                foreign_keys.push(references(item, at, names)?.0);
+                let mut fk = references(item, at, names)?.0;
+                if is(item.first(), "CONSTRAINT") {
+                    fk.name = ident(item.get(1));
+                }
+                foreign_keys.push(fk);
             }
             continue;
         }

@@ -278,3 +278,96 @@ fn php_mysqli_and_pdo() {
     );
     common::integrity(&dir.join("app.phdb"));
 }
+
+/// What phpMyAdmin does: its own SQL export (tables made without keys, then ALTER TABLE adding the
+/// primary keys, indexes, AUTO_INCREMENT and the foreign key) imported through mysqli; then the
+/// counter, the foreign key, MySQL's DIV and SUBSTRING_INDEX, a `db`.`table` name with no database
+/// selected, and the column flags phpMyAdmin finds the key by.
+const PMA: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+$port = (int)$argv[1];
+$m = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+$m->set_charset('utf8mb4');
+$m->query('CREATE DATABASE shop');
+$m->select_db('shop');
+$dump = <<<'SQL'
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
+CREATE TABLE `items` (
+  `id` int NOT NULL,
+  `name` varchar(50) NOT NULL,
+  `price` double NOT NULL,
+  `note` text DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+INSERT INTO `items` (`id`, `name`, `price`, `note`) VALUES
+(1, 'ข้าวผัดกุ้ง', 65.5, NULL),
+(2, 'ต้มยำ', 120, 'เผ็ดน้อย'),
+(4, 'it\'s \"quoted\"', 0, 'back\\slash');
+CREATE TABLE `orders` (
+  `id` int NOT NULL,
+  `item_id` int NOT NULL,
+  `qty` int NOT NULL DEFAULT '1'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+INSERT INTO `orders` (`id`, `item_id`, `qty`) VALUES
+(1, 1, 2),
+(2, 2, 1);
+ALTER TABLE `items`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `items_name` (`name`);
+ALTER TABLE `orders`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `item_id` (`item_id`);
+ALTER TABLE `items`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=8;
+ALTER TABLE `orders`
+  MODIFY `id` int NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
+ALTER TABLE `orders`
+  ADD CONSTRAINT `orders_ibfk_1` FOREIGN KEY (`item_id`) REFERENCES `items` (`id`) ON DELETE CASCADE;
+COMMIT;
+SQL;
+$n = 0;
+if ($m->multi_query($dump)) {
+    do {
+        $n++;
+        if ($r = $m->store_result()) $r->free();
+    } while ($m->more_results() && $m->next_result());
+}
+echo "import ", $n, " ", $m->errno, "\n";
+$m->query("INSERT INTO items (name, price) VALUES ('ชาเย็น', 40)");
+echo "next id ", $m->insert_id, "\n";
+$r = $m->query("INSERT INTO orders (item_id) VALUES (99)");
+echo "fk ", $m->errno, "\n";
+$m->query("DELETE FROM items WHERE id = 1");
+echo "cascade ", $m->query("SELECT count(*) FROM orders")->fetch_row()[0], "\n";
+$row = $m->query("SELECT 7 DIV 2, -7 DIV 2, SUBSTRING_INDEX('a.b.c', '.', 2), SUBSTRING_INDEX('a.b.c', '.', -1)")->fetch_row();
+echo "funcs ", implode('|', $row), "\n";
+$m2 = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+$m2->set_charset('utf8mb4');
+echo "qualified ", $m2->query("SELECT name FROM `shop`.`items` WHERE id = 4")->fetch_row()[0], "\n";
+$r = $m->query("SELECT id, name, note FROM items LIMIT 1");
+foreach ($r->fetch_fields() as $f) {
+    echo "field ", $f->name, " ", $f->table, " ", $f->orgtable, " ", $f->flags & (1 | 2 | 8 | 512), "\n";
+}
+$c = $m->query("SHOW CREATE TABLE orders")->fetch_row()[1];
+echo strpos($c, 'PRIMARY KEY (`id`)') !== false ? "pk" : "no pk", " ", strpos($c, 'CONSTRAINT `orders_ibfk_1` FOREIGN KEY (`item_id`) REFERENCES `items` (`id`) ON DELETE CASCADE') !== false ? "fk" : "no fk", "\n";
+"#;
+
+#[test]
+fn phpmyadmin_import_and_alter() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let (dir, port) = start("pma");
+    let script = dir.join("t.php");
+    std::fs::write(&script, PMA).unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout,
+        "import 13 0\nnext id 8\nfk 1452\ncascade 1\nfuncs 3|-3|a.b|c\nqualified it's \"quoted\"\nfield id items items 515\nfield name items items 9\nfield note items items 0\npk fk\n"
+    );
+    common::integrity(&dir.join("shop.phdb"));
+}

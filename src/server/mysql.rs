@@ -220,6 +220,23 @@ pub(crate) fn split(toks: Vec<Tok>) -> Vec<Vec<Tok>> {
     out
 }
 
+/// Tokens (after the rewrite of strings and names) as MySQL text again: names in backticks,
+/// strings in MySQL's escapes.
+pub(crate) fn mysql_text(toks: &[Tok]) -> String {
+    toks.iter()
+        .map(|t| match t.k {
+            K::Name => format!("`{}`", t.t[1..t.t.len() - 1].replace("\"\"", "\"").replace('`', "``")),
+            K::Str => {
+                let inner = t.t[1..t.t.len() - 1].replace("''", "'");
+                format!("'{}'", inner.replace('\\', "\\\\").replace('\'', "\\'"))
+            }
+            _ => t.t.clone(),
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 pub(crate) fn join(toks: &[Tok]) -> String {
     toks.iter().map(|t| t.t.as_str()).collect::<String>().trim().to_string()
 }
@@ -304,7 +321,28 @@ fn args(t: &[Tok], from: usize, to: usize) -> Vec<Vec<Tok>> {
 
 /// One statement of MySQL's dialect as phai-sql's statements (a CREATE TABLE with indexes
 /// inside becomes several).
+/// `db.table` and `db.table.column` naming the current database: the database part goes (MySQL
+/// allows it anywhere; to SQLite it would be an attached schema). Another database's name stays,
+/// and SQLite then answers that there is no such database: queries across databases aren't
+/// done here.
+pub(crate) fn strip_current_db(mut t: Vec<Tok>, db: Option<&str>) -> Vec<Tok> {
+    let Some(db) = db else { return t };
+    let mut i = 0;
+    while i + 2 < t.len() {
+        let names_db = matches!(t[i].k, K::Word | K::Name) && t[i].t.trim_matches('"').replace("\"\"", "\"").eq_ignore_ascii_case(db);
+        let qualifies = t[i + 1].k == K::Punct && t[i + 1].t == "." && matches!(t[i + 2].k, K::Word | K::Name);
+        let after_dot = i > 0 && t[i - 1].t == ".";
+        if names_db && qualifies && !after_dot {
+            t.drain(i..i + 2);
+            continue;
+        }
+        i += 1;
+    }
+    t
+}
+
 pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
+    let toks = strip_current_db(toks, cx.db);
     let w0 = toks.iter().find(|t| t.k != K::Space).map(|t| t.t.to_ascii_uppercase()).unwrap_or_default();
     let cx = &Ctx { write: matches!(w0.as_str(), "INSERT" | "UPDATE" | "REPLACE"), ..*cx };
     let mut t = expressions(toks, cx)?;
@@ -390,6 +428,58 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
             }
             continue;
         }
+        // MySQL's unary BINARY (compare as bytes): text is compared as bytes here already.
+        if t[i].is("BINARY") {
+            let prev = t[..i].iter().rposition(|x| x.k != K::Space).map(|p| &t[p]);
+            let operator_place = prev.is_none_or(|p| p.k == K::Punct && p.t != ")" || ["SELECT", "BY", "WHERE", "AND", "OR", "NOT", "ON", "DISTINCT", "HAVING", "WHEN", "THEN", "ELSE", "IN", "LIKE", "IS"].iter().any(|w| p.is(w)));
+            let next_ok = next_solid(&t, i + 1).is_some_and(|n| t[n].t != ")" && t[n].t != ",");
+            if operator_place && next_ok {
+                t.remove(i);
+                continue;
+            }
+        }
+        // CHARACTER SET x / CHARSET x inside an expression (CAST(x AS CHAR CHARACTER SET utf8)):
+        // text is UTF-8 here; anything else is refused.
+        if t[i].is("CHARACTER") || t[i].is("CHARSET") {
+            let set = if t[i].is("CHARACTER") { next_solid(&t, i + 1).filter(|&j| t[j].is("SET")) } else { Some(i) };
+            let v = set.and_then(|j| next_solid(&t, j + 1)).and_then(|v| if t[v].t == "=" { next_solid(&t, v + 1) } else { Some(v) });
+            if let Some(v) = v {
+                let name = t[v].t.trim_matches('\'').to_ascii_lowercase();
+                if !(name.starts_with("utf8") || name == "binary") {
+                    return Err(unsupported(format!("CHARACTER SET {name} (only utf8mb4)")));
+                }
+                t.drain(i..=v);
+                continue;
+            }
+        }
+        // CONVERT(x USING utf8mb4): x.
+        if t[i].is("CONVERT") {
+            if let Some(open) = next_solid(&t, i + 1).filter(|&j| t[j].t == "(") {
+                let close = close_of(&t, open)?;
+                if let Some(u) = (open..close).find(|&k| t[k].is("USING")) {
+                    let name = next_solid(&t, u + 1).map(|k| t[k].t.to_ascii_lowercase()).unwrap_or_default();
+                    if !name.starts_with("utf8") {
+                        return Err(unsupported(format!("CONVERT ... USING {name} (only utf8mb4)")));
+                    }
+                    let inner: Vec<Tok> = t[open + 1..u].to_vec();
+                    let mut r = vec![punct("(")];
+                    r.extend(inner);
+                    r.push(punct(")"));
+                    t.splice(i..=close, r);
+                    continue;
+                }
+            }
+        }
+        // COLLATE utf8mb4_bin: BINARY. A case-insensitive one (_ci): NOCASE, which folds only
+        // ASCII letters (docs/dialect.md, 2).
+        if t[i].is("COLLATE") {
+            if let Some(v) = next_solid(&t, i + 1) {
+                let name = t[v].t.trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase();
+                if name.starts_with("utf8") || name == "binary" {
+                    t[v] = word(if name.ends_with("_ci") { "NOCASE" } else { "BINARY" });
+                }
+            }
+        }
         // Query cache hints (mysqldump's SELECT /*!40001 SQL_NO_CACHE */): there is no cache.
         if t[i].is("SQL_NO_CACHE") || t[i].is("SQL_CACHE") {
             t.remove(i);
@@ -398,8 +488,22 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
         if t[i].is("SQL_CALC_FOUND_ROWS") {
             return Err(unsupported("SQL_CALC_FOUND_ROWS"));
         }
+        // a DIV b: MySQL's integer division, truncating toward zero (NULL for a zero divisor), as
+        // CAST(a / b AS INTEGER) does with the real division above.
         if t[i].is("DIV") {
-            return Err(unsupported("DIV (write CAST(a / b AS INTEGER) for integers)"));
+            let ls = operand_start(&t, i).ok_or_else(|| unsupported("DIV whose left side can't be told"))?;
+            let re = operand_end(&t, i + 1)?.ok_or_else(|| unsupported("DIV whose right side can't be told"))?;
+            let left: Vec<Tok> = t[ls..i].to_vec();
+            let right: Vec<Tok> = t[i + 1..re].to_vec();
+            let mut r = vec![word("CAST"), punct("("), punct("(")];
+            r.extend(left);
+            r.extend([punct(")"), sp(), punct("*"), sp(), Tok { k: K::Num, t: "1.0".into() }, sp(), word("/"), sp(), punct("(")]);
+            r.extend(right);
+            r.extend([punct(")"), sp(), word("AS"), sp(), word("INTEGER"), punct(")")]);
+            let n = r.len();
+            t.splice(ls..re, r);
+            i = ls + n;
+            continue;
         }
         if t[i].k == K::Word {
             let call = next_solid(&t, i + 1).filter(|&j| t[j].k == K::Punct && t[j].t == "(");
@@ -501,6 +605,8 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                     "DATABASE" | "SCHEMA" if empty => Some(vec![cx.db.map_or(word("NULL"), lit)]),
                     "USER" | "CURRENT_USER" | "SESSION_USER" | "SYSTEM_USER" if empty => Some(vec![lit(&format!("{}@localhost", cx.user))]),
                     "VERSION" if empty => Some(vec![lit(cx.version)]),
+                    // No roles here: MySQL says NONE when a session has none.
+                    "CURRENT_ROLE" if empty => Some(vec![lit("NONE")]),
                     "CONNECTION_ID" if empty => Some(vec![Tok { k: K::Num, t: cx.conn_id.to_string() }]),
                     "LAST_INSERT_ID" if empty => Some(vec![Tok { k: K::Num, t: cx.last_id.to_string() }]),
                     "RAND" if empty => Some(tokens("((random() & 9007199254740991) / 9007199254740992.0)")?),
@@ -524,6 +630,37 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
         i += 1;
     }
     Ok(t)
+}
+
+/// Where the operand ending just before `i` starts: a parenthesized group (and the function
+/// before it), a (qualified) name, a number, string or parameter.
+fn operand_start(t: &[Tok], i: usize) -> Option<usize> {
+    let mut j = t[..i].iter().rposition(|x| x.k != K::Space)?;
+    if t[j].t == ")" {
+        let mut depth = 0;
+        loop {
+            if t[j].t == ")" {
+                depth += 1;
+            } else if t[j].t == "(" {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            j = j.checked_sub(1)?;
+        }
+        if let Some(f) = t[..j].iter().rposition(|x| x.k != K::Space).filter(|&f| t[f].k == K::Word) {
+            j = f;
+        }
+        return Some(j);
+    }
+    if !matches!(t[j].k, K::Word | K::Name | K::Num | K::Str | K::Param) {
+        return None;
+    }
+    while j >= 2 && t[j - 1].t == "." && matches!(t[j - 2].k, K::Word | K::Name) {
+        j -= 2;
+    }
+    Some(j)
 }
 
 /// Where the operand starting at the first solid token from `i` ends (exclusive): a sign, then a
@@ -909,6 +1046,7 @@ y', "col`1" FROM "t""#]);
         assert_eq!(tr("SELECT f(CONCAT(a + 1, t.c)), -CONCAT(x, y)"), ["SELECT f((a + 1) || t.c), -(x || y)"]);
         assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(name ,'; ') FROM t"]);
         assert_eq!(tr("SELECT 7 / 2, a/b"), ["SELECT 7 * 1.0 / 2, a* 1.0 /b"]);
+        assert_eq!(tr("SELECT (COUNT(x) DIV 100) * 100, -7 DIV 2, t.a DIV t.b FROM t"), ["SELECT (CAST((COUNT(x) ) * 1.0 / ( 100) AS INTEGER)) * 100, -CAST((7 ) * 1.0 / ( 2) AS INTEGER), CAST((t.a ) * 1.0 / ( t.b) AS INTEGER) FROM t"]);
         assert_eq!(tr("UPDATE t SET a = b / (c - 1), d = e / -f.g, h = 1 / sum(x)"), ["UPDATE t SET a = b * 1.0 / phai_nonzero((c - 1)), d = e * 1.0 / phai_nonzero(-f.g), h = 1 * 1.0 / phai_nonzero(sum(x))"]);
         let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
         assert!(translate(split(tokens("SELECT a || b").unwrap()).remove(0), &cx).is_err());
@@ -935,6 +1073,7 @@ y', "col`1" FROM "t""#]);
         assert_eq!(tr("START TRANSACTION; COMMIT WORK"), ["BEGIN", "COMMIT"]);
         assert_eq!(tr("INSERT IGNORE INTO t VALUES (1)"), ["INSERT OR IGNORE INTO t VALUES (1)"]);
         assert_eq!(tr("INSERT INTO t(a, b) VALUES (1, 2) ON DUPLICATE KEY UPDATE b = VALUES(b) + 1"), ["INSERT INTO t(a, b) VALUES (1, 2) ON CONFLICT DO UPDATE SET b = excluded.b + 1"]);
+        assert_eq!(tr("SELECT shop.t.a, `shop`.`t`.b FROM `shop`.`t` JOIN other.u ON 1"), [r#"SELECT t.a, "t".b FROM "t" JOIN other.u ON 1"#]);
         assert_eq!(tr("TRUNCATE TABLE `t`"), [r#"DELETE FROM "t""#, "DELETE FROM sqlite_sequence WHERE name = 't'"]);
         assert_eq!(tr("CREATE TRIGGER x AFTER INSERT ON t FOR EACH ROW BEGIN UPDATE u SET n = n + 1; END; SELECT 1").len(), 2);
     }

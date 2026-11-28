@@ -99,6 +99,7 @@ impl<S: Read + Write> Conn<S> {
             let at = payload.len();
             payload.resize(at + len, 0);
             self.io.read_exact(&mut payload[at..])?;
+            super::stats::add(&super::stats::BYTES_RECEIVED, len as u64 + 4);
             if len < 0xff_ffff {
                 return Ok(payload);
             }
@@ -112,6 +113,7 @@ impl<S: Read + Write> Conn<S> {
             let n = rest.len().min(0xff_ffff);
             self.out.extend_from_slice(&[n as u8, (n >> 8) as u8, (n >> 16) as u8, self.seq]);
             self.out.extend_from_slice(&rest[..n]);
+            super::stats::add(&super::stats::BYTES_SENT, n as u64 + 4);
             self.seq = self.seq.wrapping_add(1);
             rest = &rest[n..];
             if self.out.len() >= 1 << 16 {
@@ -270,6 +272,10 @@ pub(crate) fn eof_packet(status: u16, warnings: u16) -> Vec<u8> {
 pub(crate) struct ColDef {
     pub(crate) schema: String,
     pub(crate) table: String,
+    /// The table's and the column's own names, when the column is a table's (else empty and
+    /// the name).
+    pub(crate) org_table: String,
+    pub(crate) org_name: String,
     pub(crate) name: String,
     pub(crate) ty: u8,
     pub(crate) charset: u16,
@@ -287,7 +293,7 @@ impl ColDef {
             T_NULL => (BINARY, 0, BINARY_FLAG, 0),
             _ => (UTF8MB4_BIN, 1_020, 0, 31),
         };
-        ColDef { schema: String::new(), table: String::new(), name: name.to_string(), ty, charset, length, flags, decimals }
+        ColDef { schema: String::new(), table: String::new(), org_table: String::new(), org_name: name.to_string(), name: name.to_string(), ty, charset, length, flags, decimals }
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -295,9 +301,9 @@ impl ColDef {
         lenenc_str(&mut p, b"def");
         lenenc_str(&mut p, self.schema.as_bytes());
         lenenc_str(&mut p, self.table.as_bytes());
-        lenenc_str(&mut p, self.table.as_bytes());
+        lenenc_str(&mut p, if self.org_table.is_empty() { self.table.as_bytes() } else { self.org_table.as_bytes() });
         lenenc_str(&mut p, self.name.as_bytes());
-        lenenc_str(&mut p, self.name.as_bytes());
+        lenenc_str(&mut p, self.org_name.as_bytes());
         p.push(0x0c);
         p.extend_from_slice(&self.charset.to_le_bytes());
         p.extend_from_slice(&self.length.to_le_bytes());

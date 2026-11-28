@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 
 use super::proto::*;
-use super::{auth, groupby, infoschema, mysql, showcreate, Config, VERSION};
+use super::{auth, groupby, infoschema, mysql, origin, showcreate, Config, VERSION};
 use crate::database::Database;
 use crate::error::Error;
 use crate::schema::Affinity;
@@ -174,6 +174,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
     let role = kept.map_or(auth::UserRole::Guest, |(_, r)| r);
     if !ok {
         // A wrong password costs time, the same for a user that isn't there.
+        super::stats::add(&super::stats::ABORTED_CONNECTS, 1);
         std::thread::sleep(std::time::Duration::from_secs(1));
         let using = if answer.is_empty() { "NO" } else { "YES" };
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'localhost' (using password: {using})")))?;
@@ -208,12 +209,24 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
                 Ok(()) => s.ok(&mut c, 0, 0, false),
                 Err(e) => Err(e),
             },
-            COM_QUERY => s.query(&mut c, &String::from_utf8_lossy(body)),
+            COM_QUERY => {
+                super::stats::add(&super::stats::QUESTIONS, 1);
+                let sql = String::from_utf8_lossy(body).into_owned();
+                if cfg.log {
+                    eprintln!("[{id}] {}", sql.replace('\n', " "));
+                }
+                s.query(&mut c, &sql)
+            }
             COM_FIELD_LIST => s.field_list(&mut c, body),
             COM_STATISTICS => {
-                c.write(format!("Uptime: 1  Threads: 1  Questions: 0  Slow queries: 0  Opens: 0  Open tables: 0  Queries per second avg: 0.000 ({VERSION})").as_bytes()).map_err(io_err)
+                c.write({ use super::stats::*; let up = uptime(); let q = get(&QUESTIONS); format!("Uptime: {up}  Threads: {}  Questions: {q}  Slow queries: 0  Opens: 0  Open tables: 0  Queries per second avg: {:.3}", get(&OPEN), q as f64 / up.max(1) as f64) }.as_bytes()).map_err(io_err)
             }
-            COM_STMT_PREPARE => s.prepare(&mut c, &String::from_utf8_lossy(body)),
+            COM_STMT_PREPARE => {
+                if cfg.log {
+                    eprintln!("[{id}] prepare: {}", String::from_utf8_lossy(body).replace('\n', " "));
+                }
+                s.prepare(&mut c, &String::from_utf8_lossy(body))
+            }
             COM_STMT_EXECUTE => s.execute(&mut c, body),
             COM_STMT_SEND_LONG_DATA => {
                 s.long_data(body);
@@ -257,6 +270,9 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
             _ => Err(MyErr::new(1047, "08S01", "Unknown command")),
         };
         if let Err(e) = r {
+            if cfg.log {
+                eprintln!("[{id}] ERROR {} ({}): {}", e.code, e.state, e.msg);
+            }
             if e.code == 0 {
                 // The connection itself failed.
                 return Err(io::Error::other(e.msg));
@@ -347,6 +363,11 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         ("collation_database", t("utf8mb4_bin")),
         ("collation_server", t("utf8mb4_bin")),
         ("default_storage_engine", t("InnoDB")),
+        ("storage_engine", t("InnoDB")),
+        ("innodb_file_per_table", t("ON")),
+        ("innodb_version", t(VERSION.split('-').next().unwrap_or(VERSION))),
+        // LOAD DATA LOCAL INFILE is refused.
+        ("local_infile", i(0)),
         ("foreign_key_checks", i(1)),
         ("have_ssl", t("DISABLED")),
         ("hostname", t("localhost")),
@@ -485,6 +506,22 @@ impl Session<'_> {
             .collect()
     }
 
+    /// The columns' tables, own names and key flags, where they come straight from a table
+    /// (origin.rs).
+    fn with_origins(&self, db: &Database, sql: &str, mut defs: Vec<ColDef>) -> Vec<ColDef> {
+        if let Some(o) = origin::origins(db, sql, defs.len()) {
+            for (d, o) in defs.iter_mut().zip(o) {
+                if let Some(o) = o {
+                    d.table = o.table;
+                    d.org_table = o.org_table;
+                    d.org_name = o.org_name;
+                    d.flags |= o.flags;
+                }
+            }
+        }
+        defs
+    }
+
     fn header(&self, c: &mut C, defs: &[ColDef]) -> io::Result<()> {
         let mut n = Vec::new();
         lenenc_int(&mut n, defs.len() as u64);
@@ -538,6 +575,22 @@ impl Session<'_> {
     /// One statement: the session's own, or phai-sql's after the rewrite. `binary`: the
     /// parameters of a prepared statement, whose rows go in the binary protocol.
     fn one(&mut self, c: &mut C, st: Vec<mysql::Tok>, more: bool, binary: Option<&[Value]>) -> R<()> {
+        // No database selected, and the statement names one (`shop`.`items`): it runs on that
+        // database, and the session is left with none, as MySQL resolves `db.table` without USE.
+        if self.db.is_none() && self.db_name.is_none() {
+            let named = st.windows(3).find_map(|w| {
+                let n = w[0].t.trim_matches('"').to_string();
+                (matches!(w[0].k, mysql::K::Word | mysql::K::Name) && w[1].t == "." && matches!(w[2].k, mysql::K::Word | mysql::K::Name) && !n.eq_ignore_ascii_case("information_schema") && !n.eq_ignore_ascii_case("mysql") && db_file(&self.cfg.dir, &n).is_ok_and(|p| p.exists())).then_some(n)
+            });
+            if let Some(n) = named {
+                self.use_db(&n)?;
+                let r = self.one(c, st, more, binary);
+                self.db = None;
+                self.db_name = None;
+                return r;
+            }
+        }
+        let st = mysql::strip_current_db(st, self.db_name.as_deref());
         let w = mysql::words(&st);
         let w0 = w.first().map(String::as_str).unwrap_or("");
         let w1 = w.get(1).map(String::as_str).unwrap_or("");
@@ -562,6 +615,12 @@ impl Session<'_> {
                 _ => {}
             }
         }
+        // The `mysql` schema (users, grants): there is none here; MySQL answers a user without the
+        // right to read it with 1142, which clients expect and take as "no such rights".
+        if st.windows(3).any(|w| (w[0].k == mysql::K::Word || w[0].k == mysql::K::Name) && w[0].t.trim_matches('"').eq_ignore_ascii_case("mysql") && w[1].t == "." && matches!(w[2].k, mysql::K::Word | mysql::K::Name)) {
+            let table = st.windows(3).find(|w| w[0].t.trim_matches('"').eq_ignore_ascii_case("mysql") && w[1].t == ".").map(|w| w[2].t.trim_matches('"').to_string()).unwrap_or_default();
+            return Err(MyErr::new(1142, "42000", format!("SELECT command denied to user '{}'@'localhost' for table '{table}'", self.user)));
+        }
         // information_schema: the statement runs on its tables, made now (infoschema.rs).
         let names_it = |t: &mysql::Tok| (t.k == mysql::K::Word || t.k == mysql::K::Name) && t.t.trim_matches('"').eq_ignore_ascii_case("information_schema");
         let in_info = self.db_name.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("information_schema"));
@@ -582,28 +641,84 @@ impl Session<'_> {
             if sqls.len() != 1 || !matches!(first.as_str(), "SELECT" | "WITH") {
                 return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}' to database 'information_schema'", self.user)));
             }
-            let info = infoschema::build(&self.cfg.dir).map_err(|e| mysql_error(&e, None))?;
+            let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
             return self.rows(c, &info, &sqls[0], binary.unwrap_or(&[]), more, binary.is_some(), Some("information_schema"));
+        }
+        // MySQL's ALTER TABLE forms SQLite has no statement for (alter.rs).
+        if mysql::words(&st).first().is_some_and(|w| w == "ALTER") {
+            let dbname = self.db_name.clone();
+            let db = self.need_db()?;
+            if let Some(stmts) = super::alter::plan(db, &st).map_err(|e| mysql_error(&e, dbname.as_deref()))? {
+                return self.run_alter(c, &stmts, more);
+            }
         }
         let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
         let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         self.engine(c, &sqls, more, binary)
     }
 
+    /// An ALTER TABLE planned by alter.rs: after MySQL's implicit commit, in a transaction of its
+    /// own, with foreign keys off while a table is rebuilt (dropping the old table must not
+    /// cascade into its children), as SQLite's procedure for it says.
+    fn run_alter(&mut self, c: &mut C, stmts: &[String], more: bool) -> R<()> {
+        let dbname = self.db_name.clone();
+        let db = self.need_db()?;
+        let err = |e: Error| mysql_error(&e, dbname.as_deref());
+        if db.in_explicit() {
+            db.execute("COMMIT", &[]).map_err(err)?;
+        }
+        let rebuild = stmts.iter().any(|s| s.contains("_phai_rebuild_"));
+        let fk_was = db.query("PRAGMA foreign_keys", &[]).ok().and_then(|r| r.rows.first().map(|r| r[0] == Value::Integer(1))).unwrap_or(false);
+        if rebuild && fk_was {
+            db.execute("PRAGMA foreign_keys = OFF", &[]).map_err(err)?;
+        }
+        let r = (|| -> crate::error::Result<()> {
+            db.execute("BEGIN", &[])?;
+            for s in stmts {
+                if let Err(e) = db.execute(s, &[]) {
+                    let _ = db.execute("ROLLBACK", &[]);
+                    return Err(e);
+                }
+            }
+            db.execute("COMMIT", &[])?;
+            Ok(())
+        })();
+        if rebuild && fk_was {
+            let _ = db.execute("PRAGMA foreign_keys = ON", &[]);
+        }
+        r.map_err(err)?;
+        self.ok(c, 0, 0, more)
+    }
+
     /// Runs rewritten statements on the database: rows, or an OK with the rows changed.
     fn engine(&mut self, c: &mut C, sqls: &[String], more: bool, binary: Option<&[Value]>) -> R<()> {
         let dbname = self.db_name.clone();
         let first = sqls[0].split_whitespace().next().unwrap_or("").to_ascii_uppercase();
-        if self.db.is_none() && first == "SELECT" && self.scratch.is_none() {
+        // A SELECT that reads no table (SELECT DATABASE(), SELECT 1): worked out in memory, so
+        // it never waits on the file's locks.
+        let tableless = first == "SELECT" && sqls.len() == 1 && matches!(crate::sql::parser::parse(&sqls[0]), Ok(crate::sql::ast::Stmt::Select(ref s)) if s.rest.is_empty() && s.with.is_empty() && matches!(&s.first, crate::sql::ast::Core::Select { from: None, .. }) && !sqls[0].to_ascii_uppercase()[6..].contains("SELECT"));
+        if (self.db.is_none() || tableless) && first == "SELECT" && self.scratch.is_none() {
             self.scratch = Some(Database::in_memory().map_err(|e| mysql_error(&e, None))?);
         }
         let db = match (&self.db, &self.scratch) {
+            (_, Some(m)) if tableless => m,
             (Some(d), _) => d,
             (None, Some(m)) if first == "SELECT" => m,
             _ => return Err(MyErr::new(1046, "3D000", "No database selected")),
         };
         let control = matches!(first.as_str(), "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE");
-        if !self.autocommit && !control && !db.in_explicit() {
+        // DDL commits the transaction open first, as MySQL's implicit commit does (and isn't
+        // undone by a later ROLLBACK, there as here); it runs on its own.
+        let ddl = matches!(first.as_str(), "CREATE" | "ALTER" | "DROP" | "RENAME") || (first == "DELETE" && sqls.len() == 2 && sqls[1].contains("sqlite_sequence"));
+        // COMMIT or ROLLBACK with no transaction open: nothing to do, as in MySQL (SQLite calls
+        // it an error).
+        if matches!(first.as_str(), "COMMIT" | "ROLLBACK") && sqls.len() == 1 && sqls[0].split_whitespace().count() == 1 && !db.in_explicit() {
+            return self.ok(c, 0, 0, more);
+        }
+        if ddl && db.in_explicit() {
+            db.execute("COMMIT", &[]).map_err(|e| mysql_error(&e, dbname.as_deref()))?;
+        }
+        if !self.autocommit && !control && !ddl && !db.in_explicit() {
             // autocommit = 0: every statement is inside a transaction, which COMMIT ends.
             db.execute("BEGIN", &[]).map_err(|e| mysql_error(&e, dbname.as_deref()))?;
         }
@@ -657,7 +772,7 @@ impl Session<'_> {
         let mut failed: Option<MyErr> = None;
         let r = db.query_each(sql, params, &mut |row| {
             if defs.is_none() {
-                let d = self.defs(&cols, Some(row));
+                let d = self.with_origins(db, sql, self.defs(&cols, Some(row)));
                 if let Err(e) = self.header(c, &d) {
                     failed = Some(io_err(e));
                     return false;
@@ -680,7 +795,7 @@ impl Session<'_> {
             return Err(mysql_error(&e, dbname));
         }
         if defs.is_none() {
-            self.header(c, &self.defs(&cols, None)).map_err(io_err)?;
+            self.header(c, &self.with_origins(db, sql, self.defs(&cols, None))).map_err(io_err)?;
         }
         self.end_rows(c, more).map_err(io_err)
     }
@@ -887,10 +1002,42 @@ impl Session<'_> {
                 self.send_rows(c, &["Database"], rows, more)
             }
             "TABLES" if self.db_name.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("information_schema")) => {
-                let info = infoschema::build(&self.cfg.dir).map_err(|e| mysql_error(&e, None))?;
+                let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
                 let rows = info.tables().iter().filter(|t| keep(&t.name)).map(|t| vec![t_(&t.name)]).collect();
                 self.send_rows(c, &["Tables_in_information_schema"], rows, more)
             }
+            "TABLES" if matches!(at(k + 1), "FROM" | "IN") => {
+                // Another database's tables: it is opened to read them, and left as it was.
+                let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                if name.eq_ignore_ascii_case("information_schema") {
+                    let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+                    let rows = info.tables().iter().filter(|t| keep(&t.name)).map(|t| if full { vec![t_(&t.name), t_("SYSTEM VIEW")] } else { vec![t_(&t.name)] }).collect();
+                    return if full { self.send_rows(c, &["Tables_in_information_schema", "Table_type"], rows, more) } else { self.send_rows(c, &["Tables_in_information_schema"], rows, more) };
+                }
+                let path = db_file(&self.cfg.dir, &name)?;
+                if !path.exists() {
+                    return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
+                }
+                let other = Database::open(&path).map_err(|e| mysql_error(&e, Some(&name)))?;
+                let mut rows = Vec::new();
+                for tb in other.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name)) {
+                    rows.push(if full { vec![t(&tb.name), t("BASE TABLE")] } else { vec![t(&tb.name)] });
+                }
+                for v in other.views().iter().filter(|v| keep(&v.name)) {
+                    rows.push(if full { vec![t(&v.name), t("VIEW")] } else { vec![t(&v.name)] });
+                }
+                let col = format!("Tables_in_{name}");
+                if full {
+                    self.send_rows(c, &[&col, "Table_type"], rows, more)
+                } else {
+                    self.send_rows(c, &[&col], rows, more)
+                }
+            }
+            "BINARY" if at(k + 1) == "LOGS" => Err(MyErr::new(1381, "HY000", "You are not using binary logging")),
+            // No binary log, no replication: empty, as MySQL answers then.
+            "MASTER" | "BINARY" if at(k + 1) == "STATUS" || at(k + 2) == "STATUS" => self.send_rows(c, &["File", "Position", "Binlog_Do_DB", "Binlog_Ignore_DB", "Executed_Gtid_Set"], Vec::new(), more),
+            "SLAVE" | "REPLICA" if at(k + 1) == "STATUS" => self.send_rows(c, &["Slave_IO_State", "Master_Host", "Master_User", "Master_Port"], Vec::new(), more),
+            "SLAVE" | "REPLICA" if matches!(at(k + 1), "HOSTS") => self.send_rows(c, &["Server_id", "Host", "Port", "Master_id", "Slave_UUID"], Vec::new(), more),
             "TABLES" => {
                 let db = self.need_db()?;
                 let mut rows = Vec::new();
@@ -992,11 +1139,36 @@ impl Session<'_> {
                 self.send_rows(c, &["Variable_name", "Value"], rows, more)
             }
             "STATUS" => {
-                let rows = [("Threads_connected", "1"), ("Uptime", "1")].iter().filter(|(n, _)| keep(n)).map(|(n, v)| vec![t(n), t(v)]).collect();
+                // Counted by the server since it started; what phai-sql has no counterpart for
+                // (MyISAM's key cache and the like) is 0.
+                use super::stats::*;
+                let n = |v: u64| v.to_string();
+                let rows: Vec<(&str, String)> = vec![
+                    ("Aborted_clients", n(0)),
+                    ("Aborted_connects", n(get(&ABORTED_CONNECTS))),
+                    ("Bytes_received", n(get(&BYTES_RECEIVED))),
+                    ("Bytes_sent", n(get(&BYTES_SENT))),
+                    ("Connections", n(get(&CONNECTIONS))),
+                    ("Key_blocks_unused", n(0)),
+                    ("Key_blocks_used", n(0)),
+                    ("Key_read_requests", n(0)),
+                    ("Key_reads", n(0)),
+                    ("Key_write_requests", n(0)),
+                    ("Key_writes", n(0)),
+                    ("Max_used_connections", n(get(&MAX_OPEN))),
+                    ("Questions", n(get(&QUESTIONS))),
+                    ("Queries", n(get(&QUESTIONS))),
+                    ("Threads_connected", n(get(&OPEN))),
+                    ("Threads_created", n(get(&CONNECTIONS))),
+                    ("Threads_running", n(1)),
+                    ("Uptime", n(uptime())),
+                    ("Uptime_since_flush_status", n(uptime())),
+                ];
+                let rows = rows.into_iter().filter(|(k, _)| keep(k)).map(|(k, v)| vec![t(k), t(&v)]).collect();
                 self.send_rows(c, &["Variable_name", "Value"], rows, more)
             }
             "WARNINGS" | "ERRORS" => self.send_rows(c, &["Level", "Code", "Message"], Vec::new(), more),
-            "ENGINES" => self.send_rows(c, &["Engine", "Support", "Comment", "Transactions", "XA", "Savepoints"], vec![vec![t("InnoDB"), t("DEFAULT"), t("phai-sql: SQLite's file format, transactional"), t("YES"), t("NO"), t("YES")]], more),
+            "ENGINES" | "STORAGE" => self.send_rows(c, &["Engine", "Support", "Comment", "Transactions", "XA", "Savepoints"], vec![vec![t("InnoDB"), t("DEFAULT"), t("phai-sql: SQLite's file format, transactional"), t("YES"), t("NO"), t("YES")]], more),
             "CHARSET" | "CHARACTER" => self.send_rows(c, &["Charset", "Description", "Default collation", "Maxlen"], vec![vec![t("utf8mb4"), t("UTF-8 Unicode"), t("utf8mb4_bin"), Value::Integer(4)]], more),
             "COLLATION" => self.send_rows(c, &["Collation", "Charset", "Id", "Default", "Compiled", "Sortlen", "Pad_attribute"], vec![vec![t("utf8mb4_bin"), t("utf8mb4"), Value::Integer(46), t("Yes"), t("Yes"), Value::Integer(1), t("NO PAD")]], more),
             "GRANTS" => self.send_rows(c, &[&format!("Grants for {}@%", self.user)], vec![vec![t(&format!("GRANT ALL PRIVILEGES ON *.* TO `{}`@`%`", self.user))]], more),

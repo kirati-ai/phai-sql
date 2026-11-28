@@ -330,7 +330,7 @@ pub(crate) fn mysql_create(db: &Database, t: &Table) -> Result<String> {
         let to: Vec<String> = if fk.parent_columns.is_empty() { db.table(&fk.parent).map(|p| if p.primary_key.is_empty() { p.rowid_alias.map(|a| vec![p.columns[a].name.clone()]).unwrap_or_default() } else { p.primary_key.clone() }).unwrap_or_default() } else { fk.parent_columns.clone() };
         let mut s = format!(
             "  CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({})",
-            bq(&format!("{}_ibfk_{}", t.name, n + 1)),
+            bq(&fk.name.clone().unwrap_or_else(|| format!("{}_ibfk_{}", t.name, n + 1))),
             fk.columns.iter().map(|c| bq(c)).collect::<Vec<_>>().join(","),
             bq(&fk.parent),
             to.iter().map(|c| bq(c)).collect::<Vec<_>>().join(",")

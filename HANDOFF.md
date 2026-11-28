@@ -2597,3 +2597,92 @@ was pushed; every piece is a local commit.
 - The owner's rules still hold: commit locally, push only when asked; ask before downloading;
   never read MySQL / MariaDB code; RustCrypto only; integrity_check on every file written; the
   soak after wal.rs, pager.rs or the B-tree writer.
+
+## 2026-11-29, day: phpMyAdmin 5.2.3 against phai-dbserver (stage 6)
+
+The owner pointed at `D:\DesktopServer\www\phpmyadmin` (5.2.3, already on this computer: no
+download). Its own config.inc.php points at the owner's real MySQL and was not touched: a copy
+was run under `php -S` on 127.0.0.1:8089 with cookie login to phai-dbserver on port 3307
+(`--log`), driven through the browser pane.
+
+### What works now (each tried through phpMyAdmin's pages)
+
+- Logging in; the database list; creating a database; the table designer (a column with A_I
+  becomes the PRIMARY KEY with AUTO_INCREMENT); the structure page with its indexes; inserting
+  (Thai); browsing with Edit / Copy / Delete per row; editing; deleting; search (Thai with
+  LIKE); the SQL box; export as SQL and CSV; **importing phpMyAdmin's own SQL export** into a new
+  database ("Import has been successfully finished, 15 queries executed"): the copy is the same
+  as the first, and SQLite's integrity_check is ok on both.
+- Every other page of the sweep (server status, variables, engines, plugins, collations,
+  routines, events, triggers, operations, relation view, zoom search, find and replace, the
+  designer, the multi-table query) renders with no error. What the log still shows is
+  phpMyAdmin looking for its own configuration database (`phpmyadmin`, not set up) and for
+  `mysql.user` (refused with 1142; the privileges page then says "No Privileges").
+
+### What was needed, as MySQL does it
+
+- **ALTER TABLE in MySQL's forms** (`src/server/alter.rs`, docs/dialect.md row 29). phpMyAdmin's
+  dump makes each table without keys, inserts its rows, then `ADD PRIMARY KEY`, `ADD KEY`,
+  `MODIFY ... AUTO_INCREMENT, AUTO_INCREMENT=8`, `ADD CONSTRAINT ... FOREIGN KEY`. What changes a
+  table's definition rebuilds it as SQLite's lang_altertable.html says (new table from the MySQL
+  definition SHOW CREATE gives, rows copied, old dropped, new renamed, indexes made again), in one
+  transaction with foreign keys off around it; a row the new definition refuses fails the whole
+  statement and nothing changes. Keys and indexes become CREATE INDEX; `AUTO_INCREMENT = n` sets
+  sqlite_sequence. CHANGE renaming a column carries the rename into the table's own keys and
+  foreign keys. Refused (Unsupported): FIRST / AFTER, a table with triggers, a TEMPORARY table,
+  renaming a column another table's foreign key points at, FULLTEXT / SPATIAL.
+- **Foreign keys keep their names**: `CONSTRAINT fk1 FOREIGN KEY` is now read into the schema
+  (`ForeignKey::name`), SHOW CREATE TABLE gives it back, and `DROP FOREIGN KEY fk1` finds it;
+  only an unnamed one is shown as `t_ibfk_n`, as MySQL names it.
+- **DDL commits first** (row 28): MySQL's implicit commit. `COMMIT` / `ROLLBACK` with nothing
+  open does nothing.
+- **Column origins** (`src/server/origin.rs`): a SELECT from one table sends each column's
+  `table`, `org_table`, `org_name` and the key flags (PRI_KEY, UNIQUE_KEY, MULTIPLE_KEY,
+  AUTO_INCREMENT, NOT_NULL). phpMyAdmin finds the row to edit or delete by them; without them it
+  offered no Edit links.
+- **Names in `db`.`table` form** (row 30): the current database's name is dropped; with none
+  selected, a statement naming one database uses it for that statement (phpMyAdmin's search runs
+  `SELECT ... FROM shop.items` with no database selected).
+- **Functions and syntax phpMyAdmin sends**: `DIV` (row 4), `SUBSTRING_INDEX` (MySQL's meaning,
+  in src/sql/func.rs), `CURRENT_ROLE()`, a unary `BINARY`, `CHARACTER SET` / `CHARSET` in an
+  expression, `CONVERT(x USING utf8mb4)`, `COLLATE utf8mb4_*_ci` / `_bin` (row 2).
+- **SHOW and information_schema**: SHOW TABLES FROM db (1049 if unknown), SHOW BINARY LOGS
+  (1381, there is no binary log), SHOW MASTER / REPLICA STATUS (empty), SHOW STORAGE ENGINES;
+  information_schema's USER_PRIVILEGES and the other privilege tables, PROCESSLIST, FILES,
+  COLUMN_STATISTICS, PLUGINS, and ROUTINES / EVENTS with all of MySQL 8's columns (empty: there
+  are none). `@@innodb_version`, `@@local_infile` (0: LOAD DATA LOCAL is refused).
+- **SHOW GLOBAL STATUS counts for real**: connections, the most open at once, failed logins,
+  questions, bytes received and sent, uptime; COM_STATISTICS the same. What phai-sql has no
+  counter for (MyISAM's key cache) is 0.
+
+### Not done, and why
+
+- **The advisor page** (server status, Advisor) still lists its rules as failing: they read
+  about 20 counters phai-sql doesn't keep (sort passes, handler reads, the query cache, slow
+  queries). Making them up as 0 would give advice on numbers that aren't true, so they're left out.
+- **The privileges page** reads `mysql.user`, which phai-sql doesn't have (users live in
+  `_phai_users`); refused with 1142. A `mysql.user` built from phai-sql's users, as
+  information_schema is, would make it work.
+- **The structure page shows `integer` for `id`**, not `int`: the column made with
+  AUTO_INCREMENT is stored as SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT`, and SHOW COLUMNS
+  gives the type stored. Cosmetic; SHOW CREATE TABLE gives `int`.
+- **Four lock-wait timeouts (1205) seen once**, on `SELECT DATABASE()` during phpMyAdmin's
+  import into a database made a moment before. Not reproduced since, by the `mysql` command or by
+  a PHP script with two connections doing what phpMyAdmin did (scratch race.php). A SELECT with no
+  table now runs on an in-memory database, which takes no lock on the file, so this statement
+  can't wait any more; the cause is not known. If a 1205 comes back, `--log` shows each
+  connection's statements in order.
+- phpMyAdmin's configuration storage (bookmarks, tracking, the designer's saved pages) needs its
+  `phpmyadmin` database made from its create_tables.sql; not tried.
+
+### Tests
+
+- tests/server.rs `phpmyadmin_import_and_alter`: phpMyAdmin's export form imported through
+  mysqli's multi_query, then the next id after `AUTO_INCREMENT=8`, a foreign key refused (1452)
+  and cascading, `DIV` and `SUBSTRING_INDEX`, a `shop`.`items` name with no database selected,
+  the column flags, SHOW CREATE TABLE's key and foreign key; integrity_check on the file.
+- src/server/alter.rs: a duplicate key leaves the table as it was; ADD CONSTRAINT, CHANGE (the
+  name and the foreign key follow), DROP FOREIGN KEY by its name; what is refused.
+- src/server/mysql.rs: DIV, and the database name dropped from names.
+- Checked: the whole suite (38 test binaries) passes; sqllogictest 622 of 622 files, 0 wrong.
+  No change to the pager, the WAL or the B-tree writer, so no soak.

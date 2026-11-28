@@ -16,11 +16,13 @@
 //! second. Not yet: TLS (so the password's proof travels in the clear; use it on this computer
 //! or over a VPN only).
 
+mod alter;
 mod auth;
 mod groupby;
 mod infoschema;
 mod showcreate;
 mod mysql;
+mod origin;
 mod proto;
 mod session;
 
@@ -31,6 +33,34 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use auth::{grant, set_password, set_user, UserRole};
+
+/// What SHOW GLOBAL STATUS reports, counted by the server since it started.
+pub(crate) mod stats {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    pub(crate) static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static OPEN: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static MAX_OPEN: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static ABORTED_CONNECTS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static QUESTIONS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static BYTES_RECEIVED: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static BYTES_SENT: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
+
+    pub(crate) fn add(c: &AtomicU64, n: u64) {
+        c.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub(crate) fn get(c: &AtomicU64) -> u64 {
+        c.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn uptime() -> u64 {
+        STARTED.get().map_or(0, |s| s.elapsed().as_secs())
+    }
+}
 
 /// The version string clients see: it names the engine, and the guide never calls it MySQL.
 pub const VERSION: &str = "8.0.0-phai-sql-0.1";
@@ -47,6 +77,8 @@ pub struct Config {
     pub login_timeout: Duration,
     /// A connection idle this long is closed (MySQL's wait_timeout, 8 hours).
     pub idle_timeout: Duration,
+    /// Each statement and each error written to stderr (`--log`), to see what a client asks.
+    pub log: bool,
 }
 
 impl Config {
@@ -57,6 +89,7 @@ impl Config {
             max_connections: 64,
             login_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(8 * 3600),
+            log: false,
         }
     }
 }
@@ -84,6 +117,7 @@ impl Server {
 
     /// Accepts connections until the listener fails, each on a thread of its own.
     pub fn run(self) -> std::io::Result<()> {
+        let _ = stats::STARTED.set(std::time::Instant::now());
         for stream in self.listener.incoming() {
             let stream = match stream {
                 Ok(s) => s,
@@ -96,9 +130,14 @@ impl Server {
                 continue;
             }
             let (cfg, open) = (self.cfg.clone(), self.open.clone());
+            stats::add(&stats::CONNECTIONS, 1);
+            let now = stats::get(&stats::OPEN) + 1;
+            stats::OPEN.store(now, Ordering::Relaxed);
+            stats::MAX_OPEN.fetch_max(now, Ordering::Relaxed);
             std::thread::spawn(move || {
                 let _ = session::serve(stream, &cfg, id);
                 open.fetch_sub(1, Ordering::SeqCst);
+                stats::OPEN.fetch_sub(1, Ordering::Relaxed);
             });
         }
         Ok(())
