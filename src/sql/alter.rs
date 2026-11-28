@@ -27,7 +27,7 @@ use crate::value::Value;
 
 /// What a schema rewrite does with one sqlite_schema row (type, name, tbl_name, sql): its new
 /// name, tbl_name and sql, or None to leave it.
-type SchemaEdit = dyn Fn(&str, &str, &str, Option<&str>) -> Result<Option<(String, String, Option<String>)>>;
+type SchemaEdit<'a> = dyn Fn(&str, &str, &str, Option<&str>) -> Result<Option<(String, String, Option<String>)>> + 'a;
 
 fn sql_err(s: impl Into<String>) -> Error {
     Error::Sql(s.into())
@@ -181,7 +181,7 @@ impl W<'_> {
 
     /// Each sqlite_schema row, given to `f` (type, name, tbl_name, sql), written back if `f`
     /// changed it.
-    fn rewrite_schema(&self, f: &SchemaEdit) -> Result<()> {
+    fn rewrite_schema(&self, f: &SchemaEdit<'_>) -> Result<()> {
         let st = self.tree(1, false);
         for (rowid, mut v) in self.schema_rows()? {
             let text = |i: usize| match v.get(i) {
