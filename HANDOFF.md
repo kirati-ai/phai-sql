@@ -1989,3 +1989,85 @@ bundle SQLite 3.54.1 (2026-10-16, the newest release); before, it was 3.46.0.
   - phai-sql holds every page a transaction changes in memory until COMMIT, while SQLite
     spills to the file. **Next for writing:** spill dirty pages (and `PRAGMA cache_size`), then
     the 100M-row run of stage 3's "done when".
+
+## 2026-11-28, end of the day: where the whole project stands
+
+A summary for whoever picks this up next. Each section above has the details. The last commit
+is 1cc2a6c, pushed to GitHub `main`, and there are no uncommitted changes.
+
+### Stages of docs/blueprint.md
+
+| Stage | State | Still open |
+|---|---|---|
+| 1 Reading any SQLite file | Done | nothing |
+| 2 SQL that reads | Features done; sqllogictest passes in full; fuzzed | fuzz for hours (minutes so far); Studio browsing a .phdb (outside this repo) |
+| 3 Writing, rollback journal | Features done; crash tests pass | **a transaction holds every page it changes in memory until COMMIT**, so the 100M-row run within the memory budget doesn't pass yet: needs spilling |
+| 4 WAL, more than one user | Done on Windows | unix locks are written but have never been run |
+| 4.5 Encryption | Done | nothing |
+| Data safety for AI agents (stages 2-3 in the blueprint) | **Not started** | safe mode, `_phai_audit`, `_phai_columns` labels and masking, per-connection row/time/memory limits, `backup_to` |
+| 5 MySQL server, 6 phpMyAdmin | Set aside, as the owner asked | not started |
+
+### Correctness, against SQLite 3.54.1 (the newest release)
+
+- All 32 test binaries pass: the 31 test files run against SQLite, plus the unit tests.
+- sqllogictest: 622 of 622 files, 5,729,093 queries and 210,786 statements, 0 wrong.
+- Soak (10 minutes, phai-sql and SQLite on one file, rollback and WAL) and the crash tests
+  pass.
+
+### Speed at 10 million rows (docs/facts.md has the tables, machine and caveats)
+
+- **Reading:** about as fast as SQLite. Lookups through an index and count(*) take about half
+  the time, partly because plans are kept; full scans are within ±0.2.
+- **Writing:** with the same memory, SQLite is about 1.6 to 1.8 times faster and peaks at half
+  the RAM: 42 s and 677 MB against 75 s and 1,383 MB for 10M inserts in one transaction. The
+  "3 times faster" seen with equal caches comes only from holding the transaction in memory.
+  Don't publish it.
+
+### Done today, 2026-11-28 (the sections above)
+
+- **SQL features:** sqlite_schema and the introspection pragmas; math functions; generated
+  columns; window functions; triggers.
+- **Checking:** PRAGMA integrity_check / quick_check of our own.
+- **Storage:** journal_mode TRUNCATE / PERSIST / MEMORY / OFF.
+- **Test tools:** sqllogictest with its runner; join reordering, `f(ALL x)`, joins in
+  parentheses and REINDEX, all found by it; cargo-fuzz, whose 4 findings on damaged files are
+  fixed.
+- **Referee and docs:** the referee moved to SQLite 3.54.1, with its REAL-to-text conversion
+  ported; a fair write benchmark; `docs/facts.md` for the website phai-sql.monrak.net.
+
+### Rough share done (judgment, not measurement)
+
+- Core, stages 1 to 4.5: about 90%.
+- SQLite behaviour that ordinary programs use: about 90%. All of SQLite: about 70 to 75%. Still
+  missing: ATTACH, EXPLAIN QUERY PLAN, ANALYZE, virtual tables (FTS5, R-Tree), triggers on
+  WITHOUT ROWID tables, ALTER TABLE on a table with triggers, windows in compound SELECTs,
+  VACUUM of auto-vacuum / UTF-16 / encrypted files.
+- The whole blueprint: about 45%. Most of what is missing is the AI data safety and stages 5-6.
+
+### Next, in this order
+
+1. **Spilling and `PRAGMA cache_size`.** Changed pages are written out (to the journal and the
+   file, as SQLite does) when the cache is full, so a transaction's memory stays bounded. Then
+   the 100M-row run of stage 3. This changes the pager, so the soak and the crash tests must
+   run again.
+2. **Data safety for AI agents.** The blueprint's "AI agents and private data" table. SQLite
+   has none of it, so it is phai-sql's own selling point.
+3. **Hardening.** Review the 13 `unsafe` blocks (storage.rs, keyslots.rs, datetime.rs); fuzz
+   for hours; add a fuzz target for the WAL and the journal.
+
+### Things to know
+
+- **sqllogictest's corpus** is in `D:\Project.Rust\sqllogictest-dl`, outside the repo. Run it
+  with `cargo run --release --example slt -- D:\Project.Rust\sqllogictest-dl\src\sqllogictest-master\test`.
+- **Fuzzing** needs the nightly toolchain and the MSVC ASan DLL on PATH (see "cargo-fuzz, and
+  what it found"). The seed corpus isn't in git (`fuzz/.gitignore`); it is made from the test
+  files and sqllogictest.
+- **`examples/ask.rs`** asks one query of the bundled SQLite and of phai-sql side by side, the
+  quickest way to see a difference.
+- The owner's rules still hold:
+  - commit locally, and push only when asked;
+  - never read MySQL/MariaDB (GPL) code;
+  - cryptography from RustCrypto only;
+  - every file written must pass integrity_check;
+  - run the 10-minute soak after changes to wal.rs, pager.rs or the B-tree writer;
+  - ask before downloading.
