@@ -25,7 +25,7 @@ getrandom = "0.2"
 
 # File locks as SQLite takes them, so SQLite and phai-sql can use one file at once.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security_Cryptography", "Win32_System_Time"] }
 
 # The same locks on unix, through fcntl (open-file-description locks on Linux).
 [target.'cfg(unix)'.dependencies]

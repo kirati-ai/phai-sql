@@ -1,6 +1,6 @@
 //! date(), time(), datetime(), julianday(), unixepoch() and strftime(), with SQLite's
 //! modifiers (sqlite.org/lang_datefunc.html). Times are kept as milliseconds of Julian day, as
-//! SQLite keeps them. 'localtime' and 'utc' need the time zone and are refused for now.
+//! SQLite keeps them. 'localtime' and 'utc' use the computer's time zone, as SQLite's do.
 
 use super::convert::{text_as_number, to_real, to_text};
 use crate::error::{Error, Result};
@@ -17,6 +17,78 @@ struct Dt {
     /// The input was a bare number, so 'unixepoch' may reinterpret it.
     raw: Option<f64>,
     subsec: bool,
+    /// Known to be UTC ('now', or after 'utc'), or local (after 'localtime'): the same modifier
+    /// again changes nothing, as in SQLite.
+    utc: bool,
+    local: bool,
+}
+
+/// The local time zone's offset east of UTC, in seconds, at unix time `t`.
+#[cfg(windows)]
+fn utc_offset(t: i64) -> Option<i64> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+    let ticks = (t.checked_add(11_644_473_600)?).checked_mul(10_000_000)?;
+    if ticks < 0 {
+        return None;
+    }
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks as u64 >> 32) as u32 };
+    // SAFETY: plain structs filled by the calls; a failure is seen in their result.
+    unsafe {
+        let mut utc: SYSTEMTIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&ft, &mut utc) == 0 {
+            return None;
+        }
+        let mut local: SYSTEMTIME = std::mem::zeroed();
+        if SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
+            return None;
+        }
+        let mut lft: FILETIME = std::mem::zeroed();
+        if SystemTimeToFileTime(&local, &mut lft) == 0 {
+            return None;
+        }
+        let l = ((u64::from(lft.dwHighDateTime) << 32) | u64::from(lft.dwLowDateTime)) as i64;
+        Some((l - ticks) / 10_000_000)
+    }
+}
+
+#[cfg(unix)]
+fn utc_offset(t: i64) -> Option<i64> {
+    let tt = t as libc::time_t;
+    // SAFETY: localtime_r fills `tm` or gives NULL.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&tt, &mut tm).is_null() {
+            return None;
+        }
+        Some(tm.tm_gmtoff as i64)
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn utc_offset(_t: i64) -> Option<i64> {
+    Some(0)
+}
+
+/// SQLite's toLocaltime: a UTC time as local time. Outside 1970 to 2037 (where the system's
+/// local time may not work) the year is moved into it, looked up, and moved back, as SQLite does.
+fn to_local(jd: i64) -> Result<i64> {
+    let (y, m, d) = ymd(jd);
+    let (h, mi, s) = hms(jd);
+    let in_range = (210_866_760_000_000..=213_014_145_600_000).contains(&jd);
+    let (probe, diff) = if in_range { (jd, 0) } else {
+        let ny = 2000 + y % 4;
+        (compute_jd(ny, m, d, h, mi, s), ny - y)
+    };
+    let t = probe / 1000 - 210_866_760_000;
+    let off = utc_offset(t).ok_or_else(|| Error::Sql("local time unavailable".into()))?;
+    let local = probe + off * 1000;
+    if diff == 0 {
+        return Ok(local);
+    }
+    let (y2, m2, d2) = ymd(local);
+    let (h2, mi2, s2) = hms(local);
+    Ok(compute_jd(y2 - diff, m2, d2, h2, mi2, s2))
 }
 
 fn compute_jd(mut y: i64, mut m: i64, d: i64, h: i64, mi: i64, s: f64) -> i64 {
@@ -124,7 +196,7 @@ fn now_jd() -> i64 {
 fn from_text(s: &str) -> Option<Dt> {
     let t = s.trim();
     if t.eq_ignore_ascii_case("now") {
-        return Some(Dt { jd: now_jd(), raw: None, subsec: false });
+        return Some(Dt { jd: now_jd(), raw: None, subsec: false, utc: true, local: false });
     }
     let b = t.as_bytes();
     let mut at = 0;
@@ -155,14 +227,14 @@ fn from_text(s: &str) -> Option<Dt> {
                 return None;
             }
             let y = if neg { -y } else { y };
-            return Some(Dt { jd: compute_jd(y, m, d, h, mi, sec) - tz * 60_000, raw: None, subsec: false });
+            return Some(Dt { jd: compute_jd(y, m, d, h, mi, sec) - tz * 60_000, raw: None, subsec: false, utc: false, local: false });
         }
     }
     let mut at = 0;
     if let Some((h, mi, sec)) = parse_hms(b, &mut at) {
         let tz = parse_tz(b, &mut at)?;
         if at == b.len() {
-            return Some(Dt { jd: compute_jd(2000, 1, 1, h, mi, sec) - tz * 60_000, raw: None, subsec: false });
+            return Some(Dt { jd: compute_jd(2000, 1, 1, h, mi, sec) - tz * 60_000, raw: None, subsec: false, utc: false, local: false });
         }
         return None;
     }
@@ -175,7 +247,7 @@ fn from_text(s: &str) -> Option<Dt> {
 
 fn from_number(r: f64) -> Option<Dt> {
     let jd = (r * MS_PER_DAY as f64 + 0.5) as i64;
-    Some(Dt { jd, raw: Some(r), subsec: false })
+    Some(Dt { jd, raw: Some(r), subsec: false, utc: false, local: false })
 }
 
 fn add_months(dt: &mut Dt, months: i64) {
@@ -202,7 +274,36 @@ fn modify(dt: &mut Dt, m: &str) -> Result<bool> {
             dt.subsec = true;
             return Ok(true);
         }
-        "localtime" | "utc" => return Err(Error::Unsupported(format!("the '{lower}' modifier needs the time zone (a later stage)"))),
+        "localtime" => {
+            if !dt.local {
+                dt.jd = to_local(dt.jd)?;
+            }
+            dt.utc = false;
+            dt.local = true;
+            dt.raw = None;
+            return Ok(true);
+        }
+        "utc" => {
+            // The UTC time whose local time this is, found as SQLite finds it: a guess, put right
+            // by how far its local time misses, up to four times.
+            if !dt.utc {
+                let orig = dt.jd;
+                let mut guess = orig;
+                let mut err = 0;
+                for _ in 0..4 {
+                    guess -= err;
+                    err = to_local(guess)? - orig;
+                    if err == 0 {
+                        break;
+                    }
+                }
+                dt.jd = guess;
+            }
+            dt.utc = true;
+            dt.local = false;
+            dt.raw = None;
+            return Ok(true);
+        }
         "start of day" | "start of month" | "start of year" => {
             let (y, mo, d) = ymd(dt.jd);
             dt.jd = match lower.as_str() {
@@ -265,7 +366,7 @@ fn modify(dt: &mut Dt, m: &str) -> Result<bool> {
 /// The time from a function's arguments, or None for NULL (bad input or modifier).
 fn parse_args(args: &[Value]) -> Result<Option<Dt>> {
     let mut dt = match args.first() {
-        None => Dt { jd: now_jd(), raw: None, subsec: false },
+        None => Dt { jd: now_jd(), raw: None, subsec: false, utc: true, local: false },
         Some(Value::Null) => return Ok(None),
         Some(Value::Integer(i)) => match from_number(*i as f64) {
             Some(d) => d,

@@ -208,7 +208,7 @@ the fix.
 **SQL:**
 - ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), ~~RIGHT and FULL joins~~ (done 2026-11-28), ~~row values~~ (done 2026-11-28), ~~the JSON
   operators `->` / `->>` and json functions~~ (done 2026-11-28; json_each / json_tree not)
-- the 'localtime' and 'utc' modifiers, which need the time zone
+- ~~the 'localtime' and 'utc' modifiers~~ (done 2026-11-28)
 - EXPLAIN QUERY PLAN
 
 **Planning:**
@@ -1470,3 +1470,19 @@ table in one, rows still go one by one, so the actions and counts happen.
 Test: `tests/more_dml.rs` `delete_without_where`. It checks the count and the file against
 SQLite, and a power cut at every write, after which the file holds every row or none and passes
 integrity_check.
+
+## 2026-11-28: 'localtime' and 'utc'
+
+`datetime.rs`: `utc_offset`, `to_local`.
+- **The time zone.** The offset comes from the computer's time zone: on Windows through
+  SystemTimeToTzSpecificLocalTime (windows-sys, the `Win32_System_Time` feature, already in the
+  downloaded crate), on unix through localtime_r's tm_gmtoff.
+- **As SQLite does it:**
+  - 'localtime' moves a year outside 1970 to 2037 into that range to look it up, then back;
+  - 'utc' is found by up to four guesses, each put right by how far its local time misses;
+  - either modifier twice does nothing the second time, and a time from 'now' is UTC already.
+- **Tests:** `tests/more_dml.rs` `localtime_and_utc`, against SQLite on this computer (the same
+  zone for both). The years tried: 1066, 1900, 1970, 2000-02-29, 2026, 2038, 2100.
+- **Not checked:** daylight saving. This computer's zone (Asia/Bangkok) has none, so the
+  DST-edge dates in the test change nothing. Windows uses the zone's rules of now for every
+  year (the C library SQLite uses on Windows does too).

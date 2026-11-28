@@ -116,3 +116,16 @@ fn delete_without_where() {
     }
     assert!(cut_at > 3);
 }
+
+/// 'localtime' and 'utc' against SQLite on this computer (the same time zone for both), over
+/// years in and out of 1970 to 2037, and repeated.
+#[test]
+fn localtime_and_utc() {
+    let p = Pair::new("tz");
+    for d in ["2026-11-28 10:30:45.123", "1970-01-01 00:00:00", "2000-02-29 23:59:59", "1900-03-01 12:00", "2100-12-31 23:00", "1066-10-14 09:00", "2038-06-01 00:00", "2026-03-29 02:30", "2026-10-25 02:30"] {
+        p.same(&format!("SELECT datetime('{d}', 'localtime'), datetime('{d}', 'utc'), datetime('{d}', 'localtime', 'utc'), datetime('{d}', 'utc', 'localtime')"));
+        p.same(&format!("SELECT datetime('{d}', 'localtime', 'localtime'), datetime('{d}', 'utc', 'utc'), strftime('%Y-%m-%d %H:%M:%f', '{d}', 'localtime'), julianday('{d}', 'utc')"));
+    }
+    p.same("SELECT datetime(1700000000, 'unixepoch', 'localtime'), date('2026-01-01', 'localtime', 'start of month'), time('12:00', 'utc')");
+    p.finish();
+}
