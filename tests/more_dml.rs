@@ -129,3 +129,35 @@ fn localtime_and_utc() {
     p.same("SELECT datetime(1700000000, 'unixepoch', 'localtime'), date('2026-01-01', 'localtime', 'start of month'), time('12:00', 'utc')");
     p.finish();
 }
+
+/// BETWEEN on an indexed column and rowid IN (...) steer seeks now; the answers must stay
+/// SQLite's.
+#[test]
+fn between_and_rowid_in() {
+    let p = Pair::new("seeks");
+    p.run("CREATE TABLE t(id INTEGER PRIMARY KEY, n INT, s TEXT COLLATE NOCASE, r REAL)");
+    p.run("CREATE INDEX t_n ON t(n); CREATE INDEX t_s ON t(s); CREATE INDEX t_r ON t(r DESC)");
+    p.run("INSERT INTO t(n, s, r) VALUES (5, 'b', 1.5), (1, 'A', 2.5), (9, 'c', NULL), (NULL, 'B', 0.5), (5, 'a', 9), (3, NULL, 4.25), (7, 'ข', 3)");
+    for _ in 0..5 {
+        p.run("INSERT INTO t(n, s, r) SELECT n + id, s || id, r * 2 FROM t");
+    }
+    for q in [
+        "SELECT id FROM t WHERE n BETWEEN 3 AND 7 ORDER BY id",
+        "SELECT id FROM t WHERE n BETWEEN '3' AND 7.5 ORDER BY id",
+        "SELECT id FROM t WHERE n NOT BETWEEN 3 AND 7 ORDER BY id",
+        "SELECT id FROM t WHERE n BETWEEN 7 AND 3 ORDER BY id",
+        "SELECT id FROM t WHERE n BETWEEN NULL AND 7 ORDER BY id",
+        "SELECT id FROM t WHERE n BETWEEN 3 AND 20 AND n > 5 ORDER BY id",
+        "SELECT id FROM t WHERE s BETWEEN 'a' AND 'b' ORDER BY id",
+        "SELECT id FROM t WHERE s BETWEEN 'a' AND 'b' COLLATE BINARY ORDER BY id",
+        "SELECT id FROM t WHERE r BETWEEN 1 AND 5 ORDER BY id",
+        "SELECT id FROM t WHERE id IN (3, 1, 3, 99, -1, '2', 2.0, NULL) ORDER BY id",
+        "SELECT id FROM t WHERE rowid IN (5, 6) AND n > 0 ORDER BY id",
+        "SELECT id FROM t WHERE id NOT IN (1, 2, 3) AND id < 8 ORDER BY id",
+        "SELECT a.id, b.id FROM t AS a JOIN t AS b ON b.id IN (a.id, a.id + 1) WHERE a.id < 5 ORDER BY 1, 2",
+        "SELECT count(*) FROM t WHERE n BETWEEN 1 AND 1000 AND id IN (SELECT id FROM t WHERE r > 2)",
+    ] {
+        p.same(q);
+    }
+    p.finish();
+}

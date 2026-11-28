@@ -165,6 +165,8 @@ struct RecPlan {
 enum Access {
     Scan,
     Rowid { eq: Option<CE>, lo: Option<CE>, hi: Option<CE> },
+    /// `rowid IN (list)`: each value looked up, in order, once.
+    RowidIn(Vec<CE>),
     /// `=` on the index's leading columns, then optionally a range on the next one.
     Index {
         root: u32,
@@ -939,6 +941,11 @@ impl<'d> Compiler<'d> {
                             mark(e);
                         }
                     }
+                    Access::RowidIn(list) => {
+                        for e in list {
+                            mark(e);
+                        }
+                    }
                     Access::Index { eq, lo, hi, .. } => {
                         for (e, _) in eq {
                             mark(e);
@@ -1024,7 +1031,30 @@ impl<'d> Compiler<'d> {
         }
         // `col op key` where the key reads only earlier levels.
         let mut terms: Vec<Term> = Vec::new();
+        let earlier_of = |e: &CE| keyable(e) && max_level(e, level_of, last).is_none_or(|m| m < i);
+        let mine_of = |e: &CE| match e {
+            CE::Col { depth: 0, idx } if *idx >= info.offset && *idx <= info.offset + info.cols.len() => Some(*idx - info.offset),
+            _ => None,
+        };
+        let mut rowid_in: Option<Vec<CE>> = None;
         for &c in conds {
+            // `col BETWEEN lo AND hi`: a range of two terms. Its condition stays checked (it is not
+            // marked as enforced), so a seek using one end only still checks the other.
+            if let CE::Between(a, lo, hi, false, c1, c2) = c {
+                if let (Some(slot), true, true) = (mine_of(a), earlier_of(lo), earlier_of(hi)) {
+                    terms.push(Term { slot, op: BinOp::Ge, key: lo, cmp: *c1, col_left: true, cond: std::ptr::null() });
+                    terms.push(Term { slot, op: BinOp::Le, key: hi, cmp: *c2, col_left: true, cond: std::ptr::null() });
+                }
+                continue;
+            }
+            // `rowid IN (list)`: looked up value by value (the condition stays checked too).
+            if let CE::InList(a, list, false) = c {
+                let is_rowid = |slot: usize| slot == 0 || t.rowid_alias.is_some_and(|al| slot == al + 1);
+                if rowid_in.is_none() && mine_of(a).is_some_and(is_rowid) && !list.is_empty() && list.iter().all(|(e, _)| earlier_of(e)) {
+                    rowid_in = Some(list.iter().map(|(e, _)| clone_key(e)).collect::<Result<_>>()?);
+                }
+                continue;
+            }
             let CE::Bin(op, a, b, cmp) = c else { continue };
             if !matches!(op, BinOp::Eq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
                 continue;
@@ -1055,6 +1085,9 @@ impl<'d> Compiler<'d> {
         // rowid = key: exact.
         if let Some(tm) = terms.iter().find(|tm| is_rowid(tm.slot) && tm.op == BinOp::Eq) {
             return Ok((Access::Rowid { eq: Some(clone_key(tm.key)?), lo: None, hi: None }, vec![tm.cond]));
+        }
+        if let Some(list) = rowid_in {
+            return Ok((Access::RowidIn(list), Vec::new()));
         }
         let rlo = terms.iter().find(|tm| is_rowid(tm.slot) && matches!(tm.op, BinOp::Gt | BinOp::Ge));
         let rhi = terms.iter().find(|tm| is_rowid(tm.slot) && matches!(tm.op, BinOp::Lt | BinOp::Le));
@@ -2466,6 +2499,23 @@ impl<'d> Runner<'d> {
                             fill(e.rowid, &e.payload, row)?;
                             if !each(row, &mut matched)? {
                                 return Ok(false);
+                            }
+                        }
+                    }
+                    Access::RowidIn(list) => {
+                        let mut ids: Vec<i64> = Vec::new();
+                        for k in list {
+                            ids.extend(rowid_key(key_env_eval(k, row)?));
+                        }
+                        ids.sort_unstable();
+                        ids.dedup();
+                        let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
+                        for id in ids {
+                            if let Some(e) = scan.lookup(id)? {
+                                fill(e.rowid, &e.payload, row)?;
+                                if !each(row, &mut matched)? {
+                                    return Ok(false);
+                                }
                             }
                         }
                     }

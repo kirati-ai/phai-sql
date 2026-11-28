@@ -212,7 +212,7 @@ the fix.
 - EXPLAIN QUERY PLAN
 
 **Planning:**
-- an index with `IN (...)`, or with `BETWEEN` (written as `>=` and `<=` it seeks)
+- ~~`BETWEEN`~~ and ~~`rowid IN (...)`~~ seek (done 2026-11-28); an index column with `IN (...)` doesn't yet
 - seeks through SQLite's own indexes (`sqlite_autoindex_*`) and through a WITHOUT ROWID table's
   key
 - (done: reading from a covering index without the table)
@@ -1486,3 +1486,23 @@ integrity_check.
 - **Not checked:** daylight saving. This computer's zone (Asia/Bangkok) has none, so the
   DST-edge dates in the test change nothing. Windows uses the zone's rules of now for every
   year (the C library SQLite uses on Windows does too).
+
+## 2026-11-28: BETWEEN and rowid IN (...) seek
+
+`exec.rs` `Compiler::access`, `Access::RowidIn`.
+- **BETWEEN:** `col BETWEEN lo AND hi` (not NOT BETWEEN) gives two range terms, `>= lo` and
+  `<= hi`, so an index or the rowid range seeks with it. Its condition is never marked as
+  enforced: a seek that uses one end only still checks the whole BETWEEN.
+- **rowid IN:** `rowid IN (list)`, or the INTEGER PRIMARY KEY column, looks up each value,
+  sorted and without repeats (values made integers as `rowid = x` makes them). The condition
+  stays checked as well.
+- **On the 1M-row bench file:**
+  - `id IN (4 values)` takes 2.1 ms (SQLite 0.8);
+  - `name BETWEEN ...` counting 13,880 rows takes 11.8 ms (SQLite 1.8).
+
+  A full scan was about 70 ms. SQLite counts from the index alone; phai-sql reads each row.
+- **Not done:** IN on an index column (one seek per value).
+- **Tests:** `tests/more_dml.rs` `between_and_rowid_in`, against SQLite. It covers affinities,
+  NOCASE, a DESC index, NULL ends, NOT BETWEEN, an empty range, duplicates and text in IN, a
+  join, and a subquery.
+- The 10-minute soak on the DELETE-without-WHERE build passed.
