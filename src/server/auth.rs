@@ -117,6 +117,33 @@ pub(crate) fn lookup(dir: &Path, user: &str) -> Result<Option<(Vec<u8>, UserRole
     }))
 }
 
+/// Lets an `ai` or `guest` user read a table (or view) of a database. Such a user reads only the
+/// tables granted: none until one is.
+pub fn grant(dir: &Path, user: &str, db: &str, table: &str) -> Result<()> {
+    let path = dir.join(USERS_FILE);
+    let d = if path.exists() { Database::open_writable(&path)? } else { Database::create(&path)? };
+    d.execute("CREATE TABLE IF NOT EXISTS grants(user TEXT NOT NULL, db TEXT NOT NULL, tbl TEXT NOT NULL, PRIMARY KEY (user, db, tbl))", &[])?;
+    d.execute("INSERT OR IGNORE INTO grants VALUES (?1, ?2, ?3)", &[Value::Text(user.to_string()), Value::Text(db.to_string()), Value::Text(table.to_string())])?;
+    Ok(())
+}
+
+/// The tables `user` may read in `db`.
+pub(crate) fn granted(dir: &Path, user: &str, db: &str) -> Result<Vec<String>> {
+    let path = dir.join(USERS_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let d = Database::open(&path)?;
+    if d.table("grants").is_none() {
+        return Ok(Vec::new());
+    }
+    let r = d.query("SELECT tbl FROM grants WHERE user = ?1 AND db = ?2", &[Value::Text(user.to_string()), Value::Text(db.to_string())])?;
+    Ok(r.rows.into_iter().filter_map(|row| match row.into_iter().next() {
+        Some(Value::Text(t)) => Some(t),
+        _ => None,
+    }).collect())
+}
+
 /// Adds a user (as an owner), or gives one a new password (keeping the role).
 pub fn set_password(dir: &Path, user: &str, password: &str) -> Result<()> {
     set_user(dir, user, password, None)

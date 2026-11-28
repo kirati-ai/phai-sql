@@ -2441,3 +2441,23 @@ call or parenthesized group is the divisor; anything else is left as it was, nev
 is only in the statements the server runs, never in a stored schema. Tests: the unit test of the
 rewrite, and tests/server.rs (an INSERT with 10 / 0, an INSERT ... SELECT 1 / (2 - 2)).
 
+## 2026-11-29, early: the tables chosen per AI, and *Share a copy*
+
+- **`Database::set_readable_tables(Some(list))`**: an `ai` / `guest` connection reads only those
+  tables and views; any other one named anywhere in a statement (a join, a subquery, through a
+  view) refuses it. The owner's connection isn't limited.
+- **The server's grants** (`_users.phdb`'s `grants(user, db, tbl)`, `phai-dbserver <folder>
+  --grant <user> <database> <table>`): an `ai` or `guest` user reads only the tables granted to
+  it, **none until one is** (refused rather than open by default). Its information_schema still
+  lists every table's name and columns (no values).
+- **`Database::share_copy(dest, &[(table, columns or None)], key)`**: the blueprint's *Share a
+  copy*. The chosen tables, with only the chosen columns, are written to a new file; a private
+  column goes in masked, as an AI's connection would see it; nothing of phai-sql's
+  (`_phai_columns`, `_phai_audit`), no indexes, triggers or views. Encrypted when a key is given.
+
+Tests: tests/ai_masking.rs (only_the_tables_shared; a_copy_to_share, which also searches the
+copy's bytes for the real values), tests/server.rs (an ai user refused a table not granted).
+
+**What is left of the blueprint's AI table:** the owner's per-column exact-match exception with
+its rate limit; column encryption with the user's key (set aside for later by the owner).
+

@@ -117,6 +117,10 @@ impl Labels {
         ))
     }
 
+    pub(crate) fn mask_of(&self, table: &str, col: &str) -> Option<Mask> {
+        self.of(table, col).cloned()
+    }
+
     pub(crate) fn has(&self, table: &str, col: &str) -> bool {
         self.of(table, col).is_some()
     }
@@ -157,6 +161,12 @@ impl Check<'_> {
                 }
                 if lc == crate::sql::dml::AUDIT_TABLE || lc.starts_with("_phai_audit") {
                     return Err(refuse(format!("{name} holds statements as they were written, values and all")));
+                }
+                // Only the tables (and views) the person chose for this connection.
+                if let Some(allowed) = self.db.readable_tables() {
+                    if !allowed.iter().any(|a| a.eq_ignore_ascii_case(name)) {
+                        return Err(refuse(format!("{name} isn't one of the tables shared with this connection")));
+                    }
                 }
                 if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
                     let sql = v.sql.to_ascii_lowercase();

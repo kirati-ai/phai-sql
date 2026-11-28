@@ -8,7 +8,7 @@
 
 mod common;
 
-use phai_sql::server::{set_password, set_user, Config, Server, UserRole};
+use phai_sql::server::{grant, set_password, set_user, Config, Server, UserRole};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -183,6 +183,7 @@ food	2
     // A user with the role ai: reads, sees the private column masked, writes nothing.
     mysql(&bin, port, Some("shop"), "ลับ-123", "CREATE TABLE _phai_columns(`table` TEXT, `column` TEXT, label TEXT, mask TEXT); INSERT INTO _phai_columns VALUES ('items', 'name', 'personal', 'keep:2,0')").unwrap();
     set_user(&dir, "agent", "เอไอ", Some(UserRole::Ai)).unwrap();
+    grant(&dir, "agent", "shop", "items").unwrap();
     let as_ai = |sql: &str| {
         let mut cmd = Command::new(&bin);
         cmd.args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "agent", "--password=เอไอ", "--batch", "--default-character-set=utf8mb4", "-D", "shop", "-e", sql]);
@@ -197,6 +198,9 @@ food	2
     assert!(out.is_empty() && err.contains("only reads"), "{out} {err}");
     let (_, err) = as_ai("CREATE DATABASE other");
     assert!(err.contains("1044"), "{err}");
+    // Only the tables granted.
+    let (out, err) = as_ai("SELECT * FROM typed");
+    assert!(out.is_empty() && err.contains("isn't one of the tables shared"), "{out} {err}");
 }
 
 const PHP: &str = r#"<?php

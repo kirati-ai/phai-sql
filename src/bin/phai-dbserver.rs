@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64]
+//! phai-dbserver <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
 //! phai-dbserver <folder> --set-password <user> [--role owner|ai|guest]
 //!     (the password from PHAI_PASSWORD, or the first line of stdin)
 //! ```
@@ -18,6 +19,18 @@ fn main() {
         std::process::exit(2);
     };
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(i) = args.iter().position(|a| a == "--grant") {
+        let (Some(user), Some(db), Some(table)) = (args.get(i + 1), args.get(i + 2), args.get(i + 3)) else {
+            eprintln!("--grant <user> <database> <table>");
+            std::process::exit(2);
+        };
+        if let Err(e) = phai_sql::server::grant(std::path::Path::new(dir), user, db, table) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        println!("{user} may read {db}.{table}");
+        return;
+    }
     if let Some(user) = flag("--set-password") {
         let password = std::env::var("PHAI_PASSWORD").ok().unwrap_or_else(|| {
             eprint!("password for {user}: ");

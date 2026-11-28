@@ -444,6 +444,8 @@ impl Session<'_> {
             db.set_role(if self.role == auth::UserRole::Ai { crate::database::Role::Ai } else { crate::database::Role::Guest });
             db.set_max_rows(Some(1000));
             db.set_time_limit(Some(std::time::Duration::from_secs(5)));
+            // Only the tables granted to the user (none until the owner grants one).
+            db.set_readable_tables(Some(auth::granted(&self.cfg.dir, &self.user, name).map_err(|e| mysql_error(&e, None))?));
         }
         if let Some(old) = &self.db {
             if old.in_explicit() {

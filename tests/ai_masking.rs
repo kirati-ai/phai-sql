@@ -198,3 +198,39 @@ fn every_other_use_is_refused() {
     assert!(db.index_entries("customers_phone").is_err());
     assert!(db.rows("orders").is_ok());
 }
+
+/// An AI's connection limited to the tables the person chose: the others can't be read at all.
+#[test]
+fn only_the_tables_shared() {
+    let p = setup("mask-tables");
+    let db = ai(&p);
+    db.set_readable_tables(Some(vec!["orders".into()]));
+    assert_eq!(db.query("SELECT count(*) FROM orders", &[]).unwrap().rows[0][0], Value::Integer(3));
+    for sql in ["SELECT name FROM customers", "SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id", "SELECT * FROM names", "SELECT id FROM orders WHERE customer_id IN (SELECT id FROM customers)"] {
+        let e = db.query(sql, &[]).unwrap_err().to_string();
+        assert!(e.contains("isn't one of the tables shared"), "{sql}: {e}");
+    }
+    // The owner isn't limited by it.
+    db.set_role(Role::Owner);
+    assert_eq!(db.query("SELECT count(*) FROM customers", &[]).unwrap().rows[0][0], Value::Integer(2));
+}
+
+/// Share a copy: only the chosen tables and columns, private ones masked, nothing of phai-sql's.
+#[test]
+fn a_copy_to_share() {
+    let p = setup("mask-share");
+    let db = Database::open(&p).unwrap();
+    let dest = temp("mask-share-copy");
+    db.share_copy(&dest, &[("customers", Some(&["id", "name", "phone"])), ("orders", None)], None).unwrap();
+    assert!(db.share_copy(&dest, &[("orders", None)], None).is_err(), "it must not write over a file");
+    assert!(db.share_copy(temp("mask-share-bad"), &[("_phai_audit", None)], None).is_err());
+    common::integrity(&dest);
+    let c = rusqlite::Connection::open(&dest).unwrap();
+    let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_schema ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    assert_eq!(tables, ["customers", "orders"]);
+    let rows = common::rows_sqlite(&c, "SELECT * FROM customers ORDER BY id");
+    assert_eq!(rows, ["1|'สมชาย'|'081*****78'", "2|'Anna'|'089*****32'"]);
+    assert_eq!(common::rows_sqlite(&c, "SELECT count(*), sum(total) FROM orders"), ["3|245.5"]);
+    let raw = String::from_utf8_lossy(&std::fs::read(&dest).unwrap()).into_owned();
+    clean("the shared copy", &raw);
+}

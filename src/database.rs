@@ -197,6 +197,8 @@ pub struct Database {
     /// Who this connection is for: the person (all), or an AI or a guest (no writes, private
     /// columns masked; see sql/guard.rs).
     role: Cell<Role>,
+    /// For an AI's or a guest's connection: the tables and views it may read (None: all).
+    readable: RefCell<Option<Vec<String>>>,
     /// Calls of query / execute in progress: the limits are the outermost one's (the engine's
     /// own queries inside a statement don't count rows or start a deadline of their own).
     api_depth: Cell<u32>,
@@ -792,6 +794,7 @@ impl Database {
             audit: RefCell::new(None),
             api_depth: Cell::new(0),
             role: Cell::new(Role::Owner),
+            readable: RefCell::new(None),
             read_only,
             explicit: Cell::new(false),
             held: Cell::new(Lock::None),
@@ -1416,12 +1419,97 @@ impl Database {
         self.role.get()
     }
 
+    /// For an AI's or a guest's connection: only these tables and views may be read (None: all
+    /// of them). The owner's connection isn't limited by it.
+    pub fn set_readable_tables(&self, tables: Option<Vec<String>>) {
+        *self.readable.borrow_mut() = tables;
+    }
+
+    pub(crate) fn readable_tables(&self) -> Option<Vec<String>> {
+        if self.restricted() {
+            self.readable.borrow().clone()
+        } else {
+            None
+        }
+    }
+
+    /// *Share a copy*: the chosen tables, and of each only the chosen columns (None: all of
+    /// them), written to a new file `dest` for an AI to read instead of this one. A private
+    /// column (`_phai_columns`) goes into the copy masked, as an AI's connection would see it;
+    /// the copy has no `_phai_columns`, `_phai_audit`, indexes, triggers or views. Encrypted with
+    /// `key` when one is given, else plain. `dest` must not exist yet.
+    #[cfg(any(windows, unix))]
+    pub fn share_copy(&self, dest: impl AsRef<std::path::Path>, tables: &[(&str, Option<&[&str]>)], key: Option<&Key>) -> Result<()> {
+        let dest = dest.as_ref();
+        let labels = crate::sql::guard::Labels::load(self)?;
+        let out = match key {
+            Some(k) => Database::create_encrypted(dest, k)?,
+            None => Database::create(dest)?,
+        };
+        let r = (|| -> Result<()> {
+            out.execute("BEGIN", &[])?;
+            for (name, cols) in tables {
+                let t = self.cached_table(name).ok_or_else(|| Error::NoSuchTable(name.to_string()))?;
+                if t.name.to_ascii_lowercase().starts_with("_phai_") {
+                    return Err(Error::Sql(format!("{} is phai-sql's own table, not for sharing", t.name)));
+                }
+                let chosen: Vec<&crate::schema::Column> = match cols {
+                    None => t.columns.iter().collect(),
+                    Some(cs) => cs
+                        .iter()
+                        .map(|c| t.columns.iter().find(|x| x.name.eq_ignore_ascii_case(c)).ok_or_else(|| Error::Sql(format!("no such column: {}.{c}", t.name))))
+                        .collect::<Result<_>>()?,
+                };
+                let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+                let defs: Vec<String> = chosen.iter().map(|c| {
+                    let masked = labels.has(&t.name, &c.name);
+                    // A masked value is text, whatever the column held.
+                    let ty = if masked { "TEXT".to_string() } else { c.decl_type.clone() };
+                    format!("{} {ty}", q(&c.name)).trim_end().to_string()
+                }).collect();
+                out.execute(&format!("CREATE TABLE {} ({})", q(&t.name), defs.join(", ")), &[])?;
+                let list: Vec<String> = chosen.iter().map(|c| q(&c.name)).collect();
+                let marks = vec!["?"; chosen.len()].join(", ");
+                let ins = format!("INSERT INTO {} VALUES ({marks})", q(&t.name));
+                let masks: Vec<Option<crate::sql::guard::Mask>> = chosen.iter().map(|c| labels.mask_of(&t.name, &c.name)).collect();
+                let mut failed = None;
+                self.query_unguarded_each(&format!("SELECT {} FROM {}", list.join(", "), q(&t.name)), &mut |row| {
+                    let vals: Vec<Value> = row.iter().zip(&masks).map(|(v, m)| m.as_ref().map_or_else(|| v.clone(), |m| m.apply(v))).collect();
+                    match out.execute(&ins, &vals) {
+                        Ok(_) => true,
+                        Err(e) => {
+                            failed = Some(e);
+                            false
+                        }
+                    }
+                })?;
+                if let Some(e) = failed {
+                    return Err(e);
+                }
+            }
+            out.execute("COMMIT", &[])?;
+            Ok(())
+        })();
+        drop(out);
+        if r.is_err() {
+            let _ = std::fs::remove_file(dest);
+        }
+        r
+    }
+
     pub(crate) fn restricted(&self) -> bool {
         self.role.get() != Role::Owner
     }
 
     /// A query run for the engine itself (the labels of private columns), outside the role's
     /// checks and the limits.
+    pub(crate) fn query_unguarded_each(&self, sql: &str, f: &mut dyn FnMut(&[Value]) -> bool) -> Result<()> {
+        self.api_depth.set(self.api_depth.get() + 1);
+        let r = self.query_each_inner(sql, &[], f);
+        self.api_depth.set(self.api_depth.get() - 1);
+        r.map(|_| ())
+    }
+
     pub(crate) fn query_unguarded(&self, sql: &str) -> Result<QueryResult> {
         let mut rows = Vec::new();
         self.api_depth.set(self.api_depth.get() + 1);
