@@ -376,8 +376,8 @@ Next, if more speed is wanted:
 
 **SQL:**
 - ~~ALTER TABLE RENAME / DROP COLUMN~~ (done 2026-11-28), ~~VACUUM~~ (done 2026-11-28), ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
-  UPDATE ... FROM, CREATE TABLE ... AS, TEMP tables
-- OR FAIL and OR ROLLBACK behave like ABORT
+  ~~UPDATE ... FROM, CREATE TABLE ... AS~~ (done 2026-11-28), TEMP tables
+- ~~OR FAIL and OR ROLLBACK behave like ABORT~~ (done 2026-11-28)
 
 **Tables and indexes it refuses to write rather than get wrong:**
 - WITHOUT ROWID tables
@@ -1304,3 +1304,25 @@ From sqlite.org/lang_vacuum.html.
   - a power cut at every write of a VACUUM that shrinks the file. Each time, the file opens with
     all its rows and passes integrity_check, recovered by phai-sql or SQLite in turn.
 - 111 tests pass.
+
+## 2026-11-28: CREATE TABLE ... AS, UPDATE ... FROM, OR FAIL / OR ROLLBACK
+
+- **CREATE TABLE name AS SELECT.** The CREATE TABLE text is written as SQLite's
+  createTableStmt writes it, and the tests check it against SQLite's:
+  - each column typed by the result's affinity (`SelPlan::result_columns`): INT, TEXT, NUM,
+    REAL, or none;
+  - names quoted when they need it (`ident_put`, with SQLite's keyword list now in
+    `lexer::is_keyword`);
+  - repeated names made `x:1`, `x:2`;
+  - one line, or one column a line when the names add up to 50 or more.
+
+  Then the rows are inserted.
+- **UPDATE ... FROM.** The FROM tables are joined onto the WHERE scan, and each row of the table
+  is updated once, by its first match (SQLite leaves which one open). `pick` now qualifies the
+  rowid with the table's name, since another table has one too.
+- **OR FAIL** keeps what the statement did before the row that broke a UNIQUE, NOT NULL or CHECK
+  constraint (committed, outside a transaction). **OR ROLLBACK** undoes the whole transaction.
+  A foreign key violation still undoes just the statement, as in SQLite.
+- **Not done: TEMP tables.** They need a second, temporary database with its own names (the
+  `temp.` schema). They are refused with the reason.
+- **Tests:** `tests/more_dml.rs`, 3 tests against SQLite. 114 tests pass.

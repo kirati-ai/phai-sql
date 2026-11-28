@@ -171,10 +171,12 @@ pub enum Stmt {
     ShowColumns(String),
     /// `returning`: the text after RETURNING (its expressions), worked out on each row changed.
     Insert { conflict: Conflict, table: String, alias: Option<String>, columns: Vec<String>, source: InsertSource, upsert: Vec<Upsert>, returning: Option<String> },
-    Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, filter: Option<Expr>, returning: Option<String> },
+    /// `from`: UPDATE ... FROM, the other tables joined to the one updated.
+    Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, from: Option<From>, filter: Option<Expr>, returning: Option<String> },
     Delete { table: String, filter: Option<Expr>, returning: Option<String> },
     /// `sql` is the statement as sqlite_schema keeps it: "CREATE TABLE name(...)".
     CreateTable { name: String, if_not_exists: bool, sql: String },
+    CreateTableAs { name: String, if_not_exists: bool, select: Box<Select> },
     CreateIndex { name: String, table: String, unique: bool, if_not_exists: bool, sql: String },
     CreateView { name: String, if_not_exists: bool, sql: String },
     Drop { kind: DropKind, name: String, if_exists: bool },

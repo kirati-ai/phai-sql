@@ -2728,6 +2728,14 @@ pub(crate) fn compile_select(db: &Database, s: &Select) -> Result<Rc<SelPlan>> {
     Compiler::new(db).select(s, None)
 }
 
+impl SelPlan {
+    /// The result columns' names and affinities (CREATE TABLE ... AS takes its columns from
+    /// them).
+    pub(crate) fn result_columns(&self) -> (&[String], &[Option<Affinity>]) {
+        (&self.names, &self.affs)
+    }
+}
+
 /// Runs a compiled SELECT; gives its columns' names.
 pub(crate) fn run_plan(db: &Database, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
     Runner::new(db).run_select(plan, None, params, &mut |row| Ok(emit(&row)))?;

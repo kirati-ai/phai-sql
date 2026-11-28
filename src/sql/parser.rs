@@ -179,12 +179,10 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            if self.is_kw("FROM") {
-                return Err(Error::Unsupported("UPDATE ... FROM (a later stage)".into()));
-            }
+            let from = if self.eat_kw("FROM") { Some(self.from()?) } else { None };
             let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
             let returning = self.returning();
-            return Ok(Stmt::Update { conflict, table, sets, filter, returning });
+            return Ok(Stmt::Update { conflict, table, sets, from, filter, returning });
         }
         if self.eat_kw("DELETE") {
             self.expect_kw("FROM")?;
@@ -494,8 +492,9 @@ impl<'a> Parser<'a> {
         let name = self.table_name()?;
         match what {
             "TABLE" => {
-                if self.is_kw("AS") {
-                    return Err(Error::Unsupported("CREATE TABLE ... AS SELECT (a later stage)".into()));
+                if self.eat_kw("AS") {
+                    let select = Box::new(self.select()?);
+                    return Ok(Stmt::CreateTableAs { name, if_not_exists, select });
                 }
                 let end = self.skip_statement();
                 Ok(Stmt::CreateTable { name, if_not_exists, sql: format!("CREATE TABLE {}", &self.sql[start..end]) })

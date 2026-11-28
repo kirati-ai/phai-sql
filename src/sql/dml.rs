@@ -142,6 +142,30 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             db.fk_statement.set(0);
             let deferred_before = db.fk_deferred.get();
             let r = w.change(change, params).and_then(|n| super::fkey::statement_end(db).map(|()| n));
+            // OR FAIL / OR ROLLBACK, for a UNIQUE, NOT NULL or CHECK constraint (lang_conflict.html):
+            // FAIL keeps what the statement did before the row that failed (committed, outside a
+            // transaction); ROLLBACK undoes the whole transaction.
+            if let Err(Error::Sql(m)) = &r {
+                let constraint = ["UNIQUE constraint failed", "NOT NULL constraint failed", "CHECK constraint failed"].iter().any(|c| m.starts_with(c));
+                match conflict_of(change) {
+                    Some(Conflict::Fail) if constraint => {
+                        db.pager().end_statement();
+                        if !db.in_explicit() {
+                            if let Err(e) = db.commit() {
+                                let _ = db.rollback();
+                                return Err(e);
+                            }
+                        }
+                        return r;
+                    }
+                    Some(Conflict::Rollback) if constraint => {
+                        db.set_explicit(false);
+                        db.rollback()?;
+                        return r;
+                    }
+                    _ => {}
+                }
+            }
             if r.is_err() {
                 // The statement's own deferred violations go with it.
                 db.fk_deferred.set(deferred_before);
@@ -175,6 +199,14 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
                 }
             }
         }
+    }
+}
+
+/// The conflict mode an INSERT or UPDATE was given (OR ...).
+fn conflict_of(st: &Stmt) -> Option<Conflict> {
+    match st {
+        Stmt::Insert { conflict, .. } | Stmt::Update { conflict, .. } => Some(*conflict),
+        _ => None,
     }
 }
 
@@ -423,6 +455,13 @@ fn same_names(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && b.iter().all(|n| a.iter().any(|x| x.eq_ignore_ascii_case(n)))
 }
 
+/// A name as SQLite's identPut writes it: bare when it is letters, digits (not first) and `_`
+/// and no keyword, else in double quotes.
+fn ident_put(z: &str) -> String {
+    let plain = !z.is_empty() && !z.as_bytes()[0].is_ascii_digit() && z.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80) && !super::lexer::is_keyword(z);
+    if plain { z.to_string() } else { quote(z) }
+}
+
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -589,7 +628,7 @@ impl<'d> W<'d> {
         if let Some(f) = filter {
             cond = Expr::Bin(BinOp::And, Box::new(cond), Box::new(map_expr(f, &fix)));
         }
-        Ok(Some(self.update(Conflict::Abort, &t.name, sets, Some(cond), params)? > 0))
+        Ok(Some(self.update(Conflict::Abort, &t.name, sets, None, Some(cond), params)? > 0))
     }
 
     pub(super) fn tree(&self, root: u32, index: bool) -> Tree<'d> {
@@ -632,15 +671,16 @@ impl<'d> W<'d> {
                 self.upsert.replace(saved);
                 r
             }
-            Stmt::Update { conflict, table, sets, filter, returning } => {
+            Stmt::Update { conflict, table, sets, from, filter, returning } => {
                 self.start_returning(table, returning.as_deref())?;
-                self.update(*conflict, table, sets.clone(), filter.clone(), params)
+                self.update(*conflict, table, sets.clone(), from.as_ref(), filter.clone(), params)
             }
             Stmt::Delete { table, filter, returning } => {
                 self.start_returning(table, returning.as_deref())?;
                 self.delete(table, filter.clone(), params)
             }
             Stmt::CreateTable { name, if_not_exists, sql } => self.create_table(name, *if_not_exists, sql),
+            Stmt::CreateTableAs { name, if_not_exists, select } => self.create_table_as(name, *if_not_exists, select, params),
             Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
             Stmt::CreateView { name, if_not_exists, sql } => {
                 if self.exists(name) {
@@ -696,6 +736,51 @@ impl<'d> W<'d> {
             }
         }
         Ok(())
+    }
+
+    /// CREATE TABLE name AS SELECT: the table made as SQLite makes it (its CREATE TABLE text
+    /// written the way SQLite's createTableStmt writes it, each column typed by the result's
+    /// affinity), then the rows put in.
+    fn create_table_as(&self, name: &str, if_not_exists: bool, select: &Select, params: &[Value]) -> Result<usize> {
+        if self.exists(name) {
+            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("table {name} already exists"))) };
+        }
+        let plan = super::exec::compile_select(self.db, select)?;
+        let (names, affs) = plan.result_columns();
+        // Repeated names made unique as SQLite makes them: "x", "x:1", "x:2" ...
+        let mut cols: Vec<String> = Vec::new();
+        for n in names {
+            let base = if n.is_empty() { "column".to_string() } else { n.clone() };
+            let mut c = base.clone();
+            let mut k = 0;
+            while cols.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
+                k += 1;
+                c = format!("{base}:{k}");
+            }
+            cols.push(c);
+        }
+        let ident_len = |z: &str| z.chars().count() + z.matches('"').count() + 2;
+        let n = cols.iter().map(|c| ident_len(c) + 5).sum::<usize>() + ident_len(name);
+        let (sep, sep2, end) = if n < 50 { ("", ",", ")") } else { ("
+  ", ",
+  ", "
+)") };
+        let mut sql = format!("CREATE TABLE {}(", ident_put(name));
+        for (i, (c, a)) in cols.iter().zip(affs).enumerate() {
+            sql.push_str(if i == 0 { sep } else { sep2 });
+            sql.push_str(&ident_put(c));
+            sql.push_str(match a {
+                Some(Affinity::Text) => " TEXT",
+                Some(Affinity::Numeric) => " NUM",
+                Some(Affinity::Integer) => " INT",
+                Some(Affinity::Real) => " REAL",
+                _ => "",
+            });
+        }
+        sql.push_str(end);
+        self.create_table(name, false, &sql)?;
+        self.insert(Conflict::Abort, name, &[], &InsertSource::Select(select.clone()), params)?;
+        Ok(0)
     }
 
     fn create_table(&self, name: &str, if_not_exists: bool, sql: &str) -> Result<usize> {
@@ -1314,16 +1399,24 @@ impl<'d> W<'d> {
     /// any is changed.
     /// With `whole`, each row also carries all the table's columns after the extras, as the row
     /// read would give them, so the row needn't be looked up again.
-    fn pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<Vec<Vec<Value>>> {
+    fn pick(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<Vec<Vec<Value>>> {
         let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
-        let mut cols = vec![ResultCol::Expr(Expr::Col { table: None, name: rid.into() }, None, rid.into())];
+        // Qualified: with UPDATE ... FROM another table has a rowid too.
+        let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into() }, None, rid.into())];
         cols.extend(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())));
         if whole {
             cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
         }
+        // UPDATE ... FROM: the other tables joined on (each row of the table picked as often as
+        // it matches; the update takes the first).
+        let mut joins = Vec::new();
+        if let Some(f) = from {
+            joins.push(Join { kind: JoinKind::Inner, natural: false, src: f.first.clone(), on: None, using: Vec::new() });
+            joins.extend(f.joins.iter().cloned());
+        }
         let sel = Select {
             with: Vec::new(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -1338,7 +1431,7 @@ impl<'d> W<'d> {
         let mut n = 0;
         // Deleting a row deletes no other: the values read by the WHERE scan still hold.
         let whole = t.columns.iter().all(|c| c.generated.is_none());
-        for r in self.pick(t, Vec::new(), filter, params, whole)? {
+        for r in self.pick(t, Vec::new(), None, filter, params, whole)? {
             if let Some(Value::Integer(rowid)) = r.first() {
                 if self.ret.borrow().is_some() && self.depth.get() == 0 {
                     // RETURNING gives the row as it was.
@@ -1356,7 +1449,7 @@ impl<'d> W<'d> {
         Ok(n)
     }
 
-    fn update(&self, conflict: Conflict, table: &str, sets: Vec<(String, Expr)>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+    fn update(&self, conflict: Conflict, table: &str, sets: Vec<(String, Expr)>, from: Option<&From>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
         let info = self.info(table)?;
         let (t, ixs) = (&info.t, &info.ixs);
         let mut targets = Vec::new();
@@ -1371,8 +1464,12 @@ impl<'d> W<'d> {
         // later (then each is looked up again, and one gone is skipped).
         let whole = conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
-        for mut r in self.pick(t, exprs, filter, params, whole)? {
+        let mut done = std::collections::HashSet::new();
+        for mut r in self.pick(t, exprs, from, filter, params, whole)? {
             let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
+            if from.is_some() && !done.insert(old_id) {
+                continue;
+            }
             let old = if whole {
                 r.split_off(1 + k)
             } else {
