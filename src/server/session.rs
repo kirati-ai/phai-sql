@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 
 use super::proto::*;
-use super::{auth, groupby, mysql, Config, VERSION};
+use super::{auth, groupby, infoschema, mysql, Config, VERSION};
 use crate::database::Database;
 use crate::error::Error;
 use crate::schema::Affinity;
@@ -414,6 +414,11 @@ impl Session<'_> {
     }
 
     fn use_db(&mut self, name: &str) -> R<()> {
+        if name.eq_ignore_ascii_case("information_schema") {
+            self.db = None;
+            self.db_name = Some("information_schema".into());
+            return Ok(());
+        }
         let path = db_file(&self.cfg.dir, name)?;
         if !path.exists() {
             return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
@@ -537,6 +542,29 @@ impl Session<'_> {
                 "SELECT" if st.iter().any(|t| t.k == mysql::K::Word && t.t.starts_with("@@")) => return self.select_vars(c, st, more),
                 _ => {}
             }
+        }
+        // information_schema: the statement runs on its tables, made now (infoschema.rs).
+        let names_it = |t: &mysql::Tok| (t.k == mysql::K::Word || t.k == mysql::K::Name) && t.t.trim_matches('"').eq_ignore_ascii_case("information_schema");
+        let in_info = self.db_name.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("information_schema"));
+        if in_info || st.iter().any(names_it) {
+            let mut toks = Vec::with_capacity(st.len());
+            let mut i = 0;
+            while i < st.len() {
+                if names_it(&st[i]) && st.get(i + 1).is_some_and(|t| t.t == ".") {
+                    i += 2;
+                    continue;
+                }
+                toks.push(st[i].clone());
+                i += 1;
+            }
+            let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
+            let sqls = mysql::translate(toks, &cx).map_err(|e| mysql_error(&e, Some("information_schema")))?;
+            let first = sqls[0].split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+            if sqls.len() != 1 || !matches!(first.as_str(), "SELECT" | "WITH") {
+                return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}' to database 'information_schema'", self.user)));
+            }
+            let info = infoschema::build(&self.cfg.dir).map_err(|e| mysql_error(&e, None))?;
+            return self.rows(c, &info, &sqls[0], binary.unwrap_or(&[]), more, binary.is_some(), Some("information_schema"));
         }
         let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
         let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
@@ -803,6 +831,7 @@ impl Session<'_> {
             k += 1;
         }
         let t = |s: &str| Value::Text(s.to_string());
+        let t_ = t;
         match at(k) {
             "DATABASES" | "SCHEMAS" => {
                 let mut names: Vec<String> = std::fs::read_dir(&self.cfg.dir)
@@ -812,8 +841,14 @@ impl Session<'_> {
                     .filter(|n| !n.starts_with('_'))
                     .collect();
                 names.sort();
+                names.insert(0, "information_schema".into());
                 let rows = names.into_iter().filter(|n| keep(n)).map(|n| vec![Value::Text(n)]).collect();
                 self.send_rows(c, &["Database"], rows, more)
+            }
+            "TABLES" if self.db_name.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("information_schema")) => {
+                let info = infoschema::build(&self.cfg.dir).map_err(|e| mysql_error(&e, None))?;
+                let rows = info.tables().iter().filter(|t| keep(&t.name)).map(|t| vec![t_(&t.name)]).collect();
+                self.send_rows(c, &["Tables_in_information_schema"], rows, more)
             }
             "TABLES" => {
                 let db = self.need_db()?;

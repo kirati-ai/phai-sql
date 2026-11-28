@@ -62,7 +62,7 @@ fn the_mysql_command() {
     assert!(out.contains("8.0.0-phai-sql") && out.contains("\t2"), "{out}");
     mysql(&bin, port, None, "ลับ-123", "CREATE DATABASE shop").unwrap();
     let out = mysql(&bin, port, None, "ลับ-123", "SHOW DATABASES").unwrap();
-    assert_eq!(out, "Database\nshop\n");
+    assert_eq!(out, "Database\ninformation_schema\nshop\n");
     let sql = "CREATE TABLE `items` (`id` int(11) NOT NULL AUTO_INCREMENT, `name` varchar(50) NOT NULL, `price` double DEFAULT NULL, `kind` enum('food','drink') DEFAULT 'food', PRIMARY KEY (`id`), KEY `items_name` (`name`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         INSERT INTO items(name, price) VALUES ('ข้าวผัด', 45.5), (\"ต้มยำ\", 80), ('it\\'s', NULL);
         UPDATE items SET price = price * 2 WHERE name = 'ต้มยำ';
@@ -99,6 +99,14 @@ fn the_mysql_command() {
     assert!(e.contains("1062"), "{e}");
     let e = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT * FROM nothing").unwrap_err();
     assert!(e.contains("1146") && e.contains("shop.nothing"), "{e}");
+    // information_schema, as the GUI tools read it.
+    let out = mysql(&bin, port, None, "ลับ-123", "SELECT TABLE_NAME, TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'shop' ORDER BY TABLE_NAME").unwrap();
+    assert_eq!(out, "TABLE_NAME\tTABLE_TYPE\tENGINE\nitems\tBASE TABLE\tInnoDB\ntyped\tBASE TABLE\tInnoDB\n");
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE, COLUMN_KEY, EXTRA FROM `information_schema`.`COLUMNS` WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'items' ORDER BY ORDINAL_POSITION").unwrap();
+    assert_eq!(out, "COLUMN_NAME\tDATA_TYPE\tCHARACTER_MAXIMUM_LENGTH\tIS_NULLABLE\tCOLUMN_KEY\tEXTRA\nid\tinteger\tNULL\tNO\tPRI\tauto_increment\nname\tvarchar\t50\tNO\tMUL\t\nprice\tdouble\tNULL\tYES\t\t\nkind\ttext\tNULL\tYES\t\t\n");
+    let out = mysql(&bin, port, Some("information_schema"), "ลับ-123", "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM STATISTICS WHERE TABLE_NAME = 'items' ORDER BY INDEX_NAME").unwrap();
+    assert_eq!(out, "INDEX_NAME\tCOLUMN_NAME\tNON_UNIQUE\nPRIMARY\tid\t0\nitems_name\tname\t1\n");
+    assert!(mysql(&bin, port, None, "ลับ-123", "DELETE FROM information_schema.TABLES").unwrap_err().contains("1044"));
     // ONLY_FULL_GROUP_BY, as MySQL 8 has it by default: a column neither grouped nor
     // aggregated is refused; one of a table whose primary key is grouped is fine; and with the
     // mode turned off the query runs.

@@ -2386,3 +2386,23 @@ larger header count damaged; now phai-sql does too, both without a WAL and with 
 frames. SQLite 3.50 says "database disk image is malformed" for the file; phai-sql now refuses it
 on opening. The two older artifacts (an OOM and a timeout from the first fuzzing) stay fixed.
 
+## 2026-11-28, night: information_schema (stage 6 begun)
+
+`src/server/infoschema.rs`. When a statement names `information_schema` (as `information_schema.X`
+or after `USE information_schema`), its tables are made in a database in memory from the schemas
+of every served file, with MySQL 8's column names, and the client's query runs on them as
+written (its WHERE, joins and ORDER BY are ordinary SQL there). Tables: SCHEMATA, TABLES,
+COLUMNS (DATA_TYPE / COLUMN_TYPE from the declared type, lengths, PRI / UNI / MUL,
+auto_increment, defaults), STATISTICS (the primary key and each index), KEY_COLUMN_USAGE,
+TABLE_CONSTRAINTS, REFERENTIAL_CONSTRAINTS (foreign keys as `<table>_ibfk_<n>`, MySQL's naming),
+VIEWS, TRIGGERS / ROUTINES / PARAMETERS / EVENTS / PARTITIONS (empty), ENGINES, CHARACTER_SETS,
+COLLATIONS. SHOW DATABASES lists `information_schema` first, as MySQL does. Writing to it is
+refused (1044).
+
+What MySQL estimates (TABLE_ROWS, DATA_LENGTH, ...) is NULL: phai-sql keeps no estimates, and
+counting would read whole tables. Each statement on it builds it again (opening every served
+file): fine for a folder of a few databases, slow for hundreds. TRIGGERS is empty for now.
+
+Test: tests/server.rs (TABLES, COLUMNS with backticks and DATABASE(), STATISTICS after USE, a
+DELETE refused).
+
