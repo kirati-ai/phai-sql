@@ -150,6 +150,8 @@ enum Src {
     /// A table-valued function (json_each, json_tree): its rows made from its arguments each
     /// time its level is reached, since they may read the tables before it.
     Tvf(String, Vec<CE>),
+    /// A window stage (window.rs): its input's rows, with each window's value added.
+    Win(Rc<SelPlan>, Rc<Vec<super::window::Bound>>),
 }
 
 /// `WITH RECURSIVE name AS (initial UNION [ALL] recursive ...)` (lang_with.html): the initial
@@ -433,6 +435,9 @@ impl<'d> Compiler<'d> {
     }
 
     fn select(&mut self, s: &Select, parent: Option<&Scope>) -> Result<Rc<SelPlan>> {
+        if let Some(r) = super::window::rewrite(s)? {
+            return self.select(&r, parent);
+        }
         self.depth += 1;
         if self.depth > 64 {
             return Err(sql_err("the statement nests too deeply"));
@@ -734,6 +739,25 @@ impl<'d> Compiler<'d> {
                         let cols = (0..plan.names.len()).map(|i| ColInfo { name: plan.names[i].clone(), aff: plan.affs[i], coll: plan.colls[i], hidden: false }).collect();
                         (Src::Sub(plan), cols, false, alias.clone().unwrap_or_else(|| format!("(subquery-{})", drafts.len() + 1)))
                     }
+                    Source::Window { input, defs, helpers } => {
+                        let plan = self.select(input, parent)?;
+                        let mut cols: Vec<ColInfo> = (0..plan.names.len()).map(|i| ColInfo { name: helpers.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: i < helpers.len() }).collect();
+                        let find = |n: &str| cols.iter().position(|x| x.name == n).ok_or_else(|| sql_err(format!("window column {n}")));
+                        let mut wins = Vec::new();
+                        for d in defs {
+                            wins.push(super::window::Bound {
+                                def: d.clone(),
+                                args: d.args.iter().map(|a| find(a)).collect::<Result<_>>()?,
+                                partition: d.partition.iter().map(|a| find(a)).collect::<Result<_>>()?,
+                                order: d.order.iter().map(|(a, desc, nf)| Ok((find(a)?, *desc, *nf))).collect::<Result<_>>()?,
+                                filter: d.filter.as_deref().map(find).transpose()?,
+                            });
+                        }
+                        for i in 0..defs.len() {
+                            cols.push(ColInfo { name: format!("_win_w{i}"), aff: None, coll: None, hidden: true });
+                        }
+                        (Src::Win(plan, Rc::new(wins)), cols, false, super::window::STAGE.to_string())
+                    }
                     Source::Func { name, args, alias } if name.starts_with("pragma_") => {
                         // pragma_table_info('t') and its kin: the pragma's rows, its argument
                         // worked out on the row so far (so it may read the tables before it).
@@ -790,7 +814,7 @@ impl<'d> Compiler<'d> {
                         split_and(e.clone(), &mut on);
                     }
                 }
-                if let Src::Sub(p) = &s {
+                if let Src::Sub(p) | Src::Win(p, _) = &s {
                     if p.correlated {
                         scope.outer_used.set(true);
                     }
@@ -990,7 +1014,7 @@ impl<'d> Compiler<'d> {
             filters.retain(|c| !enforced.contains(&(c as *const CE)));
             let real_cols = match &src {
                 Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
-                Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) => Vec::new(),
+                Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) | Src::Win(..) => Vec::new(),
             };
             let gen = self.virtual_columns(&src, info)?;
             levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, seen: None, skip: None, on, filters, access, wanted: None, real_cols, gen });
@@ -1289,6 +1313,10 @@ impl<'d> Compiler<'d> {
     fn expr(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
         Ok(match e {
             Expr::Row(_) => return Err(sql_err("row value misused")),
+            Expr::Window { func, .. } => {
+                let name = if let Expr::Func { name, .. } = &**func { name.as_str() } else { "" };
+                return Err(sql_err(format!("misuse of window function {name}()")));
+            }
             Expr::Lit(v) => typed(CE::Lit(v.clone())),
             Expr::Param(n) => typed(CE::Param(*n)),
             Expr::Col { table, name } => match self.resolve(table.as_deref(), name, cx)? {
@@ -2163,6 +2191,15 @@ impl<'d> Runner<'d> {
                 }
                 Src::Rec(rp) => Some(Rc::new(self.recursive(rp, outer, params)?)),
                 Src::Queue(q) => Some(q.borrow().clone()),
+                Src::Win(p, wins) => {
+                    let mut rows = Vec::new();
+                    self.run_select(p, outer, params, &mut |r| {
+                        rows.push(r);
+                        Ok(true)
+                    })?;
+                    super::window::compute(&mut rows, wins)?;
+                    Some(Rc::new(rows))
+                }
                 Src::Table(_) | Src::Tvf(..) => None,
             });
         }
@@ -2416,7 +2453,7 @@ impl<'d> Runner<'d> {
             Ok(true)
         };
         match &lv.src {
-            Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) => {
+            Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) | Src::Win(..) => {
                 let rows = match &lv.src {
                     Src::Tvf(name, args) => {
                         let env = Env { row, aggs: &[], outer, params };

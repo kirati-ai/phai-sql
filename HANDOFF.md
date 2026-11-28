@@ -1733,3 +1733,42 @@ and a table with either kind couldn't be written.
   VIRTUAL, a VIRTUAL one reading a STORED one, indexes on both, CHECK on one, UPDATE, DELETE,
   the errors, and table_xinfo. `tests/write.rs` and `tests/differential.rs` now expect these
   tables to be written and read instead of refused. 27 test binaries pass.
+
+## 2026-11-28: window functions
+
+From sqlite.org/windowfunctions.html. Before, OVER, FILTER and WINDOW were refused.
+- **Parsing:** `func(...) [FILTER (WHERE ...)] OVER (name | spec)` is parsed into `Expr::Window`.
+  - A spec is `[base] [PARTITION BY] [ORDER BY] [frame]`.
+  - A frame is ROWS, RANGE or GROUPS, with BETWEEN, UNBOUNDED / N PRECEDING / CURRENT ROW / N
+    FOLLOWING, and EXCLUDE.
+  - The WINDOW clause's named windows are put in place while parsing (`window::resolve_named`),
+    in the result columns, HAVING and that SELECT's ORDER BY, with SQLite's rules for building
+    one on another.
+  - FILTER on a plain aggregate becomes `agg(CASE WHEN cond THEN x END)`.
+- **Running:** `window::rewrite`, at the start of `Compiler::select`, splits the SELECT in three:
+  - **inner SELECT:** FROM, WHERE, GROUP BY, HAVING. Its columns are every part without a window
+    (`_win_c<k>`), and each window's arguments, keys and FILTER.
+  - **window stage:** `Source::Window`, run as `Src::Win`. It materializes the inner rows and
+    adds each window's value (`window::compute`: a sort per window by partition and order keys,
+    peer groups, frames).
+  - **outer SELECT:** the result, DISTINCT, ORDER BY, LIMIT.
+  - The helper columns are hidden, so `*` beside a window shows the table's columns only.
+- **Functions:** row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead,
+  first_value, last_value, nth_value, and every aggregate as a window, including over frames and
+  with FILTER. A frame running from UNBOUNDED PRECEDING keeps its aggregate as the frame grows.
+  Other frames are summed over again for each row: O(rows × frame).
+- **Errors, as SQLite gives them:**
+  - `misuse of window function f()`
+  - `no such window: w`
+  - `DISTINCT is not supported for window functions`
+  - `RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression`
+  - `unsupported frame specification`
+  - `cannot override PARTITION clause of window: w`
+  - the argument checks of ntile and nth_value
+- **Not yet:**
+  - windows inside a compound SELECT's parts (refused, Unsupported);
+  - `t.*` beside a window;
+  - the window's ORDER BY collation (BINARY is used).
+- **Tests:** `tests/window.rs`, against SQLite: 5 tests covering ranking, value functions,
+  frames of every kind with EXCLUDE, FILTER, named windows, GROUP BY with windows, views,
+  subqueries, ORDER BY/LIMIT/DISTINCT, the errors and column names. 28 test binaries pass.

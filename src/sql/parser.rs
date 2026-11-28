@@ -14,7 +14,7 @@ const RESERVED: &[&str] = &[
 ];
 
 pub fn parse(sql: &str) -> Result<Stmt> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
     let stmt = p.statement()?;
     while p.eat_op(";") {}
     if p.peek().k != K::End {
@@ -25,7 +25,7 @@ pub fn parse(sql: &str) -> Result<Stmt> {
 
 /// Every statement in `sql`, separated by `;`.
 pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
     let mut out = Vec::new();
     loop {
         while p.eat_op(";") {}
@@ -40,6 +40,8 @@ pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
 }
 
 struct Parser<'a> {
+    /// The last core's named windows (WINDOW w AS ...), for its SELECT's ORDER BY.
+    windows: Vec<(String, WindowSpec)>,
     sql: &'a str,
     toks: Vec<Token>,
     pos: usize,
@@ -558,6 +560,7 @@ impl<'a> Parser<'a> {
             }
         }
         let first = self.core()?;
+        let first_windows = std::mem::take(&mut self.windows);
         let mut rest = Vec::new();
         loop {
             let op = if self.eat_kw("UNION") {
@@ -579,6 +582,11 @@ impl<'a> Parser<'a> {
         if self.eat_kw("ORDER") {
             self.expect_kw("BY")?;
             order = self.order_terms()?;
+            if rest.is_empty() {
+                for t in &mut order {
+                    super::window::resolve_named(&mut t.e, &first_windows)?;
+                }
+            }
         }
         let (mut limit, mut offset) = (None, None);
         if self.eat_kw("LIMIT") {
@@ -682,10 +690,116 @@ impl<'a> Parser<'a> {
         if self.eat_kw("HAVING") {
             having = Some(self.expr()?);
         }
-        if self.is_kw("WINDOW") {
-            return Err(Error::Unsupported("window functions (a later stage)".into()));
+        let mut defs: Vec<(String, WindowSpec)> = Vec::new();
+        if self.eat_kw("WINDOW") {
+            loop {
+                let name = self.name()?;
+                self.expect_kw("AS")?;
+                self.expect_op("(")?;
+                let spec = self.window_spec()?;
+                defs.push((name, spec));
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
         }
+        for c in &mut cols {
+            if let ResultCol::Expr(e, ..) = c {
+                super::window::resolve_named(e, &defs)?;
+            }
+        }
+        if let Some(h) = &mut having {
+            super::window::resolve_named(h, &defs)?;
+        }
+        self.windows = defs;
         Ok(Core::Select { distinct, cols, from, filter, group, having })
+    }
+
+    /// A window's definition, after its "(": [base] [PARTITION BY ...] [ORDER BY ...] [frame] ")".
+    fn window_spec(&mut self) -> Result<WindowSpec> {
+        let mut base = None;
+        if matches!(self.peek().k, K::Word | K::Quoted) && !["PARTITION", "ORDER", "RANGE", "ROWS", "GROUPS"].iter().any(|k| self.is_kw(k)) {
+            base = Some(self.name()?);
+        }
+        let mut partition = Vec::new();
+        if self.eat_kw("PARTITION") {
+            self.expect_kw("BY")?;
+            partition = self.expr_list()?;
+        }
+        let mut order = Vec::new();
+        if self.eat_kw("ORDER") {
+            self.expect_kw("BY")?;
+            order = self.order_terms()?;
+        }
+        let unit = if self.eat_kw("ROWS") {
+            Some(FrameUnit::Rows)
+        } else if self.eat_kw("RANGE") {
+            Some(FrameUnit::Range)
+        } else if self.eat_kw("GROUPS") {
+            Some(FrameUnit::Groups)
+        } else {
+            None
+        };
+        let frame = match unit {
+            None => None,
+            Some(unit) => {
+                let (start, end) = if self.eat_kw("BETWEEN") {
+                    let a = self.frame_bound()?;
+                    self.expect_kw("AND")?;
+                    (a, self.frame_bound()?)
+                } else {
+                    (self.frame_bound()?, FrameBound::CurrentRow)
+                };
+                let bad = matches!(start, FrameBound::UnboundedFollowing)
+                    || matches!(end, FrameBound::UnboundedPreceding)
+                    || (matches!(start, FrameBound::CurrentRow) && matches!(end, FrameBound::Preceding(_)))
+                    || (matches!(start, FrameBound::Following(_)) && matches!(end, FrameBound::Preceding(_) | FrameBound::CurrentRow));
+                if bad {
+                    return Err(Error::Sql("unsupported frame specification".into()));
+                }
+                let mut exclude = Exclude::NoOthers;
+                if self.eat_kw("EXCLUDE") {
+                    exclude = if self.eat_kw("NO") {
+                        self.expect_kw("OTHERS")?;
+                        Exclude::NoOthers
+                    } else if self.eat_kw("CURRENT") {
+                        self.expect_kw("ROW")?;
+                        Exclude::CurrentRow
+                    } else if self.eat_kw("GROUP") {
+                        Exclude::Group
+                    } else {
+                        self.expect_kw("TIES")?;
+                        Exclude::Ties
+                    };
+                }
+                if unit == FrameUnit::Range && order.len() != 1 && (matches!(start, FrameBound::Preceding(_) | FrameBound::Following(_)) || matches!(end, FrameBound::Preceding(_) | FrameBound::Following(_))) {
+                    return Err(Error::Sql("RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression".into()));
+                }
+                Some(Frame { unit, start, end, exclude })
+            }
+        };
+        self.expect_op(")")?;
+        Ok(WindowSpec { base, partition, order, frame })
+    }
+
+    fn frame_bound(&mut self) -> Result<FrameBound> {
+        if self.eat_kw("UNBOUNDED") {
+            if self.eat_kw("PRECEDING") {
+                return Ok(FrameBound::UnboundedPreceding);
+            }
+            self.expect_kw("FOLLOWING")?;
+            return Ok(FrameBound::UnboundedFollowing);
+        }
+        if self.eat_kw("CURRENT") {
+            self.expect_kw("ROW")?;
+            return Ok(FrameBound::CurrentRow);
+        }
+        let e = self.expr()?;
+        if self.eat_kw("PRECEDING") {
+            return Ok(FrameBound::Preceding(e));
+        }
+        self.expect_kw("FOLLOWING")?;
+        Ok(FrameBound::Following(e))
     }
 
     fn source(&mut self) -> Result<Source> {
@@ -1173,10 +1287,37 @@ impl<'a> Parser<'a> {
                         args = self.expr_list()?;
                     }
                     self.expect_op(")")?;
-                    if self.is_kw("FILTER") || self.is_kw("OVER") {
-                        return Err(Error::Unsupported("FILTER and OVER (window functions, a later stage)".into()));
+                    let name = t.text.to_ascii_lowercase();
+                    let mut filter = None;
+                    if self.eat_kw("FILTER") {
+                        self.expect_op("(")?;
+                        self.expect_kw("WHERE")?;
+                        filter = Some(Box::new(self.expr()?));
+                        self.expect_op(")")?;
                     }
-                    return Ok(Expr::Func { name: t.text.to_ascii_lowercase(), args, star, distinct });
+                    let func = Expr::Func { name: name.clone(), args, star, distinct };
+                    if self.eat_kw("OVER") {
+                        let over = if self.eat_op("(") { WindowOver::Spec(Box::new(self.window_spec()?)) } else { WindowOver::Named(self.name()?) };
+                        return Ok(Expr::Window { func: Box::new(func), filter, over });
+                    }
+                    if super::window::window_only(&name) {
+                        return Err(Error::Sql(format!("misuse of window function {name}()")));
+                    }
+                    if let Some(f) = filter {
+                        // An aggregate's FILTER: only the rows it lets through are counted, the
+                        // same as passing NULL for the others (which aggregates skip).
+                        let Expr::Func { name, mut args, star, distinct } = func else { unreachable!() };
+                        if star {
+                            args = vec![Expr::Lit(crate::value::Value::Integer(1))];
+                        }
+                        if args.is_empty() {
+                            return Err(Error::Sql(format!("FILTER clause may only be used with aggregate window functions")));
+                        }
+                        let a0 = args.remove(0);
+                        args.insert(0, Expr::Case { base: None, whens: vec![(*f, a0)], otherwise: None });
+                        return Ok(Expr::Func { name, args, star: false, distinct });
+                    }
+                    return Ok(func);
                 }
                 if self.reserved() {
                     return Err(self.syntax());
@@ -1205,7 +1346,7 @@ impl<'a> Parser<'a> {
 
 /// A view's column names (if given) and its SELECT, from `CREATE VIEW name [(cols)] AS select`.
 pub fn parse_view(sql: &str) -> Result<(Vec<String>, Select)> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
     p.expect_kw("CREATE")?;
     if !p.eat_kw("TEMP") {
         p.eat_kw("TEMPORARY");

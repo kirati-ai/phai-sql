@@ -56,6 +56,67 @@ pub enum Expr {
     /// `(a, b, ...)`: a row value. The parser turns comparisons of them into comparisons of
     /// their parts; one left anywhere else is "row value misused".
     Row(Vec<Expr>),
+    /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`; `func` is an `Expr::Func`.
+    Window { func: Box<Expr>, filter: Option<Box<Expr>>, over: WindowOver },
+}
+
+#[derive(Clone, Debug)]
+pub enum WindowOver {
+    Named(String),
+    Spec(Box<WindowSpec>),
+}
+
+#[derive(Clone, Debug)]
+pub struct WindowSpec {
+    /// `OVER (w ORDER BY ...)`: built on the named window w.
+    pub base: Option<String>,
+    pub partition: Vec<Expr>,
+    pub order: Vec<OrderTerm>,
+    pub frame: Option<Frame>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameUnit {
+    Rows,
+    Range,
+    Groups,
+}
+
+#[derive(Clone, Debug)]
+pub enum FrameBound {
+    UnboundedPreceding,
+    Preceding(Expr),
+    CurrentRow,
+    Following(Expr),
+    UnboundedFollowing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exclude {
+    NoOthers,
+    CurrentRow,
+    Group,
+    Ties,
+}
+
+#[derive(Clone, Debug)]
+pub struct Frame {
+    pub unit: FrameUnit,
+    pub start: FrameBound,
+    pub end: FrameBound,
+    pub exclude: Exclude,
+}
+
+/// One window of a window stage: its function, and the input's columns (by name) it reads.
+#[derive(Clone, Debug)]
+pub struct WinDef {
+    pub func: String,
+    pub distinct: bool,
+    pub args: Vec<String>,
+    pub partition: Vec<String>,
+    pub order: Vec<(String, bool, Option<bool>)>,
+    pub filter: Option<String>,
+    pub frame: Option<Frame>,
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +133,9 @@ pub enum Source {
     Sub { sel: Box<Select>, alias: Option<String> },
     /// A table-valued function: json_each(...), json_tree(...).
     Func { name: String, args: Vec<Expr>, alias: Option<String> },
+    /// A window stage over a SELECT's rows (made by window::rewrite, never parsed).
+    /// `helpers`: the stage's names for the input's first columns (the rest are the input's).
+    Window { input: Box<Select>, defs: Vec<WinDef>, helpers: Vec<String> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
