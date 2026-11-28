@@ -70,6 +70,8 @@ pub enum ResultCol {
 pub enum Source {
     Table { name: String, alias: Option<String> },
     Sub { sel: Box<Select>, alias: Option<String> },
+    /// A table-valued function: json_each(...), json_tree(...).
+    Func { name: String, args: Vec<Expr>, alias: Option<String> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

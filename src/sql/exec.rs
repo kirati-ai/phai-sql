@@ -144,6 +144,9 @@ enum Src {
     /// Inside a recursive CTE's recursive part: the CTE itself, which is the one row taken off
     /// the queue.
     Queue(Rc<RefCell<Rc<Vec<Vec<Value>>>>>),
+    /// A table-valued function (json_each, json_tree): its rows made from its arguments each
+    /// time its level is reached, since they may read the tables before it.
+    Tvf(String, Vec<CE>),
 }
 
 /// `WITH RECURSIVE name AS (initial UNION [ALL] recursive ...)` (lang_with.html): the initial
@@ -688,6 +691,21 @@ impl<'d> Compiler<'d> {
                         let cols = (0..plan.names.len()).map(|i| ColInfo { name: plan.names[i].clone(), aff: plan.affs[i], coll: plan.colls[i], hidden: false }).collect();
                         (Src::Sub(plan), cols, false, alias.clone().unwrap_or_else(|| format!("(subquery-{})", drafts.len() + 1)))
                     }
+                    Source::Func { name, args, alias } => {
+                        if name != "json_each" && name != "json_tree" {
+                            return Err(sql_err(format!("no such table: {name}")));
+                        }
+                        if args.len() > 2 {
+                            return Err(sql_err(format!("wrong number of arguments to function {name}()")));
+                        }
+                        // Its arguments may read the sources before it.
+                        let no_aliases: Vec<(String, Expr)> = Vec::new();
+                        let expanding = RefCell::new(Vec::new());
+                        let cx = Cx { scope: &scope, aggs: None, aliases: &no_aliases, expanding: &expanding };
+                        let ce = args.iter().map(|a| self.expr(a, &cx).map(|t| t.e)).collect::<Result<Vec<_>>>()?;
+                        let cols = super::json::EACH_COLUMNS.iter().enumerate().map(|(i, c)| ColInfo { name: c.to_string(), aff: None, coll: None, hidden: i >= 8 }).collect();
+                        (Src::Tvf(name.clone(), ce), cols, false, alias.clone().unwrap_or_else(|| name.clone()))
+                    }
                 };
                 let mut on = Vec::new();
                 let mut left = false;
@@ -913,7 +931,7 @@ impl<'d> Compiler<'d> {
             filters.retain(|c| !enforced.contains(&(c as *const CE)));
             let real_cols = match &src {
                 Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
-                Src::Sub(_) | Src::Rec(_) | Src::Queue(_) => Vec::new(),
+                Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) => Vec::new(),
             };
             levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, seen: None, skip: None, on, filters, access, wanted: None, real_cols });
         }
@@ -934,6 +952,12 @@ impl<'d> Compiler<'d> {
             for lv in &levels {
                 for e in lv.on.iter().chain(&lv.filters) {
                     mark(e);
+                }
+                // A table-valued function's arguments read the sources before it.
+                if let Src::Tvf(_, args) = &lv.src {
+                    for e in args {
+                        mark(e);
+                    }
                 }
                 match &lv.access {
                     Access::Rowid { eq, lo, hi } => {
@@ -2079,7 +2103,7 @@ impl<'d> Runner<'d> {
                 }
                 Src::Rec(rp) => Some(Rc::new(self.recursive(rp, outer, params)?)),
                 Src::Queue(q) => Some(q.borrow().clone()),
-                Src::Table(_) => None,
+                Src::Table(_) | Src::Tvf(..) => None,
             });
         }
         let mut row = vec![Value::Null; c.width];
@@ -2332,8 +2356,19 @@ impl<'d> Runner<'d> {
             Ok(true)
         };
         match &lv.src {
-            Src::Sub(_) | Src::Rec(_) | Src::Queue(_) => {
-                let rows = subs[i].clone().expect("made at the start");
+            Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) => {
+                let rows = match &lv.src {
+                    Src::Tvf(name, args) => {
+                        let env = Env { row, aggs: &[], outer, params };
+                        let a = args.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                        // No argument: no rows, as in SQLite.
+                        Rc::new(match a.first() {
+                            Some(x) => super::json::each(x, a.get(1), name == "json_tree")?,
+                            None => Vec::new(),
+                        })
+                    }
+                    _ => subs[i].clone().expect("made at the start"),
+                };
                 for (n, r) in rows.iter().enumerate() {
                     // Its place in the rows, for a RIGHT JOIN to know which matched.
                     row[lv.offset] = if lv.seen.is_some() || lv.skip.is_some() { Value::Integer(n as i64) } else { Value::Null };

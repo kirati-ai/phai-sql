@@ -81,3 +81,30 @@ fn json_in_tables() {
     p.same("SELECT body FROM doc ORDER BY id");
     p.finish();
 }
+
+/// json_each and json_tree in FROM, against SQLite (all columns but id and parent: SQLite's ids
+/// are offsets into its binary JSON, phai-sql's count the rows).
+#[test]
+fn json_each_and_json_tree() {
+    let p = Pair::new("json-each");
+    let cols = "key, value, type, atom, fullkey, path";
+    let docs = ["'[1, 2.5, \"three\", null, true, [4, 5], {\"six\": 6}]'", "'{\"a\": 1, \"b c\": [2, 3], \"d\": {\"e\": \"x\"}}'", "'5'", "'\"text\"'", "'[]'"];
+    for d in docs {
+        p.same(&format!("SELECT {cols} FROM json_each({d})"));
+        p.same(&format!("SELECT {cols} FROM json_tree({d})"));
+    }
+    p.same(&format!("SELECT {cols} FROM json_each('{{\"a\": [1, {{\"b\": 2}}]}}', '$.a')"));
+    p.same(&format!("SELECT {cols} FROM json_tree('{{\"a\": [1, {{\"b\": 2}}]}}', '$.a')"));
+    p.same(&format!("SELECT {cols} FROM json_each('{{\"a\": 1}}', '$.zz')"));
+    // SELECT * gives the eight columns, json and root hidden (id left out of the comparison).
+    p.same("SELECT key, value, type, atom, parent, fullkey, path FROM (SELECT * FROM json_each('[10, 20]'))");
+    // Reading the table before it, row by row.
+    p.run("CREATE TABLE doc(id INTEGER PRIMARY KEY, body TEXT)");
+    p.run("INSERT INTO doc(body) VALUES ('{\"tags\":[\"red\",\"blue\"]}'), ('{\"tags\":[\"green\"]}'), ('{\"tags\":[]}'), (NULL)");
+    p.same("SELECT doc.id, j.value FROM doc, json_each(doc.body, '$.tags') AS j ORDER BY doc.id, j.key");
+    p.same("SELECT id FROM doc WHERE EXISTS (SELECT 1 FROM json_each(doc.body, '$.tags') WHERE value = 'blue')");
+    p.same("SELECT j.value, count(*) FROM doc JOIN json_each(doc.body, '$.tags') AS j GROUP BY j.value ORDER BY 1");
+    p.same("SELECT d.id, j.fullkey FROM doc AS d LEFT JOIN json_tree(d.body) AS j ON j.type = 'text' ORDER BY 1, 2");
+    p.run("SELECT * FROM json_each()");
+    p.finish();
+}

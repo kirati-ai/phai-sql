@@ -1427,7 +1427,7 @@ what uses it into comparisons of the parts (`compare_rows`, `is_rows`, `row_in_s
   taking it. Which functions make JSON and which take it: `json::makes_json` / `takes_json`.
 - **Not done:**
   - JSON5 input (SQLite reads it in json(); json_valid without flags refuses it here too);
-  - JSONB, json_each / json_tree (table-valued), json_error_position, json_pretty;
+  - JSONB, json_error_position, json_pretty (json_each / json_tree: done, below);
   - a NULL label in json_group_object is left out (SQLite fails).
 - **Tests:** `tests/json.rs`, 4 tests against SQLite: reading, making, changing, and JSON in a
   table (WHERE on `->>`, the aggregates, an UPDATE with json_set).
@@ -1506,3 +1506,25 @@ integrity_check.
   NOCASE, a DESC index, NULL ends, NOT BETWEEN, an empty range, duplicates and text in IN, a
   join, and a subquery.
 - The 10-minute soak on the DELETE-without-WHERE build passed.
+
+## 2026-11-28: json_each and json_tree, and table-valued functions in FROM
+
+- **In FROM:** `name(args)` parses as `Source::Func` and compiles to `Src::Tvf`. Its arguments
+  are compiled with the sources before it in scope. Its rows are made each time its level is
+  reached, from the arguments worked out on the row so far. So
+  `FROM doc, json_each(doc.body, '$.tags')` reads each doc's own body; it is a lateral join.
+  The planner counts the arguments as columns read; before, `doc.body` wasn't decoded and the
+  join was empty.
+- **The columns:** SQLite's key, value, type, atom, id, parent, fullkey and path, plus json and
+  root, which are hidden (not in `*`).
+  - **json_each:** the elements of the array or object at the path, or the value itself when it
+    is neither.
+  - **json_tree:** that value and everything under it, depth first.
+- **fullkey** writes `.key` for a plain name and `."key"` otherwise, as SQLite does.
+  `json_each()` with no argument gives no rows, as in SQLite.
+- **id and parent:** they number the rows here. SQLite's are offsets into its binary JSON, so
+  they differ, and the tests leave them out.
+- **Tests:** `tests/json.rs` `json_each_and_json_tree`, against SQLite. It covers:
+  - arrays, objects, scalars, empty arrays, paths, a missing path;
+  - each doc's tags, EXISTS, GROUP BY, and LEFT JOIN json_tree.
+- All 24 test binaries pass.

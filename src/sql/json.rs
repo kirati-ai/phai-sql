@@ -713,6 +713,90 @@ pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
     })
 }
 
+/// json_each's and json_tree's columns (the last two hidden, as in SQLite).
+pub(crate) const EACH_COLUMNS: [&str; 10] = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path", "json", "root"];
+
+/// A path step as SQLite writes it in fullkey: `.key` when the key is a plain name, else
+/// `."key"`; `[N]` for an array element.
+fn key_step(raw: &str) -> String {
+    let k = unescape(raw);
+    let plain = k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if plain { format!(".{k}") } else { format!(".\"{k}\"") }
+}
+
+/// json_each(X [, path]) and json_tree(X [, path]) (json1.html): a row for each element of the
+/// array or object at the path (json_each), or for it and everything under it (json_tree).
+/// `id` numbers the rows; SQLite's are offsets into its binary form, so they differ.
+pub(crate) fn each(x: &Value, path: Option<&Value>, tree: bool) -> Result<Vec<Vec<Value>>> {
+    let Some(j) = arg_json(x)? else { return Ok(Vec::new()) };
+    let root = match path {
+        None => "$".to_string(),
+        Some(Value::Null) => return Ok(Vec::new()),
+        Some(p) => to_text(p).unwrap_or_default(),
+    };
+    let steps = parse_path(&root)?;
+    let Some(start) = lookup(&j, &steps) else { return Ok(Vec::new()) };
+    let json_text = Value::Text(text(&j));
+    let mut out = Vec::new();
+    let mut id = 0i64;
+    let row = |key: Value, v: &J, id: i64, parent: Option<i64>, fullkey: &str, path: &str| -> Vec<Value> {
+        let atom = match v {
+            J::Arr(_) | J::Obj(_) => Value::Null,
+            v => to_sql(v),
+        };
+        vec![key, to_sql(v), Value::Text(type_name(v).into()), atom, Value::Integer(id), parent.map_or(Value::Null, Value::Integer), Value::Text(fullkey.into()), Value::Text(path.into()), json_text.clone(), Value::Text(root.clone())]
+    };
+    // The key of the value the path names: its last step.
+    let start_key = match steps.last() {
+        Some(Step::Key(k)) => Value::Text(k.clone()),
+        Some(Step::Index(n, false)) => Value::Integer(*n as i64),
+        _ => Value::Null,
+    };
+    if !tree {
+        match start {
+            J::Arr(a) => {
+                for (i, v) in a.iter().enumerate() {
+                    id += 1;
+                    out.push(row(Value::Integer(i as i64), v, id, None, &format!("{root}[{i}]"), &root));
+                }
+            }
+            J::Obj(o) => {
+                for (k, v) in o {
+                    id += 1;
+                    out.push(row(Value::Text(unescape(k)), v, id, None, &format!("{root}{}", key_step(k)), &root));
+                }
+            }
+            v => out.push(row(start_key, v, 0, None, &root, &root)),
+        }
+        return Ok(out);
+    }
+    // json_tree: the value at the path, then each child depth first.
+    let parent_path = {
+        let cut = root.rfind(['.', '[']).filter(|&i| i > 0).unwrap_or(1);
+        if steps.is_empty() { "$".to_string() } else { root[..cut].to_string() }
+    };
+    fn walk(v: &J, key: Value, parent: Option<i64>, fullkey: String, path: String, id: &mut i64, out: &mut Vec<Vec<Value>>, row: &dyn Fn(Value, &J, i64, Option<i64>, &str, &str) -> Vec<Value>) {
+        *id += 1;
+        let me = *id;
+        out.push(row(key, v, me, parent, &fullkey, &path));
+        match v {
+            J::Arr(a) => {
+                for (i, c) in a.iter().enumerate() {
+                    walk(c, Value::Integer(i as i64), Some(me), format!("{fullkey}[{i}]"), fullkey.clone(), id, out, row);
+                }
+            }
+            J::Obj(o) => {
+                for (k, c) in o {
+                    walk(c, Value::Text(unescape(k)), Some(me), format!("{fullkey}{}", key_step(k)), fullkey.clone(), id, out, row);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(start, start_key, None, root.clone(), parent_path, &mut id, &mut out, &row);
+    Ok(out)
+}
+
 /// json_group_array / json_group_object's state: the members made so far.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Group {

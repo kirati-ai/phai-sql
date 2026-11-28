@@ -699,8 +699,11 @@ impl<'a> Parser<'a> {
                 return Err(Error::Sql(format!("unknown database {schema}")));
             }
         }
-        if self.is_op("(") {
-            return Err(Error::Unsupported(format!("the table-valued function {name}")));
+        if self.eat_op("(") {
+            let args = if self.is_op(")") { Vec::new() } else { self.expr_list()? };
+            self.expect_op(")")?;
+            let alias = self.alias()?;
+            return Ok(Source::Func { name: name.to_ascii_lowercase(), args, alias });
         }
         let alias = self.alias()?;
         if self.eat_kw("INDEXED") {
