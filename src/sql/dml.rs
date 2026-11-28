@@ -86,7 +86,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
                 db.set_explicit(true);
                 db.savepoint_began.set(true);
             }
-            db.savepoints.borrow_mut().push((name.clone(), db.pager().snapshot(), db.fk_deferred.get()));
+            db.savepoints.borrow_mut().push((name.clone(), db.pager().snapshot(), db.temp().map(|t| t.pager().snapshot()), db.fk_deferred.get()));
             Ok(0)
         }
         Stmt::Release(name) => {
@@ -104,8 +104,12 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             // Back to the savepoint, which stays (with any older ones): the transaction goes on.
             let mut sps = db.savepoints.borrow_mut();
             sps.truncate(at + 1);
-            let (_, snap, fk) = &sps[at];
+            let (_, snap, tsnap, fk) = &sps[at];
             db.pager().restore(snap);
+            if let (Some(t), Some(ts)) = (db.temp(), tsnap) {
+                t.pager().restore(ts);
+                t.reload_schema()?;
+            }
             db.fk_deferred.set(*fk);
             drop(sps);
             db.reload_schema()?;
@@ -137,7 +141,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             // foreign keys are on (they are checked when the statement ends).
             let undoable = db.fk_on.get() || !w.single_row_insert(change, params);
             if undoable {
-                db.pager().begin_statement();
+                db.begin_statement();
             }
             db.fk_statement.set(0);
             let deferred_before = db.fk_deferred.get();
@@ -149,7 +153,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
                 let constraint = ["UNIQUE constraint failed", "NOT NULL constraint failed", "CHECK constraint failed"].iter().any(|c| m.starts_with(c));
                 match conflict_of(change) {
                     Some(Conflict::Fail) if constraint => {
-                        db.pager().end_statement();
+                        db.end_statement();
                         if !db.in_explicit() {
                             if let Err(e) = db.commit() {
                                 let _ = db.rollback();
@@ -172,7 +176,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             }
             match r {
                 Ok(n) => {
-                    db.pager().end_statement();
+                    db.end_statement();
                     *db.returned.borrow_mut() = w.ret.borrow_mut().take().map(|r| QueryResult { columns: r.columns, rows: r.rows });
                     if !db.in_explicit() {
                         if let Err(e) = db.commit() {
@@ -184,7 +188,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
                 }
                 Err(e) => {
                     if db.in_explicit() && undoable {
-                        db.pager().undo_statement();
+                        db.undo_statement()?;
                         db.reload_schema()?;
                     } else if db.in_explicit() && matches!(e, Error::Sql(_)) {
                         // A constraint failed before anything was written.
@@ -230,7 +234,7 @@ fn commit_explicit(db: &Database) -> Result<()> {
 
 /// The newest savepoint of that name (names compared as SQLite does, ignoring case).
 fn find_savepoint(db: &Database, name: &str) -> Result<usize> {
-    db.savepoints.borrow().iter().rposition(|(n, _, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("no such savepoint: {name}")))
+    db.savepoints.borrow().iter().rposition(|(n, _, _, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("no such savepoint: {name}")))
 }
 
 /// In an INSERT's column map: the rowid itself, named rowid/oid/_rowid_ in a table that has no
@@ -552,6 +556,8 @@ pub(super) struct W<'d> {
     small_ints: bool,
     /// How deep foreign key actions have gone (statements run inside this one).
     pub(super) depth: std::cell::Cell<u32>,
+    /// The table being changed is TEMP: pages and schema rows are the temporary database's.
+    temp: std::cell::Cell<bool>,
     /// The statement's RETURNING, and the rows it has given so far.
     pub(super) ret: RefCell<Option<Returning>>,
     /// The INSERT's ON CONFLICT clauses: its table, the clauses, the table's alias.
@@ -597,7 +603,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), ret: RefCell::new(None), upsert: RefCell::new(None) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -715,7 +721,7 @@ impl<'d> W<'d> {
     }
 
     pub(super) fn tree(&self, root: u32, index: bool) -> Tree<'d> {
-        Tree::new(self.db.pager(), self.usable, root, index)
+        Tree::new(self.pager(), self.usable, root, index)
     }
 
     pub(super) fn encode(&self, values: &[Value]) -> Vec<u8> {
@@ -741,7 +747,38 @@ impl<'d> W<'d> {
         one_row && self.info(table).is_ok_and(|i| !i.autoinc)
     }
 
+    /// The pages of the database the table being changed is in.
+    pub(super) fn pager(&self) -> &'d crate::file::pager::Pager {
+        self.db.pager_for(self.temp.get())
+    }
+
+    /// The schema of the database the table being changed is in.
+    fn own_schema(&self) -> Rc<crate::database::Schema> {
+        self.db.schema_for(self.temp.get())
+    }
+
+    /// `st` on the right database: the temporary one for a TEMP table (or a TEMP CREATE).
     pub(super) fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
+        let is_temp = |name: &str| self.db.table_rc(name).is_some_and(|t| t.temp);
+        let temp = match st {
+            Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::CreateIndex { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => is_temp(table),
+            Stmt::CreateTable { temp, .. } | Stmt::CreateTableAs { temp, .. } | Stmt::CreateView { temp, .. } => *temp,
+            Stmt::Drop { kind, name, .. } => match kind {
+                DropKind::Table => is_temp(name),
+                _ => self.db.temp().is_some_and(|t| {
+                    let s = t.schema();
+                    s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name))
+                }),
+            },
+            _ => false,
+        };
+        let was = self.temp.replace(temp);
+        let r = self.change_here(st, params);
+        self.temp.set(was);
+        r
+    }
+
+    fn change_here(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
         match st {
             Stmt::Insert { conflict, table, alias, columns, source, upsert, returning } => {
                 self.start_returning(table, returning.as_deref())?;
@@ -762,10 +799,10 @@ impl<'d> W<'d> {
                 self.start_returning(table, returning.as_deref())?;
                 self.delete(table, filter.clone(), params)
             }
-            Stmt::CreateTable { name, if_not_exists, sql } => self.create_table(name, *if_not_exists, sql),
-            Stmt::CreateTableAs { name, if_not_exists, select } => self.create_table_as(name, *if_not_exists, select, params),
+            Stmt::CreateTable { name, if_not_exists, sql, .. } => self.create_table(name, *if_not_exists, sql),
+            Stmt::CreateTableAs { name, if_not_exists, select, .. } => self.create_table_as(name, *if_not_exists, select, params),
             Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
-            Stmt::CreateView { name, if_not_exists, sql } => {
+            Stmt::CreateView { name, if_not_exists, sql, .. } => {
                 if self.exists(name) {
                     return if *if_not_exists { Ok(0) } else { Err(sql_err(format!("view {name} already exists"))) };
                 }
@@ -784,12 +821,26 @@ impl<'d> W<'d> {
 
     // ------------------------------------------------------------ the schema
 
+    /// A table of the database being changed only (sqlite_sequence is each database's own).
+    fn own_table(&self, name: &str) -> Option<Table> {
+        self.own_schema().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| (**t).clone())
+    }
+
     fn exists(&self, name: &str) -> bool {
-        let s = self.db.schema();
+        let s = self.own_schema();
         s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name))
     }
 
     pub(super) fn schema_changed(&self) -> Result<()> {
+        if self.temp.get() {
+            let t = self.db.temp_db();
+            t.bump_schema_cookie()?;
+            t.reload_schema()?;
+            // Plans and what writing knows here may name the TEMP table.
+            self.db.memo.borrow_mut().clear();
+            self.db.clear_plans();
+            return Ok(());
+        }
         self.db.bump_schema_cookie()?;
         self.db.reload_schema()
     }
@@ -804,7 +855,7 @@ impl<'d> W<'d> {
     /// The rowid and values of each sqlite_schema row.
     pub(super) fn schema_rows(&self) -> Result<Vec<(i64, Vec<Value>)>> {
         let mut out = Vec::new();
-        for e in Scan::new(self.db.pager(), self.usable, 1, false) {
+        for e in Scan::new(self.pager(), self.usable, 1, false) {
             let e = e?;
             out.push((e.rowid, record::decode(&e.payload, self.enc)?));
         }
@@ -879,16 +930,16 @@ impl<'d> W<'d> {
                 return Err(sql_err(format!("CREATE TABLE {name}: {why}")));
             }
         }
-        let root = alloc(self.db.pager())?;
+        let root = alloc(self.pager())?;
         self.tree(root, parsed.without_rowid).init_root(root)?;
         self.insert_schema_row("table", name, name, root, Some(sql))?;
         for n in 1..=parsed.uniques.len() {
-            let iroot = alloc(self.db.pager())?;
+            let iroot = alloc(self.pager())?;
             self.tree(iroot, true).init_root(iroot)?;
             self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{n}"), name, iroot, None)?;
         }
-        if has_word(sql, "AUTOINCREMENT") && self.db.cached_table("sqlite_sequence").is_none() {
-            let sroot = alloc(self.db.pager())?;
+        if has_word(sql, "AUTOINCREMENT") && self.own_table("sqlite_sequence").is_none() {
+            let sroot = alloc(self.pager())?;
             self.tree(sroot, false).init_root(sroot)?;
             self.insert_schema_row("table", "sqlite_sequence", "sqlite_sequence", sroot, Some("CREATE TABLE sqlite_sequence(name,seq)"))?;
         }
@@ -921,13 +972,13 @@ impl<'d> W<'d> {
             ix.colls.push(super::convert::Coll::from_name(c.collation.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).ok_or_else(|| sql_err("no such collation sequence"))?);
             ix.descs.push(c.desc);
         }
-        ix.root = alloc(self.db.pager())?;
+        ix.root = alloc(self.pager())?;
         self.tree(ix.root, true).init_root(ix.root)?;
         self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
         // Fill it from the table's rows.
         let rows: Vec<(i64, Vec<Value>)> = {
             let mut v = Vec::new();
-            for e in Scan::new(self.db.pager(), self.usable, t.root, false) {
+            for e in Scan::new(self.pager(), self.usable, t.root, false) {
                 let e = e?;
                 v.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
             }
@@ -966,10 +1017,10 @@ impl<'d> W<'d> {
                 }
                 let tn = t.name.clone();
                 self.delete_schema_rows(|v| !matches!(v.get(2), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)))?;
-                if let Some(seq) = self.db.cached_table("sqlite_sequence") {
+                if let Some(seq) = self.own_table("sqlite_sequence") {
                     let st = self.tree(seq.root, false);
                     let mut gone = Vec::new();
-                    for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
+                    for e in Scan::new(self.pager(), self.usable, seq.root, false) {
                         let e = e?;
                         if matches!(record::decode(&e.payload, self.enc)?.first(), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)) {
                             gone.push(e.rowid);
@@ -1055,7 +1106,9 @@ impl<'d> W<'d> {
 
     fn info(&self, name: &str) -> Result<std::rc::Rc<Info>> {
         // Lower-cased only when it has capitals: no new string for every statement otherwise.
-        let key: std::borrow::Cow<str> = if name.bytes().any(|b| b.is_ascii_uppercase()) { name.to_ascii_lowercase().into() } else { name.into() };
+        let lower: std::borrow::Cow<str> = if name.bytes().any(|b| b.is_ascii_uppercase()) { name.to_ascii_lowercase().into() } else { name.into() };
+        // A TEMP table hides a table of the file with its name: kept apart.
+        let key: std::borrow::Cow<str> = if self.db.temp().is_some_and(|t| t.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(name))) { format!("temp.{lower}").into() } else { lower };
         if let Some(i) = self.db.memo.borrow().get(key.as_ref()).cloned() {
             if let Ok(i) = i.downcast::<Info>() {
                 return Ok(i);
@@ -1097,7 +1150,7 @@ impl<'d> W<'d> {
 
     fn indexes_plain(&self, t: &Table) -> Result<Vec<Ix>> {
         let mut out = Vec::new();
-        for ix in self.db.schema().indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
+        for ix in self.db.schema_for(t.temp).indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
             if let (Some(sql), true) = (&ix.sql, ix.partial || ix.columns.is_none()) {
                 let unique = sql.trim_start().to_ascii_uppercase().starts_with("CREATE UNIQUE");
                 out.push(self.computed_index(t, &ix.name, ix.root, sql, unique)?);
@@ -1248,7 +1301,7 @@ impl<'d> W<'d> {
             }
             Ok(Ordering::Equal)
         };
-        let mut scan = Scan::new(self.db.pager(), self.usable, ix.root, true);
+        let mut scan = Scan::new(self.pager(), self.usable, ix.root, true);
         scan.seek_index(&prefix)?;
         let mut out = Vec::new();
         for e in scan {
@@ -1266,7 +1319,7 @@ impl<'d> W<'d> {
     }
 
     pub(super) fn read_row(&self, t: &Table, rowid: i64) -> Result<Option<Vec<Value>>> {
-        match Scan::new(self.db.pager(), self.usable, t.root, false).lookup(rowid)? {
+        match Scan::new(self.pager(), self.usable, t.root, false).lookup(rowid)? {
             Some(e) => Ok(Some(assemble(t, rowid, record::decode(&e.payload, self.enc)?)?.values)),
             None => Ok(None),
         }
@@ -1402,8 +1455,8 @@ impl<'d> W<'d> {
 
     /// sqlite_sequence's row for a table: its rowid there and the sequence.
     fn sequence(&self, table: &str) -> Result<Option<(i64, i64)>> {
-        let Some(seq) = self.db.cached_table("sqlite_sequence") else { return Ok(None) };
-        for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
+        let Some(seq) = self.own_table("sqlite_sequence") else { return Ok(None) };
+        for e in Scan::new(self.pager(), self.usable, seq.root, false) {
             let e = e?;
             let v = record::decode(&e.payload, self.enc)?;
             if matches!(v.first(), Some(Value::Text(x)) if x.eq_ignore_ascii_case(table)) {
@@ -1418,7 +1471,7 @@ impl<'d> W<'d> {
     }
 
     fn set_sequence(&self, table: &str, value: i64) -> Result<()> {
-        let Some(seq) = self.db.cached_table("sqlite_sequence") else { return Ok(()) };
+        let Some(seq) = self.own_table("sqlite_sequence") else { return Ok(()) };
         let st = self.tree(seq.root, false);
         match self.sequence(table)? {
             Some((_, s)) if s >= value => Ok(()),
@@ -1607,7 +1660,7 @@ impl<'d> W<'d> {
         // indexes emptied page by page, not row by row, as SQLite's truncate optimization does.
         let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
         if filter.is_none() && self.ret.borrow().is_none() && !fks {
-            let n = Scan::new(self.db.pager(), self.usable, t.root, false).count();
+            let n = Scan::new(self.pager(), self.usable, t.root, false).count();
             self.tree(t.root, false).clear()?;
             for ix in ixs {
                 self.tree(ix.root, true).clear()?;
@@ -1809,7 +1862,7 @@ impl W<'_> {
             }
             Ok(Ordering::Equal)
         };
-        let mut scan = Scan::new(self.db.pager(), self.usable, t.root, true);
+        let mut scan = Scan::new(self.pager(), self.usable, t.root, true);
         scan.seek_index(&prefix)?;
         if let Some(e) = scan.next() {
             let e = e?;
@@ -1859,7 +1912,7 @@ impl W<'_> {
             }
             Ok(Ordering::Equal)
         };
-        let mut scan = Scan::new(self.db.pager(), self.usable, ix.root, true);
+        let mut scan = Scan::new(self.pager(), self.usable, ix.root, true);
         scan.seek_index(&prefix)?;
         let mut out = Vec::new();
         for e in scan {
@@ -2039,7 +2092,7 @@ impl W<'_> {
         self.wr_refuse_fks(t)?;
         let wr = self.wr(t)?;
         if filter.is_none() && self.ret.borrow().is_none() {
-            let n = Scan::new(self.db.pager(), self.usable, t.root, true).count();
+            let n = Scan::new(self.pager(), self.usable, t.root, true).count();
             self.tree(t.root, true).clear()?;
             for ix in &info.ixs {
                 self.tree(ix.root, true).clear()?;
@@ -2071,10 +2124,10 @@ impl W<'_> {
             ix.descs.push(c.desc);
         }
         self.wr_tail(t, &wr, &mut ix)?;
-        ix.root = alloc(self.db.pager())?;
+        ix.root = alloc(self.pager())?;
         self.tree(ix.root, true).init_root(ix.root)?;
         self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
-        let rows: Vec<Vec<Value>> = Scan::new(self.db.pager(), self.usable, t.root, true).map(|e| e.and_then(|e| Ok(assemble(t, 0, record::decode(&e.payload, self.enc)?)?.values))).collect::<Result<_>>()?;
+        let rows: Vec<Vec<Value>> = Scan::new(self.pager(), self.usable, t.root, true).map(|e| e.and_then(|e| Ok(assemble(t, 0, record::decode(&e.payload, self.enc)?)?.values))).collect::<Result<_>>()?;
         for vals in rows {
             if unique && !self.wr_unique(&ix, &wr, &vals, Some(&self.wr_key(&wr, &vals)))?.is_empty() {
                 return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, &ix))));

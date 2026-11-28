@@ -775,7 +775,9 @@ pub(crate) fn each(x: &Value, path: Option<&Value>, tree: bool) -> Result<Vec<Ve
         let cut = root.rfind(['.', '[']).filter(|&i| i > 0).unwrap_or(1);
         if steps.is_empty() { "$".to_string() } else { root[..cut].to_string() }
     };
-    fn walk(v: &J, key: Value, parent: Option<i64>, fullkey: String, path: String, id: &mut i64, out: &mut Vec<Vec<Value>>, row: &dyn Fn(Value, &J, i64, Option<i64>, &str, &str) -> Vec<Value>) {
+    type RowOf<'r> = dyn Fn(Value, &J, i64, Option<i64>, &str, &str) -> Vec<Value> + 'r;
+    #[allow(clippy::too_many_arguments)]
+    fn walk(v: &J, key: Value, parent: Option<i64>, fullkey: String, path: String, id: &mut i64, out: &mut Vec<Vec<Value>>, row: &RowOf<'_>) {
         *id += 1;
         let me = *id;
         out.push(row(key, v, me, parent, &fullkey, &path));

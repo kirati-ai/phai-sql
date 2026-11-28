@@ -135,6 +135,9 @@ struct AggSpec {
     coll: Coll,
 }
 
+/// A recursive CTE's queue: the row the recursive part reads.
+type QueueRef = Rc<RefCell<Rc<Vec<Vec<Value>>>>>;
+
 #[derive(Clone)]
 enum Src {
     Table(Rc<Table>),
@@ -415,7 +418,7 @@ pub(crate) struct Compiler<'d> {
     db: &'d Database,
     ctes: Vec<Rc<Cte>>,
     /// Recursive CTEs being compiled: their name, their queue and their columns.
-    rec: Vec<(String, Rc<RefCell<Rc<Vec<Vec<Value>>>>>, Vec<ColInfo>)>,
+    rec: Vec<(String, QueueRef, Vec<ColInfo>)>,
     depth: usize,
     /// The collations of the single core's ORDER BY keys, handed from `core` to `select`.
     order_colls: Vec<Coll>,
@@ -1118,7 +1121,7 @@ impl<'d> Compiler<'d> {
         // An index: `=` on its leading columns, then perhaps a range on the next. Scored as two
         // points for each `=` and one for a range.
         let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
-        let schema = self.db.schema();
+        let schema = self.db.schema_for(t.temp);
         for ix in schema.indexes.iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = &ix.columns else { continue };
             let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
@@ -2195,14 +2198,14 @@ impl<'d> Runner<'d> {
                 // Every full index holds one entry per row, and an index is usually far smaller
                 // than its table: count the one with the fewest columns, as SQLite counts its
                 // smallest index.
-                let schema = self.db.schema();
+                let schema = self.db.schema_for(t.temp);
                 let (root, index) = schema
                     .indexes
                     .iter()
                     .filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0)
                     .min_by_key(|x| x.columns.as_ref().map_or(usize::MAX, |c| c.len()))
                     .map_or((t.root, t.without_rowid), |x| (x.root, true));
-                let n = Scan::new(self.db.pager(), self.db.cached_header().usable_size() as usize, root, index).count_entries()?;
+                let n = Scan::new(self.db.pager_for(t.temp), self.db.cached_header().usable_size() as usize, root, index).count_entries()?;
                 let mut g = new_group(vec![Value::Null; c.width]);
                 g.states[0] = AggState::Count(n as i64);
                 groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
@@ -2478,7 +2481,7 @@ impl<'d> Runner<'d> {
                             let more = (0..t.storage.len()).any(|k| wanted(k) && !mask[k]);
                             (!all && more).then_some(mask)
                         })();
-                        let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
+                        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
                         while let Some((rowid, payload)) = scan.next_row()? {
                             if let Some(last) = last_pre {
                                 let mut pass = true;
@@ -2529,7 +2532,7 @@ impl<'d> Runner<'d> {
                         }
                     }
                     Access::Scan => {
-                        for e in Scan::new(self.db.pager(), usable, t.root, t.without_rowid) {
+                        for e in Scan::new(self.db.pager_for(t.temp), usable, t.root, t.without_rowid) {
                             let e = e?;
                             fill(e.rowid, &e.payload, row)?;
                             if !each(row, &mut matched)? {
@@ -2544,7 +2547,7 @@ impl<'d> Runner<'d> {
                         }
                         ids.sort_unstable();
                         ids.dedup();
-                        let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
+                        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
                         for id in ids {
                             if let Some(e) = scan.lookup(id)? {
                                 fill(e.rowid, &e.payload, row)?;
@@ -2556,7 +2559,7 @@ impl<'d> Runner<'d> {
                     }
                     Access::Rowid { eq: Some(k), .. } => {
                         if let Some(id) = rowid_key(key_env_eval(k, row)?) {
-                            if let Some(e) = Scan::new(self.db.pager(), usable, t.root, false).lookup(id)? {
+                            if let Some(e) = Scan::new(self.db.pager_for(t.temp), usable, t.root, false).lookup(id)? {
                                 fill(e.rowid, &e.payload, row)?;
                                 if !each(row, &mut matched)? {
                                     return Ok(false);
@@ -2577,7 +2580,7 @@ impl<'d> Runner<'d> {
                         };
                         let lo_v = bound(lo, row)?;
                         let hi_v = bound(hi, row)?;
-                        let mut scan = Scan::new(self.db.pager(), usable, t.root, false);
+                        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
                         if let Some(l) = lo_v {
                             scan.seek_rowid(if l <= -9.2e18 { i64::MIN } else { l.floor() as i64 })?;
                         }
@@ -2635,13 +2638,13 @@ impl<'d> Runner<'d> {
                             if let Some((l, _)) = &lo_v {
                                 start.push(l.clone());
                             }
-                            let mut scan = Scan::new(self.db.pager(), usable, *root, true);
+                            let mut scan = Scan::new(self.db.pager_for(t.temp), usable, *root, true);
                             if !start.is_empty() {
                                 scan.seek_index(&|p| prefix(p, &start))?;
                             }
                             let want = |col: usize| lv.wanted.as_ref().is_none_or(|w| w.get(col).copied().unwrap_or(true));
                             let base = lv.offset + 1;
-                            let mut table = Scan::new(self.db.pager(), usable, t.root, false);
+                            let mut table = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
                             while let Some((_, payload)) = scan.next_payload()? {
                                 if n > 0 && prefix(payload, &key)? != Ordering::Equal {
                                     break;

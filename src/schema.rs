@@ -77,6 +77,8 @@ pub struct Table {
     pub primary_key: Vec<String>,
     /// Which of them are DESC (a WITHOUT ROWID table is ordered so).
     pub pk_desc: Vec<bool>,
+    /// A TEMP table: in the connection's temporary database, not in the file.
+    pub temp: bool,
     /// The table's foreign keys, in the order written.
     pub foreign_keys: Vec<ForeignKey>,
     pub sql: String,
@@ -711,6 +713,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         uniques: Vec::new(),
         primary_key: Vec::new(),
         pk_desc: Vec::new(),
+        temp: false,
         foreign_keys: Vec::new(),
         sql: sql.clone(),
     };

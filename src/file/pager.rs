@@ -40,8 +40,11 @@ impl Hasher for PageHasher {
 }
 
 /// A write transaction's pages at one moment (a SAVEPOINT), to go back to.
+/// The pages a write transaction changed, by number.
+type DirtyPages = HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>;
+
 pub(crate) struct Snapshot {
-    dirty: HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>,
+    dirty: DirtyPages,
     count: u32,
 }
 

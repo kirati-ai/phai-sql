@@ -142,6 +142,10 @@ pub(crate) struct Schema {
     pub triggers: Vec<(String, String)>,
 }
 
+/// A SAVEPOINT: its name, the file's pages then, the temporary database's, and the deferred
+/// foreign key count then.
+pub(crate) type Savepoint = (String, crate::file::pager::Snapshot, Option<crate::file::pager::Snapshot>, i64);
+
 pub struct Database {
     /// Bytes a sort may hold in memory before it writes runs to a temporary file.
     temp_memory: Cell<usize>,
@@ -186,11 +190,16 @@ pub struct Database {
     pub(crate) fk_deferred: Cell<i64>,
     /// SAVEPOINTs, oldest first: each name, the transaction's pages then, and the deferred
     /// foreign key count then.
-    pub(crate) savepoints: RefCell<Vec<(String, crate::file::pager::Snapshot, i64)>>,
+    pub(crate) savepoints: RefCell<Vec<Savepoint>>,
     /// The transaction was started by a SAVEPOINT (releasing the outermost one commits it).
     pub(crate) savepoint_began: Cell<bool>,
     /// The rows of the last statement's RETURNING, for `query` to hand out.
     pub(crate) returned: RefCell<Option<QueryResult>>,
+    /// The connection's temporary database (TEMP tables, views and their indexes), made in
+    /// memory on first use with this file's page size and reserved bytes.
+    temp: std::cell::OnceCell<Box<Database>>,
+    /// This is such a temporary database: its tables are marked TEMP.
+    is_temp: Cell<bool>,
 }
 
 /// One row of a table.
@@ -709,6 +718,8 @@ impl Database {
             savepoints: RefCell::new(Vec::new()),
             savepoint_began: Cell::new(false),
             returned: RefCell::new(None),
+            temp: std::cell::OnceCell::new(),
+            is_temp: Cell::new(false),
         })
     }
 
@@ -728,6 +739,63 @@ impl Database {
 
     pub(crate) fn schema(&self) -> Rc<Schema> {
         self.schema.borrow().clone()
+    }
+
+    /// The temporary database, made now if it isn't yet (see `temp`).
+    pub(crate) fn temp_db(&self) -> &Database {
+        self.temp.get_or_init(|| {
+            let (ps, reserved) = {
+                let h = self.header.borrow();
+                (h.page_size as usize, h.reserved)
+            };
+            let db = Database::from_storage(Box::new(crate::storage::MemoryStorage::new(empty_file(ps, reserved))), DEFAULT_CACHE_PAGES).expect("an empty database in memory");
+            db.is_temp.set(true);
+            Box::new(db)
+        })
+    }
+
+    /// The temporary database, if there is one.
+    pub(crate) fn temp(&self) -> Option<&Database> {
+        self.temp.get().map(|b| &**b)
+    }
+
+    /// The pages of a TEMP table (`temp`) or of the file's.
+    pub(crate) fn pager_for(&self, temp: bool) -> &Pager {
+        if temp { &self.temp_db().pager } else { &self.pager }
+    }
+
+    /// The temporary database's schema (`temp`) or the file's.
+    pub(crate) fn schema_for(&self, temp: bool) -> Rc<Schema> {
+        if temp { self.temp_db().schema() } else { self.schema() }
+    }
+
+    /// Compiled SELECTs forgotten (the temporary database's schema changed).
+    pub(crate) fn clear_plans(&self) {
+        self.plans.borrow_mut().clear();
+    }
+
+    /// The statement's undo record, kept for both databases.
+    pub(crate) fn begin_statement(&self) {
+        self.pager.begin_statement();
+        if let Some(t) = self.temp() {
+            t.pager.begin_statement();
+        }
+    }
+
+    pub(crate) fn end_statement(&self) {
+        self.pager.end_statement();
+        if let Some(t) = self.temp() {
+            t.pager.end_statement();
+        }
+    }
+
+    pub(crate) fn undo_statement(&self) -> Result<()> {
+        self.pager.undo_statement();
+        if let Some(t) = self.temp() {
+            t.pager.undo_statement();
+            t.reload_schema()?;
+        }
+        Ok(())
     }
 
     /// How many bytes a sort may hold in memory before it writes to a temporary file.
@@ -1117,19 +1185,27 @@ impl Database {
     }
 
     pub(crate) fn cached_views(&self) -> Vec<View> {
-        self.schema.borrow().views.clone()
+        let mut v = self.temp().map(|t| t.schema.borrow().views.clone()).unwrap_or_default();
+        v.extend(self.schema.borrow().views.iter().cloned());
+        v
     }
 
     pub(crate) fn cached_table(&self, name: &str) -> Option<Table> {
-        self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| (**t).clone())
+        self.table_rc(name).map(|t| (*t).clone())
     }
 
-    /// A table without copying it.
+    /// A table without copying it: a TEMP one first, as SQLite looks.
     pub(crate) fn table_rc(&self, name: &str) -> Option<Rc<Table>> {
+        if let Some(t) = self.temp().and_then(|d| d.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()) {
+            return Some(t);
+        }
         self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()
     }
 
     pub(crate) fn cached_index(&self, name: &str) -> Option<Index> {
+        if let Some(i) = self.temp().and_then(|d| d.schema.borrow().indexes.iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| (**i).clone())) {
+            return Some(i);
+        }
         self.schema.borrow().indexes.iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| (**i).clone())
     }
 
@@ -1206,7 +1282,10 @@ impl Database {
     /// Reads the schema again (after CREATE, DROP or ALTER).
     pub(crate) fn reload_schema(&self) -> Result<()> {
         let h = Header::parse(self.pager.page(1)?[..100].try_into().expect("100 bytes"))?;
-        let s = load_schema(&self.pager, &h)?;
+        let mut s = load_schema(&self.pager, &h)?;
+        if self.is_temp.get() {
+            s.tables = s.tables.iter().map(|t| Rc::new(Table { temp: true, ..(**t).clone() })).collect();
+        }
         *self.header.borrow_mut() = h;
         *self.schema.borrow_mut() = Rc::new(s);
         self.memo.borrow_mut().clear();
@@ -1226,6 +1305,12 @@ impl Database {
     /// Makes the transaction's changes permanent: originals into the journal and flushed, new
     /// pages into the file and flushed, the journal deleted.
     pub(crate) fn commit(&self) -> Result<()> {
+        // The TEMP tables' changes go with the transaction (in memory: nothing can half-fail).
+        if let Some(t) = self.temp() {
+            if t.pager.has_changes() {
+                t.commit()?;
+            }
+        }
         if !self.pager.has_changes() {
             self.unlock_if_idle();
             return Ok(());
@@ -1340,6 +1425,11 @@ impl Database {
 
     /// Drops the transaction's changes and, outside BEGIN ... COMMIT, its locks.
     pub(crate) fn rollback(&self) -> Result<()> {
+        if let Some(t) = self.temp() {
+            if t.pager.has_changes() {
+                t.rollback()?;
+            }
+        }
         self.pager.rolled_back();
         self.fk_deferred.set(0);
         self.fk_statement.set(0);

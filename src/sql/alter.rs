@@ -260,10 +260,10 @@ impl W<'_> {
             Ok(Some((name, tbl, Some(replace(sql, &toks, &at, new, false)))))
         })?;
         // AUTOINCREMENT's counter follows the table.
-        if let Some(seq) = self.db.cached_table("sqlite_sequence") {
+        if let Some(seq) = self.db.schema_for(self.db.table_rc(&old).is_some_and(|t| t.temp)).tables.iter().find(|t| t.name.eq_ignore_ascii_case("sqlite_sequence")).map(|t| (**t).clone()) {
             let st = self.tree(seq.root, false);
             let mut rows = Vec::new();
-            for e in Scan::new(self.db.pager(), self.usable, seq.root, false) {
+            for e in Scan::new(self.pager(), self.usable, seq.root, false) {
                 let e = e?;
                 rows.push((e.rowid, record::decode(&e.payload, self.enc)?));
             }
@@ -422,7 +422,7 @@ impl W<'_> {
             return Err(Error::Unsupported(format!("DROP COLUMN {c}: the table's CREATE TABLE couldn't be rewritten")));
         }
         // Every row again, without the column's value.
-        let rowids: Vec<i64> = Scan::new(self.db.pager(), self.usable, t.root, false).map(|e| e.map(|e| e.rowid)).collect::<Result<_>>()?;
+        let rowids: Vec<i64> = Scan::new(self.pager(), self.usable, t.root, false).map(|e| e.map(|e| e.rowid)).collect::<Result<_>>()?;
         let tree = self.tree(t.root, false);
         for rowid in rowids {
             let Some(mut vals) = self.read_row(&t, rowid)? else { continue };

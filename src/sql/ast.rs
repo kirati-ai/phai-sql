@@ -184,10 +184,11 @@ pub enum Stmt {
     Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, from: Option<From>, filter: Option<Expr>, returning: Option<String> },
     Delete { table: String, filter: Option<Expr>, returning: Option<String> },
     /// `sql` is the statement as sqlite_schema keeps it: "CREATE TABLE name(...)".
-    CreateTable { name: String, if_not_exists: bool, sql: String },
-    CreateTableAs { name: String, if_not_exists: bool, select: Box<Select> },
+    /// `temp`: CREATE TEMP TABLE (in the connection's temporary database).
+    CreateTable { name: String, if_not_exists: bool, sql: String, temp: bool },
+    CreateTableAs { name: String, if_not_exists: bool, select: Box<Select>, temp: bool },
     CreateIndex { name: String, table: String, unique: bool, if_not_exists: bool, sql: String },
-    CreateView { name: String, if_not_exists: bool, sql: String },
+    CreateView { name: String, if_not_exists: bool, sql: String, temp: bool },
     Drop { kind: DropKind, name: String, if_exists: bool },
     AddColumn { table: String, column: String },
     RenameTable { table: String, to: String },

@@ -332,10 +332,15 @@ impl<'a> Parser<'a> {
     }
 
     /// A table's name, with an optional `main.` before it.
+    fn is_op_at(&self, k: usize, op: &str) -> bool {
+        self.toks.get(self.pos + k).is_some_and(|t| t.k == K::Op && t.text == op)
+    }
+
     fn table_name(&mut self) -> Result<String> {
         let first = self.name()?;
         if self.eat_op(".") {
-            if !first.eq_ignore_ascii_case("main") {
+            // main.x and temp.x: a TEMP table is found first anyway (as SQLite looks).
+            if !first.eq_ignore_ascii_case("main") && !first.eq_ignore_ascii_case("temp") {
                 return Err(Error::Sql(format!("unknown database {first}")));
             }
             return self.name();
@@ -472,9 +477,7 @@ impl<'a> Parser<'a> {
 
     fn create(&mut self) -> Result<Stmt> {
         self.expect_kw("CREATE")?;
-        if self.is_kw("TEMP") || self.is_kw("TEMPORARY") {
-            return Err(Error::Unsupported("TEMP tables and views (a later stage)".into()));
-        }
+        let mut temp = self.eat_kw("TEMP") || self.eat_kw("TEMPORARY");
         let unique = self.eat_kw("UNIQUE");
         let what = if self.eat_kw("TABLE") {
             "TABLE"
@@ -494,16 +497,21 @@ impl<'a> Parser<'a> {
             self.expect_kw("NOT")?;
             self.expect_kw("EXISTS")?;
         }
+        // `temp.name` makes it TEMP too.
+        if self.peek().k == K::Word && self.peek().text.eq_ignore_ascii_case("temp") && self.is_op_at(1, ".") {
+            temp = true;
+            self.pos += 2;
+        }
         let start = self.peek().start;
         let name = self.table_name()?;
         match what {
             "TABLE" => {
                 if self.eat_kw("AS") {
                     let select = Box::new(self.select()?);
-                    return Ok(Stmt::CreateTableAs { name, if_not_exists, select });
+                    return Ok(Stmt::CreateTableAs { name, if_not_exists, select, temp });
                 }
                 let end = self.skip_statement();
-                Ok(Stmt::CreateTable { name, if_not_exists, sql: format!("CREATE TABLE {}", &self.sql[start..end]) })
+                Ok(Stmt::CreateTable { name, if_not_exists, sql: format!("CREATE TABLE {}", &self.sql[start..end]), temp })
             }
             "INDEX" => {
                 self.expect_kw("ON")?;
@@ -516,7 +524,7 @@ impl<'a> Parser<'a> {
                 let end = self.skip_statement();
                 let sql = format!("CREATE VIEW {}", &self.sql[start..end]);
                 parse_view(&sql)?;
-                Ok(Stmt::CreateView { name, if_not_exists, sql })
+                Ok(Stmt::CreateView { name, if_not_exists, sql, temp })
             }
         }
     }
@@ -695,7 +703,7 @@ impl<'a> Parser<'a> {
             // schema.table: only the main database exists.
             let schema = name;
             name = self.name()?;
-            if !schema.eq_ignore_ascii_case("main") {
+            if !schema.eq_ignore_ascii_case("main") && !schema.eq_ignore_ascii_case("temp") {
                 return Err(Error::Sql(format!("unknown database {schema}")));
             }
         }

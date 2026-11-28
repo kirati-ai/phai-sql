@@ -376,7 +376,7 @@ Next, if more speed is wanted:
 
 **SQL:**
 - ~~ALTER TABLE RENAME / DROP COLUMN~~ (done 2026-11-28), ~~VACUUM~~ (done 2026-11-28), ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
-  ~~UPDATE ... FROM, CREATE TABLE ... AS~~ (done 2026-11-28), TEMP tables
+  ~~UPDATE ... FROM, CREATE TABLE ... AS~~ (done 2026-11-28), ~~TEMP tables~~ (done 2026-11-28)
 - ~~OR FAIL and OR ROLLBACK behave like ABORT~~ (done 2026-11-28)
 
 **Tables and indexes it refuses to write rather than get wrong:**
@@ -1559,3 +1559,32 @@ From sqlite.org/withoutrowid.html. `dml.rs`, the end of the file: `Wr`, `wr_*`, 
 
   `tests/common` reads such tables in the order of all their columns (they have no rowid).
 - All 24 test binaries pass.
+
+## 2026-11-28: TEMP tables, views and indexes
+
+- **Where they live.** Each connection has a temporary database (`Database::temp_db`), made in
+  memory on first use with the file's page size and reserved bytes, so pages hold the same
+  there. Its tables are marked `Table::temp`. It is never written to the file.
+- **Finding tables.** Lookups (`table_rc`, `cached_table`, `cached_index`, `cached_views`)
+  look in the temporary database first, as SQLite does: a TEMP table hides the file's table of
+  that name, and `temp.x` / `main.x` parse.
+- **Reading.** Each scan reads the pages of the database its table is in
+  (`Database::pager_for(t.temp)`), and so does the planner's choice of index
+  (`schema_for(t.temp)`). One query can mix TEMP and file tables: joins, `INSERT INTO temp ...
+  SELECT FROM file`, `CREATE TEMP TABLE ... AS`.
+- **Writing.** `W::change` works out whether the statement's table is TEMP (or the CREATE says
+  TEMP) and sets `W::temp` while it runs. Every page, schema row and sqlite_sequence then is the
+  temporary database's (`W::pager`, `own_schema`, `own_table`).
+- **Transactions.** COMMIT and ROLLBACK take the temporary database with them, and so do a
+  statement's undo record and SAVEPOINT / ROLLBACK TO. A failed CREATE TEMP made inside a
+  statement that also first made the temporary database isn't undone; that is the one hole.
+- **Not done:** foreign keys between TEMP and file tables (SQLite doesn't allow them either);
+  TEMP triggers.
+- **Tests:** `tests/temp_tables.rs`, against SQLite. It covers:
+  - a TEMP table with an index, joined with the file's;
+  - INSERT / UPDATE / DELETE, and a TEMP table hiding a file table;
+  - CREATE TEMP TABLE AS, a TEMP view, AUTOINCREMENT in TEMP;
+  - ROLLBACK and SAVEPOINT over both databases, DROP of each.
+
+  At the end SQLite reads phai-sql's file, which holds the file's tables only.
+- All 25 test binaries pass.
