@@ -20,6 +20,8 @@ mod error;
 mod keyslots;
 pub mod file;
 mod schema;
+#[cfg(any(windows, unix))]
+pub mod server;
 mod sql;
 mod storage;
 #[doc(hidden)]

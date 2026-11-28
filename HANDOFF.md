@@ -2163,3 +2163,67 @@ fits the blueprint's budget for sorts (temp_memory + cache + 32 MB), but it is f
 
 `bench_write` now prints the peak after the insert too.
 
+## 2026-11-28, night: stage 5 started - phai-dbserver speaks MySQL's protocol
+
+The owner lifted the hold on stage 5 ("ถ้าคิดว่าพร้อมก็ทำเลย", then "ทำให้หมดเลย"). Before it, as
+the blueprint asks, **docs/dialect.md** was written: the dialect contract, 25 rows, each MySQL 8.0
+behaviour with a proposed decision (emulate / refuse / SQLite's way, documented). **Every row is
+a proposal for the owner to confirm**; five questions for the owner are at its end.
+
+**What there is** (`src/server/`, `src/bin/phai-dbserver.rs`), written from the protocol's
+documentation, never from MySQL's code:
+- `phai-dbserver <folder>` serves the folder's `.phdb` files, one database each (`USE shop` opens
+  `shop.phdb`). `phai-dbserver <folder> --set-password <user>` adds a user (the password from
+  PHAI_PASSWORD or stdin) to `_users.phdb`. Listens on 127.0.0.1:3306 unless `--listen` says
+  otherwise, and warns when that isn't this computer.
+- **Login:** the handshake v10 and `caching_sha2_password`'s fast path. A client asking for
+  another method (mysql_native_password) is switched to it. `_users.phdb` keeps
+  SHA-256(SHA-256(password)), which is not a password (logging in needs SHA-256(password)) but is
+  a fast hash: a stolen `_users.phdb` can be tried against common passwords quickly. MySQL keeps
+  a slow salted hash on disk and needs TLS (or RSA) for the first login of each user; that comes
+  with TLS. A wrong password, or an unknown user, costs a second.
+- **Commands:** COM_QUERY (text results, several statements with CLIENT_MULTI_STATEMENTS),
+  COM_STMT_PREPARE / EXECUTE / CLOSE / RESET / SEND_LONG_DATA (binary results; parameters of
+  every type MySQL sends), COM_INIT_DB, COM_PING, COM_QUIT, COM_RESET_CONNECTION,
+  COM_SET_OPTION, COM_FIELD_LIST, COM_STATISTICS. Rows are streamed: a SELECT's are sent as the
+  engine makes them.
+- **The session's own statements:** SET (NAMES, autocommit, time_zone, sql_mode and the
+  variables drivers set; SET GLOBAL refused; user variables `@x` refused), USE, SHOW (DATABASES,
+  [FULL] TABLES, [FULL] COLUMNS, CREATE TABLE, INDEX, VARIABLES, STATUS, WARNINGS, ENGINES,
+  CHARSET, COLLATION, GRANTS, PROCESSLIST), DESCRIBE, `SELECT @@variable`, CREATE DATABASE (a new
+  file, in WAL mode). DROP DATABASE is refused for now.
+- **MySQL's SQL rewritten** (`server/mysql.rs`, per the contract): both quote kinds are strings
+  with backslash escapes, backticks are names, `#` and `/*! */` comments, `||` refused,
+  CONCAT / LENGTH / NOW / CURDATE / LOCATE / GROUP_CONCAT ... SEPARATOR, START TRANSACTION,
+  INSERT IGNORE, ON DUPLICATE KEY UPDATE with VALUES(), TRUNCATE, and CREATE TABLE in MySQL's
+  form (AUTO_INCREMENT, ENUM as a CHECK, KEY / INDEX / UNIQUE KEY inside it made into CREATE
+  INDEX, ENGINE=InnoDB only, utf8 character sets only, collations and COMMENTs dropped, ON UPDATE
+  CURRENT_TIMESTAMP refused).
+- **Errors** carry MySQL's numbers and SQLSTATEs for the common ones (1062, 1146, 1054, 1048,
+  1452, 3819, 1050, 1064, 1205, 1235 for what isn't supported, 1105 otherwise).
+- autocommit = 0 works as MySQL's: each statement opens a transaction that COMMIT ends.
+- Result column types come from the column's affinity, else from the first row's value. A
+  prepared statement's result whose column holds values of different types (SQLite allows it)
+  can't be sent in the binary protocol: it is refused with the column's name, never converted.
+
+**Checked with real clients on this computer** (`tests/server.rs`): MySQL 8.0's `mysql` command
+and PHP 8.2's mysqli and PDO (both emulated and server-side prepares), from `D:\DesktopServer`
+(PHAI_MYSQL / PHAI_PHP to point elsewhere; a client that isn't there is skipped with a note).
+They log in (a wrong password is refused with 1045), create a database and a table in MySQL's
+form, insert (Thai text, blobs with zero bytes, NULLs, doubles), update, delete, read through
+plain and prepared statements, get MySQL's error numbers, roll back with autocommit off and with
+PDO's transactions; then SQLite checks the file (integrity_check, the rows). Found by hand: Thai
+typed in `mysql -e "..."` on the Windows command line arrives as `?` - mysql.exe converts its
+arguments to the console's code page; from a file or a program it arrives whole.
+
+**Not done yet (so stage 5 isn't done):**
+- TLS (blueprint: by SChannel), and with it the slow hash on disk and the full authentication.
+- The contract rows still marked "ยัง" in docs/dialect.md: VARCHAR length, dates, `/` between
+  integers, INT ranges, loose GROUP BY, UPDATE's affected rows counting changed rows. Until they
+  are done, those differ from MySQL without a word: the server is a preview.
+- HeidiSQL, DBeaver and phai-data's `wire.rs` haven't been tried (not on this computer).
+- information_schema (stage 6).
+
+Unit tests in each server file (the protocol's numbers, the password check, the rewrites, the
+LIKE of SHOW, database names that can't leave the folder).
+

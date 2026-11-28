@@ -1,0 +1,159 @@
+//! Stage 5's "done when", the part this computer can check: real MySQL clients log in to
+//! phai-dbserver, create a table, list, query, insert, update and delete, with plain queries and
+//! with prepared statements. The clients are MySQL 8.0's `mysql` command and PHP 8.2's mysqli and
+//! PDO (mysqlnd), from `D:\DesktopServer` or from PHAI_MYSQL / PHAI_PHP. A client that isn't
+//! there is skipped, with a note.
+//!
+//! The files the server writes are then checked by SQLite: integrity_check, and the rows.
+
+mod common;
+
+use phai_sql::server::{set_password, Config, Server};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn tool(env: &str, default: &str) -> Option<PathBuf> {
+    let p = std::env::var(env).map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(default));
+    p.exists().then_some(p)
+}
+
+/// A server on a free port over a new folder, with user `phai` / password `ลับ-123`.
+fn start(name: &str) -> (PathBuf, u16) {
+    let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-server-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_password(&dir, "phai", "ลับ-123").unwrap();
+    let mut cfg = Config::new(&dir);
+    cfg.addr = "127.0.0.1:0".parse().unwrap();
+    let server = Server::bind(cfg).unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || server.run());
+    (dir, port)
+}
+
+/// Runs SQL through the `mysql` command (batch mode: tab-separated, a header line).
+fn mysql(bin: &Path, port: u16, db: Option<&str>, password: &str, sql: &str) -> Result<String, String> {
+    let mut cmd = Command::new(bin);
+    cmd.args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--batch", "--default-character-set=utf8mb4"]);
+    cmd.arg(format!("--password={password}"));
+    if let Some(d) = db {
+        cmd.args(["-D", d]);
+    }
+    cmd.args(["-e", sql]);
+    let out = cmd.output().unwrap();
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned())
+    }
+}
+
+#[test]
+fn the_mysql_command() {
+    let Some(bin) = tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe") else {
+        eprintln!("no mysql command here: skipped");
+        return;
+    };
+    let (dir, port) = start("cli");
+    // A wrong password, and an unknown user, are refused alike.
+    let e = mysql(&bin, port, None, "wrong", "SELECT 1").unwrap_err();
+    assert!(e.contains("1045") && e.contains("Access denied"), "{e}");
+    let out = mysql(&bin, port, None, "ลับ-123", "SELECT @@version, 1 + 1 AS two").unwrap();
+    assert!(out.contains("8.0.0-phai-sql") && out.contains("\t2"), "{out}");
+    mysql(&bin, port, None, "ลับ-123", "CREATE DATABASE shop").unwrap();
+    let out = mysql(&bin, port, None, "ลับ-123", "SHOW DATABASES").unwrap();
+    assert_eq!(out, "Database\nshop\n");
+    let sql = "CREATE TABLE `items` (`id` int(11) NOT NULL AUTO_INCREMENT, `name` varchar(50) NOT NULL, `price` double DEFAULT NULL, `kind` enum('food','drink') DEFAULT 'food', PRIMARY KEY (`id`), KEY `items_name` (`name`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        INSERT INTO items(name, price) VALUES ('ข้าวผัด', 45.5), (\"ต้มยำ\", 80), ('it\\'s', NULL);
+        UPDATE items SET price = price * 2 WHERE name = 'ต้มยำ';
+        DELETE FROM items WHERE price IS NULL;
+        INSERT INTO items(name, kind) VALUES ('ชาเย็น', 'drink');
+        SELECT id, name, price, kind FROM items ORDER BY id;";
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", sql).unwrap();
+    assert_eq!(out, "id\tname\tprice\tkind\n1\tข้าวผัด\t45.5\tfood\n2\tต้มยำ\t160\tfood\n4\tชาเย็น\tNULL\tdrink\n");
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SHOW TABLES; DESCRIBE items; SELECT LAST_INSERT_ID()").unwrap();
+    assert!(out.starts_with("Tables_in_shop\nitems\n"), "{out}");
+    assert!(out.contains("id\tinteger\tNO\tPRI\tNULL\tauto_increment"), "{out}");
+    assert!(out.contains("name\tvarchar(50)\tNO\tMUL\tNULL\t"), "{out}");
+    // An ENUM value it doesn't list, and a duplicate key: MySQL's error numbers.
+    let e = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO items(name, kind) VALUES ('x', 'other')").unwrap_err();
+    assert!(e.contains("3819"), "{e}");
+    let e = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO items(id, name) VALUES (1, 'x')").unwrap_err();
+    assert!(e.contains("1062"), "{e}");
+    let e = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT * FROM nothing").unwrap_err();
+    assert!(e.contains("1146") && e.contains("shop.nothing"), "{e}");
+    // A transaction with autocommit off, rolled back.
+    let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SET autocommit = 0; DELETE FROM items; ROLLBACK; SELECT count(*) AS n FROM items").unwrap();
+    assert_eq!(out, "n\n3\n");
+    // SQLite reads what the server wrote.
+    let file = dir.join("shop.phdb");
+    common::integrity(&file);
+    let c = rusqlite::Connection::open(&file).unwrap();
+    let names: Vec<String> = c.prepare("SELECT name FROM items ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    assert_eq!(names, ["ข้าวผัด", "ต้มยำ", "ชาเย็น"]);
+}
+
+const PHP: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+$port = (int)$argv[1];
+$m = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+$m->set_charset('utf8mb4');
+$m->query('CREATE DATABASE IF NOT EXISTS app');
+$m->select_db('app');
+$m->query('CREATE TABLE people (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(40), age INT, photo BLOB, score DOUBLE)');
+$st = $m->prepare('INSERT INTO people(name, age, photo, score) VALUES (?, ?, ?, ?)');
+$name = ''; $age = 0; $photo = ''; $score = 0.0;
+$st->bind_param('sisd', $name, $age, $photo, $score);
+foreach ([['สมชาย', 41, "\x00\x01\xff", 9.5], ['Anna', 30, '', 7.25], ["O'Brien", 55, 'x', -1.0]] as $r) {
+    [$name, $age, $photo, $score] = $r;
+    $st->execute();
+}
+echo "insert_id ", $m->insert_id, "\n";
+$st = $m->prepare('SELECT id, name, age, photo, score FROM people WHERE age > ? ORDER BY id');
+$min = 35;
+$st->bind_param('i', $min);
+$st->execute();
+$res = $st->get_result();
+while ($row = $res->fetch_assoc()) {
+    echo $row['id'], '|', $row['name'], '|', gettype($row['age']), $row['age'], '|', bin2hex($row['photo']), '|', $row['score'], "\n";
+}
+$r = $m->query("SELECT name FROM people WHERE name LIKE 'A%'");
+echo "plain ", $r->fetch_row()[0], "\n";
+$m->query("UPDATE people SET age = age + 1 WHERE id <= 2");
+echo "affected ", $m->affected_rows, "\n";
+foreach ([true, false] as $emulate) {
+    $pdo = new PDO("mysql:host=127.0.0.1;port=$port;dbname=app;charset=utf8mb4", 'phai', 'ลับ-123', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => $emulate]);
+    $q = $pdo->prepare('SELECT name, age FROM people WHERE name = :n');
+    $q->execute([':n' => 'สมชาย']);
+    $row = $q->fetch(PDO::FETCH_ASSOC);
+    echo "pdo ", $emulate ? 'emulated' : 'server', ' ', $row['name'], ' ', $row['age'], "\n";
+    try {
+        $pdo->exec('INSERT INTO people(id, name) VALUES (1, "dup")');
+    } catch (PDOException $e) {
+        echo "pdo error ", $e->errorInfo[1], "\n";
+    }
+}
+$pdo->beginTransaction();
+$pdo->exec("DELETE FROM people WHERE id = 3");
+$pdo->rollBack();
+echo "count ", $pdo->query('SELECT count(*) FROM people')->fetchColumn(), "\n";
+"#;
+
+#[test]
+fn php_mysqli_and_pdo() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let (dir, port) = start("php");
+    let script = dir.join("t.php");
+    std::fs::write(&script, PHP).unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout,
+        "insert_id 3\n1|สมชาย|integer41|0001ff|9.5\n3|O'Brien|integer55|78|-1\nplain Anna\naffected 2\npdo emulated สมชาย 42\npdo error 1062\npdo server สมชาย 42\npdo error 1062\ncount 3\n"
+    );
+    common::integrity(&dir.join("app.phdb"));
+}

@@ -1,0 +1,1012 @@
+//! One client connection: logging in, then its commands until it quits.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::TcpStream;
+use std::path::PathBuf;
+
+use super::proto::*;
+use super::{auth, mysql, Config, VERSION};
+use crate::database::Database;
+use crate::error::Error;
+use crate::schema::Affinity;
+use crate::value::Value;
+
+const COM_QUIT: u8 = 0x01;
+const COM_INIT_DB: u8 = 0x02;
+const COM_QUERY: u8 = 0x03;
+const COM_FIELD_LIST: u8 = 0x04;
+const COM_STATISTICS: u8 = 0x09;
+const COM_PING: u8 = 0x0e;
+const COM_STMT_PREPARE: u8 = 0x16;
+const COM_STMT_EXECUTE: u8 = 0x17;
+const COM_STMT_SEND_LONG_DATA: u8 = 0x18;
+const COM_STMT_CLOSE: u8 = 0x19;
+const COM_STMT_RESET: u8 = 0x1a;
+const COM_SET_OPTION: u8 = 0x1b;
+const COM_RESET_CONNECTION: u8 = 0x1f;
+
+type C = Conn<TcpStream>;
+
+/// What a statement failed with, as MySQL reports it.
+struct MyErr {
+    code: u16,
+    state: &'static str,
+    msg: String,
+}
+
+impl MyErr {
+    fn new(code: u16, state: &'static str, msg: impl Into<String>) -> MyErr {
+        MyErr { code, state, msg: msg.into() }
+    }
+}
+
+type R<T> = std::result::Result<T, MyErr>;
+
+/// A phai-sql error as MySQL's error number, SQLSTATE and message (docs/dialect.md, 16).
+fn mysql_error(e: &Error, db: Option<&str>) -> MyErr {
+    let after = |m: &str, p: &str| m.strip_prefix(p).map(|s| s.trim().to_string());
+    match e {
+        Error::Sql(m) => {
+            if let Some(t) = after(m, "no such table:") {
+                return MyErr::new(1146, "42S02", format!("Table '{}.{t}' doesn't exist", db.unwrap_or("")));
+            }
+            if let Some(c) = after(m, "no such column:") {
+                return MyErr::new(1054, "42S22", format!("Unknown column '{c}' in 'field list'"));
+            }
+            if let Some(k) = after(m, "UNIQUE constraint failed:") {
+                return MyErr::new(1062, "23000", format!("Duplicate entry for key '{k}'"));
+            }
+            if let Some(c) = after(m, "NOT NULL constraint failed:") {
+                let col = c.rsplit('.').next().unwrap_or(&c).to_string();
+                return MyErr::new(1048, "23000", format!("Column '{col}' cannot be null"));
+            }
+            if m.starts_with("FOREIGN KEY constraint failed") {
+                return MyErr::new(1452, "23000", "Cannot add or update a child row: a foreign key constraint fails");
+            }
+            if let Some(c) = after(m, "CHECK constraint failed:") {
+                return MyErr::new(3819, "HY000", format!("Check constraint '{c}' is violated."));
+            }
+            if m.starts_with("table ") && m.ends_with("already exists") {
+                let name = m.trim_start_matches("table ").trim_end_matches("already exists").trim();
+                return MyErr::new(1050, "42S01", format!("Table '{name}' already exists"));
+            }
+            if m.contains("syntax error") || m.starts_with("incomplete input") || m.starts_with("unterminated") {
+                return MyErr::new(1064, "42000", format!("You have an error in your SQL syntax: {m}"));
+            }
+            MyErr::new(1105, "HY000", m.clone())
+        }
+        Error::NoSuchTable(t) => MyErr::new(1146, "42S02", format!("Table '{}.{t}' doesn't exist", db.unwrap_or(""))),
+        Error::Busy(_) => MyErr::new(1205, "HY000", "Lock wait timeout exceeded; try restarting transaction"),
+        Error::Unsupported(m) => MyErr::new(1235, "42000", format!("phai-sql doesn't support this yet: {m}")),
+        other => MyErr::new(1105, "HY000", other.to_string()),
+    }
+}
+
+struct Prepared {
+    sqls: Vec<String>,
+    params: usize,
+    /// The parameter types the client last bound (type, unsigned).
+    types: Vec<(u8, bool)>,
+    long: HashMap<usize, Vec<u8>>,
+}
+
+struct Session<'a> {
+    cfg: &'a Config,
+    id: u32,
+    user: String,
+    caps: u32,
+    db_name: Option<String>,
+    db: Option<Database>,
+    autocommit: bool,
+    last_id: u64,
+    vars: HashMap<String, Value>,
+    stmts: HashMap<u32, Prepared>,
+    next_stmt: u32,
+    /// A database in memory for a SELECT run before any USE (SELECT 1, SELECT NOW()).
+    scratch: Option<Database>,
+}
+
+pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(cfg.login_timeout))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(60)))?;
+    let mut c = Conn::new(stream);
+    let scramble = auth::scramble().map_err(|e| io::Error::other(e.to_string()))?;
+    c.write(&handshake(id, &scramble))?;
+    c.flush()?;
+    let resp = c.read()?;
+    let mut r = Reader::new(&resp);
+    let caps = r.u32()?;
+    if caps & CLIENT_PROTOCOL_41 == 0 {
+        c.write(&err_packet(1251, "08004", "Client does not support authentication protocol requested by server; consider upgrading MySQL client"))?;
+        return c.flush();
+    }
+    let _max = r.u32()?;
+    let _charset = r.u8()?;
+    r.bytes(23)?;
+    let user = String::from_utf8_lossy(r.nul_str()).into_owned();
+    let mut answer = if caps & CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA != 0 {
+        r.lenenc_bytes()?.to_vec()
+    } else if caps & CLIENT_SECURE_CONNECTION != 0 {
+        let n = r.u8()?;
+        r.bytes(usize::from(n))?.to_vec()
+    } else {
+        r.nul_str().to_vec()
+    };
+    let db = if caps & CLIENT_CONNECT_WITH_DB != 0 && r.left() > 0 { Some(String::from_utf8_lossy(r.nul_str()).into_owned()).filter(|d| !d.is_empty()) } else { None };
+    let plugin = if caps & CLIENT_PLUGIN_AUTH != 0 && r.left() > 0 { String::from_utf8_lossy(r.nul_str()).into_owned() } else { String::new() };
+    if !plugin.is_empty() && plugin != auth::PLUGIN {
+        // Another method (mysql_native_password): asked to answer with ours instead.
+        let mut sw = vec![0xfe];
+        sw.extend_from_slice(auth::PLUGIN.as_bytes());
+        sw.push(0);
+        sw.extend_from_slice(&scramble);
+        sw.push(0);
+        c.write(&sw)?;
+        c.flush()?;
+        answer = c.read()?;
+    }
+    let kept = auth::lookup(&cfg.dir, &user).map_err(|e| io::Error::other(e.to_string()))?;
+    let ok = kept.as_deref().is_some_and(|k| auth::check(k, &scramble, &answer));
+    if !ok {
+        // A wrong password costs time, the same for a user that isn't there.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let using = if answer.is_empty() { "NO" } else { "YES" };
+        c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'localhost' (using password: {using})")))?;
+        return c.flush();
+    }
+    if !answer.is_empty() {
+        // caching_sha2_password's "fast authentication succeeded".
+        c.write(&[0x01, 0x03])?;
+    }
+    let mut s = Session { cfg, id, user, caps: caps & SERVER_CAPS, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None };
+    if let Some(d) = db {
+        if let Err(e) = s.use_db(&d) {
+            c.write(&err_packet(e.code, e.state, &e.msg))?;
+            return c.flush();
+        }
+    }
+    c.write(&ok_packet(0, 0, s.status(false), 0, false))?;
+    c.flush()?;
+    c.max = MAX_PACKET;
+    c.io.set_read_timeout(Some(cfg.idle_timeout))?;
+    loop {
+        let p = match c.read() {
+            Ok(p) => p,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let Some((&cmd, body)) = p.split_first() else { continue };
+        let r = match cmd {
+            COM_QUIT => return Ok(()),
+            COM_PING => s.ok(&mut c, 0, 0, false),
+            COM_INIT_DB => match s.use_db(&String::from_utf8_lossy(body)) {
+                Ok(()) => s.ok(&mut c, 0, 0, false),
+                Err(e) => Err(e),
+            },
+            COM_QUERY => s.query(&mut c, &String::from_utf8_lossy(body)),
+            COM_FIELD_LIST => s.field_list(&mut c, body),
+            COM_STATISTICS => {
+                c.write(format!("Uptime: 1  Threads: 1  Questions: 0  Slow queries: 0  Opens: 0  Open tables: 0  Queries per second avg: 0.000 ({VERSION})").as_bytes()).map_err(io_err)
+            }
+            COM_STMT_PREPARE => s.prepare(&mut c, &String::from_utf8_lossy(body)),
+            COM_STMT_EXECUTE => s.execute(&mut c, body),
+            COM_STMT_SEND_LONG_DATA => {
+                s.long_data(body);
+                c.seq = 0;
+                continue;
+            }
+            COM_STMT_CLOSE => {
+                if body.len() >= 4 {
+                    s.stmts.remove(&u32::from_le_bytes([body[0], body[1], body[2], body[3]]));
+                }
+                continue;
+            }
+            COM_STMT_RESET => {
+                if body.len() >= 4 {
+                    if let Some(p) = s.stmts.get_mut(&u32::from_le_bytes([body[0], body[1], body[2], body[3]])) {
+                        p.long.clear();
+                    }
+                }
+                s.ok(&mut c, 0, 0, false)
+            }
+            COM_SET_OPTION => {
+                match body.first() {
+                    Some(0) => s.caps |= CLIENT_MULTI_STATEMENTS,
+                    Some(1) => s.caps &= !CLIENT_MULTI_STATEMENTS,
+                    _ => {}
+                }
+                let st = s.status(false);
+                c.write(&eof_packet(st, 0)).map_err(io_err)
+            }
+            COM_RESET_CONNECTION => {
+                if let Some(db) = &s.db {
+                    if db.in_explicit() {
+                        let _ = db.execute("ROLLBACK", &[]);
+                    }
+                }
+                s.stmts.clear();
+                s.vars.clear();
+                s.autocommit = true;
+                s.ok(&mut c, 0, 0, false)
+            }
+            _ => Err(MyErr::new(1047, "08S01", "Unknown command")),
+        };
+        if let Err(e) = r {
+            if e.code == 0 {
+                // The connection itself failed.
+                return Err(io::Error::other(e.msg));
+            }
+            c.write(&err_packet(e.code, e.state, &e.msg))?;
+        }
+        c.flush()?;
+    }
+}
+
+fn io_err(e: io::Error) -> MyErr {
+    MyErr::new(0, "", e.to_string())
+}
+
+fn handshake(id: u32, scramble: &[u8; 20]) -> Vec<u8> {
+    let mut p = vec![10];
+    p.extend_from_slice(VERSION.as_bytes());
+    p.push(0);
+    p.extend_from_slice(&id.to_le_bytes());
+    p.extend_from_slice(&scramble[..8]);
+    p.push(0);
+    p.extend_from_slice(&(SERVER_CAPS as u16).to_le_bytes());
+    p.push(UTF8MB4_BIN as u8);
+    p.extend_from_slice(&STATUS_AUTOCOMMIT.to_le_bytes());
+    p.extend_from_slice(&((SERVER_CAPS >> 16) as u16).to_le_bytes());
+    p.push(21);
+    p.extend_from_slice(&[0; 10]);
+    p.extend_from_slice(&scramble[8..]);
+    p.push(0);
+    p.extend_from_slice(auth::PLUGIN.as_bytes());
+    p.push(0);
+    p
+}
+
+/// A database name that can only be a file in the served folder: no path, not one of ours.
+fn db_file(dir: &std::path::Path, name: &str) -> R<PathBuf> {
+    let ok = !name.is_empty() && name.len() <= 64 && !name.starts_with('_') && !name.starts_with('.') && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || ('\u{0e00}'..='\u{0e7f}').contains(&c));
+    if !ok {
+        return Err(MyErr::new(1102, "42000", format!("Incorrect database name '{name}'")));
+    }
+    Ok(dir.join(format!("{name}.phdb")))
+}
+
+/// MySQL's LIKE for SHOW ... LIKE: % and _, ignoring ASCII case.
+fn like(pattern: &str, s: &str) -> bool {
+    fn go(p: &[char], s: &[char]) -> bool {
+        match p.split_first() {
+            None => s.is_empty(),
+            Some(('%', rest)) => (0..=s.len()).any(|i| go(rest, &s[i..])),
+            Some(('_', rest)) => !s.is_empty() && go(rest, &s[1..]),
+            Some(('\\', rest)) if !rest.is_empty() => !s.is_empty() && s[0].eq_ignore_ascii_case(&rest[0]) && go(&rest[1..], &s[1..]),
+            Some((c, rest)) => !s.is_empty() && s[0].eq_ignore_ascii_case(c) && go(rest, &s[1..]),
+        }
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let s: Vec<char> = s.chars().collect();
+    go(&p, &s)
+}
+
+/// A string token's text (the rewrite leaves strings as SQLite literals).
+fn unquote(t: &str) -> String {
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        t[1..t.len() - 1].replace("''", "'")
+    } else if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].replace("\"\"", "\"")
+    } else {
+        t.to_string()
+    }
+}
+
+const SQL_MODE: &str = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
+
+/// The system variables a client may read, with this server's values.
+fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
+    let t = |v: &str| Value::Text(v.to_string());
+    let i = Value::Integer;
+    vec![
+        ("auto_increment_increment", i(1)),
+        ("auto_increment_offset", i(1)),
+        ("autocommit", i(s.autocommit as i64)),
+        ("character_set_client", t("utf8mb4")),
+        ("character_set_connection", t("utf8mb4")),
+        ("character_set_database", t("utf8mb4")),
+        ("character_set_results", t("utf8mb4")),
+        ("character_set_server", t("utf8mb4")),
+        ("character_set_system", t("utf8mb3")),
+        ("collation_connection", t("utf8mb4_bin")),
+        ("collation_database", t("utf8mb4_bin")),
+        ("collation_server", t("utf8mb4_bin")),
+        ("default_storage_engine", t("InnoDB")),
+        ("have_ssl", t("DISABLED")),
+        ("hostname", t("localhost")),
+        ("init_connect", t("")),
+        ("interactive_timeout", i(28800)),
+        ("license", t("MIT")),
+        ("lower_case_table_names", i(1)),
+        ("max_allowed_packet", i(MAX_PACKET as i64)),
+        ("max_connections", i(s.cfg.max_connections as i64)),
+        ("net_buffer_length", i(16384)),
+        ("net_write_timeout", i(60)),
+        ("performance_schema", i(0)),
+        ("port", i(i64::from(s.cfg.addr.port()))),
+        ("protocol_version", i(10)),
+        ("query_cache_size", i(0)),
+        ("query_cache_type", t("OFF")),
+        ("sql_mode", t(SQL_MODE)),
+        ("sql_select_limit", Value::Integer(i64::MAX)),
+        ("system_time_zone", t("UTC")),
+        ("time_zone", t("+00:00")),
+        ("transaction_isolation", t("SERIALIZABLE")),
+        ("transaction_read_only", i(0)),
+        ("tx_isolation", t("SERIALIZABLE")),
+        ("tx_read_only", i(0)),
+        ("version", t(VERSION)),
+        ("version_comment", t("phai-sql (a SQLite-compatible engine; not MySQL)")),
+        ("version_compile_os", t(std::env::consts::OS)),
+        ("wait_timeout", i(s.cfg.idle_timeout.as_secs() as i64)),
+    ]
+}
+
+impl Session<'_> {
+    fn status(&self, more: bool) -> u16 {
+        let mut st = 0;
+        if self.autocommit {
+            st |= STATUS_AUTOCOMMIT;
+        }
+        if self.db.as_ref().is_some_and(|d| d.in_explicit()) {
+            st |= STATUS_IN_TRANS;
+        }
+        if more {
+            st |= STATUS_MORE_RESULTS;
+        }
+        st
+    }
+
+    fn ok(&self, c: &mut C, affected: u64, last_id: u64, more: bool) -> R<()> {
+        c.write(&ok_packet(affected, last_id, self.status(more), 0, false)).map_err(io_err)
+    }
+
+    fn deprecate_eof(&self) -> bool {
+        self.caps & CLIENT_DEPRECATE_EOF != 0
+    }
+
+    fn var(&self, name: &str) -> Option<Value> {
+        let n = name.trim_start_matches("@@").to_ascii_lowercase();
+        let n = n.strip_prefix("session.").or_else(|| n.strip_prefix("global.")).or_else(|| n.strip_prefix("local.")).unwrap_or(&n).to_string();
+        if let Some(v) = self.vars.get(&n) {
+            return Some(v.clone());
+        }
+        system_vars(self).into_iter().find(|(k, _)| *k == n).map(|(_, v)| v)
+    }
+
+    fn use_db(&mut self, name: &str) -> R<()> {
+        let path = db_file(&self.cfg.dir, name)?;
+        if !path.exists() {
+            return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
+        }
+        let db = Database::open_writable(&path).map_err(|e| mysql_error(&e, Some(name)))?;
+        if let Some(old) = &self.db {
+            if old.in_explicit() {
+                let _ = old.execute("COMMIT", &[]);
+            }
+        }
+        self.db = Some(db);
+        self.db_name = Some(name.to_string());
+        Ok(())
+    }
+
+    fn need_db(&self) -> R<&Database> {
+        self.db.as_ref().ok_or_else(|| MyErr::new(1046, "3D000", "No database selected"))
+    }
+
+    // ------------------------------------------------------------ result sets
+
+    /// Column definitions, the types from the columns' affinities or else from a first row.
+    fn defs(&self, cols: &[(String, Option<Affinity>)], first: Option<&[Value]>) -> Vec<ColDef> {
+        cols.iter()
+            .enumerate()
+            .map(|(i, (name, aff))| {
+                let v = first.and_then(|r| r.get(i));
+                let ty = match (aff, v) {
+                    (Some(Affinity::Integer), _) => T_LONGLONG,
+                    (Some(Affinity::Real), _) => T_DOUBLE,
+                    (Some(Affinity::Text), _) => T_VAR_STRING,
+                    (_, Some(Value::Integer(_))) => T_LONGLONG,
+                    (_, Some(Value::Real(_))) => T_DOUBLE,
+                    (_, Some(Value::Blob(_))) => T_BLOB,
+                    _ => T_VAR_STRING,
+                };
+                let mut d = ColDef::new(name, ty);
+                d.schema = self.db_name.clone().unwrap_or_default();
+                d
+            })
+            .collect()
+    }
+
+    fn header(&self, c: &mut C, defs: &[ColDef]) -> io::Result<()> {
+        let mut n = Vec::new();
+        lenenc_int(&mut n, defs.len() as u64);
+        c.write(&n)?;
+        for d in defs {
+            c.write(&d.encode())?;
+        }
+        if !self.deprecate_eof() {
+            c.write(&eof_packet(self.status(false), 0))?;
+        }
+        Ok(())
+    }
+
+    fn end_rows(&self, c: &mut C, more: bool) -> io::Result<()> {
+        if self.deprecate_eof() {
+            c.write(&ok_packet(0, 0, self.status(more), 0, true))
+        } else {
+            c.write(&eof_packet(self.status(more), 0))
+        }
+    }
+
+    /// A whole result made here (SHOW, SELECT @@...), in the text protocol.
+    fn send_rows(&self, c: &mut C, names: &[&str], rows: Vec<Vec<Value>>, more: bool) -> R<()> {
+        let cols: Vec<(String, Option<Affinity>)> = names.iter().map(|n| (n.to_string(), None)).collect();
+        let defs = self.defs(&cols, rows.first().map(|r| r.as_slice()));
+        self.header(c, &defs).map_err(io_err)?;
+        for r in &rows {
+            c.write(&text_row(r)).map_err(io_err)?;
+        }
+        self.end_rows(c, more).map_err(io_err)
+    }
+
+    // ------------------------------------------------------------ COM_QUERY
+
+    fn query(&mut self, c: &mut C, sql: &str) -> R<()> {
+        let toks = mysql::tokens(sql).map_err(|e| mysql_error(&e, None))?;
+        let stmts = mysql::split(toks);
+        if stmts.is_empty() {
+            return Err(MyErr::new(1065, "42000", "Query was empty"));
+        }
+        if stmts.len() > 1 && self.caps & CLIENT_MULTI_STATEMENTS == 0 {
+            return Err(MyErr::new(1064, "42000", "You have an error in your SQL syntax: more than one statement, and the client didn't ask for CLIENT_MULTI_STATEMENTS"));
+        }
+        let n = stmts.len();
+        for (k, st) in stmts.into_iter().enumerate() {
+            self.one(c, st, k + 1 < n, None)?;
+        }
+        Ok(())
+    }
+
+    /// One statement: the session's own, or phai-sql's after the rewrite. `binary`: the
+    /// parameters of a prepared statement, whose rows go in the binary protocol.
+    fn one(&mut self, c: &mut C, st: Vec<mysql::Tok>, more: bool, binary: Option<&[Value]>) -> R<()> {
+        let w = mysql::words(&st);
+        let w0 = w.first().map(String::as_str).unwrap_or("");
+        let w1 = w.get(1).map(String::as_str).unwrap_or("");
+        if binary.is_none() {
+            match w0 {
+                "SET" => return self.set(c, &st, more),
+                "USE" => {
+                    let name = st.iter().filter(|t| t.k != mysql::K::Space).nth(1).map(|t| unquote(&t.t)).unwrap_or_default();
+                    self.use_db(&name)?;
+                    return self.ok(c, 0, 0, more);
+                }
+                "SHOW" => return self.show(c, &w, &st, more),
+                "DESCRIBE" | "DESC" => return self.columns(c, &unquote(w1), false, more),
+                "EXPLAIN" if w.len() == 2 => return self.columns(c, &unquote(w1), false, more),
+                "CREATE" | "DROP" if w1 == "DATABASE" || w1 == "SCHEMA" => return self.database(c, &w, &st, more),
+                "FLUSH" | "KILL" if w1 != "QUERY" => return self.ok(c, 0, 0, more),
+                "LOCK" | "UNLOCK" if w1 == "TABLES" || w1 == "TABLE" => return self.ok(c, 0, 0, more),
+                "SELECT" if st.iter().any(|t| t.k == mysql::K::Word && t.t.starts_with("@@")) => return self.select_vars(c, st, more),
+                _ => {}
+            }
+        }
+        let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
+        let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        self.engine(c, &sqls, more, binary)
+    }
+
+    /// Runs rewritten statements on the database: rows, or an OK with the rows changed.
+    fn engine(&mut self, c: &mut C, sqls: &[String], more: bool, binary: Option<&[Value]>) -> R<()> {
+        let dbname = self.db_name.clone();
+        let first = sqls[0].split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+        if self.db.is_none() && first == "SELECT" && self.scratch.is_none() {
+            self.scratch = Some(Database::in_memory().map_err(|e| mysql_error(&e, None))?);
+        }
+        let db = match (&self.db, &self.scratch) {
+            (Some(d), _) => d,
+            (None, Some(m)) if first == "SELECT" => m,
+            _ => return Err(MyErr::new(1046, "3D000", "No database selected")),
+        };
+        let control = matches!(first.as_str(), "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE");
+        if !self.autocommit && !control && !db.in_explicit() {
+            // autocommit = 0: every statement is inside a transaction, which COMMIT ends.
+            db.execute("BEGIN", &[]).map_err(|e| mysql_error(&e, dbname.as_deref()))?;
+        }
+        let params = binary.unwrap_or(&[]);
+        let rows = matches!(first.as_str(), "SELECT" | "WITH" | "VALUES" | "PRAGMA" | "EXPLAIN") || sqls[0].to_ascii_uppercase().contains("RETURNING");
+        if sqls.len() == 1 && rows {
+            return self.rows(c, db, &sqls[0], params, more, binary.is_some(), dbname.as_deref());
+        }
+        let before = db.last_insert_rowid();
+        let mut changed = 0;
+        for s in sqls {
+            changed = db.execute(s, params).map_err(|e| mysql_error(&e, dbname.as_deref()))?;
+        }
+        let after = db.last_insert_rowid();
+        let id = if after != before { after.max(0) as u64 } else { 0 };
+        if id != 0 {
+            self.last_id = id;
+        }
+        self.ok(c, changed as u64, id, more)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rows(&self, c: &mut C, db: &Database, sql: &str, params: &[Value], more: bool, binary: bool, dbname: Option<&str>) -> R<()> {
+        let described = db.describe(sql).map_err(|e| mysql_error(&e, dbname))?;
+        let Some(cols) = described else {
+            // Not a SELECT (PRAGMA, RETURNING): all its rows, then sent.
+            let r = db.query(sql, params).map_err(|e| mysql_error(&e, dbname))?;
+            let cols: Vec<(String, Option<Affinity>)> = r.columns.iter().map(|n| (n.clone(), None)).collect();
+            let defs = self.defs(&cols, r.rows.first().map(|x| x.as_slice()));
+            self.header(c, &defs).map_err(io_err)?;
+            for row in &r.rows {
+                self.row(c, row, &defs, binary)?;
+            }
+            return self.end_rows(c, more).map_err(io_err);
+        };
+        let mut defs: Option<Vec<ColDef>> = None;
+        let mut failed: Option<MyErr> = None;
+        let r = db.query_each(sql, params, &mut |row| {
+            if defs.is_none() {
+                let d = self.defs(&cols, Some(row));
+                if let Err(e) = self.header(c, &d) {
+                    failed = Some(io_err(e));
+                    return false;
+                }
+                defs = Some(d);
+            }
+            match self.row(c, row, defs.as_ref().expect("made"), binary) {
+                Ok(()) => true,
+                Err(e) => {
+                    failed = Some(e);
+                    false
+                }
+            }
+        });
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        if let Err(e) = r {
+            // An error after rows went: an ERR packet ends the result, as MySQL's does.
+            return Err(mysql_error(&e, dbname));
+        }
+        if defs.is_none() {
+            self.header(c, &self.defs(&cols, None)).map_err(io_err)?;
+        }
+        self.end_rows(c, more).map_err(io_err)
+    }
+
+    fn row(&self, c: &mut C, row: &[Value], defs: &[ColDef], binary: bool) -> R<()> {
+        let p = if binary {
+            binary_row(row, defs).map_err(|i| MyErr::new(1105, "HY000", format!("column {} holds values of more than one type (SQLite lets a column hold any), which a prepared statement's result can't carry: use a plain query, or CAST the column", defs[i].name)))?
+        } else {
+            text_row(row)
+        };
+        c.write(&p).map_err(io_err)
+    }
+
+    // ------------------------------------------------------------ the session's statements
+
+    fn set(&mut self, c: &mut C, st: &[mysql::Tok], more: bool) -> R<()> {
+        let solid: Vec<&mysql::Tok> = st.iter().filter(|t| t.k != mysql::K::Space).skip(1).collect();
+        let up = |i: usize| solid.get(i).map(|t| t.t.to_ascii_uppercase()).unwrap_or_default();
+        match up(0).as_str() {
+            "NAMES" | "CHARSET" | "CHARACTER" => {
+                let v = if up(0) == "CHARACTER" { up(2) } else { up(1) };
+                let v = unquote(&v).to_ascii_uppercase();
+                if !(v.starts_with("UTF8") || v == "DEFAULT" || v == "BINARY") {
+                    return Err(MyErr::new(1115, "42000", format!("Unknown character set: '{v}' (phai-sql speaks utf8mb4 only)")));
+                }
+                return self.ok(c, 0, 0, more);
+            }
+            "TRANSACTION" => return self.ok(c, 0, 0, more),
+            "SESSION" | "LOCAL" if up(1) == "TRANSACTION" => return self.ok(c, 0, 0, more),
+            "GLOBAL" | "PERSIST" | "PERSIST_ONLY" => return Err(MyErr::new(1227, "42000", "Access denied; you need (at least one of) the SUPER or SYSTEM_VARIABLES_ADMIN privilege(s) for this operation")),
+            _ => {}
+        }
+        // name = value [, name = value ...]
+        let mut i = 0;
+        while i < solid.len() {
+            let mut name = solid[i].t.to_ascii_lowercase();
+            if name == "session" || name == "local" {
+                i += 1;
+                name = solid.get(i).map(|t| t.t.to_ascii_lowercase()).unwrap_or_default();
+            } else if name == "global" {
+                return Err(MyErr::new(1227, "42000", "Access denied; you need the SYSTEM_VARIABLES_ADMIN privilege for SET GLOBAL"));
+            }
+            if name.starts_with('@') && !name.starts_with("@@") {
+                return Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: user variables (SET @name)"));
+            }
+            let name = name.trim_start_matches("@@").trim_start_matches("session.").trim_start_matches("local.").to_string();
+            if name.starts_with("global.") {
+                return Err(MyErr::new(1227, "42000", "Access denied; you need the SYSTEM_VARIABLES_ADMIN privilege for SET GLOBAL"));
+            }
+            i += 1;
+            if solid.get(i).is_some_and(|t| t.t == "=" || t.t == ":=") {
+                i += 1;
+            }
+            let mut value = Vec::new();
+            while i < solid.len() && solid[i].t != "," {
+                value.push(solid[i].t.clone());
+                i += 1;
+            }
+            i += 1;
+            let v = unquote(&value.join(" "));
+            let vu = v.to_ascii_uppercase();
+            match name.as_str() {
+                "autocommit" => {
+                    let on = matches!(vu.as_str(), "1" | "ON" | "TRUE" | "DEFAULT");
+                    if on && !self.autocommit {
+                        // Turning autocommit back on commits the transaction open, as MySQL does.
+                        if let Some(db) = &self.db {
+                            if db.in_explicit() {
+                                db.execute("COMMIT", &[]).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+                            }
+                        }
+                    }
+                    self.autocommit = on;
+                }
+                "time_zone" => {
+                    if !matches!(vu.as_str(), "+00:00" | "UTC" | "SYSTEM" | "DEFAULT" | "+0:00") {
+                        return Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: a time_zone other than +00:00 (docs/dialect.md, 19)"));
+                    }
+                }
+                "character_set_client" | "character_set_results" | "character_set_connection" => {
+                    if !(vu.starts_with("UTF8") || vu == "NULL" || vu == "DEFAULT" || vu == "BINARY") {
+                        return Err(MyErr::new(1115, "42000", format!("Unknown character set: '{v}' (phai-sql speaks utf8mb4 only)")));
+                    }
+                }
+                "transaction_isolation" | "tx_isolation" | "sql_mode" | "names" | "net_write_timeout" | "net_read_timeout" | "wait_timeout" | "interactive_timeout" | "sql_select_limit" | "collation_connection" | "foreign_key_checks" | "unique_checks" | "sql_safe_updates" | "sql_auto_is_null" | "max_execution_time" | "group_concat_max_len" | "sql_quote_show_create" | "transaction_read_only" | "tx_read_only" | "lc_messages" | "profiling" | "sql_notes" | "information_schema_stats_expiry" | "optimizer_switch" | "long_query_time" => {
+                    if name == "foreign_key_checks" {
+                        if let Some(db) = &self.db {
+                            let on = matches!(vu.as_str(), "1" | "ON");
+                            db.execute(&format!("PRAGMA foreign_keys = {}", if on { "ON" } else { "OFF" }), &[]).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+                        }
+                    }
+                    let val = v.parse::<i64>().map(Value::Integer).unwrap_or(Value::Text(v.clone()));
+                    self.vars.insert(name.clone(), val);
+                }
+                other => return Err(MyErr::new(1193, "HY000", format!("Unknown system variable '{other}'"))),
+            }
+        }
+        self.ok(c, 0, 0, more)
+    }
+
+    /// SELECT @@version_comment LIMIT 1 and the like: each @@variable replaced by its value
+    /// (named after itself, as MySQL names the column), the rest left to the engine.
+    fn select_vars(&mut self, c: &mut C, st: Vec<mysql::Tok>, more: bool) -> R<()> {
+        let mut out = Vec::new();
+        let solid_next = |t: &[mysql::Tok], i: usize| t.iter().skip(i).find(|x| x.k != mysql::K::Space).map(|x| x.t.to_ascii_uppercase());
+        for (i, t) in st.iter().enumerate() {
+            if t.k == mysql::K::Word && t.t.starts_with("@@") {
+                let v = self.var(&t.t).ok_or_else(|| MyErr::new(1193, "HY000", format!("Unknown system variable '{}'", t.t.trim_start_matches("@@"))))?;
+                let lit = match &v {
+                    Value::Integer(n) => n.to_string(),
+                    Value::Text(s) => format!("'{}'", s.replace('\'', "''")),
+                    _ => "NULL".into(),
+                };
+                let next = solid_next(&st, i + 1);
+                let aliased = next.as_deref() == Some("AS") || next.as_deref().is_some_and(|n| !matches!(n, "," | "FROM" | "LIMIT" | "WHERE" | ")" | "+" | "-" | "*" | "/" | "=" | "<" | ">" | "ORDER" | "UNION"));
+                out.push(mysql::Tok { k: mysql::K::Word, t: if aliased { lit } else { format!("{lit} AS \"{}\"", t.t) } });
+            } else {
+                out.push(t.clone());
+            }
+        }
+        let sql = mysql::join(&out);
+        if self.db.is_none() {
+            // Nothing to read from a file: the values alone, worked out by a database in memory.
+            let mem = Database::in_memory().map_err(|e| mysql_error(&e, None))?;
+            let r = mem.query(&sql, &[]).map_err(|e| mysql_error(&e, None))?;
+            let names: Vec<&str> = r.columns.iter().map(String::as_str).collect();
+            return self.send_rows(c, &names, r.rows, more);
+        }
+        let db = self.db.as_ref().expect("checked");
+        self.rows(c, db, &sql, &[], more, false, self.db_name.as_deref())
+    }
+
+    fn database(&mut self, c: &mut C, w: &[String], st: &[mysql::Tok], more: bool) -> R<()> {
+        let if_x = w.get(2).map(String::as_str) == Some("IF");
+        let at = if if_x { if w[0] == "CREATE" { 5 } else { 4 } } else { 2 };
+        // The name as written (the words above are upper-cased).
+        let name = unquote(st.iter().filter(|t| t.k != mysql::K::Space).nth(at).map(|t| t.t.as_str()).unwrap_or(""));
+        let path = db_file(&self.cfg.dir, &name)?;
+        if w[0] == "CREATE" {
+            if path.exists() {
+                if if_x {
+                    return self.ok(c, 0, 0, more);
+                }
+                return Err(MyErr::new(1007, "HY000", format!("Can't create database '{name}'; database exists")));
+            }
+            // A new database is in WAL mode: readers and the writer don't wait for each other.
+            let db = Database::create(&path).map_err(|e| mysql_error(&e, None))?;
+            db.execute("PRAGMA journal_mode = WAL", &[]).map_err(|e| mysql_error(&e, None))?;
+            return self.ok(c, 1, 0, more);
+        }
+        Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: DROP DATABASE (delete the .phdb file while the server is stopped)"))
+    }
+
+    fn show(&mut self, c: &mut C, w: &[String], st: &[mysql::Tok], more: bool) -> R<()> {
+        let at = |i: usize| w.get(i).map(String::as_str).unwrap_or("");
+        let pattern = w.iter().position(|x| x == "LIKE").and_then(|i| w.get(i + 1)).map(|p| unquote(p));
+        let keep = |s: &str| pattern.as_deref().is_none_or(|p| like(p, s));
+        let mut k = 1;
+        let full = at(k) == "FULL";
+        if full {
+            k += 1;
+        }
+        if matches!(at(k), "SESSION" | "GLOBAL" | "LOCAL") {
+            k += 1;
+        }
+        let t = |s: &str| Value::Text(s.to_string());
+        match at(k) {
+            "DATABASES" | "SCHEMAS" => {
+                let mut names: Vec<String> = std::fs::read_dir(&self.cfg.dir)
+                    .map_err(|e| MyErr::new(1105, "HY000", e.to_string()))?
+                    .filter_map(|e| e.ok())
+                    .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".phdb")).map(str::to_string))
+                    .filter(|n| !n.starts_with('_'))
+                    .collect();
+                names.sort();
+                let rows = names.into_iter().filter(|n| keep(n)).map(|n| vec![Value::Text(n)]).collect();
+                self.send_rows(c, &["Database"], rows, more)
+            }
+            "TABLES" => {
+                let db = self.need_db()?;
+                let mut rows = Vec::new();
+                for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_")) {
+                    if keep(&tb.name) {
+                        rows.push(if full { vec![t(&tb.name), t("BASE TABLE")] } else { vec![t(&tb.name)] });
+                    }
+                }
+                for v in db.views() {
+                    if keep(&v.name) {
+                        rows.push(if full { vec![t(&v.name), t("VIEW")] } else { vec![t(&v.name)] });
+                    }
+                }
+                let col = format!("Tables_in_{}", self.db_name.clone().unwrap_or_default());
+                if full {
+                    self.send_rows(c, &[&col, "Table_type"], rows, more)
+                } else {
+                    self.send_rows(c, &[&col], rows, more)
+                }
+            }
+            "COLUMNS" | "FIELDS" => {
+                let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                self.columns(c, &name, full, more)
+            }
+            "CREATE" if at(k + 1) == "TABLE" => {
+                let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                let db = self.need_db()?;
+                let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
+                self.send_rows(c, &["Table", "Create Table"], vec![vec![t(&tb.name), t(&tb.sql)]], more)
+            }
+            "INDEX" | "INDEXES" | "KEYS" => {
+                let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                let db = self.need_db()?;
+                let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
+                let mut rows = Vec::new();
+                if let Some(a) = tb.rowid_alias {
+                    rows.push(vec![t(&tb.name), Value::Integer(0), t("PRIMARY"), Value::Integer(1), t(&tb.columns[a].name), t("A"), Value::Null, Value::Null, Value::Null, t(""), t("BTREE"), t(""), t(""), t("YES"), Value::Null]);
+                }
+                for ix in db.indexes().iter().filter(|i| i.table.eq_ignore_ascii_case(&tb.name)) {
+                    let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().contains("UNIQUE"));
+                    let kname = if ix.sql.is_none() && !tb.primary_key.is_empty() && ix.name.ends_with("_1") { "PRIMARY".to_string() } else { ix.name.clone() };
+                    for (seq, col) in ix.columns.iter().flatten().enumerate() {
+                        let nullable = tb.columns.iter().find(|x| x.name.eq_ignore_ascii_case(&col.name)).is_some_and(|x| !x.not_null);
+                        rows.push(vec![t(&tb.name), Value::Integer(i64::from(!unique)), t(&kname), Value::Integer(seq as i64 + 1), t(&col.name), t(if col.desc { "D" } else { "A" }), Value::Null, Value::Null, Value::Null, t(if nullable { "YES" } else { "" }), t("BTREE"), t(""), t(""), t("YES"), Value::Null]);
+                    }
+                }
+                self.send_rows(c, &["Table", "Non_unique", "Key_name", "Seq_in_index", "Column_name", "Collation", "Cardinality", "Sub_part", "Packed", "Null", "Index_type", "Comment", "Index_comment", "Visible", "Expression"], rows, more)
+            }
+            "VARIABLES" => {
+                let rows = system_vars(self).into_iter().map(|(n, _)| n).filter(|n| keep(n)).map(|n| vec![t(n), self.var(n).map(|v| match v { Value::Integer(i) => t(&i.to_string()), v => v }).unwrap_or(Value::Null)]).collect();
+                self.send_rows(c, &["Variable_name", "Value"], rows, more)
+            }
+            "STATUS" => {
+                let rows = [("Threads_connected", "1"), ("Uptime", "1")].iter().filter(|(n, _)| keep(n)).map(|(n, v)| vec![t(n), t(v)]).collect();
+                self.send_rows(c, &["Variable_name", "Value"], rows, more)
+            }
+            "WARNINGS" | "ERRORS" => self.send_rows(c, &["Level", "Code", "Message"], Vec::new(), more),
+            "ENGINES" => self.send_rows(c, &["Engine", "Support", "Comment", "Transactions", "XA", "Savepoints"], vec![vec![t("InnoDB"), t("DEFAULT"), t("phai-sql: SQLite's file format, transactional"), t("YES"), t("NO"), t("YES")]], more),
+            "CHARSET" | "CHARACTER" => self.send_rows(c, &["Charset", "Description", "Default collation", "Maxlen"], vec![vec![t("utf8mb4"), t("UTF-8 Unicode"), t("utf8mb4_bin"), Value::Integer(4)]], more),
+            "COLLATION" => self.send_rows(c, &["Collation", "Charset", "Id", "Default", "Compiled", "Sortlen", "Pad_attribute"], vec![vec![t("utf8mb4_bin"), t("utf8mb4"), Value::Integer(46), t("Yes"), t("Yes"), Value::Integer(1), t("NO PAD")]], more),
+            "GRANTS" => self.send_rows(c, &[&format!("Grants for {}@%", self.user)], vec![vec![t(&format!("GRANT ALL PRIVILEGES ON *.* TO `{}`@`%`", self.user))]], more),
+            "PROCESSLIST" => {
+                let row = vec![Value::Integer(i64::from(self.id)), t(&self.user), t("localhost"), self.db_name.clone().map_or(Value::Null, Value::Text), t("Query"), Value::Integer(0), t("starting"), t("SHOW PROCESSLIST")];
+                self.send_rows(c, &["Id", "User", "Host", "db", "Command", "Time", "State", "Info"], vec![row], more)
+            }
+            other => Err(MyErr::new(1235, "42000", format!("phai-sql doesn't support this yet: SHOW {other}"))),
+        }
+    }
+
+    /// DESCRIBE t, SHOW [FULL] COLUMNS FROM t.
+    fn columns(&self, c: &mut C, name: &str, full: bool, more: bool) -> R<()> {
+        let db = self.need_db()?;
+        let tb = db.table(name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
+        let t = |s: &str| Value::Text(s.to_string());
+        let indexes = db.indexes();
+        let mut rows = Vec::new();
+        for (i, col) in tb.columns.iter().enumerate() {
+            let pk = col.primary_key || tb.primary_key.iter().any(|p| p.eq_ignore_ascii_case(&col.name));
+            let first_of = |unique: bool| indexes.iter().filter(|ix| ix.table.eq_ignore_ascii_case(&tb.name)).any(|ix| ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().contains("UNIQUE")) == unique && ix.columns.as_ref().and_then(|c| c.first()).is_some_and(|c| c.name.eq_ignore_ascii_case(&col.name)));
+            let key = if pk { "PRI" } else if first_of(true) { "UNI" } else if first_of(false) { "MUL" } else { "" };
+            let extra = if Some(i) == tb.rowid_alias && tb.sql.to_ascii_uppercase().contains("AUTOINCREMENT") { "auto_increment" } else { "" };
+            let ty = if col.decl_type.is_empty() { "blob".to_string() } else { col.decl_type.to_ascii_lowercase() };
+            let null = if col.not_null || pk { "NO" } else { "YES" };
+            let default = col.default.as_ref().map_or(Value::Null, |v| match v {
+                Value::Text(s) => Value::Text(s.clone()),
+                Value::Integer(n) => t(&n.to_string()),
+                Value::Real(r) => t(&real_text(*r)),
+                other => other.clone(),
+            });
+            if full {
+                rows.push(vec![t(&col.name), t(&ty), if col.affinity == Affinity::Text { t("utf8mb4_bin") } else { Value::Null }, t(null), t(key), default, t(extra), t("select,insert,update,references"), t("")]);
+            } else {
+                rows.push(vec![t(&col.name), t(&ty), t(null), t(key), default, t(extra)]);
+            }
+        }
+        if full {
+            self.send_rows(c, &["Field", "Type", "Collation", "Null", "Key", "Default", "Extra", "Privileges", "Comment"], rows, more)
+        } else {
+            self.send_rows(c, &["Field", "Type", "Null", "Key", "Default", "Extra"], rows, more)
+        }
+    }
+
+    /// COM_FIELD_LIST (old clients' tab completion): the table's columns, then the end.
+    fn field_list(&self, c: &mut C, body: &[u8]) -> R<()> {
+        let name = String::from_utf8_lossy(body.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
+        let db = self.need_db()?;
+        let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
+        for col in &tb.columns {
+            let mut d = ColDef::new(&col.name, match col.affinity {
+                Affinity::Integer => T_LONGLONG,
+                Affinity::Real => T_DOUBLE,
+                Affinity::Blob => T_BLOB,
+                _ => T_VAR_STRING,
+            });
+            d.table = tb.name.clone();
+            let mut p = d.encode();
+            p.push(0xfb);
+            c.write(&p).map_err(io_err)?;
+        }
+        self.end_rows(c, false).map_err(io_err)
+    }
+
+    // ------------------------------------------------------------ prepared statements
+
+    fn prepare(&mut self, c: &mut C, sql: &str) -> R<()> {
+        let toks = mysql::tokens(sql).map_err(|e| mysql_error(&e, None))?;
+        let mut stmts = mysql::split(toks);
+        if stmts.len() != 1 {
+            return Err(MyErr::new(1064, "42000", "You have an error in your SQL syntax: a prepared statement is one statement"));
+        }
+        let st = stmts.remove(0);
+        let w0 = mysql::words(&st).first().cloned().unwrap_or_default();
+        if matches!(w0.as_str(), "SET" | "USE" | "SHOW" | "DESCRIBE" | "DESC") || st.iter().any(|t| t.k == mysql::K::Word && t.t.starts_with("@@")) {
+            return Err(MyErr::new(1295, "HY000", "This command is not supported in the prepared statement protocol yet"));
+        }
+        let nparams = mysql::params(&st);
+        let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION };
+        let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        let db = self.need_db()?;
+        let cols = if sqls.len() == 1 { db.describe(&sqls[0]).map_err(|e| mysql_error(&e, self.db_name.as_deref()))? } else { None };
+        let id = self.next_stmt;
+        self.next_stmt += 1;
+        let ncols = cols.as_ref().map_or(0, Vec::len);
+        let mut p = vec![0u8];
+        p.extend_from_slice(&id.to_le_bytes());
+        p.extend_from_slice(&(ncols as u16).to_le_bytes());
+        p.extend_from_slice(&(nparams as u16).to_le_bytes());
+        p.push(0);
+        p.extend_from_slice(&0u16.to_le_bytes());
+        c.write(&p).map_err(io_err)?;
+        if nparams > 0 {
+            for _ in 0..nparams {
+                c.write(&ColDef::new("?", T_VAR_STRING).encode()).map_err(io_err)?;
+            }
+            if !self.deprecate_eof() {
+                c.write(&eof_packet(self.status(false), 0)).map_err(io_err)?;
+            }
+        }
+        if let Some(cols) = &cols {
+            for d in self.defs(cols, None) {
+                c.write(&d.encode()).map_err(io_err)?;
+            }
+            if !self.deprecate_eof() {
+                c.write(&eof_packet(self.status(false), 0)).map_err(io_err)?;
+            }
+        }
+        self.stmts.insert(id, Prepared { sqls, params: nparams, types: vec![(T_VAR_STRING, false); nparams], long: HashMap::new() });
+        Ok(())
+    }
+
+    fn long_data(&mut self, body: &[u8]) {
+        if body.len() < 6 {
+            return;
+        }
+        let id = u32::from_le_bytes([body[0], body[1], body[2], body[3]]);
+        let param = usize::from(u16::from_le_bytes([body[4], body[5]]));
+        if let Some(p) = self.stmts.get_mut(&id) {
+            if param < p.params {
+                p.long.entry(param).or_default().extend_from_slice(&body[6..]);
+            }
+        }
+    }
+
+    fn execute(&mut self, c: &mut C, body: &[u8]) -> R<()> {
+        let mut r = Reader::new(body);
+        let bad = |_| MyErr::new(1210, "HY000", "Incorrect arguments to mysqld_stmt_execute");
+        let id = r.u32().map_err(bad)?;
+        let _flags = r.u8().map_err(bad)?;
+        let _iterations = r.u32().map_err(bad)?;
+        let p = self.stmts.get_mut(&id).ok_or_else(|| MyErr::new(1243, "HY000", format!("Unknown prepared statement handler ({id}) given to mysqld_stmt_execute")))?;
+        let mut values = Vec::with_capacity(p.params);
+        if p.params > 0 {
+            let nulls = r.bytes(p.params.div_ceil(8)).map_err(bad)?.to_vec();
+            let bound = r.u8().map_err(bad)?;
+            if bound == 1 {
+                for k in 0..p.params {
+                    let ty = r.u8().map_err(bad)?;
+                    let flag = r.u8().map_err(bad)?;
+                    p.types[k] = (ty, flag & 0x80 != 0);
+                }
+            }
+            for k in 0..p.params {
+                if nulls[k / 8] & (1 << (k % 8)) != 0 {
+                    values.push(Value::Null);
+                } else if let Some(data) = p.long.remove(&k) {
+                    values.push(if (249..=252).contains(&p.types[k].0) {
+                        Value::Blob(data)
+                    } else {
+                        match String::from_utf8(data) {
+                            Ok(s) => Value::Text(s),
+                            Err(e) => Value::Blob(e.into_bytes()),
+                        }
+                    });
+                } else {
+                    let (ty, unsigned) = p.types[k];
+                    values.push(binary_param(&mut r, ty, unsigned).map_err(bad)?);
+                }
+            }
+        }
+        let sqls = p.sqls.clone();
+        self.engine(c, &sqls, false, Some(&values))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_as_show_uses_it() {
+        assert!(like("char%", "character_set_client"));
+        assert!(like("%_timeout", "wait_timeout"));
+        assert!(!like("x%", "wait_timeout"));
+        assert!(like("Tab_e", "TABLE"));
+    }
+
+    #[test]
+    fn database_names_stay_in_the_folder() {
+        let d = std::path::Path::new("/srv");
+        assert!(db_file(d, "shop").is_ok());
+        assert!(db_file(d, "ร้านค้า").is_ok());
+        for bad in ["../x", "_users", "a/b", "a\\b", "", ".hidden", "c:x"] {
+            assert!(db_file(d, bad).is_err(), "{bad}");
+        }
+    }
+}
