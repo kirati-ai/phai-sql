@@ -2575,8 +2575,11 @@ was pushed; every piece is a local commit.
    TRIGGER / VIEW; mysqldump of a database with triggers is refused for now).
 3. **Thai** (positioning, "2"): full-text search that splits Thai words; and whether an index may
    use COLLATE THAI (a file SQLite then can't check: the owner's call).
-4. **Speed of writing**: with the same 8 MB cache phai-sql writes about 1.3 times slower than
-   SQLite (facts.md).
+4. **Speed of writing**: with the same 8 MB cache, the last paired run gave 1.02 / 1.13 / 1.09
+   times SQLite's time (insert / update / delete), but it was one run and SQLite's own time
+   varies by a quarter between sessions: measure best of three before anything is published
+   (facts.md). UPDATE / DELETE's memory (up to temp_memory) is where phai-sql is clearly above.
+5. **Thai full-text search** needs a Thai word list to split words: a download (ask).
 
 ### Checked at the end of the night
 
