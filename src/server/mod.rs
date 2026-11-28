@@ -108,3 +108,28 @@ fn refuse(stream: TcpStream, _id: u32) {
     let _ = c.write(&proto::err_packet(1040, "08004", "Too many connections"));
     let _ = c.flush();
 }
+
+/// For the fuzzer (fuzz/fuzz_targets/mysql.rs): untrusted bytes through what a client's packets
+/// reach first, the SQL rewrite and the binary parameters. Errors are fine; a panic is a bug.
+#[doc(hidden)]
+pub fn fuzz_input(data: &[u8]) {
+    let Some((&which, rest)) = data.split_first() else { return };
+    if which & 1 == 0 {
+        let sql = String::from_utf8_lossy(rest);
+        if let Ok(toks) = mysql::tokens(&sql) {
+            for st in mysql::split(toks) {
+                let _ = mysql::params(&st);
+                let cx = mysql::Ctx { db: Some("db"), user: "u", conn_id: 1, last_id: 0, version: VERSION };
+                let _ = mysql::translate(st, &cx);
+            }
+        }
+    } else {
+        let mut r = proto::Reader::new(rest);
+        while r.left() >= 2 {
+            let (Ok(ty), Ok(flag)) = (r.u8(), r.u8()) else { return };
+            if proto::binary_param(&mut r, ty, flag & 0x80 != 0).is_err() {
+                return;
+            }
+        }
+    }
+}

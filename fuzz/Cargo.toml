@@ -28,3 +28,21 @@ path = "fuzz_targets/sql.rs"
 test = false
 doc = false
 bench = false
+
+# A hot journal or a -wal of any bytes beside a good file: opened, played back or read, checked,
+# written to - never a panic, and the file stays readable.
+[[bin]]
+name = "sidecar"
+path = "fuzz_targets/sidecar.rs"
+test = false
+doc = false
+bench = false
+
+# What phai-dbserver's clients send first: any text through the MySQL rewrite, any bytes as a
+# prepared statement's parameters.
+[[bin]]
+name = "mysql"
+path = "fuzz_targets/mysql.rs"
+test = false
+doc = false
+bench = false
