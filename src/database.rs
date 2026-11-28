@@ -259,11 +259,21 @@ impl Database {
                 return Err(Error::Unsupported(format!("copying WITHOUT ROWID table {} (a later stage)", t.name)));
             }
         }
-        let header = self.header();
         let out = match key {
             Some(k) => Database::create_encrypted(dest.as_ref(), k)?,
             None => Database::create(dest.as_ref())?,
         };
+        if let Err(e) = self.export_into(&out, &schema) {
+            drop(out);
+            let _ = std::fs::remove_file(dest.as_ref());
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Copies everything into `out`, an empty database (export_to's work; VACUUM's too).
+    fn export_into(&self, out: &Database, schema: &Schema) -> Result<()> {
+        let header = self.header();
         let q = |n: &str| format!("\"{}\"", n.replace('"', "\"\""));
         out.execute("BEGIN", &[])?;
         let r = (|| -> Result<()> {
@@ -312,8 +322,89 @@ impl Database {
             Ok(()) => out.execute("COMMIT", &[]).map(|_| ()),
             Err(e) => {
                 let _ = out.execute("ROLLBACK", &[]);
-                drop(out);
-                let _ = std::fs::remove_file(dest.as_ref());
+                Err(e)
+            }
+        }
+    }
+
+    /// VACUUM (sqlite.org/lang_vacuum.html): the database copied, packed, into memory with the
+    /// same page size, and its pages written back over this one as one transaction (journaled,
+    /// or into the WAL), as SQLite copies its vacuumed file back. With `into`, the packed copy
+    /// goes to that new file instead and this one is left as it is.
+    pub(crate) fn vacuum(&self, into: Option<&str>) -> Result<()> {
+        if self.explicit.get() {
+            return Err(Error::Sql("cannot VACUUM from within a transaction".into()));
+        }
+        if self.readers.get() > 0 {
+            return Err(Error::Sql("cannot VACUUM - SQL statements in progress".into()));
+        }
+        if self.pager.codec().is_some() {
+            return Err(Error::Unsupported("VACUUM of an encrypted file (a later stage; rekey_file packs it too)".into()));
+        }
+        let schema = {
+            let _read = self.begin_read()?;
+            self.schema()
+        };
+        let h = self.header();
+        if h.text_encoding != crate::file::header::TextEncoding::Utf8 {
+            return Err(Error::Unsupported("VACUUM of a UTF-16 file (a later stage)".into()));
+        }
+        if h.largest_root != 0 {
+            return Err(Error::Unsupported("VACUUM of an auto-vacuum file (a later stage)".into()));
+        }
+        let ps = self.pager.page_size();
+        let out = Database::from_storage(Box::new(crate::storage::MemoryStorage::new(empty_file(ps, h.reserved))), DEFAULT_CACHE_PAGES)?;
+        self.export_into(&out, &schema)?;
+        let n = out.pager.page_count();
+        let mut pages = (1..=n).map(|i| out.pager.page(i).map(|p| p.to_vec())).collect::<Result<Vec<_>>>()?;
+        drop(out);
+        if let Some(path) = into {
+            // A new file: as the copy is, in rollback mode.
+            let p = std::path::Path::new(path);
+            if p.metadata().is_ok_and(|m| m.len() > 0) {
+                return Err(Error::Sql("output file already exists".into()));
+            }
+            pages[0][18] = 1;
+            pages[0][19] = 1;
+            let f = crate::storage::FileStorage::create_new(p).or_else(|_| crate::storage::FileStorage::open_read_write(p))?;
+            for (i, pg) in pages.iter().enumerate() {
+                f.write_at(i as u64 * ps as u64, pg)?;
+            }
+            f.sync()?;
+            return Ok(());
+        }
+        if let Err(e) = self.begin_write() {
+            self.unlock_if_idle();
+            return Err(e);
+        }
+        let r = (|| -> Result<()> {
+            let old1 = self.pager.page(1)?.to_vec();
+            {
+                // The header as the file had it, but for what the copy changes: the size, the
+                // freelist (none now), and the schema cookie (one up, as SQLite counts it).
+                let p1 = &mut pages[0];
+                let copy: Vec<u8> = p1[24..100].to_vec();
+                p1[..100].copy_from_slice(&old1[..100]);
+                p1[28..32].copy_from_slice(&copy[4..8]);
+                p1[32..40].fill(0);
+                // The schema format the copy was written in (4 lets 0 and 1 be stored as types 8
+                // and 9), if newer than the file's.
+                if copy[20..24] > old1[44..48] {
+                    p1[44..48].copy_from_slice(&copy[20..24]);
+                }
+                let cookie = u32::from_be_bytes(old1[40..44].try_into().expect("4 bytes")).wrapping_add(1);
+                p1[40..44].copy_from_slice(&cookie.to_be_bytes());
+            }
+            for (i, pg) in pages.into_iter().enumerate() {
+                self.pager.put(i as u32 + 1, pg);
+            }
+            self.pager.set_page_count(n);
+            self.commit()
+        })();
+        match r {
+            Ok(()) => self.reload_schema(),
+            Err(e) => {
+                let _ = self.rollback();
                 Err(e)
             }
         }
@@ -1082,6 +1173,28 @@ impl Database {
         self.explicit.set(on);
     }
 
+    /// Sets a 4-byte number in the header: inside the transaction open, or in one of its own.
+    fn write_header_u32(&self, off: usize, v: u32) -> Result<()> {
+        self.check_writable()?;
+        if let Err(e) = self.begin_write() {
+            self.unlock_if_idle();
+            return Err(e);
+        }
+        if let Err(e) = self.pager.modify(1, |p| p[off..off + 4].copy_from_slice(&v.to_be_bytes())) {
+            if !self.explicit.get() {
+                let _ = self.rollback();
+            }
+            return Err(e);
+        }
+        if !self.explicit.get() {
+            if let Err(e) = self.commit() {
+                let _ = self.rollback();
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     /// The transaction ended: no savepoints are left.
     pub(crate) fn end_savepoints(&self) {
         self.savepoints.borrow_mut().clear();
@@ -1149,7 +1262,13 @@ impl Database {
             return self.committed(true);
         }
         if let Some(jpath) = &self.journal {
-            let originals = dirty.iter().filter(|(n, _)| *n <= orig).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
+            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
+            // A file that shrinks (VACUUM): the pages cut off go into the journal too, or a power
+            // cut after the cut couldn't put them back.
+            let lock = crate::file::pager::lock_page(ps);
+            for n in (self.pager.page_count() + 1..=orig).filter(|&n| n != lock) {
+                originals.push((n, self.pager.original(n)?));
+            }
             let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
             drop(j);
             let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
@@ -1368,6 +1487,34 @@ impl Database {
                     _ => {}
                 }
                 Ok(one("locking_mode", Value::Text(if self.keep_locks.get() { "exclusive" } else { "normal" }.into())))
+            }
+            // The header's numbers for programs: read, or set in a write of their own (or in the
+            // transaction open). SQLite keeps them as signed 32-bit numbers.
+            "user_version" | "application_id" => {
+                let off = if name == "user_version" { 60 } else { 68 };
+                if let Some(v) = value.as_deref() {
+                    let n = number(v)? as i32 as u32;
+                    self.write_header_u32(off, n)?;
+                    return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
+                }
+                let h = self.header();
+                let n = if off == 60 { h.user_version } else { h.application_id };
+                Ok(one(name, Value::Integer(i64::from(n as i32))))
+            }
+            "page_count" | "freelist_count" | "page_size" | "schema_version" => {
+                let _read = self.begin_read()?;
+                let h = self.header.borrow().clone();
+                let n = match name {
+                    "page_count" => i64::from(self.pager.page_count()),
+                    "freelist_count" => i64::from(h.freelist_count),
+                    "page_size" => i64::from(h.page_size),
+                    _ => i64::from(h.schema_cookie as i32),
+                };
+                if value.is_some() && name != "page_size" {
+                    return Err(Error::Unsupported(format!("setting PRAGMA {name}")));
+                }
+                // PRAGMA page_size = n changes nothing in a file that has pages (as in SQLite).
+                Ok(one(name, Value::Integer(n)))
             }
             "foreign_keys" => {
                 // As in SQLite: changed only outside a transaction (inside one it does nothing).

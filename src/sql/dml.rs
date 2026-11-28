@@ -74,6 +74,11 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value]) -> Result<usize> {
             commit_explicit(db)?;
             Ok(0)
         }
+        Stmt::Vacuum(into) => {
+            db.check_writable()?;
+            db.vacuum(into.as_deref())?;
+            Ok(0)
+        }
         Stmt::Savepoint(name) => {
             db.check_writable()?;
             // Outside a transaction, a SAVEPOINT starts one (as BEGIN DEFERRED would).

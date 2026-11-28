@@ -259,6 +259,24 @@ impl<'a> Parser<'a> {
             }
             return Ok(Stmt::Rollback);
         }
+        if self.eat_kw("VACUUM") {
+            if self.peek().k == K::Word && !self.is_kw("INTO") {
+                let schema = self.name()?;
+                if !schema.eq_ignore_ascii_case("main") {
+                    return Err(Error::Sql(format!("unknown database {schema}")));
+                }
+            }
+            let into = if self.eat_kw("INTO") {
+                let t = self.next();
+                if t.k != K::Str {
+                    return Err(Error::Unsupported("VACUUM INTO an expression (give the file name as a string)".into()));
+                }
+                Some(t.text)
+            } else {
+                None
+            };
+            return Ok(Stmt::Vacuum(into));
+        }
         if self.eat_kw("SAVEPOINT") {
             return Ok(Stmt::Savepoint(self.name()?));
         }
@@ -285,7 +303,7 @@ impl<'a> Parser<'a> {
             };
             return Ok(Stmt::Pragma { name: name.to_ascii_lowercase(), value });
         }
-        for w in ["VACUUM", "ATTACH", "DETACH", "REINDEX", "ANALYZE"] {
+        for w in ["ATTACH", "DETACH", "REINDEX", "ANALYZE"] {
             if self.is_kw(w) {
                 self.skip_statement();
                 return Ok(Stmt::Other(w.to_string()));

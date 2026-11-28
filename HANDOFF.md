@@ -375,7 +375,7 @@ Next, if more speed is wanted:
 ### Not done yet in stage 3
 
 **SQL:**
-- ~~ALTER TABLE RENAME / DROP COLUMN~~ (done 2026-11-28), VACUUM, ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
+- ~~ALTER TABLE RENAME / DROP COLUMN~~ (done 2026-11-28), ~~VACUUM~~ (done 2026-11-28), ~~SAVEPOINT~~ (done 2026-11-28), ~~upsert (ON CONFLICT), RETURNING~~ (done 2026-11-28),
   UPDATE ... FROM, CREATE TABLE ... AS, TEMP tables
 - OR FAIL and OR ROLLBACK behave like ABORT
 
@@ -1272,3 +1272,35 @@ SQLite's own.
 - **Tests:** `tests/alter.rs`, 3 tests against SQLite, checking the rows and sqlite_schema's
   text. `tests/common` now drops rusqlite's " in <sql> at offset N" from SQLite's messages, and
   has `same_by_sqlite` for what phai-sql can't query itself (sqlite_schema). 108 tests pass.
+
+## 2026-11-28: VACUUM, VACUUM INTO, and the header pragmas
+
+From sqlite.org/lang_vacuum.html.
+- **How VACUUM works.** The database is copied, packed, into one in memory with the same page
+  size and reserved bytes (`export_into`, split out of `export_to`). The copy's pages are then
+  written over the file as one ordinary transaction: journaled in rollback mode, into the WAL
+  in WAL mode. That is how SQLite copies its vacuumed file back, so other connections keep
+  working.
+- **The header** stays the file's, but for:
+  - the size, and the freelist (none);
+  - the schema cookie, one up as in SQLite;
+  - the schema format, if the copy's is newer (format 4 stores 0 and 1 as types 8 and 9).
+- **Shrinking, crash-safe.** `Database::commit` now puts the pages past the new end into the
+  journal too, as SQLite's backup does. Before, a power cut after the cut could not have
+  brought them back. `Pager::set_page_count` drops the cut pages from the cache.
+- **VACUUM INTO 'file'** writes the packed copy to a new file in rollback mode and leaves this
+  one alone. "output file already exists" if the file has bytes.
+- **Refused, with the reason:**
+  - inside a transaction, or while this connection is reading, with SQLite's messages;
+  - encrypted files (rekey_file packs them), UTF-16 files, auto-vacuum files.
+- **New pragmas:**
+  - `user_version` and `application_id`: read and set, as signed 32-bit numbers, inside the
+    transaction open or in a write of their own;
+  - `page_count`, `freelist_count`, `page_size`, `schema_version`: read only.
+- **Tests:** `tests/vacuum.rs`, 3 tests:
+  - packing, compared with SQLite: within 5% of its page count, no free pages, the rows, the
+    view, sqlite_sequence and user_version kept;
+  - WAL mode and VACUUM INTO;
+  - a power cut at every write of a VACUUM that shrinks the file. Each time, the file opens with
+    all its rows and passes integrity_check, recovered by phai-sql or SQLite in turn.
+- 111 tests pass.

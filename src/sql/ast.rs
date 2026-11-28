@@ -187,6 +187,8 @@ pub enum Stmt {
     Commit,
     Rollback,
     /// SAVEPOINT name, RELEASE [SAVEPOINT] name, ROLLBACK [TRANSACTION] TO [SAVEPOINT] name.
+    /// VACUUM [INTO 'file'].
+    Vacuum(Option<String>),
     Savepoint(String),
     Release(String),
     RollbackTo(String),

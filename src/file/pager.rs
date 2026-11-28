@@ -118,6 +118,16 @@ impl Pager {
         self.page_count.get()
     }
 
+    /// The database has `n` pages from now on, within the write transaction (VACUUM shrinking
+    /// it): pages past the end leave the cache, so a later growth can't find their old bytes.
+    pub(crate) fn set_page_count(&self, n: u32) {
+        let mut c = self.cache.borrow_mut();
+        c.pages.retain(|&p, _| p <= n);
+        c.order.retain(|&p| p <= n);
+        self.dirty.borrow_mut().retain(|&p, _| p <= n);
+        self.page_count.set(n);
+    }
+
     pub(crate) fn page_size(&self) -> usize {
         self.page_size
     }
