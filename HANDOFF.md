@@ -2490,8 +2490,8 @@ COLLATE THAI): SQLite has no THAI collation, so it could neither check such a fi
 someday, chosen knowingly; that needs the owner's word that such a file may be one SQLite can't
 check.
 
-What it doesn't do yet: syllables written with a leading vowel and a cluster (เปล่า: the
-vowel is placed after ป only, not after ปล), and full-text search that splits Thai words (the
-other half of "ภาษาไทย"). Test: tests/thai.rs (23 words against a dictionary's order; the
+With a cluster (เปล่า) the vowel goes after the first consonant only (ป), as ICU's Thai rule
+does; a dictionary that orders by the whole cluster would differ there. Not done: full-text
+search that splits Thai words (the other half of "ภาษาไทย"). Test: tests/thai.rs (23 words against a dictionary's order; the
 refusals).
 
