@@ -915,9 +915,13 @@ impl Session<'_> {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
                 self.columns(c, &name, full, more)
             }
-            "CREATE" if at(k + 1) == "TABLE" => {
+            "CREATE" if at(k + 1) == "TABLE" || at(k + 1) == "VIEW" => {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
                 let db = self.need_db()?;
+                if let Some(v) = db.views().into_iter().find(|v| v.name.eq_ignore_ascii_case(&name)) {
+                    let sql = showcreate::mysql_view(&v).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+                    return self.send_rows(c, &["View", "Create View", "character_set_client", "collation_connection"], vec![vec![t(&v.name), t(&sql), t("utf8mb4"), t("utf8mb4_bin")]], more);
+                }
                 let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
                 // In MySQL's form, so that it can be given back (showcreate.rs).
                 let sql = showcreate::mysql_create(db, &tb).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
@@ -990,6 +994,29 @@ impl Session<'_> {
     /// DESCRIBE t, SHOW [FULL] COLUMNS FROM t.
     fn columns(&self, c: &mut C, name: &str, full: bool, more: bool) -> R<()> {
         let db = self.need_db()?;
+        // A view: its columns, by what its SELECT gives.
+        if db.views().iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+            let cols = db.describe(&format!("SELECT * FROM \"{}\"", name.replace('"', "\"\""))).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?.unwrap_or_default();
+            let t = |s: &str| Value::Text(s.to_string());
+            let rows = cols.iter().map(|(n, aff)| {
+                let ty = match aff {
+                    Some(Affinity::Integer) => "bigint",
+                    Some(Affinity::Real) => "double",
+                    Some(Affinity::Text) => "text",
+                    _ => "blob",
+                };
+                if full {
+                    vec![t(n), t(ty), Value::Null, t("YES"), t(""), Value::Null, t(""), t("select"), t("")]
+                } else {
+                    vec![t(n), t(ty), t("YES"), t(""), Value::Null, t("")]
+                }
+            }).collect();
+            return if full {
+                self.send_rows(c, &["Field", "Type", "Collation", "Null", "Key", "Default", "Extra", "Privileges", "Comment"], rows, more)
+            } else {
+                self.send_rows(c, &["Field", "Type", "Null", "Key", "Default", "Extra"], rows, more)
+            };
+        }
         let tb = db.table(name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
         let t = |s: &str| Value::Text(s.to_string());
         let indexes = db.indexes();

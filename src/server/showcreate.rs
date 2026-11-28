@@ -109,6 +109,15 @@ fn action(a: FkAction) -> &'static str {
     }
 }
 
+/// A view's CREATE VIEW in MySQL's form (SHOW CREATE TABLE / VIEW of a view): its SELECT with
+/// names in backticks and MySQL's strings.
+pub(crate) fn mysql_view(v: &crate::schema::View) -> Result<String> {
+    let toks = tokenize(&v.sql)?;
+    let at = toks.iter().position(|t| t.k == K::Word && t.text.eq_ignore_ascii_case("AS")).ok_or_else(|| Error::Sql(format!("the view {}", v.name)))?;
+    let body = &v.sql[toks[at].end..];
+    Ok(format!("CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW {} AS {}", bq(&v.name), expr_text(body.trim())?))
+}
+
 /// The table's CREATE TABLE in MySQL's form.
 pub(crate) fn mysql_create(db: &Database, t: &Table) -> Result<String> {
     let toks = tokenize(&t.sql)?;

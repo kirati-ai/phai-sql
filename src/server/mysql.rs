@@ -332,6 +332,9 @@ pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
     if first(0) == "INSERT" || first(0) == "REPLACE" {
         duplicate_key(&mut t)?;
     }
+    if first(0) == "CREATE" && w.iter().take(24).any(|x| x == "VIEW") && w.iter().position(|x| x == "VIEW").is_some_and(|v| w[1..v].iter().all(|x| matches!(x.as_str(), "ALGORITHM" | "=" | "UNDEFINED" | "MERGE" | "TEMPTABLE" | "DEFINER" | "SQL" | "SECURITY" | "INVOKER" | "OR" | "REPLACE" | "@" | "CURRENT_USER") || x.starts_with('"') || x.starts_with('@') || x.starts_with('`'))) {
+        return create_view(t);
+    }
     if first(0) == "CREATE" && (first(1) == "TABLE" || (first(1) == "TEMPORARY" && first(2) == "TABLE")) {
         return create_table(t);
     }
@@ -530,6 +533,24 @@ fn duplicate_key(t: &mut Vec<Tok>) -> Result<()> {
     t.truncate(on);
     t.extend(r);
     Ok(())
+}
+
+/// CREATE [OR REPLACE] [ALGORITHM = ...] [DEFINER = ...] [SQL SECURITY ...] VIEW v AS ...: MySQL's
+/// clauses about how and as whom the view runs mean nothing here (it runs as the connection, as
+/// SQLite's do) and are dropped; OR REPLACE drops the view first. WITH CHECK OPTION is refused.
+fn create_view(t: Vec<Tok>) -> Result<Vec<String>> {
+    let v = t.iter().position(|x| x.is("VIEW")).expect("seen");
+    let replace = t[..v].iter().any(|x| x.is("REPLACE"));
+    if t.iter().any(|x| x.is("CHECK")) && t.windows(3).any(|w| w[0].is("WITH") && (w[2].is("CHECK") || w[2].is("CASCADED") || w[2].is("LOCAL"))) {
+        return Err(unsupported("a view WITH CHECK OPTION"));
+    }
+    let name = next_solid(&t, v + 1).map(|i| t[i].t.clone()).ok_or_else(|| syntax("CREATE VIEW needs a name"))?;
+    let mut out = Vec::new();
+    if replace {
+        out.push(format!("DROP VIEW IF EXISTS {name}"));
+    }
+    out.push(format!("CREATE VIEW {}", join(&t[v + 1..])));
+    Ok(out)
 }
 
 /// The integer types AUTO_INCREMENT may be on.

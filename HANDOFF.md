@@ -2495,3 +2495,14 @@ does; a dictionary that orders by the whole cluster would differ there. Not done
 search that splits Thai words (the other half of "ภาษาไทย"). Test: tests/thai.rs (23 words against a dictionary's order; the
 refusals).
 
+## 2026-11-29, early: views through mysqldump
+
+- `CREATE [OR REPLACE] [ALGORITHM = ...] [DEFINER = ...] [SQL SECURITY ...] VIEW`: MySQL's clauses
+  about how and as whom a view runs are dropped (a view runs as the connection, as SQLite's do);
+  OR REPLACE drops the view first; WITH CHECK OPTION is refused.
+- SHOW CREATE TABLE / VIEW of a view gives it in MySQL's form (names in backticks, MySQL's
+  strings); SHOW [FULL] COLUMNS / DESCRIBE of a view gives its columns, typed from their
+  affinities.
+- tests/server.rs's dump round trip has a view now (with a backticked alias and a quote in a
+  string), and still gives an identical second dump.
+

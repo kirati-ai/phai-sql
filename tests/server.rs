@@ -64,7 +64,9 @@ fn mysqldump_and_back() {
     let setup = r#"CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(40) NOT NULL, price DOUBLE DEFAULT 1.5, kind ENUM('a','b') DEFAULT 'a', note TEXT, at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY u_name (name), KEY k_price (price), CONSTRAINT price_pos CHECK (price >= 0));
         INSERT INTO items(name, price, kind, note) VALUES ('ข้าว', 10.5, 'a', 'บรรทัด\nใหม่'), ('it\'s', NULL, 'b', 'back\\slash'), ('"q"', 0, 'a', NULL);
         CREATE TABLE lines (id INT AUTO_INCREMENT PRIMARY KEY, item_id INT, qty SMALLINT UNSIGNED, FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE);
-        INSERT INTO lines(item_id, qty) VALUES (1, 3), (2, 4), (1, 5);"#;
+        INSERT INTO lines(item_id, qty) VALUES (1, 3), (2, 4), (1, 5);
+        CREATE VIEW cheap AS SELECT id, name AS `the name`, 'x''y' AS q FROM items WHERE price < 20;
+        CREATE OR REPLACE ALGORITHM=UNDEFINED DEFINER=`someone`@`%` SQL SECURITY DEFINER VIEW cheap AS SELECT id, name AS `the name`, 'x''y' AS q FROM items WHERE price < 20;"#;
     mysql(&bin, port, Some("shop"), "ลับ-123", setup).unwrap();
     let run_dump = |db: &str| {
         let out = Command::new(&dump).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "dumper", "--password=dump-123", "--default-character-set=utf8mb4", db]).output().unwrap();
@@ -78,7 +80,7 @@ fn mysqldump_and_back() {
     std::fs::write(&file, &first).unwrap();
     let out = Command::new(&bin).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--default-character-set=utf8mb4", "copy"]).stdin(std::fs::File::open(&file).unwrap()).output().unwrap();
     assert!(out.status.success(), "import: {}", String::from_utf8_lossy(&out.stderr));
-    let q = "SELECT * FROM items ORDER BY id; SELECT * FROM lines ORDER BY id";
+    let q = "SELECT * FROM items ORDER BY id; SELECT * FROM lines ORDER BY id; SELECT * FROM cheap ORDER BY id";
     assert_eq!(mysql(&bin, port, Some("copy"), "ลับ-123", q).unwrap(), mysql(&bin, port, Some("shop"), "ลับ-123", q).unwrap());
     assert_eq!(run_dump("copy").replace("Database: copy", "Database: shop"), first);
     // Foreign keys enforced, as in MySQL: the cascade deletes, a missing parent is refused.
