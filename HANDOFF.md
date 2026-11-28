@@ -1668,3 +1668,28 @@ figure below is the best of the 3, in ms, SQLite then phai-sql. The raw output i
   cost nothing measurable where they aren't used.
 - **Left, as found earlier:** the WAL UPDATE (SQLite's statement is quick in WAL mode, phai-sql's
   per-row B-tree work about 2× SQLite's), sum/avg and sort (per-row decoding into Values).
+
+## 2026-11-28: sqlite_schema readable, and the pragmas tools use
+
+- **SELECT from sqlite_schema / sqlite_master** (and sqlite_temp_schema / sqlite_temp_master)
+  works: it is an ordinary table at page 1 with SQLite's five columns, so WHERE, joins, rowid
+  and ORDER BY all work (`Compiler::named_source`).
+- **`src/sql/pragma.rs`:**
+  - **table_info / table_xinfo.** A column's type and DEFAULT are cut from the CREATE TABLE's
+    text with the lexer, as SQLite keeps them: `decimal(10, 2)`, `'none'`, `-1`, `1 + 2` for
+    `DEFAULT (1 + 2)`, `CURRENT_TIMESTAMP`. Generated columns are hidden from table_info. A
+    WITHOUT ROWID table's key is NOT NULL.
+  - **index_list.** Newest first; origin c / u / pk; partial. A WITHOUT ROWID table's key is
+    listed as its `sqlite_autoindex_<t>_N`.
+  - **index_info / index_xinfo.** xinfo adds the rowid, or the WITHOUT ROWID key, with DESC and
+    collations. Expression terms are cid -2.
+  - **table_list, database_list, encoding.**
+- **`pragma_xxx(args)` in FROM**, with or without arguments, and with SQLite's hidden `arg` and
+  `schema` columns. The argument may read the tables before it:
+  `FROM sqlite_master m JOIN pragma_table_info(m.name)`.
+- **Not done:**
+  - integrity_check / quick_check of phai-sql's own (SQLite's is used to check);
+  - a view's column types in table_info (given empty);
+  - the WITHOUT ROWID key index's number when UNIQUE constraints come before the key;
+  - cache_size, synchronous, and the other pragmas that set behaviour.
+- **Tests:** `tests/introspection.rs`, against SQLite. 27 test binaries pass.

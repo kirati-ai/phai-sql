@@ -1669,6 +1669,34 @@ impl Database {
                 }
                 Ok(one("foreign_keys", Value::Integer(self.fk_on.get() as i64)))
             }
+            "table_info" | "table_xinfo" | "index_list" | "index_info" | "index_xinfo" => {
+                let _read = self.begin_read()?;
+                let Some(arg) = value.as_deref() else { return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() }) };
+                // The argument as written (lower-cased above): names are found ignoring case.
+                match name {
+                    "table_info" => crate::sql::pragma::table_info(self, arg, false),
+                    "table_xinfo" => crate::sql::pragma::table_info(self, arg, true),
+                    "index_list" => crate::sql::pragma::index_list(self, arg),
+                    "index_info" => crate::sql::pragma::index_info(self, arg, false),
+                    _ => crate::sql::pragma::index_info(self, arg, true),
+                }
+            }
+            "table_list" => {
+                let _read = self.begin_read()?;
+                crate::sql::pragma::table_list(self)
+            }
+            "database_list" => {
+                let file = self.path.as_ref().map_or(String::new(), |p| p.display().to_string());
+                Ok(QueryResult { columns: vec!["seq".into(), "name".into(), "file".into()], rows: vec![vec![Value::Integer(0), Value::Text("main".into()), Value::Text(file)]] })
+            }
+            "encoding" => {
+                let e = match self.header().text_encoding {
+                    crate::file::header::TextEncoding::Utf8 => "UTF-8",
+                    crate::file::header::TextEncoding::Utf16Le => "UTF-16le",
+                    crate::file::header::TextEncoding::Utf16Be => "UTF-16be",
+                };
+                Ok(one("encoding", Value::Text(e.into())))
+            }
             "foreign_key_list" => {
                 let t = value.as_deref().ok_or_else(|| Error::Sql("foreign_key_list needs a table".into()))?;
                 crate::sql::fkey::list(self, t)

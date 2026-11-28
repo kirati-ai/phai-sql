@@ -12,4 +12,5 @@ pub(crate) mod func;
 pub(crate) mod json;
 pub(crate) mod lexer;
 pub(crate) mod parser;
+pub(crate) mod pragma;
 pub(crate) mod spill;

@@ -617,8 +617,21 @@ impl<'d> Compiler<'d> {
                 .collect();
             return Ok((Src::Sub(plan), cols, false));
         }
-        if name.eq_ignore_ascii_case("sqlite_schema") || name.eq_ignore_ascii_case("sqlite_master") {
-            return Err(Error::Unsupported("reading sqlite_schema with SQL (use Database::tables)".into()));
+        // pragma_table_list and the like named with no arguments.
+        if let Some(pcols) = name.to_ascii_lowercase().strip_prefix("pragma_").and_then(super::pragma::columns_of) {
+            let mut cols: Vec<ColInfo> = pcols.iter().map(|c| ColInfo { name: c.to_string(), aff: None, coll: None, hidden: false }).collect();
+            cols.push(ColInfo { name: "arg".into(), aff: None, coll: None, hidden: true });
+            cols.push(ColInfo { name: "schema".into(), aff: None, coll: None, hidden: true });
+            return Ok((Src::Tvf(name.to_ascii_lowercase(), Vec::new()), cols, false));
+        }
+        // sqlite_schema (sqlite_master): an ordinary table at page 1 with SQLite's columns, the
+        // temporary database's for sqlite_temp_schema (sqlite_temp_master).
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "sqlite_schema" | "sqlite_master" | "sqlite_temp_schema" | "sqlite_temp_master") {
+            let mut t = crate::schema::table(name.to_string(), 1, "CREATE TABLE sqlite_schema(type text, name text, tbl_name text, rootpage int, sql text)".into());
+            t.temp = lower.contains("temp");
+            let cols = t.columns.iter().map(|c| ColInfo { name: c.name.clone(), aff: Some(c.affinity), coll: None, hidden: false }).collect();
+            return Ok((Src::Table(Rc::new(t)), cols, true));
         }
         Err(sql_err(format!("no such table: {name}")))
     }
@@ -693,6 +706,22 @@ impl<'d> Compiler<'d> {
                         let plan = self.select(sel, parent)?;
                         let cols = (0..plan.names.len()).map(|i| ColInfo { name: plan.names[i].clone(), aff: plan.affs[i], coll: plan.colls[i], hidden: false }).collect();
                         (Src::Sub(plan), cols, false, alias.clone().unwrap_or_else(|| format!("(subquery-{})", drafts.len() + 1)))
+                    }
+                    Source::Func { name, args, alias } if name.starts_with("pragma_") => {
+                        // pragma_table_info('t') and its kin: the pragma's rows, its argument
+                        // worked out on the row so far (so it may read the tables before it).
+                        let Some(pcols) = super::pragma::columns_of(&name["pragma_".len()..]) else {
+                            return Err(sql_err(format!("no such table: {name}")));
+                        };
+                        let no_aliases: Vec<(String, Expr)> = Vec::new();
+                        let expanding = RefCell::new(Vec::new());
+                        let cx = Cx { scope: &scope, aggs: None, aliases: &no_aliases, expanding: &expanding };
+                        let ce = args.iter().take(1).map(|a| self.expr(a, &cx).map(|t| t.e)).collect::<Result<Vec<_>>>()?;
+                        let mut cols: Vec<ColInfo> = pcols.iter().map(|c| ColInfo { name: c.to_string(), aff: None, coll: None, hidden: false }).collect();
+                        // SQLite's hidden columns of a pragma used as a table.
+                        cols.push(ColInfo { name: "arg".into(), aff: None, coll: None, hidden: true });
+                        cols.push(ColInfo { name: "schema".into(), aff: None, coll: None, hidden: true });
+                        (Src::Tvf(name.clone(), ce), cols, false, alias.clone().unwrap_or_else(|| name.clone()))
                     }
                     Source::Func { name, args, alias } => {
                         if name != "json_each" && name != "json_tree" {
@@ -2365,9 +2394,19 @@ impl<'d> Runner<'d> {
                         let env = Env { row, aggs: &[], outer, params };
                         let a = args.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
                         // No argument: no rows, as in SQLite.
-                        Rc::new(match a.first() {
-                            Some(x) => super::json::each(x, a.get(1), name == "json_tree")?,
-                            None => Vec::new(),
+                        Rc::new(if let Some(pragma) = name.strip_prefix("pragma_") {
+                            let arg = a.first().and_then(super::convert::to_text);
+                            let r = self.db.pragma(pragma, arg.as_deref())?;
+                            r.rows.into_iter().map(|mut row| {
+                                row.push(arg.clone().map_or(Value::Null, Value::Text));
+                                row.push(Value::Text("main".into()));
+                                row
+                            }).collect()
+                        } else {
+                            match a.first() {
+                                Some(x) => super::json::each(x, a.get(1), name == "json_tree")?,
+                                None => Vec::new(),
+                            }
                         })
                     }
                     _ => subs[i].clone().expect("made at the start"),
