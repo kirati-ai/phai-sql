@@ -167,18 +167,7 @@ impl<'a> Parser<'a> {
             let conflict = self.conflict()?;
             let table = self.table_name()?;
             self.expect_kw("SET")?;
-            let mut sets = Vec::new();
-            loop {
-                if self.is_op("(") {
-                    return Err(Error::Unsupported("UPDATE ... SET (a, b) = (...) (a later stage)".into()));
-                }
-                let col = self.name()?;
-                self.expect_op("=")?;
-                sets.push((col, self.expr()?));
-                if !self.eat_op(",") {
-                    break;
-                }
-            }
+            let sets = self.sets()?;
             let from = if self.eat_kw("FROM") { Some(self.from()?) } else { None };
             let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
             let returning = self.returning();
@@ -387,12 +376,29 @@ impl<'a> Parser<'a> {
     fn sets(&mut self) -> Result<Vec<(String, Expr)>> {
         let mut sets = Vec::new();
         loop {
-            if self.is_op("(") {
-                return Err(Error::Unsupported("SET (a, b) = (...) (a later stage)".into()));
+            if self.eat_op("(") {
+                // SET (a, b) = (x, y) or = (SELECT ...): each column its part.
+                let mut cols = Vec::new();
+                loop {
+                    cols.push(self.name()?);
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+                self.expect_op(")")?;
+                self.expect_op("=")?;
+                let e = self.expr()?;
+                let got = if let Expr::Row(p) = &e { p.len() } else { cols.len() };
+                if got != cols.len() {
+                    return Err(Error::Sql(format!("{} columns assigned {got} values", cols.len())));
+                }
+                let parts = row_parts(e, cols.len())?;
+                sets.extend(cols.into_iter().zip(parts));
+            } else {
+                let col = self.name()?;
+                self.expect_op("=")?;
+                sets.push((col, self.expr()?));
             }
-            let col = self.name()?;
-            self.expect_op("=")?;
-            sets.push((col, self.expr()?));
             if !self.eat_op(",") {
                 return Ok(sets);
             }
@@ -812,11 +818,13 @@ impl<'a> Parser<'a> {
             };
             if let Some(op) = op {
                 self.pos += 1;
-                l = Expr::Bin(op, Box::new(l), Box::new(self.comparison()?));
+                let r = self.comparison()?;
+                l = compare_rows(op, l, r)?;
                 continue;
             }
             if self.eat_op("<=>") {
-                l = Expr::Is { l: Box::new(l), r: Box::new(self.comparison()?), not: false };
+                let r = self.comparison()?;
+                l = is_rows(l, r, false)?;
                 continue;
             }
             if self.eat_kw("IS") {
@@ -825,7 +833,8 @@ impl<'a> Parser<'a> {
                     self.expect_kw("FROM")?;
                     not = !not;
                 }
-                l = Expr::Is { l: Box::new(l), r: Box::new(self.comparison()?), not };
+                let r = self.comparison()?;
+                l = is_rows(l, r, not)?;
                 continue;
             }
             if self.eat_kw("ISNULL") {
@@ -849,11 +858,29 @@ impl<'a> Parser<'a> {
                     if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
                         let sel = self.select()?;
                         self.expect_op(")")?;
-                        l = Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not };
+                        l = match l {
+                            Expr::Row(parts) => row_in_select(parts, sel, not)?,
+                            l => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
+                        };
                     } else {
                         let list = if self.is_op(")") { Vec::new() } else { self.expr_list()? };
                         self.expect_op(")")?;
-                        l = Expr::InList { e: Box::new(l), list, not };
+                        l = match l {
+                            Expr::Row(parts) => {
+                                // (a, b) IN ((1, 2), (3, 4)): any of the rows equal.
+                                let mut any: Option<Expr> = None;
+                                for item in list {
+                                    let eq = compare_rows(BinOp::Eq, Expr::Row(parts.clone()), item)?;
+                                    any = Some(match any {
+                                        None => eq,
+                                        Some(a) => Expr::Bin(BinOp::Or, Box::new(a), Box::new(eq)),
+                                    });
+                                }
+                                let any = any.unwrap_or(Expr::Lit(Value::Integer(0)));
+                                if not { Expr::Unary(UnOp::Not, Box::new(any)) } else { any }
+                            }
+                            l => Expr::InList { e: Box::new(l), list, not },
+                        };
                     }
                 } else {
                     // IN table-name
@@ -909,7 +936,8 @@ impl<'a> Parser<'a> {
                 _ => return Ok(l),
             };
             self.pos += 1;
-            l = Expr::Bin(op, Box::new(l), Box::new(self.bits()?));
+            let r = self.bits()?;
+            l = compare_rows(op, l, r)?;
         }
     }
 
@@ -1040,8 +1068,11 @@ impl<'a> Parser<'a> {
                     return Ok(Expr::Subquery(Box::new(sel)));
                 }
                 let e = self.expr()?;
-                if self.is_op(",") {
-                    return Err(Error::Unsupported("row values (a later stage)".into()));
+                if self.eat_op(",") {
+                    let mut parts = vec![e];
+                    parts.extend(self.expr_list()?);
+                    self.expect_op(")")?;
+                    return Ok(Expr::Row(parts));
                 }
                 self.expect_op(")")?;
                 Ok(e)
@@ -1237,4 +1268,134 @@ mod tests {
         assert!(e.contains("syntax error"), "{e}");
         assert!(parse("SELECT 1 +").unwrap_err().to_string().contains("incomplete"));
     }
+}
+
+fn misused() -> Error {
+    Error::Sql("row value misused".into())
+}
+
+/// A row value's parts: those of `(a, b)`, or for a subquery each of its columns as a scalar
+/// subquery of its own. A plain expression is a row of one.
+fn row_parts(e: Expr, n: usize) -> Result<Vec<Expr>> {
+    let parts = match e {
+        Expr::Row(p) => p,
+        Expr::Subquery(sel) => {
+            let sel = name_columns(*sel)?;
+            (0..n).map(|i| Expr::Subquery(Box::new(pick_column(sel.clone(), i)))).collect()
+        }
+        e if n == 1 => vec![e],
+        _ => return Err(misused()),
+    };
+    if parts.len() != n {
+        return Err(misused());
+    }
+    Ok(parts)
+}
+
+/// A subquery's result columns named `_rv0`, `_rv1` ... (to be picked from outside).
+fn name_columns(mut sel: Select) -> Result<Select> {
+    let Core::Select { cols, .. } = &mut sel.first else { return Err(Error::Unsupported("a VALUES row subquery as a row value".into())) };
+    for (i, c) in cols.iter_mut().enumerate() {
+        match c {
+            ResultCol::Expr(_, alias, _) => *alias = Some(format!("_rv{i}")),
+            _ => return Err(Error::Unsupported("SELECT * in a row value subquery".into())),
+        }
+    }
+    Ok(sel)
+}
+
+/// `SELECT _rv<i> FROM (sel)`.
+fn pick_column(sel: Select, i: usize) -> Select {
+    Select {
+        with: Vec::new(),
+        first: Core::Select {
+            distinct: false,
+            cols: vec![ResultCol::Expr(Expr::Col { table: None, name: format!("_rv{i}") }, None, String::new())],
+            from: Some(From { first: Source::Sub { sel: Box::new(sel), alias: Some("_rv".into()) }, joins: Vec::new() }),
+            filter: None,
+            group: Vec::new(),
+            having: None,
+        },
+        rest: Vec::new(),
+        order: Vec::new(),
+        limit: None,
+        offset: None,
+    }
+}
+
+fn and(a: Expr, b: Expr) -> Expr {
+    Expr::Bin(BinOp::And, Box::new(a), Box::new(b))
+}
+
+fn or(a: Expr, b: Expr) -> Expr {
+    Expr::Bin(BinOp::Or, Box::new(a), Box::new(b))
+}
+
+/// `l op r`, with row values compared part by part as SQLite compares them (lang_expr.html,
+/// "Row Value Comparisons"): `=` all parts equal, `<>` any different, and `<` `<=` `>` `>=`
+/// decided by the first parts that differ. The NULLs come out as SQLite's do: unknown until a
+/// part decides it.
+fn compare_rows(op: BinOp, l: Expr, r: Expr) -> Result<Expr> {
+    let n = match (&l, &r) {
+        (Expr::Row(a), _) => a.len(),
+        (_, Expr::Row(b)) => b.len(),
+        _ => return Ok(Expr::Bin(op, Box::new(l), Box::new(r))),
+    };
+    let (a, b) = (row_parts(l, n)?, row_parts(r, n)?);
+    let pair = |op: BinOp, i: usize| Expr::Bin(op, Box::new(a[i].clone()), Box::new(b[i].clone()));
+    Ok(match op {
+        BinOp::Eq => (1..n).fold(pair(BinOp::Eq, 0), |acc, i| and(acc, pair(BinOp::Eq, i))),
+        BinOp::Ne => (1..n).fold(pair(BinOp::Ne, 0), |acc, i| or(acc, pair(BinOp::Ne, i))),
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            let strict = if matches!(op, BinOp::Lt | BinOp::Le) { BinOp::Lt } else { BinOp::Gt };
+            // From the last part back: last op, then (a_i strict b_i) OR (a_i = b_i AND rest).
+            let mut e = pair(op, n - 1);
+            for i in (0..n - 1).rev() {
+                e = or(pair(strict, i), and(pair(BinOp::Eq, i), e));
+            }
+            e
+        }
+        _ => return Err(misused()),
+    })
+}
+
+/// `l IS [NOT] r` for row values: IS for every part.
+fn is_rows(l: Expr, r: Expr, not: bool) -> Result<Expr> {
+    let n = match (&l, &r) {
+        (Expr::Row(a), _) => a.len(),
+        (_, Expr::Row(b)) => b.len(),
+        _ => return Ok(Expr::Is { l: Box::new(l), r: Box::new(r), not }),
+    };
+    let (a, b) = (row_parts(l, n)?, row_parts(r, n)?);
+    let is = |i: usize| Expr::Is { l: Box::new(a[i].clone()), r: Box::new(b[i].clone()), not: false };
+    let all = (1..n).fold(is(0), |acc, i| and(acc, is(i)));
+    Ok(if not { Expr::Unary(UnOp::Not, Box::new(all)) } else { all })
+}
+
+/// `(a, b) [NOT] IN (SELECT x, y ...)`: whether a row of the subquery equals it.
+fn row_in_select(parts: Vec<Expr>, sel: Select, not: bool) -> Result<Expr> {
+    let sel = name_columns(sel)?;
+    let cond = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some("_rv".into()), name: format!("_rv{i}") }), Box::new(p.clone())))
+        .reduce(and)
+        .ok_or_else(misused)?;
+    let exists = Select {
+        with: Vec::new(),
+        first: Core::Select {
+            distinct: false,
+            cols: vec![ResultCol::Expr(Expr::Lit(Value::Integer(1)), None, "1".into())],
+            from: Some(From { first: Source::Sub { sel: Box::new(sel), alias: Some("_rv".into()) }, joins: Vec::new() }),
+            filter: Some(cond),
+            group: Vec::new(),
+            having: None,
+        },
+        rest: Vec::new(),
+        order: Vec::new(),
+        limit: None,
+        offset: None,
+    };
+    let e = Expr::Exists(Box::new(exists));
+    Ok(if not { Expr::Unary(UnOp::Not, Box::new(e)) } else { e })
 }

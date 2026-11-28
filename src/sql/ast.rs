@@ -53,6 +53,9 @@ pub enum Expr {
     Exists(Box<Select>),
     Subquery(Box<Select>),
     Collate(Box<Expr>, String),
+    /// `(a, b, ...)`: a row value. The parser turns comparisons of them into comparisons of
+    /// their parts; one left anywhere else is "row value misused".
+    Row(Vec<Expr>),
 }
 
 #[derive(Clone, Debug)]

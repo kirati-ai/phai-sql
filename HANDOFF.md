@@ -206,7 +206,7 @@ the fix.
 ### Not done yet in stage 2
 
 **SQL:**
-- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), ~~RIGHT and FULL joins~~ (done 2026-11-28), row values, the JSON
+- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), ~~RIGHT and FULL joins~~ (done 2026-11-28), ~~row values~~ (done 2026-11-28), the JSON
   operators `->` / `->>` and json functions
 - the 'localtime' and 'utc' modifiers, which need the time zone
 - EXPLAIN QUERY PLAN
@@ -1372,3 +1372,35 @@ From sqlite.org/lang_with.html (`exec.rs`: `RecPlan`, `Compiler::recursive_cte`,
   - a subquery on the right;
   - three tables, mixing RIGHT, FULL, inner and LEFT joins.
 - 118 tests pass.
+
+## 2026-11-28: row values
+
+From sqlite.org/rowvalue.html. `(a, b, ...)` parses as `Expr::Row`, and the parser rewrites
+what uses it into comparisons of the parts (`compare_rows`, `is_rows`, `row_in_select`,
+`row_parts` in parser.rs):
+- **Comparisons:**
+  - `=` is all parts equal, `<>` is any part different;
+  - `<` `<=` `>` `>=` are decided by the first parts that differ:
+    `a1 < b1 OR (a1 = b1 AND (...))`;
+  - `IS` / `IS NOT` work part by part.
+
+  The NULLs come out as SQLite's: unknown until a part decides it.
+- **IN:**
+  - `IN ((1, 2), (3, 4))` is any of those rows equal;
+  - `IN (SELECT x, y ...)` is EXISTS over the subquery, its columns named `_rv0`, `_rv1` ...
+- **Row subqueries:** `(SELECT x, y ...)` on one side becomes one scalar subquery per column.
+- **UPDATE ... SET (a, b) = (x, y)**, or `= (SELECT ...)`, sets each column. A wrong count gives
+  "2 columns assigned 3 values".
+- **A row value left anywhere else** is "row value misused", as in SQLite.
+- **Not done:**
+  - A row value is worked out once per part it is compared by (an expression in it may run
+    twice).
+  - `(a, b) IN (SELECT ...)` gives false where SQLite gives NULL (no match, but a NULL in the
+    subquery).
+  - `SELECT *` inside a row subquery.
+- **Tests:** `tests/row_values.rs`, 2 tests against SQLite:
+  - all 648 comparisons of two-part rows made from 1, 2 and NULL;
+  - three-part rows;
+  - WHERE with rows, IN lists and IN subqueries, row subqueries;
+  - UPDATE SET of rows, and the errors.
+- 120 tests pass.

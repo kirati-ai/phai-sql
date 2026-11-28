@@ -1171,6 +1171,7 @@ impl<'d> Compiler<'d> {
 
     fn expr(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
         Ok(match e {
+            Expr::Row(_) => return Err(sql_err("row value misused")),
             Expr::Lit(v) => typed(CE::Lit(v.clone())),
             Expr::Param(n) => typed(CE::Param(*n)),
             Expr::Col { table, name } => match self.resolve(table.as_deref(), name, cx)? {
