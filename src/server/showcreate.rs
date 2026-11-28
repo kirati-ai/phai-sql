@@ -23,23 +23,118 @@ fn string(s: &str) -> String {
     format!("'{}'", s.replace('\\', "\\\\").replace('\'', "''"))
 }
 
+/// One token of SQLite's text, rendered for MySQL, with the space before it.
+struct Piece {
+    gap: String,
+    text: String,
+    /// What it is, for finding `||`'s operands: an operator's text, or "" for an operand.
+    op: String,
+}
+
 /// SQLite's text of an expression as MySQL's: names in backticks, strings in MySQL's escapes,
-/// the rest as written (spaces kept).
+/// `a || b` as `CONCAT(a, b)` (MySQL's `||` is OR; both give NULL when either side is NULL), the
+/// rest as written (spaces kept).
 pub(crate) fn expr_text(sql: &str) -> Result<String> {
     let toks = tokenize(sql)?;
-    let mut out = String::new();
+    let mut p: Vec<Piece> = Vec::new();
     let mut at = 0;
     for t in toks.iter().filter(|t| t.k != K::End) {
-        out.push_str(&sql[at..t.start]);
-        match &t.k {
-            K::Quoted => out.push_str(&bq(&t.text)),
-            K::Str => out.push_str(&string(&t.text)),
-            K::Blob(b) => out.push_str(&format!("x'{}'", b.iter().map(|x| format!("{x:02x}")).collect::<String>())),
-            _ => out.push_str(&sql[t.start..t.end]),
-        }
+        let text = match &t.k {
+            K::Quoted => bq(&t.text),
+            K::Str => string(&t.text),
+            K::Blob(b) => format!("x'{}'", b.iter().map(|x| format!("{x:02x}")).collect::<String>()),
+            _ => sql[t.start..t.end].to_string(),
+        };
+        let op = if t.k == K::Op { t.text.clone() } else { String::new() };
+        p.push(Piece { gap: sql[at..t.start].to_string(), text, op });
         at = t.end;
     }
+    // `||`, from the first: its operands are the primaries beside it (it binds tighter than any
+    // other binary operator).
+    while let Some(i) = p.iter().position(|x| x.op == "||") {
+        let fail = || Error::Unsupported(format!("|| in {sql}: its operands can't be found to write CONCAT"));
+        // Left: a parenthesized group (and the function before it), or a name (qualified), or a
+        // literal.
+        let mut ls = i.checked_sub(1).ok_or_else(fail)?;
+        if p[ls].op == ")" {
+            let mut depth = 0;
+            loop {
+                if p[ls].op == ")" {
+                    depth += 1;
+                } else if p[ls].op == "(" {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                ls = ls.checked_sub(1).ok_or_else(fail)?;
+            }
+            if ls > 0 && p[ls - 1].op.is_empty() {
+                ls -= 1;
+            }
+        } else if !p[ls].op.is_empty() {
+            return Err(fail());
+        }
+        while ls >= 2 && p[ls - 1].op == "." && p[ls - 2].op.is_empty() {
+            ls -= 2;
+        }
+        // Right: the same, forward.
+        let mut re = i + 1;
+        if re >= p.len() {
+            return Err(fail());
+        }
+        if p[re].op == "-" || p[re].op == "+" {
+            re += 1;
+        }
+        if re >= p.len() {
+            return Err(fail());
+        }
+        if p[re].op.is_empty() {
+            while re + 2 < p.len() && p[re + 1].op == "." && p[re + 2].op.is_empty() {
+                re += 2;
+            }
+            if re + 1 < p.len() && p[re + 1].op == "(" {
+                re += 1;
+            }
+        }
+        if p[re].op == "(" {
+            let mut depth = 0;
+            loop {
+                if p[re].op == "(" {
+                    depth += 1;
+                } else if p[re].op == ")" {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                re += 1;
+                if re >= p.len() {
+                    return Err(fail());
+                }
+            }
+        } else if !p[re].op.is_empty() {
+            return Err(fail());
+        }
+        let render = |r: &[Piece]| r.iter().enumerate().map(|(k, x)| if k == 0 { x.text.clone() } else { format!("{}{}", x.gap, x.text) }).collect::<String>();
+        let merged = Piece { gap: p[ls].gap.clone(), text: format!("CONCAT({}, {})", render(&p[ls..i]), render(&p[i + 1..=re]).trim_start()), op: String::new() };
+        p.splice(ls..=re, [merged]);
+    }
+    let mut out: String = p.iter().map(|x| format!("{}{}", x.gap, x.text)).collect();
+    out.push_str(&sql[at..]);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_text_as_mysql() {
+        assert_eq!(expr_text(r#""a" || 'x''y' || f("b", 2) || t.c"#).unwrap(), "CONCAT(CONCAT(CONCAT(`a`, 'x''y'), f(`b`, 2)), t.c)");
+        assert_eq!(expr_text("UPDATE \"i\" SET n = ((('m ')) || ((NEW.\"q\"))) WHERE id = 1").unwrap(), "UPDATE `i` SET n = (CONCAT((('m ')), ((NEW.`q`)))) WHERE id = 1");
+        assert_eq!(expr_text(r"'a\b'").unwrap(), r"'a\\b'");
+    }
 }
 
 /// The column definitions of a CREATE TABLE text: each one's tokens, at the top level.
@@ -107,6 +202,41 @@ fn action(a: FkAction) -> &'static str {
         FkAction::SetDefault => "SET DEFAULT",
         FkAction::Cascade => "CASCADE",
     }
+}
+
+/// A trigger in MySQL's form: (name, event, table, timing, its CREATE TRIGGER). What MySQL's
+/// triggers can't say is refused: WHEN, UPDATE OF columns, INSTEAD OF.
+pub(crate) fn mysql_trigger(sql: &str) -> Result<(String, String, String, String, String)> {
+    use crate::sql::ast::{Piece, Timing, TriggerEvent};
+    let def = crate::sql::parser::trigger_def(sql)?;
+    let refuse = |what: &str| Error::Unsupported(format!("the trigger {} in MySQL's form: {what}", def.name));
+    if def.when.is_some() {
+        return Err(refuse("WHEN (MySQL's triggers have none)"));
+    }
+    let timing = match def.timing {
+        Timing::Before => "BEFORE",
+        Timing::After => "AFTER",
+        Timing::InsteadOf => return Err(refuse("INSTEAD OF")),
+    };
+    let event = match &def.event {
+        TriggerEvent::Insert => "INSERT",
+        TriggerEvent::Delete => "DELETE",
+        TriggerEvent::Update(cols) if cols.is_empty() => "UPDATE",
+        TriggerEvent::Update(_) => return Err(refuse("UPDATE OF columns")),
+    };
+    let mut body = Vec::new();
+    for st in &def.body {
+        let mut text = String::new();
+        for p in st {
+            match p {
+                Piece::Text(t) => text.push_str(t),
+                Piece::Ref { new, col } => text.push_str(&format!("{}.\"{}\"", if *new { "NEW" } else { "OLD" }, col.replace('"', "\"\""))),
+            }
+        }
+        body.push(format!("  {};", expr_text(text.trim())?));
+    }
+    let create = format!("CREATE DEFINER=`root`@`%` TRIGGER {} {timing} {event} ON {} FOR EACH ROW BEGIN\n{}\nEND", bq(&def.name), bq(&def.table), body.join("\n"));
+    Ok((def.name.clone(), event.to_string(), def.table.clone(), timing.to_string(), create))
 }
 
 /// A view's CREATE VIEW in MySQL's form (SHOW CREATE TABLE / VIEW of a view): its SELECT with

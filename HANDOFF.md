@@ -2506,3 +2506,19 @@ refusals).
 - tests/server.rs's dump round trip has a view now (with a backticked alias and a quote in a
   string), and still gives an identical second dump.
 
+## 2026-11-29, early: triggers through mysqldump
+
+- SHOW TRIGGERS and SHOW CREATE TRIGGER give each trigger in MySQL's form, made from phai-sql's
+  parse of it (`showcreate::mysql_trigger`): `CREATE DEFINER=... TRIGGER t AFTER INSERT ON x FOR
+  EACH ROW BEGIN ...; END`, its statements' names in backticks and MySQL's strings, and SQLite's
+  `a || b` written `CONCAT(a, b)` (MySQL's `||` is OR). A trigger MySQL can't hold is refused,
+  naming it: WHEN, UPDATE OF columns, INSTEAD OF.
+- CREATE TRIGGER in MySQL's form is taken: DEFINER dropped, a single statement put inside BEGIN
+  ... END as SQLite's triggers need; FOLLOWS / PRECEDES and MySQL's compound statements (DECLARE,
+  SIGNAL, loops) refused.
+- CONCAT's rewrite puts in parentheses only where they change something, so a text given back as
+  CONCAT and taken again comes out the same (the dump's round trip found that it grew by a layer
+  each time).
+- tests/server.rs's round trip has a trigger now: dumped, loaded back (after the rows, as
+  mysqldump orders it), it runs in the copy; the second dump is the same as the first.
+

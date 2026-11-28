@@ -332,6 +332,29 @@ pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
     if first(0) == "INSERT" || first(0) == "REPLACE" {
         duplicate_key(&mut t)?;
     }
+    // CREATE [DEFINER = ...] TRIGGER t ... FOR EACH ROW <one statement | BEGIN ... END>: the
+    // DEFINER dropped, one statement put in BEGIN ... END as SQLite's triggers need.
+    if first(0) == "CREATE" && w.iter().take(8).any(|x| x == "TRIGGER") {
+        let at = t.iter().position(|x| x.is("TRIGGER")).expect("seen");
+        let mut out: Vec<Tok> = vec![word("CREATE"), sp()];
+        out.extend(t[at..].iter().cloned());
+        let fer = (0..out.len()).find(|&i| out[i].is("FOR") && next_solid(&out, i + 1).is_some_and(|j| out[j].is("EACH"))).ok_or_else(|| syntax("CREATE TRIGGER needs FOR EACH ROW"))?;
+        let row = next_solid(&out, next_solid(&out, fer + 1).expect("EACH") + 1).filter(|&j| out[j].is("ROW")).ok_or_else(|| syntax("CREATE TRIGGER needs FOR EACH ROW"))?;
+        let first_body = next_solid(&out, row + 1).ok_or_else(|| syntax("a trigger needs a body"))?;
+        if out[first_body].is("FOLLOWS") || out[first_body].is("PRECEDES") {
+            return Err(unsupported("FOLLOWS / PRECEDES in a trigger"));
+        }
+        if !out[first_body].is("BEGIN") {
+            out.insert(first_body, sp());
+            out.insert(first_body, word("BEGIN"));
+            out.push(punct(";"));
+            out.push(sp());
+            out.push(word("END"));
+        } else if out.iter().any(|x| x.is("DECLARE") || x.is("SIGNAL") || x.is("LOOP") || x.is("WHILE")) {
+            return Err(unsupported("MySQL's compound statements in a trigger (DECLARE, SIGNAL, loops)"));
+        }
+        return Ok(vec![join(&out)]);
+    }
     if first(0) == "CREATE" && w.iter().take(24).any(|x| x == "VIEW") && w.iter().position(|x| x == "VIEW").is_some_and(|v| w[1..v].iter().all(|x| matches!(x.as_str(), "ALGORITHM" | "=" | "UNDEFINED" | "MERGE" | "TEMPTABLE" | "DEFINER" | "SQL" | "SECURITY" | "INVOKER" | "OR" | "REPLACE" | "@" | "CURRENT_USER") || x.starts_with('"') || x.starts_with('@') || x.starts_with('`'))) {
         return create_view(t);
     }
@@ -387,17 +410,40 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                 let replace: Option<Vec<Tok>> = match up.as_str() {
                     "CONCAT" if !empty => {
                         let parts = args(&t, open + 1, close);
-                        let mut r = vec![punct("(")];
+                        // Parentheses only where they change something: around an argument of more
+                        // than one token or group, and around the whole unless it stands alone
+                        // between ( or , and ) or , (|| binds tighter than all but COLLATE and
+                        // the unary operators). So the text given back as CONCAT, and taken again,
+                        // comes out the same.
+                        let alone = i.checked_sub(1).and_then(|p| t[..=p].iter().rposition(|x| x.k != K::Space)).is_some_and(|p| t[p].t == "(" || t[p].t == ",")
+                            && next_solid(&t, close + 1).is_some_and(|n| t[n].t == ")" || t[n].t == ",");
+                        let mut r = Vec::new();
+                        if !alone {
+                            r.push(punct("("));
+                        }
                         for (k, a) in parts.into_iter().enumerate() {
                             if k > 0 {
                                 // A word, not punctuation: the check for a written || passes it by.
                                 r.extend([sp(), word("||"), sp()]);
                             }
-                            r.push(punct("("));
-                            r.extend(a);
+                            let solid: Vec<Tok> = a.into_iter().skip_while(|x| x.k == K::Space).collect();
+                            let solid: Vec<Tok> = {
+                                let end = solid.iter().rposition(|x| x.k != K::Space).map_or(0, |e| e + 1);
+                                solid[..end].to_vec()
+                            };
+                            let single = solid.len() == 1 || (solid.first().is_some_and(|x| x.t == "(") && close_of(&solid, 0).is_ok_and(|c| c + 1 == solid.len()))
+                                || (solid.len() == 3 && solid[1].t == "." );
+                            if single {
+                                r.extend(solid);
+                            } else {
+                                r.push(punct("("));
+                                r.extend(solid);
+                                r.push(punct(")"));
+                            }
+                        }
+                        if !alone {
                             r.push(punct(")"));
                         }
-                        r.push(punct(")"));
                         Some(r)
                     }
                     "LENGTH" | "OCTET_LENGTH" => {
@@ -859,7 +905,8 @@ y', "col`1" FROM "t""#]);
 
     #[test]
     fn functions() {
-        assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT ((a) || ( 'x') || ( b)), octet_length(n), datetime('now'), 'shop', 42"]);
+        assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT (a || 'x' || b), octet_length(n), datetime('now'), 'shop', 42"]);
+        assert_eq!(tr("SELECT f(CONCAT(a + 1, t.c)), -CONCAT(x, y)"), ["SELECT f((a + 1) || t.c), -(x || y)"]);
         assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(name ,'; ') FROM t"]);
         assert_eq!(tr("SELECT 7 / 2, a/b"), ["SELECT 7 * 1.0 / 2, a* 1.0 /b"]);
         assert_eq!(tr("UPDATE t SET a = b / (c - 1), d = e / -f.g, h = 1 / sum(x)"), ["UPDATE t SET a = b * 1.0 / phai_nonzero((c - 1)), d = e * 1.0 / phai_nonzero(-f.g), h = 1 * 1.0 / phai_nonzero(sum(x))"]);

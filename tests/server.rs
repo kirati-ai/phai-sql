@@ -66,7 +66,9 @@ fn mysqldump_and_back() {
         CREATE TABLE lines (id INT AUTO_INCREMENT PRIMARY KEY, item_id INT, qty SMALLINT UNSIGNED, FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE);
         INSERT INTO lines(item_id, qty) VALUES (1, 3), (2, 4), (1, 5);
         CREATE VIEW cheap AS SELECT id, name AS `the name`, 'x''y' AS q FROM items WHERE price < 20;
-        CREATE OR REPLACE ALGORITHM=UNDEFINED DEFINER=`someone`@`%` SQL SECURITY DEFINER VIEW cheap AS SELECT id, name AS `the name`, 'x''y' AS q FROM items WHERE price < 20;"#;
+        CREATE OR REPLACE ALGORITHM=UNDEFINED DEFINER=`someone`@`%` SQL SECURITY DEFINER VIEW cheap AS SELECT id, name AS `the name`, 'x''y' AS q FROM items WHERE price < 20;
+        CREATE DEFINER=`someone`@`%` TRIGGER lines_note AFTER INSERT ON lines FOR EACH ROW UPDATE items SET note = CONCAT('มี ', NEW.qty) WHERE id = NEW.item_id;
+        INSERT INTO lines(item_id, qty) VALUES (3, 7);"#;
     mysql(&bin, port, Some("shop"), "ลับ-123", setup).unwrap();
     let run_dump = |db: &str| {
         let out = Command::new(&dump).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "dumper", "--password=dump-123", "--default-character-set=utf8mb4", db]).output().unwrap();
@@ -75,7 +77,7 @@ fn mysqldump_and_back() {
 ")
     };
     let first = run_dump("shop");
-    assert!(first.contains("CREATE TABLE `items`") && first.contains("enum('a','b')") && first.contains("CONSTRAINT `price_pos` CHECK"), "{first}");
+    assert!(first.contains("CREATE TABLE `items`") && first.contains("enum('a','b')") && first.contains("CONSTRAINT `price_pos` CHECK") && first.contains("TRIGGER `lines_note` AFTER INSERT ON `lines`"), "{first}");
     let file = dir.join("dump.sql");
     std::fs::write(&file, &first).unwrap();
     let out = Command::new(&bin).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--default-character-set=utf8mb4", "copy"]).stdin(std::fs::File::open(&file).unwrap()).output().unwrap();
@@ -86,7 +88,12 @@ fn mysqldump_and_back() {
     // Foreign keys enforced, as in MySQL: the cascade deletes, a missing parent is refused.
     let out = mysql(&bin, port, Some("copy"), "ลับ-123", "DELETE FROM items WHERE id = 1; SELECT count(*) AS n FROM lines").unwrap();
     assert_eq!(out, "n
-1
+2
+");
+    // The trigger came back too: it runs in the copy.
+    let out = mysql(&bin, port, Some("copy"), "ลับ-123", "INSERT INTO lines(item_id, qty) VALUES (2, 9); SELECT note FROM items WHERE id = 2").unwrap();
+    assert_eq!(out, "note
+มี 9
 ");
     assert!(mysql(&bin, port, Some("copy"), "ลับ-123", "INSERT INTO lines(item_id, qty) VALUES (99, 1)").unwrap_err().contains("1452"));
     for db in ["shop", "copy"] {

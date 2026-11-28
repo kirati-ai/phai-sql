@@ -943,14 +943,31 @@ impl Session<'_> {
                 self.send_rows(c, &["Name", "Engine", "Version", "Row_format", "Rows", "Avg_row_length", "Data_length", "Max_data_length", "Index_length", "Data_free", "Auto_increment", "Create_time", "Update_time", "Check_time", "Collation", "Checksum", "Create_options", "Comment"], rows, more)
             }
             "TRIGGERS" => {
-                // Triggers can't be given in MySQL's form yet: refused, rather than a dump that
-                // leaves them out without a word.
+                // In MySQL's form; one that can't be (WHEN, UPDATE OF, INSTEAD OF) is refused,
+                // rather than a dump that leaves it out without a word.
                 let db = self.need_db()?;
-                let r = db.query("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger'", &[]).map_err(|e| mysql_error(&e, None))?;
-                if let Some(row) = r.rows.iter().find(|row| matches!(&row[1], Value::Text(tn) if keep(tn))) {
-                    return Err(MyErr::new(1235, "42000", format!("phai-sql doesn't support this yet: showing the trigger {:?} in MySQL's form", row[0])));
+                let r = db.query("SELECT tbl_name, sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY name", &[]).map_err(|e| mysql_error(&e, None))?;
+                let mut rows = Vec::new();
+                for row in &r.rows {
+                    let (Value::Text(tn), Value::Text(sql)) = (&row[0], &row[1]) else { continue };
+                    if !keep(tn) {
+                        continue;
+                    }
+                    let (name, event, table, timing, create) = showcreate::mysql_trigger(sql).map_err(|e| mysql_error(&e, None))?;
+                    let stmt = create.split_once("FOR EACH ROW ").map(|(_, b)| b.to_string()).unwrap_or_default();
+                    rows.push(vec![t(&name), t(&event), t(&table), t(&stmt), t(&timing), Value::Null, t(""), t("root@%"), t("utf8mb4"), t("utf8mb4_bin"), t("utf8mb4_bin")]);
                 }
-                self.send_rows(c, &["Trigger", "Event", "Table", "Statement", "Timing", "Created", "sql_mode", "Definer", "character_set_client", "collation_connection", "Database Collation"], Vec::new(), more)
+                self.send_rows(c, &["Trigger", "Event", "Table", "Statement", "Timing", "Created", "sql_mode", "Definer", "character_set_client", "collation_connection", "Database Collation"], rows, more)
+            }
+            "CREATE" if at(k + 1) == "TRIGGER" => {
+                let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                let db = self.need_db()?;
+                let r = db.query("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1 COLLATE NOCASE", &[Value::Text(name.clone())]).map_err(|e| mysql_error(&e, None))?;
+                let Some(Value::Text(sql)) = r.rows.first().map(|r| r[0].clone()) else {
+                    return Err(MyErr::new(1360, "HY000", "Trigger does not exist"));
+                };
+                let (tname, _, _, _, create) = showcreate::mysql_trigger(&sql).map_err(|e| mysql_error(&e, None))?;
+                self.send_rows(c, &["Trigger", "sql_mode", "SQL Original Statement", "character_set_client", "collation_connection", "Database Collation", "Created"], vec![vec![t(&tname), t(""), t(&create), t("utf8mb4"), t("utf8mb4_bin"), t("utf8mb4_bin"), Value::Null]], more)
             }
             "INDEX" | "INDEXES" | "KEYS" => {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
