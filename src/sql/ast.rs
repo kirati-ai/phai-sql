@@ -117,6 +117,8 @@ pub struct Cte {
     pub name: String,
     pub columns: Vec<String>,
     pub sel: Select,
+    /// Under WITH RECURSIVE: it may read itself.
+    pub recursive: bool,
 }
 
 #[derive(Clone, Debug)]

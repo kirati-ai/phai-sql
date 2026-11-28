@@ -206,7 +206,7 @@ the fix.
 ### Not done yet in stage 2
 
 **SQL:**
-- WITH RECURSIVE, window functions (OVER/FILTER), RIGHT and FULL joins, row values, the JSON
+- ~~WITH RECURSIVE~~ (done 2026-11-28), window functions (OVER/FILTER), RIGHT and FULL joins, row values, the JSON
   operators `->` / `->>` and json functions
 - the 'localtime' and 'utc' modifiers, which need the time zone
 - EXPLAIN QUERY PLAN
@@ -1303,7 +1303,7 @@ From sqlite.org/lang_vacuum.html.
   - WAL mode and VACUUM INTO;
   - a power cut at every write of a VACUUM that shrinks the file. Each time, the file opens with
     all its rows and passes integrity_check, recovered by phai-sql or SQLite in turn.
-- 111 tests pass.
+- 111 tests pass. A 10-minute soak on this build passed.
 
 ## 2026-11-28: CREATE TABLE ... AS, UPDATE ... FROM, OR FAIL / OR ROLLBACK
 
@@ -1326,3 +1326,25 @@ From sqlite.org/lang_vacuum.html.
 - **Not done: TEMP tables.** They need a second, temporary database with its own names (the
   `temp.` schema). They are refused with the reason.
 - **Tests:** `tests/more_dml.rs`, 3 tests against SQLite. 114 tests pass.
+
+## 2026-11-28: WITH RECURSIVE
+
+From sqlite.org/lang_with.html (`exec.rs`: `RecPlan`, `Compiler::recursive_cte`,
+`Runner::recursive`).
+- **What counts as the initial part:** the compound's parts before the first that reads the
+  CTE.
+- **How it runs:** the initial rows go into a queue. Each row taken off it is a row of the
+  result, and each recursive part then runs with the CTE's name standing for that one row
+  (`Src::Queue`). The rows they make join the queue, and with UNION only rows not seen before
+  (by the columns' collations).
+- **LIMIT and OFFSET:** the CTE's LIMIT ends it; OFFSET skips rows of the result but still lets
+  them recurse, as in SQLite.
+- **Errors:** a CTE whose first part reads itself is "circular reference: name".
+- **Not done:** ORDER BY in a recursive CTE (SQLite's queue in order), refused with the reason.
+- **Tests:** `tests/recursive.rs`, 2 tests against SQLite:
+  - series, LIMIT / OFFSET, factorials, Fibonacci, strings, dates;
+  - a recursive CTE beside a plain one, and used twice;
+  - an org chart both ways;
+  - a graph with a cycle, and two recursive parts;
+  - inside INSERT and UPDATE ... IN.
+- 116 tests pass.

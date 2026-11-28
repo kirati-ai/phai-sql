@@ -518,9 +518,7 @@ impl<'a> Parser<'a> {
     fn select(&mut self) -> Result<Select> {
         let mut with = Vec::new();
         if self.eat_kw("WITH") {
-            if self.eat_kw("RECURSIVE") {
-                return Err(Error::Unsupported("WITH RECURSIVE (a later stage)".into()));
-            }
+            let recursive = self.eat_kw("RECURSIVE");
             loop {
                 let name = self.name()?;
                 let mut columns = Vec::new();
@@ -539,7 +537,7 @@ impl<'a> Parser<'a> {
                 self.expect_op("(")?;
                 let sel = self.select()?;
                 self.expect_op(")")?;
-                with.push(Cte { name, columns, sel });
+                with.push(Cte { name, columns, sel, recursive });
                 if !self.eat_op(",") {
                     break;
                 }

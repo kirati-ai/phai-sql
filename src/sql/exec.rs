@@ -136,6 +136,26 @@ struct AggSpec {
 enum Src {
     Table(Rc<Table>),
     Sub(Rc<SelPlan>),
+    /// A recursive CTE, made when the query runs (`Runner::recursive`).
+    Rec(Rc<RecPlan>),
+    /// Inside a recursive CTE's recursive part: the CTE itself, which is the one row taken off
+    /// the queue.
+    Queue(Rc<RefCell<Rc<Vec<Vec<Value>>>>>),
+}
+
+/// `WITH RECURSIVE name AS (initial UNION [ALL] recursive ...)` (lang_with.html): the initial
+/// part's rows go into a queue; each row taken off it is a row of the result, and the recursive
+/// parts run with the CTE standing for that one row, their rows joining the queue (with UNION,
+/// only rows not seen before). The CTE's LIMIT ends it; OFFSET skips rows of the result but not
+/// their recursion.
+struct RecPlan {
+    init: Rc<SelPlan>,
+    steps: Vec<Rc<SelPlan>>,
+    union_all: bool,
+    queue: Rc<RefCell<Rc<Vec<Vec<Value>>>>>,
+    colls: Rc<Vec<Coll>>,
+    limit: Option<CE>,
+    offset: Option<CE>,
 }
 
 enum Access {
@@ -211,6 +231,7 @@ pub(crate) struct SelPlan {
 
 // ---------------------------------------------------------------- scopes
 
+#[derive(Clone)]
 struct ColInfo {
     name: String,
     aff: Option<Affinity>,
@@ -362,11 +383,20 @@ fn max_level(e: &CE, level_of: &dyn Fn(usize) -> usize, last: usize) -> Option<u
     m
 }
 
+/// Whether a core's FROM names `table` (a recursive CTE's recursive part does).
+fn reads_table(c: &Core, table: &str) -> bool {
+    let Core::Select { from: Some(f), .. } = c else { return false };
+    let is = |s: &Source| matches!(s, Source::Table { name, .. } if name.eq_ignore_ascii_case(table));
+    is(&f.first) || f.joins.iter().any(|j| is(&j.src))
+}
+
 // ---------------------------------------------------------------- compiling
 
 pub(crate) struct Compiler<'d> {
     db: &'d Database,
     ctes: Vec<Rc<Cte>>,
+    /// Recursive CTEs being compiled: their name, their queue and their columns.
+    rec: Vec<(String, Rc<RefCell<Rc<Vec<Vec<Value>>>>>, Vec<ColInfo>)>,
     depth: usize,
     /// The collations of the single core's ORDER BY keys, handed from `core` to `select`.
     order_colls: Vec<Coll>,
@@ -374,7 +404,7 @@ pub(crate) struct Compiler<'d> {
 
 impl<'d> Compiler<'d> {
     pub(crate) fn new(db: &'d Database) -> Compiler<'d> {
-        Compiler { db, ctes: Vec::new(), depth: 0, order_colls: Vec::new() }
+        Compiler { db, ctes: Vec::new(), rec: Vec::new(), depth: 0, order_colls: Vec::new() }
     }
 
     fn select(&mut self, s: &Select, parent: Option<&Scope>) -> Result<Rc<SelPlan>> {
@@ -462,12 +492,81 @@ impl<'d> Compiler<'d> {
         Ok(Rc::new(SelPlan { cores, names, affs, colls, sort, sort_cols, limit, offset, correlated }))
     }
 
+    /// A recursive CTE: its initial part (the parts before the first that reads the CTE) and
+    /// its recursive parts, compiled with the CTE's name standing for the queue's row.
+    fn recursive_cte(&mut self, cte: &Cte) -> Result<(Rc<RecPlan>, Vec<ColInfo>)> {
+        let s = &cte.sel;
+        if reads_table(&s.first, &cte.name) {
+            return Err(sql_err(format!("circular reference: {}", cte.name)));
+        }
+        if !s.order.is_empty() {
+            return Err(Error::Unsupported("ORDER BY in a recursive CTE (a later stage)".into()));
+        }
+        let k = s.rest.iter().position(|(_, c)| reads_table(c, &cte.name)).expect("a recursive part");
+        let union_all = match s.rest[k].0 {
+            Compound::UnionAll => true,
+            Compound::Union => false,
+            _ => return Err(sql_err(format!("recursive reference in a subquery: {}", cte.name))),
+        };
+        let init_sel = Select { with: s.with.clone(), first: s.first.clone(), rest: s.rest[..k].to_vec(), order: Vec::new(), limit: None, offset: None };
+        let init = self.select(&init_sel, None)?;
+        if !cte.columns.is_empty() && cte.columns.len() != init.names.len() {
+            return Err(sql_err(format!("table {} has {} values for {} columns", cte.name, init.names.len(), cte.columns.len())));
+        }
+        let cols: Vec<ColInfo> = (0..init.names.len())
+            .map(|i| ColInfo { name: cte.columns.get(i).cloned().unwrap_or_else(|| init.names[i].clone()), aff: init.affs[i], coll: init.colls[i], hidden: false })
+            .collect();
+        let queue = Rc::new(RefCell::new(Rc::new(Vec::new())));
+        self.rec.push((cte.name.clone(), queue.clone(), cols.clone()));
+        let mut steps = Vec::new();
+        let mut r = Ok(());
+        for (_, core) in &s.rest[k..] {
+            let one = Select { with: s.with.clone(), first: core.clone(), rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
+            match self.select(&one, None) {
+                Ok(p) if p.names.len() != cols.len() => {
+                    r = Err(sql_err("SELECTs to the left and right of UNION do not have the same number of result columns"));
+                    break;
+                }
+                Ok(p) => steps.push(p),
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
+            }
+        }
+        self.rec.pop();
+        r?;
+        let empty = Scope { srcs: Vec::new(), parent: None, outer_used: Cell::new(false) };
+        let no_aliases: Vec<(String, Expr)> = Vec::new();
+        let expanding = RefCell::new(Vec::new());
+        let cx = Cx { scope: &empty, aggs: None, aliases: &no_aliases, expanding: &expanding };
+        let limit = match &s.limit {
+            Some(e) => Some(self.expr(e, &cx)?.e),
+            None => None,
+        };
+        let offset = match &s.offset {
+            Some(e) => Some(self.expr(e, &cx)?.e),
+            None => None,
+        };
+        let colls = Rc::new(cols.iter().map(|c| c.coll.unwrap_or(Coll::Binary)).collect());
+        Ok((Rc::new(RecPlan { init, steps, union_all, queue, colls, limit, offset }), cols))
+    }
+
     /// A table, view or CTE by name, as a source.
     fn named_source(&mut self, name: &str, parent: Option<&Scope>) -> Result<(Src, Vec<ColInfo>, bool)> {
+        if let Some((_, q, cols)) = self.rec.iter().rev().find(|(n, _, _)| n.eq_ignore_ascii_case(name)) {
+            return Ok((Src::Queue(q.clone()), cols.clone(), false));
+        }
         if let Some(cte) = self.ctes.iter().rev().find(|c| c.name.eq_ignore_ascii_case(name)).cloned() {
             // A CTE sees the CTEs before it, not itself.
             let pos = self.ctes.iter().rposition(|c| Rc::ptr_eq(c, &cte)).expect("found");
             let saved = self.ctes.split_off(pos);
+            if cte.recursive && (reads_table(&cte.sel.first, &cte.name) || cte.sel.rest.iter().any(|(_, c)| reads_table(c, &cte.name))) {
+                let r = self.recursive_cte(&cte);
+                self.ctes.extend(saved);
+                let (rp, cols) = r?;
+                return Ok((Src::Rec(rp), cols, false));
+            }
             let plan = self.select(&cte.sel, None);
             self.ctes.extend(saved);
             let plan = plan?;
@@ -786,7 +885,7 @@ impl<'d> Compiler<'d> {
             filters.retain(|c| !enforced.contains(&(c as *const CE)));
             let real_cols = match &src {
                 Src::Table(t) => t.columns.iter().enumerate().filter(|(_, c)| c.affinity == Affinity::Real).map(|(i, _)| i).collect(),
-                Src::Sub(_) => Vec::new(),
+                Src::Sub(_) | Src::Rec(_) | Src::Queue(_) => Vec::new(),
             };
             levels.push(Level { src, offset: info.offset, width: info.cols.len() + 1, left, on, filters, access, wanted: None, real_cols });
         }
@@ -1677,6 +1776,63 @@ impl<'d> Runner<'d> {
     }
 
     /// Runs a whole SELECT, pushing each result row to `emit` until it returns false.
+    /// A recursive CTE's rows (see RecPlan).
+    fn recursive(&self, rp: &RecPlan, outer: Option<&Env>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+        let env = Env { row: &[], aggs: &[], outer, params };
+        let count = |e: &Option<CE>| -> Result<Option<i64>> {
+            Ok(match e {
+                Some(e) => to_int(&self.eval(e, &env)?),
+                None => None,
+            })
+        };
+        // A negative LIMIT is none, as in SQLite.
+        let limit = count(&rp.limit)?.filter(|&n| n >= 0);
+        let mut skip = count(&rp.offset)?.unwrap_or(0).max(0);
+        let mut seen: BTreeSet<Key> = BTreeSet::new();
+        let mut queue: std::collections::VecDeque<Vec<Value>> = std::collections::VecDeque::new();
+        let union_all = rp.union_all;
+        let colls = rp.colls.clone();
+        let mut add = |r: Vec<Value>, queue: &mut std::collections::VecDeque<Vec<Value>>| {
+            if union_all || seen.insert(Key { vals: r.clone(), colls: colls.clone() }) {
+                queue.push_back(r);
+            }
+        };
+        let mut first = Vec::new();
+        self.run_select(&rp.init, outer, params, &mut |r| {
+            first.push(r);
+            Ok(true)
+        })?;
+        for r in first {
+            add(r, &mut queue);
+        }
+        let mut out = Vec::new();
+        if limit == Some(0) {
+            return Ok(out);
+        }
+        while let Some(row) = queue.pop_front() {
+            if skip > 0 {
+                skip -= 1;
+            } else {
+                out.push(row.clone());
+                if limit.is_some_and(|l| out.len() as i64 >= l) {
+                    break;
+                }
+            }
+            *rp.queue.borrow_mut() = Rc::new(vec![row]);
+            for step in &rp.steps {
+                let mut made = Vec::new();
+                self.run_select(step, outer, params, &mut |r| {
+                    made.push(r);
+                    Ok(true)
+                })?;
+                for r in made {
+                    add(r, &mut queue);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn run_select(&self, p: &SelPlan, outer: Option<&Env>, params: &[Value], emit: &mut Emit) -> Result<()> {
         let no_row: [Value; 0] = [];
         let env = Env { row: &no_row, aggs: &[], outer, params };
@@ -1831,6 +1987,8 @@ impl<'d> Runner<'d> {
                     })?;
                     Some(Rc::new(rows))
                 }
+                Src::Rec(rp) => Some(Rc::new(self.recursive(rp, outer, params)?)),
+                Src::Queue(q) => Some(q.borrow().clone()),
                 Src::Table(_) => None,
             });
         }
@@ -2049,7 +2207,7 @@ impl<'d> Runner<'d> {
             Ok(true)
         };
         match &lv.src {
-            Src::Sub(_) => {
+            Src::Sub(_) | Src::Rec(_) | Src::Queue(_) => {
                 let rows = subs[i].clone().expect("made at the start");
                 for r in rows.iter() {
                     row[lv.offset] = Value::Null;
