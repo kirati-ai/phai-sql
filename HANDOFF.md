@@ -2580,12 +2580,9 @@ was pushed; every piece is a local commit.
 
 ### Checked at the end of the night
 
-- The whole suite: 37 test binaries pass. sqllogictest: 622 of 622 files, 0 wrong. The soak
-  after every change to the pager, the WAL and the B-tree writer. Fuzzing: `file` three hours
-  (two findings, fixed), `sql`, `sidecar` and `mysql` an hour each (none).
-- The suite was last run before the last few server commits (views, triggers, CONCAT's
-  parentheses, COLLATE THAI); those were checked with their own tests (tests/server.rs,
-  tests/thai.rs) and the server's unit tests.
+- On the last commit: the whole suite, 38 test binaries, passes; sqllogictest 622 of 622 files,
+  0 wrong. The soak after every change to the pager, the WAL and the B-tree writer. Fuzzing:
+  `file` three hours (two findings, fixed), `sql`, `sidecar` and `mysql` an hour each (none).
 
 ### Things to know
 
