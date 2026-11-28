@@ -307,7 +307,11 @@ impl<'a> Parser<'a> {
             };
             return Ok(Stmt::Pragma { name: name.to_ascii_lowercase(), value });
         }
-        for w in ["ATTACH", "DETACH", "REINDEX", "ANALYZE"] {
+        if self.eat_kw("REINDEX") {
+            let name = if self.peek().k == K::End || self.is_op(";") { None } else { Some(self.table_name()?) };
+            return Ok(Stmt::Reindex(name));
+        }
+        for w in ["ATTACH", "DETACH", "ANALYZE"] {
             if self.is_kw(w) {
                 self.skip_statement();
                 return Ok(Stmt::Other(w.to_string()));
@@ -967,9 +971,34 @@ impl<'a> Parser<'a> {
         Ok(None)
     }
 
+    /// `( a JOIN b ... )` in FROM: a join in parentheses. Only inner joins are taken, and
+    /// spliced into the FROM around them, which is the same join.
+    fn join_group(&mut self) -> Result<Option<From>> {
+        if !self.is_op("(") || self.is_kw_at(1, "SELECT") || self.is_kw_at(1, "VALUES") || self.is_kw_at(1, "WITH") {
+            return Ok(None);
+        }
+        // `((SELECT ...))`: a subquery in extra parentheses, left to source().
+        if self.is_op_at(1, "(") && (self.is_kw_at(2, "SELECT") || self.is_kw_at(2, "VALUES") || self.is_kw_at(2, "WITH")) {
+            return Ok(None);
+        }
+        self.pos += 1;
+        let f = self.from()?;
+        self.expect_op(")")?;
+        if self.is_kw("AS") || (matches!(self.peek().k, K::Word | K::Quoted) && !self.reserved()) {
+            return Err(Error::Unsupported("an alias on a join in parentheses".into()));
+        }
+        Ok(Some(f))
+    }
+
     fn from(&mut self) -> Result<From> {
-        let first = self.source()?;
         let mut joins = Vec::new();
+        let first = match self.join_group()? {
+            Some(g) => {
+                joins.extend(g.joins);
+                g.first
+            }
+            None => self.source()?,
+        };
         loop {
             let (kind, natural) = if self.eat_op(",") {
                 (JoinKind::Inner, false)
@@ -998,7 +1027,16 @@ impl<'a> Parser<'a> {
                 }
                 (kind, natural)
             };
-            let src = self.source()?;
+            let group = self.join_group()?;
+            // A later join in parentheses is spliced in only when all of it is inner (the first
+            // one may be anything: joins go left to right, so it is the same join unbracketed).
+            if group.as_ref().is_some_and(|g| kind != JoinKind::Inner || natural || g.joins.iter().any(|j| j.kind != JoinKind::Inner || j.natural)) {
+                return Err(Error::Unsupported("an outer or NATURAL join with a join in parentheses".into()));
+            }
+            let (src, inside) = match group {
+                Some(g) => (g.first, g.joins),
+                None => (self.source()?, Vec::new()),
+            };
             let mut on = None;
             let mut using = Vec::new();
             if self.eat_kw("ON") {
@@ -1013,7 +1051,23 @@ impl<'a> Parser<'a> {
                 }
                 self.expect_op(")")?;
             }
-            joins.push(Join { kind, natural, src, on, using });
+            if inside.is_empty() {
+                joins.push(Join { kind, natural, src, on, using });
+                continue;
+            }
+            // A join in parentheses: its tables spliced in, the ON after it put on its last join
+            // (all inner, so where an ON goes makes no difference).
+            if !using.is_empty() {
+                return Err(Error::Unsupported("USING after a join in parentheses".into()));
+            }
+            joins.push(Join { kind, natural, src, on: None, using: Vec::new() });
+            joins.extend(inside);
+            if let (Some(c), Some(last)) = (on, joins.last_mut()) {
+                last.on = Some(match last.on.take() {
+                    Some(o) => Expr::Bin(BinOp::And, Box::new(o), Box::new(c)),
+                    None => c,
+                });
+            }
         }
         Ok(From { first, joins })
     }
@@ -1424,6 +1478,10 @@ impl<'a> Parser<'a> {
                     let mut args = Vec::new();
                     let mut star = false;
                     let distinct = self.eat_kw("DISTINCT");
+                    // f(ALL x): the same as f(x).
+                    if !distinct && !self.is_op_at(1, ")") && !self.is_op_at(1, ",") {
+                        self.eat_kw("ALL");
+                    }
                     if self.eat_op("*") {
                         star = true;
                     } else if !self.is_op(")") {

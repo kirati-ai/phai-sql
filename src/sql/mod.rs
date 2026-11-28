@@ -9,6 +9,7 @@ pub(crate) mod dml;
 pub(crate) mod exec;
 pub(crate) mod fkey;
 pub(crate) mod integrity;
+pub(crate) mod joinorder;
 pub(crate) mod func;
 pub(crate) mod json;
 pub(crate) mod lexer;

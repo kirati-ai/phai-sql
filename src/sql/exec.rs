@@ -672,6 +672,10 @@ impl<'d> Compiler<'d> {
 
     #[allow(clippy::type_complexity)]
     fn core(&mut self, c: &Core, parent: Option<&Scope>, order: &[OrderTerm]) -> Result<(CorePlan, Vec<String>, Vec<Option<Affinity>>, Vec<Option<Coll>>, bool)> {
+        let ctes: Vec<String> = self.ctes.iter().map(|c| c.name.clone()).collect();
+        if let Some(better) = super::joinorder::reorder(self.db, c, &|n| ctes.iter().any(|c| c.eq_ignore_ascii_case(n))) {
+            return self.core(&better, parent, order);
+        }
         let no_aliases: Vec<(String, Expr)> = Vec::new();
         let expanding = RefCell::new(Vec::new());
         let (distinct, cols, from, filter, group, having) = match c {

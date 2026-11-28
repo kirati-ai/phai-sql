@@ -893,6 +893,7 @@ impl<'d> W<'d> {
                 Ok(0)
             }
             Stmt::Drop { kind, name, if_exists } => self.drop(*kind, name, *if_exists),
+            Stmt::Reindex(name) => self.reindex(name.as_deref()),
             Stmt::AddColumn { table, column } => self.add_column(table, column),
             Stmt::RenameTable { table, to } => self.rename_table(table, to),
             Stmt::RenameColumn { table, from, to, to_quoted } => self.rename_column(table, from, to, *to_quoted),
@@ -1078,6 +1079,47 @@ impl<'d> W<'d> {
             self.add_entry(&ix, &vals, rowid)?;
         }
         self.schema_changed()?;
+        Ok(0)
+    }
+
+    /// REINDEX (lang_reindex.html): each index named, made again from its table's rows. With
+    /// the collations all built in, a sound file comes out as it was; a damaged index is mended.
+    fn reindex(&self, name: Option<&str>) -> Result<usize> {
+        let s = self.own_schema();
+        let coll = name.is_some_and(|n| ["binary", "nocase", "rtrim"].contains(&n.to_ascii_lowercase().as_str()));
+        let wanted: Vec<(String, String)> = match name {
+            None => s.indexes.iter().map(|i| (i.table.clone(), i.name.clone())).collect(),
+            Some(_) if coll => s.indexes.iter().map(|i| (i.table.clone(), i.name.clone())).collect(),
+            Some(n) => {
+                if let Some(i) = s.indexes.iter().find(|i| i.name.eq_ignore_ascii_case(n)) {
+                    vec![(i.table.clone(), i.name.clone())]
+                } else if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(n)) {
+                    s.indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(n)).map(|i| (i.table.clone(), i.name.clone())).collect()
+                } else {
+                    return Err(sql_err("unable to identify the object to be reindexed"));
+                }
+            }
+        };
+        for (table, ix_name) in wanted {
+            let Some(t) = self.own_table(&table) else { continue };
+            // WITHOUT ROWID tables: their entries are kept right by every write, and no
+            // collation can change; left as they are.
+            if t.without_rowid || t.unsupported.is_some() {
+                continue;
+            }
+            let ixs = self.indexes(&t)?;
+            let Some(ix) = ixs.iter().find(|i| i.name.eq_ignore_ascii_case(&ix_name)) else { continue };
+            self.tree(ix.root, true).clear()?;
+            let mut rows = Vec::new();
+            for e in Scan::new(self.pager(), self.usable, t.root, false) {
+                let e = e?;
+                rows.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
+            }
+            for (rowid, mut vals) in rows {
+                self.fill_generated(&t, &mut vals)?;
+                self.add_entry(ix, &vals, rowid)?;
+            }
+        }
         Ok(0)
     }
 

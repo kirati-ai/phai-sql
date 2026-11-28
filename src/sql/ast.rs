@@ -316,6 +316,8 @@ pub enum Stmt {
     RollbackTo(String),
     /// PRAGMA name, PRAGMA name = value, PRAGMA name(value). The name is in lower case.
     Pragma { name: String, value: Option<String> },
+    /// REINDEX [name]: an index, a table's indexes, or (a collation's name, or none) all.
+    Reindex(Option<String>),
     /// A statement this stage doesn't do, kept for a clear error.
     Other(String),
 }
