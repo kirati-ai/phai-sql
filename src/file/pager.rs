@@ -67,6 +67,9 @@ pub(crate) struct Pager {
     /// An encrypted file: pages are decrypted as they are read from the file or the WAL, and
     /// encrypted as they are written. The journal keeps pages as the file holds them (encrypted).
     codec: Option<Rc<crate::file::crypt::Codec>>,
+    /// An auto-vacuum file's usable page size (0: not auto-vacuum): new pages skip its
+    /// pointer-map pages.
+    ptrmap: Cell<usize>,
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -114,7 +117,17 @@ impl Pager {
             undo: RefCell::new(None),
             wal: RefCell::new(None),
             codec: None,
+            ptrmap: Cell::new(0),
         }
+    }
+
+    /// The file is auto-vacuum (`usable`: its usable page size), or not (0).
+    pub(crate) fn set_auto_vacuum(&self, usable: usize) {
+        self.ptrmap.set(usable);
+    }
+
+    pub(crate) fn auto_vacuum(&self) -> Option<usize> {
+        Some(self.ptrmap.get()).filter(|&u| u > 0)
     }
 
     pub(crate) fn page_count(&self) -> u32 {
@@ -177,7 +190,8 @@ impl Pager {
     /// A new page at the end of the file, all zeros (the lock page is skipped).
     pub(crate) fn append(&self) -> u32 {
         let mut n = self.page_count.get() + 1;
-        if n == lock_page(self.page_size) {
+        // The lock page, and an auto-vacuum file's pointer-map pages, aren't for content.
+        while n == lock_page(self.page_size) || self.auto_vacuum().is_some_and(|u| crate::file::autovac::is_ptrmap(n, u, self.page_size)) {
             self.put(n, vec![0; self.page_size]);
             n += 1;
         }

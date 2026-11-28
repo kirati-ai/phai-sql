@@ -382,7 +382,7 @@ Next, if more speed is wanted:
 **Tables and indexes it refuses to write rather than get wrong:**
 - ~~WITHOUT ROWID tables~~ (written since 2026-11-28; see below)
 - tables with triggers (~~partial indexes or indexes on expressions~~: done 2026-11-28)
-- auto-vacuum files
+- ~~auto-vacuum files~~ (written since 2026-11-28; see below)
 
 **Constraints:** ~~foreign keys are not enforced~~: done 2026-11-28, see the end of this file.
 
@@ -1588,3 +1588,41 @@ From sqlite.org/withoutrowid.html. `dml.rs`, the end of the file: `Wr`, `wr_*`, 
 
   At the end SQLite reads phai-sql's file, which holds the file's tables only.
 - All 25 test binaries pass.
+
+## 2026-11-28: writing auto-vacuum files
+
+`src/file/autovac.rs`, from fileformat2.html ("Pointer Map") and the auto_vacuum pragmas.
+Auto-vacuum files could only be read before; now they can be written.
+- **The pointer map** is worked out again at each commit (`map`). The walk covers the B-tree
+  pages from sqlite_schema and every root, their overflow chains, and the freelist. The
+  pointer-map pages are written from it (`write_ptrmap`, only those that change). The B-tree
+  code tracks none of it, so a missed update can't hide there. It costs a walk of the file per
+  commit; making that incremental is for later.
+- **New pages** skip the pointer-map pages, as they skip the lock page (`Pager::append`).
+- **FULL mode** packs at each commit (`pack`). The last page moves into the lowest free page,
+  and the one pointer to it is fixed: the parent's child or right pointer, the cell's overflow
+  pointer, or the previous overflow page's. When the last page is free it is cut off, and so
+  are trailing pointer-map and lock pages. The freelist is then written again.
+- **INCREMENTAL mode** packs on `PRAGMA incremental_vacuum[(N)]`, at most N pages.
+- **Roots stay together, as SQLite keeps them:**
+  - a new table's or index's root goes just after the last root (`alloc_root`), moving what was
+    there;
+  - DROP moves the last root into the place freed and tells sqlite_schema (`drop_root`,
+    `W::roots_freed`), highest root first;
+  - the header's largest root is then the largest root there is, which SQLite's
+    integrity_check checks.
+- **PRAGMA auto_vacuum:** read gives 0 / 1 / 2. Setting it works on a file with no table yet,
+  as SQLite allows without VACUUM.
+- **Also fixed:** DROP TABLE of a TEMP table looked for its indexes in the file's schema (they
+  weren't freed).
+- **Not done:** VACUUM of an auto-vacuum file is still refused.
+- **Tests:** `tests/auto_vacuum.rs`, 4 tests. integrity_check checks every pointer-map entry.
+  They cover:
+  - FULL mode, 1 KB pages: no free page after DELETE, the file smaller, UPDATE to bigger rows,
+    CREATE / DROP of tables and indexes. Then SQLite itself writes on, auto-vacuuming, and
+    integrity_check is still ok.
+  - INCREMENTAL mode: incremental_vacuum(5) gives back exactly 5 pages, then all.
+  - A new file made auto-vacuum by phai-sql.
+  - A power cut at every write of a packing commit: the rows before or after, integrity_check
+    ok.
+- 26 test binaries pass. A 10-minute soak on this build passed.

@@ -752,6 +752,35 @@ impl<'d> W<'d> {
         self.db.pager_for(self.temp.get())
     }
 
+    /// Roots a DROP freed, in an auto-vacuum file: the last root moved into each one's place
+    /// (highest first) and sqlite_schema told, so the roots stay together and the header's
+    /// largest root is the largest there is, as SQLite's integrity_check requires.
+    fn roots_freed(&self, mut roots: Vec<u32>) -> Result<()> {
+        let Some(u) = self.pager().auto_vacuum() else { return Ok(()) };
+        roots.sort_unstable_by(|a, b| b.cmp(a));
+        for r in roots {
+            if let Some((from, to)) = crate::file::autovac::drop_root(self.pager(), u, r)? {
+                let st = self.tree(1, false);
+                for (rowid, mut v) in self.schema_rows()? {
+                    if matches!(v.get(3), Some(Value::Integer(x)) if *x == i64::from(from)) {
+                        v[3] = Value::Integer(i64::from(to));
+                        st.insert_row(rowid, &self.encode(&v))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A page for a new table's or index's root: in an auto-vacuum file, just after the last
+    /// root (see file/autovac.rs).
+    fn alloc_root(&self) -> Result<u32> {
+        match self.pager().auto_vacuum() {
+            Some(u) => crate::file::autovac::alloc_root(self.pager(), u),
+            None => alloc(self.pager()),
+        }
+    }
+
     /// The schema of the database the table being changed is in.
     fn own_schema(&self) -> Rc<crate::database::Schema> {
         self.db.schema_for(self.temp.get())
@@ -930,16 +959,16 @@ impl<'d> W<'d> {
                 return Err(sql_err(format!("CREATE TABLE {name}: {why}")));
             }
         }
-        let root = alloc(self.pager())?;
+        let root = self.alloc_root()?;
         self.tree(root, parsed.without_rowid).init_root(root)?;
         self.insert_schema_row("table", name, name, root, Some(sql))?;
         for n in 1..=parsed.uniques.len() {
-            let iroot = alloc(self.pager())?;
+            let iroot = self.alloc_root()?;
             self.tree(iroot, true).init_root(iroot)?;
             self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{n}"), name, iroot, None)?;
         }
         if has_word(sql, "AUTOINCREMENT") && self.own_table("sqlite_sequence").is_none() {
-            let sroot = alloc(self.pager())?;
+            let sroot = self.alloc_root()?;
             self.tree(sroot, false).init_root(sroot)?;
             self.insert_schema_row("table", "sqlite_sequence", "sqlite_sequence", sroot, Some("CREATE TABLE sqlite_sequence(name,seq)"))?;
         }
@@ -972,7 +1001,7 @@ impl<'d> W<'d> {
             ix.colls.push(super::convert::Coll::from_name(c.collation.as_deref().or(t.columns[ci].collation.as_deref()).unwrap_or("BINARY")).ok_or_else(|| sql_err("no such collation sequence"))?);
             ix.descs.push(c.desc);
         }
-        ix.root = alloc(self.pager())?;
+        ix.root = self.alloc_root()?;
         self.tree(ix.root, true).init_root(ix.root)?;
         self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
         // Fill it from the table's rows.
@@ -1008,15 +1037,20 @@ impl<'d> W<'d> {
                     return Err(sql_err(format!("table {} may not be dropped", t.name)));
                 }
                 self.fk_before_drop(&t.name)?;
-                let s = self.db.schema();
+                // The table's own database's indexes (a TEMP table's are in the temporary one).
+                let s = self.own_schema();
+                let mut freed = Vec::new();
                 for ix in s.indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
                     self.tree(ix.root, true).free_all()?;
+                    freed.push(ix.root);
                 }
                 if t.root > 0 {
                     self.tree(t.root, t.without_rowid).free_all()?;
+                    freed.push(t.root);
                 }
                 let tn = t.name.clone();
                 self.delete_schema_rows(|v| !matches!(v.get(2), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)))?;
+                self.roots_freed(freed)?;
                 if let Some(seq) = self.own_table("sqlite_sequence") {
                     let st = self.tree(seq.root, false);
                     let mut gone = Vec::new();
@@ -1039,6 +1073,7 @@ impl<'d> W<'d> {
                 self.tree(ix.root, true).free_all()?;
                 let n = ix.name.clone();
                 self.delete_schema_rows(|v| !(matches!(v.first(), Some(Value::Text(k)) if k == "index") && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&n))))?;
+                self.roots_freed(vec![ix.root])?;
             }
             DropKind::View | DropKind::Trigger => {
                 let k = if kind == DropKind::View { "view" } else { "trigger" };
@@ -2124,7 +2159,7 @@ impl W<'_> {
             ix.descs.push(c.desc);
         }
         self.wr_tail(t, &wr, &mut ix)?;
-        ix.root = alloc(self.pager())?;
+        ix.root = self.alloc_root()?;
         self.tree(ix.root, true).init_root(ix.root)?;
         self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
         let rows: Vec<Vec<Value>> = Scan::new(self.pager(), self.usable, t.root, true).map(|e| e.and_then(|e| Ok(assemble(t, 0, record::decode(&e.payload, self.enc)?)?.values))).collect::<Result<_>>()?;

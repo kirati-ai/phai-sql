@@ -1,5 +1,6 @@
 //! The file itself, as sqlite.org/fileformat2.html describes it.
 
+pub(crate) mod autovac;
 pub mod header;
 pub mod varint;
 

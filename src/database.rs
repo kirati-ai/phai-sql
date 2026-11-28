@@ -684,13 +684,14 @@ impl Database {
         let header = header.expect("read from the file or the WAL");
         let read_only = if !pager.storage().writable() {
             Some("it was opened for reading only".to_string())
-        } else if header.largest_root != 0 {
-            Some("it uses auto-vacuum, whose pointer-map pages phai-sql doesn't keep yet".to_string())
         } else {
             None
         };
         if pager.codec().is_some() && (header.page_size as usize != crate::file::crypt::DEFAULT_PAGE_SIZE || usize::from(header.reserved) != crate::file::crypt::RESERVE) {
             return Err(Error::Unsupported("an encrypted file with settings other than SQLCipher 4's defaults (4 KB pages, 80 reserved bytes)".into()));
+        }
+        if header.largest_root != 0 {
+            pager.set_auto_vacuum(header.usable_size() as usize);
         }
         let schema = load_schema(&pager, &header)?;
         Ok(Database {
@@ -1315,6 +1316,13 @@ impl Database {
             self.unlock_if_idle();
             return Ok(());
         }
+        // An auto-vacuum file: packed (FULL mode), and its pointer map made right for the
+        // pages as they now are (see file/autovac.rs).
+        if let Some(u) = self.pager.auto_vacuum() {
+            let incremental = self.pager.page(1)?[64..68] != [0, 0, 0, 0];
+            let m = if incremental { crate::file::autovac::map(&self.pager, u)? } else { crate::file::autovac::pack(&self.pager, u, None)? };
+            crate::file::autovac::write_ptrmap(&self.pager, u, &m)?;
+        }
         let wal = self.pager.is_wal();
         if !wal {
             // Readers must be gone before the file changes under them: PENDING keeps new ones out
@@ -1607,6 +1615,45 @@ impl Database {
                 }
                 // PRAGMA page_size = n changes nothing in a file that has pages (as in SQLite).
                 Ok(one(name, Value::Integer(n)))
+            }
+            // 0 none, 1 FULL, 2 INCREMENTAL. Set only while the file has no table yet (SQLite
+            // changes a file with tables only through VACUUM, which phai-sql doesn't do for these).
+            "auto_vacuum" => {
+                if let Some(v) = value.as_deref() {
+                    let want = match v {
+                        "0" | "none" => 0u32,
+                        "1" | "full" => 1,
+                        "2" | "incremental" => 2,
+                        _ => return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() }),
+                    };
+                    let empty = { let _read = self.begin_read()?; self.schema().tables.is_empty() && self.pager.page_count() <= 1 };
+                    if empty {
+                        self.write_header_u32(52, u32::from(want != 0))?;
+                        self.write_header_u32(64, u32::from(want == 2))?;
+                        let usable = self.header().usable_size() as usize;
+                        self.pager.set_auto_vacuum(if want != 0 { usable } else { 0 });
+                    }
+                    return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
+                }
+                let h = self.header();
+                Ok(one("auto_vacuum", Value::Integer(if h.largest_root == 0 { 0 } else if h.incremental_vacuum { 2 } else { 1 })))
+            }
+            "incremental_vacuum" => {
+                let Some(u) = self.pager.auto_vacuum() else { return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() }) };
+                let n = value.as_deref().map(number).transpose()?.unwrap_or(0);
+                self.check_writable()?;
+                if let Err(e) = self.begin_write() {
+                    self.unlock_if_idle();
+                    return Err(e);
+                }
+                let r = crate::file::autovac::pack(&self.pager, u, if n > 0 { Some(n as usize) } else { None }).map(|_| ());
+                if r.is_err() || !self.explicit.get() {
+                    if let Err(e) = r.and_then(|()| self.commit()) {
+                        let _ = self.rollback();
+                        return Err(e);
+                    }
+                }
+                Ok(QueryResult { columns: Vec::new(), rows: Vec::new() })
             }
             "foreign_keys" => {
                 // As in SQLite: changed only outside a transaction (inside one it does nothing).
