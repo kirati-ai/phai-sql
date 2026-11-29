@@ -3401,3 +3401,58 @@ the owner on 2026-11-29. The website (phai-sql.monrak.net) is not changed yet.
   phai-dbserver), not by picture with a saved server connection.
 - MySQL or PostgreSQL servers other than phai-dbserver were not tried from phai-dbstudio.
 - The website's colours and logo.
+
+## 2026-11-29, night: Gemini's UPDATE branch reviewed; three old SQLite differences fixed
+
+### The branch (not merged)
+
+Gemini (in Antigravity) worked in its own copy, `D:\Project.Rust\phai-sql-agy`, branch
+`speed-update`, from 9517d65: 669e656 (one-pass leaf engine, cells replaced in place), 4f452c6
+(page-at-a-time leaf engine, a flat register VM for SET/WHERE/CHECK in exec.rs, pooled page
+buffers, the journal's originals from the cache), 6a08b24 (index changes sorted and batched with
+IxHint, `Pager::try_modify`, runs of pages written in one write), about 4,000 lines. A round 4
+(WAL checksum unrolled, a reused WAL buffer, an INSERT append hint not called yet) is left
+uncommitted there: it stopped on Gemini's quota. Fetched here as `refs/agy/speed-update`; it
+merges with main without conflicts (git merge-tree).
+
+Checked on 6a08b24:
+- the whole suite, 39 binaries: ok;
+- the 10-minute soak: ok (integrity_check ok, rollback and WAL);
+- a random UPDATE test (24,000 UPDATEs over plain, CHECK, STRICT and UNIQUE tables, 16 runs,
+  each run's every result written out), run on 9517d65 and on 6a08b24: the same results
+  everywhere but one statement, where 6a08b24 gives SQLite's error and 9517d65 didn't (the old
+  loop evaluated a later row first); every file integrity_check ok;
+- check_update (100,000 rows, best of 5, twice each, side by side): phai-sql 73-187 ms before,
+  22-65 ms on the branch; SQLite 29-63 ms in the same runs. The gain is real; "faster than
+  SQLite" is within this laptop's noise for some rows.
+- sqllogictest not run (the owner's word: not now).
+
+What to look at before merging:
+- `testing::is_active()` routes fault-injection runs around the new batched writes (database.rs
+  commit, wal.rs append and checkpoint): crash tests never run the new code. The writes are
+  equivalent for crash safety (the journal is synced first; a torn run is a torn page), but the
+  crash tests should cover them: make the fault injection count bytes or pages instead.
+- The flat VM (exec.rs `FlatOp`) evaluates SET/WHERE/CHECK itself for the usual UPDATE: lower,
+  upper, length, typeof, arithmetic, comparisons. A function a program registers with the same
+  name (lower) would be bypassed there. The random test found no difference from the old path.
+- No HANDOFF, no docs/update-speed.md, no tests of its own came with it.
+
+### Three old differences from SQLite, fixed (in 9517d65 and on the branch alike)
+
+The random test's SQLite side found them, each there before the branch:
+- `-0.0` as text was "-0.0"; SQLite 3.54 writes "0.0" (sqlite3FpDecode gives a zero no sign):
+  CAST, quote, ||, a TEXT column, JSON (src/sql/convert.rs `real_to_text`).
+- A STRICT table's ANY column took NUMERIC affinity ('12' became 12, 3.0 became 3); SQLite keeps
+  the value as it comes (src/schema.rs). In a table not STRICT, ANY stays NUMERIC.
+- STRICT's error named an integer "INTEGER value"; SQLite says "cannot store INT value in BLOB
+  column s.b" (src/sql/dml.rs, both places).
+
+Tests: tests/real_text.rs `negative_zero_as_text`, `strict_any_and_type_errors` (Pair, against
+SQLite).
+
+### Not done
+
+- printf/format is far from SQLite's: no `!`, `#`, `,` flags, `%g` ignores its precision, no `*`
+  width (`printf('%!.15g', x)` comes back as the text "%!.15g"). Found while checking -0.0.
+- Merging the branch: the owner's word. Then a HANDOFF section and docs/update-speed.md's table.
+

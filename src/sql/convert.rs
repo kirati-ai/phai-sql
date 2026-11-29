@@ -206,8 +206,9 @@ pub fn real_to_text(r: f64) -> String {
     if r.is_nan() {
         return "NaN".into();
     }
+    // -0.0 too: SQLite's sqlite3FpDecode gives a zero no sign (CAST(-0.0 AS TEXT) is '0.0').
     if r == 0.0 {
-        return if r.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+        return "0.0".into();
     }
     let neg = r < 0.0;
     let (digits, exp) = sqlite_digits(r.abs());

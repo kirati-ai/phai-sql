@@ -635,9 +635,12 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             }
             k += 1;
         }
+        // A STRICT table's ANY column keeps each value as it comes, without NUMERIC's
+        // conversions (SQLite gives it no affinity); in any other table ANY is NUMERIC.
+        let affinity = if strict && decl.eq_ignore_ascii_case("ANY") { Affinity::Blob } else { affinity_of(&decl) };
         let mut col = Column {
             name,
-            affinity: affinity_of(&decl),
+            affinity,
             decl_type: decl,
             default: None,
             default_unreadable: false,

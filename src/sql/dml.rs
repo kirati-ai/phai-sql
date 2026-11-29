@@ -1713,7 +1713,7 @@ impl<'d> W<'d> {
                 };
                 if !ok {
                     let have = match vals[i] {
-                        Value::Integer(_) => "INTEGER",
+                        Value::Integer(_) => "INT",
                         Value::Real(_) => "REAL",
                         Value::Text(_) => "TEXT",
                         Value::Blob(_) => "BLOB",
@@ -2143,7 +2143,7 @@ impl<'d> W<'d> {
                     };
                     if !ok {
                         let have = match vals[ci] {
-                            Value::Integer(_) => "INTEGER",
+                            Value::Integer(_) => "INT",
                             Value::Real(_) => "REAL",
                             Value::Text(_) => "TEXT",
                             Value::Blob(_) => "BLOB",
