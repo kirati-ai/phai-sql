@@ -173,6 +173,11 @@ pub(crate) struct Pager {
     /// An auto-vacuum file's usable page size (0: not auto-vacuum): new pages skip its
     /// pointer-map pages.
     ptrmap: Cell<usize>,
+    /// Counts the changes that may move rows between pages: a whole page written (a balance, a
+    /// page given or freed), pages added or cut off, a transaction or statement ended or undone,
+    /// another snapshot read. A change made inside a page (`modify`) doesn't count. While it
+    /// stays the same, a leaf page remembered for a row still holds that row (`write::Hint`).
+    shape: Cell<u64>,
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -236,6 +241,7 @@ impl Pager {
             wal: RefCell::new(None),
             codec: None,
             ptrmap: Cell::new(0),
+            shape: Cell::new(0),
         };
         pager.set_cache_pages(capacity);
         pager
@@ -282,6 +288,7 @@ impl Pager {
     /// The database has `n` pages from now on, within the write transaction (VACUUM shrinking
     /// it): pages past the end leave the cache, so a later growth can't find their old bytes.
     pub(crate) fn set_page_count(&self, n: u32) {
+        self.reshaped();
         let mut c = self.cache.borrow_mut();
         c.pages.retain(|&p, _| p <= n);
         c.order.retain(|&p| p <= n);
@@ -301,8 +308,23 @@ impl Pager {
         self.orig_count.get()
     }
 
+    /// See `shape` above.
+    pub(crate) fn shape(&self) -> u64 {
+        self.shape.get()
+    }
+
+    fn reshaped(&self) {
+        self.shape.set(self.shape.get().wrapping_add(1));
+    }
+
     /// Sets page `n` to `data` within the write transaction.
     pub(crate) fn put(&self, n: u32, data: Vec<u8>) {
+        self.reshaped();
+        self.store(n, data);
+    }
+
+    /// `put` without counting a change of shape: the page's own content, changed in place.
+    fn store(&self, n: u32, data: Vec<u8>) {
         debug_assert_eq!(data.len(), self.page_size);
         self.cache.borrow_mut().pages.remove(&n);
         let before = self.dirty.borrow_mut().insert(n, Rc::from(data));
@@ -331,12 +353,13 @@ impl Pager {
         }
         let mut v = self.page(n)?.to_vec();
         f(&mut v);
-        self.put(n, v);
+        self.store(n, v);
         Ok(())
     }
 
     /// A new page at the end of the file, all zeros (the lock page is skipped).
     pub(crate) fn append(&self) -> u32 {
+        self.reshaped();
         let mut n = self.page_count.get() + 1;
         // The lock page, and an auto-vacuum file's pointer-map pages, aren't for content.
         while n == lock_page(self.page_size) || self.auto_vacuum().is_some_and(|u| crate::file::autovac::is_ptrmap(n, u, self.page_size)) {
@@ -375,6 +398,7 @@ impl Pager {
 
     /// Starts a read of the WAL: false if a lock is in the way for a moment.
     pub(crate) fn wal_begin_read(&self) -> Result<bool> {
+        self.reshaped();
         match self.wal.borrow_mut().as_mut() {
             Some(w) if !w.reading() => w.begin_read(),
             _ => Ok(true),
@@ -453,6 +477,7 @@ impl Pager {
 
     /// Back to rollback mode: the -wal and -shm let go of.
     pub(crate) fn drop_wal(&self) {
+        self.reshaped();
         *self.wal.borrow_mut() = None;
     }
 
@@ -463,6 +488,7 @@ impl Pager {
     /// Another program changed the file: every cached page goes, and the file now has `count`
     /// pages.
     pub(crate) fn reset(&self, count: u32) {
+        self.reshaped();
         debug_assert!(self.dirty.borrow().is_empty());
         let mut c = self.cache.borrow_mut();
         c.pages.clear();
@@ -504,6 +530,7 @@ impl Pager {
 
     /// The transaction reached the file: its pages become ordinary cached pages.
     pub(crate) fn committed(&self) {
+        self.reshaped();
         let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
         for (n, p) in dirty {
@@ -520,6 +547,7 @@ impl Pager {
     /// The transaction is dropped: its pages are forgotten. If some were spilled, the cache may
     /// hold them, so it is emptied (the caller has put the file back, or the WAL forgets them).
     pub(crate) fn rolled_back(&self) {
+        self.reshaped();
         let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
         if self.spill.borrow().spilled {
@@ -575,6 +603,7 @@ impl Pager {
     /// isn't in the cache (it left it when first changed), so it is read from the file again;
     /// one spilled since comes back from the sub-journal.
     pub(crate) fn restore(&self, s: &Snapshot) -> Result<()> {
+        self.reshaped();
         let s = &s.0;
         let mut back = Vec::new();
         for (&n, &at) in s.sub.borrow().iter() {
@@ -602,6 +631,7 @@ impl Pager {
 
     /// The statement failed: every page it changed goes back to what it was before it.
     pub(crate) fn undo_statement(&self) -> Result<()> {
+        self.reshaped();
         let Some((pages, count)) = self.undo.borrow_mut().take() else { return Ok(()) };
         let mut back = Vec::new();
         for (n, before) in pages {

@@ -349,6 +349,66 @@ fn find_savepoint(db: &Database, name: &str) -> Result<usize> {
     db.savepoints.borrow().iter().rposition(|(n, _, _, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("no such savepoint: {name}")))
 }
 
+/// A CHECK expression with the table's columns as parameters (`?1` for the first column), so it
+/// runs as a SELECT of expressions without a FROM. A name is a column's when it is one, isn't
+/// called as a function, and isn't a keyword left bare (as SQLite decides a double-quoted word is
+/// a name). None when the text doesn't fit that (a parameter already, a name of another table):
+/// then the CHECK runs over a subquery of the row's values instead.
+fn check_with_params(ck: &str, t: &Table) -> Option<String> {
+    check_params_cols(ck, t).map(|(s, _)| s)
+}
+
+/// `check_with_params`, and the columns the CHECK reads.
+fn check_params_cols(ck: &str, t: &Table) -> Option<(String, Vec<usize>)> {
+    let mut used = Vec::new();
+    let toks = tokenize(ck).ok()?;
+    let col = |tk: &super::lexer::Token| -> Option<usize> {
+        match tk.k {
+            K::Word if !super::lexer::is_keyword(&tk.text) => t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&tk.text)),
+            K::Quoted => t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&tk.text)),
+            _ => None,
+        }
+    };
+    let is = |i: usize, op: &str| toks.get(i).is_some_and(|x| x.k == K::Op && x.text == op);
+    let mut out = String::new();
+    let mut last = 0;
+    let mut i = 0;
+    while i < toks.len() {
+        let tk = &toks[i];
+        if tk.k == K::Param {
+            return None;
+        }
+        if matches!(tk.k, K::Word | K::Quoted) && is(i + 1, ".") {
+            // table.column: this table's only.
+            if !tk.text.eq_ignore_ascii_case(&t.name) {
+                return None;
+            }
+            let c = toks.get(i + 2).and_then(col)?;
+            used.push(c);
+            out.push_str(&ck[last..tk.start]);
+            out.push_str(&format!("?{}", c + 1));
+            last = toks[i + 2].end;
+            i += 3;
+            continue;
+        }
+        if let Some(c) = col(tk).filter(|_| !is(i + 1, "(")) {
+            used.push(c);
+            out.push_str(&ck[last..tk.start]);
+            out.push_str(&format!("?{}", c + 1));
+            last = tk.end;
+        } else if tk.k == K::Quoted && ck[tk.start..].starts_with('"') && !is(i + 1, "(") {
+            // "word" that is no column: a string, as SQLite takes it (a CHECK sees only its
+            // table's columns).
+            out.push_str(&ck[last..tk.start]);
+            out.push_str(&format!("'{}'", tk.text.replace('\'', "''")));
+            last = tk.end;
+        }
+        i += 1;
+    }
+    out.push_str(&ck[last..]);
+    Some((out, used))
+}
+
 /// In an INSERT's column map: the rowid itself, named rowid/oid/_rowid_ in a table that has no
 /// INTEGER PRIMARY KEY.
 const ROWID_COL: usize = usize::MAX;
@@ -701,6 +761,21 @@ pub(super) struct W<'d> {
     upsert: RefCell<Option<Rc<UpsertOf>>>,
     /// The triggers running now, innermost last (none fires again while it runs).
     pub(super) firing: RefCell<Vec<String>>,
+    /// Each table's CHECK constraints compiled once for the statement, as one SELECT over a
+    /// row's values (by table name).
+    check_plans: RefCell<std::collections::HashMap<String, Rc<super::exec::SelPlan>>>,
+    /// The leaf the last row an UPDATE wrote is on (see `write::Hint`).
+    row_hint: std::cell::Cell<crate::file::write::Hint>,
+}
+
+/// What `update_fast` works out once for a statement.
+struct FastPlan {
+    /// Columns whose old values are read: those set, those of the indexes and CHECKs that change.
+    read: Vec<bool>,
+    /// The indexes holding a column set.
+    changed: Vec<usize>,
+    /// The CHECKs reading a column set (as parameters), and their names.
+    checks: Vec<(String, String)>,
 }
 
 /// An INSERT's ON CONFLICT clauses: its table, the clauses, and the table's alias.
@@ -742,7 +817,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -1640,11 +1715,36 @@ impl<'d> W<'d> {
             }
         }
         if !checks.is_empty() {
-            let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
-            for (ck, label) in checks {
-                let q = format!("SELECT ({ck}) FROM (SELECT {})", cols.join(", "));
-                let r = self.db.query(&q, vals)?;
-                let v = r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null);
+            // Every CHECK of the table in one SELECT over the row's values, compiled once for the
+            // statement and run for each row.
+            let key = t.name.to_ascii_lowercase();
+            let known = self.check_plans.borrow().get(&key).cloned();
+            let plan = match known {
+                Some(p) => p,
+                None => {
+                    let direct: Option<Vec<String>> = checks.iter().map(|(ck, _)| check_with_params(ck, t)).collect();
+                    let q = match direct {
+                        Some(list) => format!("SELECT {}", list.iter().map(|e| format!("({e})")).collect::<Vec<_>>().join(", ")),
+                        None => {
+                            let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
+                            let list: Vec<String> = checks.iter().map(|(ck, _)| format!("({ck})")).collect();
+                            format!("SELECT {} FROM (SELECT {})", list.join(", "), cols.join(", "))
+                        }
+                    };
+                    let stmts = parsed(self.db, &q)?;
+                    let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("a CHECK constraint")) };
+                    let p = super::exec::compile_select(self.db, sel)?;
+                    self.check_plans.borrow_mut().insert(key, p.clone());
+                    p
+                }
+            };
+            let mut row: Vec<Value> = Vec::new();
+            super::exec::run_plan(self.db, &plan, vals, &mut |r| {
+                row = r.to_vec();
+                false
+            })?;
+            for (k, (_, label)) in checks.iter().enumerate() {
+                let v = row.get(k).cloned().unwrap_or(Value::Null);
                 if truth(&v) == Some(false) {
                     if conflict == Conflict::Ignore {
                         return Ok(false);
@@ -1892,6 +1992,238 @@ impl<'d> W<'d> {
         Ok(true)
     }
 
+    /// Whether an UPDATE takes the way SQLite runs the usual one (`update_fast`), and what it
+    /// needs: a rowid table, no FROM, no triggers, no OR REPLACE, no RETURNING, no generated
+    /// columns, no foreign keys of the table or to it, the rowid not set, no index on
+    /// expressions, every CHECK readable with parameters. Anything else goes the other way.
+    fn fast_plan(&self, info: &Info, targets: &[usize], from: Option<&From>, trig: bool, conflict: Conflict) -> Result<Option<FastPlan>> {
+        let t = &info.t;
+        if t.without_rowid || from.is_some() || trig || conflict == Conflict::Replace || self.ret.borrow().is_some() {
+            return Ok(None);
+        }
+        if t.columns.iter().any(|c| c.generated.is_some()) || t.rowid_alias.is_some_and(|a| targets.contains(&a)) || info.ixs.iter().any(|ix| ix.computed.is_some() || !ix.tail.is_empty()) {
+            return Ok(None);
+        }
+        if self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty()) {
+            return Ok(None);
+        }
+        if t.storage.len() != t.columns.len() || t.storage.iter().enumerate().any(|(i, &c)| i != c) {
+            return Ok(None);
+        }
+        let mut read: Vec<bool> = (0..t.columns.len()).map(|c| targets.contains(&c)).collect();
+        let mut changed = Vec::new();
+        for (k, ix) in info.ixs.iter().enumerate() {
+            if ix.cols.iter().any(|c| targets.contains(c)) {
+                changed.push(k);
+                for &c in &ix.cols {
+                    read[c] = true;
+                }
+            }
+        }
+        // As SQLite does: a CHECK reading no column set is left alone.
+        let mut checks = Vec::new();
+        for (ck, label) in &info.checks {
+            let Some((with, used)) = check_params_cols(ck, t) else { return Ok(None) };
+            if used.iter().any(|c| targets.contains(c)) {
+                for &c in &used {
+                    read[c] = true;
+                }
+                checks.push((with, label.clone()));
+            }
+        }
+        Ok(Some(FastPlan { read, changed, checks }))
+    }
+
+    /// UPDATE as SQLite runs the usual one: the WHERE's rows picked first (their rowids and new
+    /// values), then each row's record made from its old one, the columns not set copied as they
+    /// are; NOT NULL and STRICT checked for the columns set, the CHECKs that read one of them,
+    /// UNIQUE only on the indexes that hold one, and only those indexes changed. The row is
+    /// found and written again on the leaf the last one was on (`write::Hint`).
+    #[allow(clippy::too_many_arguments)]
+    fn update_fast(&self, info: &Info, plan: &FastPlan, conflict: Conflict, targets: &[usize], exprs: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        let t = &info.t;
+        let ncols = t.columns.len();
+        let check_plan = if plan.checks.is_empty() {
+            None
+        } else {
+            let q = format!("SELECT {}", plan.checks.iter().map(|(e, _)| format!("({e})")).collect::<Vec<_>>().join(", "));
+            let stmts = parsed(self.db, &q)?;
+            let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("a CHECK constraint")) };
+            Some(super::exec::compile_select(self.db, sel)?)
+        };
+        let tree = self.tree(t.root, false);
+        let real_col = |i: usize| t.columns[i].affinity == Affinity::Real;
+        let mut in_order = targets.to_vec();
+        in_order.sort_unstable();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut fields: Vec<(u64, usize, usize)> = Vec::new();
+        let mut cellbuf: Vec<u8> = Vec::new();
+        // Kept from row to row (their room reused).
+        let mut old: Vec<Value> = Vec::with_capacity(ncols);
+        let mut vals: Vec<Value> = Vec::with_capacity(ncols);
+        let mut n = 0;
+        'rows: for r in self.pick(t, exprs, None, filter, params, false)? {
+            let mut r = r?;
+            let Some(Value::Integer(rowid)) = r.first().cloned() else { continue };
+            if !tree.row_payload(rowid, &self.row_hint, &mut buf)? {
+                continue;
+            }
+            // The old values read (the others stay bytes), and the new row's values.
+            old.clear();
+            old.resize(ncols, Value::Null);
+            let fields_held = record::decode_each(&buf, self.enc, |i, v| {
+                if i < ncols {
+                    old[i] = v;
+                }
+                true
+            }, Some(&plan.read))?;
+            // A row written before a column was added holds fewer fields: read whole, with the
+            // added columns' defaults (as the slower way reads it), and written whole.
+            let short = fields_held < ncols;
+            if short {
+                old = assemble(t, rowid, record::decode(&buf, self.enc)?)?.values;
+            }
+            if let Some(a) = t.rowid_alias {
+                old[a] = Value::Integer(rowid);
+            }
+            vals.clone_from(&old);
+            for (j, &ci) in targets.iter().enumerate() {
+                vals[ci] = apply_affinity(std::mem::replace(&mut r[j + 1], Value::Null), t.columns[ci].affinity);
+            }
+            // NOT NULL and STRICT, for the columns set (SQLite skips the others), in column
+            // order as the other way checks them.
+            for &ci in &in_order {
+                let c = &t.columns[ci];
+                if c.not_null && matches!(vals[ci], Value::Null) {
+                    match conflict {
+                        Conflict::Ignore => continue 'rows,
+                        _ => return Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, c.name))),
+                    }
+                }
+                if t.strict && !matches!(vals[ci], Value::Null) {
+                    let want = c.decl_type.to_ascii_uppercase();
+                    let ok = match want.as_str() {
+                        "INT" | "INTEGER" => matches!(vals[ci], Value::Integer(_)),
+                        "REAL" => matches!(vals[ci], Value::Real(_)),
+                        "TEXT" => matches!(vals[ci], Value::Text(_)),
+                        "BLOB" => matches!(vals[ci], Value::Blob(_)),
+                        _ => true,
+                    };
+                    if !ok {
+                        let have = match vals[ci] {
+                            Value::Integer(_) => "INTEGER",
+                            Value::Real(_) => "REAL",
+                            Value::Text(_) => "TEXT",
+                            Value::Blob(_) => "BLOB",
+                            Value::Null => "NULL",
+                        };
+                        return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, c.name)));
+                    }
+                }
+            }
+            if let Some(cp) = &check_plan {
+                let mut row: Vec<Value> = Vec::new();
+                super::exec::run_plan(self.db, cp, &vals, &mut |x| {
+                    row = x.to_vec();
+                    false
+                })?;
+                for (j, (_, label)) in plan.checks.iter().enumerate() {
+                    if truth(row.get(j).unwrap_or(&Value::Null)) == Some(false) {
+                        if conflict == Conflict::Ignore {
+                            continue 'rows;
+                        }
+                        return Err(sql_err(format!("CHECK constraint failed: {label}")));
+                    }
+                }
+            }
+            for &x in &plan.changed {
+                let ix = &info.ixs[x];
+                if !ix.unique {
+                    continue;
+                }
+                let Some(key) = self.ix_key(ix, &vals, rowid)? else { continue };
+                if !self.conflicts(ix, &key, Some(rowid))?.is_empty() {
+                    if conflict == Conflict::Ignore {
+                        continue 'rows;
+                    }
+                    return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix))));
+                }
+            }
+            for &x in &plan.changed {
+                self.remove_entry(&info.ixs[x], &old, rowid)?;
+            }
+            // The new record: the columns set made again, a value whose stored form its column's
+            // affinity would change (SQLite applies it to every column) made again, the rest
+            // copied.
+            if short {
+                for (i, c) in t.columns.iter().enumerate() {
+                    if !targets.contains(&i) && Some(i) != t.rowid_alias {
+                        vals[i] = apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity);
+                    }
+                }
+                let (cell, at) = self.record_cell(t, &vals, rowid);
+                tree.update_row_encoded(rowid, &cell, at, &self.row_hint)?;
+                for &x in &plan.changed {
+                    self.add_entry(&info.ixs[x], &vals, rowid)?;
+                }
+                n += 1;
+                if self.depth.get() == 0 {
+                    let (seen, ch) = self.db.update_rows.get();
+                    let same = targets.iter().all(|&c| vals[c] == old[c]);
+                    self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+                }
+                continue;
+            }
+            let made = record::splice_cell(
+                &buf,
+                ncols,
+                |i, raw| {
+                    if targets.contains(&i) {
+                        return Some(std::borrow::Cow::Borrowed(&vals[i]));
+                    }
+                    if Some(i) == t.rowid_alias {
+                        return None;
+                    }
+                    let a = t.columns[i].affinity;
+                    let differs = match raw {
+                        record::Raw::Text(_) => matches!(a, Affinity::Integer | Affinity::Real | Affinity::Numeric),
+                        record::Raw::Int(_) => a == Affinity::Text,
+                        record::Raw::Real(_) => matches!(a, Affinity::Text | Affinity::Integer | Affinity::Numeric),
+                        _ => false,
+                    };
+                    if !differs {
+                        return None;
+                    }
+                    let v = match raw {
+                        record::Raw::Text(b) => Value::Text(record::text(b, self.enc)),
+                        record::Raw::Int(x) => Value::Integer(x),
+                        record::Raw::Real(x) => Value::Real(x),
+                        _ => return None,
+                    };
+                    Some(std::borrow::Cow::Owned(apply_affinity(v, a)))
+                },
+                self.enc,
+                self.small_ints,
+                rowid,
+                &real_col,
+                &mut fields,
+                &mut cellbuf,
+            )?;
+            let Some(at) = made else { return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields while being updated", t.name))) };
+            tree.update_row_encoded(rowid, &cellbuf, at, &self.row_hint)?;
+            for &x in &plan.changed {
+                self.add_entry(&info.ixs[x], &vals, rowid)?;
+            }
+            n += 1;
+            if self.depth.get() == 0 {
+                let (seen, ch) = self.db.update_rows.get();
+                let same = targets.iter().all(|&c| vals[c] == old[c]);
+                self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+            }
+        }
+        Ok(n)
+    }
+
     /// The rowids (and, for UPDATE, the new values) of the rows a WHERE picks, all read before
     /// any is changed.
     /// With `whole`, each row also carries all the table's columns after the extras, as the row
@@ -2002,13 +2334,35 @@ impl<'d> W<'d> {
             targets.push(ci);
             exprs.push(e);
         }
+        let trig = self.has_triggers(&t.name);
+        if let Some(plan) = self.fast_plan(&info, &targets, from, trig, conflict)? {
+            return self.update_fast(&info, &plan, conflict, &targets, exprs, filter, params);
+        }
         let mut n = 0;
         // The row's values come with the WHERE scan, unless OR REPLACE may delete rows picked
         // later (then each is looked up again, and one gone is skipped).
-        let trig = self.has_triggers(&t.name);
         let names: Vec<String> = if trig { t.columns.iter().map(|c| c.name.clone()).collect() } else { Vec::new() };
         let whole = !trig && conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
+        // With `whole`, the old values the loop needs after the new row is made: the columns
+        // set, those of an index that holds one of them, and every one when foreign keys may
+        // look (the others move into the new row unchanged rather than being copied).
+        let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
+        let mut needed: Vec<bool> = (0..t.columns.len()).map(|c| fks || targets.contains(&c)).collect();
+        // A new rowid moves every index entry, each found by its old values.
+        let moves = t.rowid_alias.is_some_and(|a| targets.contains(&a));
+        for ix in ixs {
+            if moves || ix.computed.is_some() || ix.cols.iter().any(|c| targets.contains(c)) {
+                if ix.computed.is_some() {
+                    needed.iter_mut().for_each(|n| *n = true);
+                }
+                for &c in &ix.cols {
+                    if let Some(n) = needed.get_mut(c) {
+                        *n = true;
+                    }
+                }
+            }
+        }
         let mut done = std::collections::HashSet::new();
         for r in self.pick(t, exprs, from, filter, params, whole)? {
             let mut r = r?;
@@ -2016,7 +2370,7 @@ impl<'d> W<'d> {
             if from.is_some() && !done.insert(old_id) {
                 continue;
             }
-            let old = if whole {
+            let mut old = if whole {
                 r.split_off(1 + k)
             } else {
                 match self.read_row(t, old_id)? {
@@ -2024,8 +2378,21 @@ impl<'d> W<'d> {
                     None => continue,
                 }
             };
-            // The new row: the SET values moved in, the other columns copied from the old one.
-            let mut vals: Vec<Value> = old.iter().enumerate().map(|(ci, v)| if targets.contains(&ci) { Value::Null } else { v.clone() }).collect();
+            // The new row: the SET values moved in, the other columns copied from the old one
+            // (moved, when nothing reads the old value again).
+            let mut vals: Vec<Value> = old
+                .iter_mut()
+                .enumerate()
+                .map(|(ci, v)| {
+                    if targets.contains(&ci) {
+                        Value::Null
+                    } else if whole && !needed[ci] {
+                        std::mem::replace(v, Value::Null)
+                    } else {
+                        v.clone()
+                    }
+                })
+                .collect();
             for (k, &ci) in targets.iter().enumerate() {
                 vals[ci] = std::mem::replace(&mut r[k + 1], Value::Null);
             }
@@ -2041,7 +2408,6 @@ impl<'d> W<'d> {
                 vals[i] = if Some(i) == t.rowid_alias { Value::Integer(new_id) } else { apply_affinity(std::mem::replace(&mut vals[i], Value::Null), c.affinity) };
             }
             self.fill_generated(t, &mut vals)?;
-            let mut old = old;
             if trig {
                 if !self.fire(&t.name, &names, Timing::Before, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &targets)? {
                     continue;
@@ -2062,8 +2428,13 @@ impl<'d> W<'d> {
             if !self.resolve_conflicts(t, ixs, &vals, new_id, Some(old_id), conflict, false)? {
                 continue;
             }
-            let pending = self.fk_update(t, &old, &vals, old_id)?;
-            for ix in ixs {
+            // (No foreign key of the table nor to it: nothing to check, and no schema to search.)
+            let pending = if fks { self.fk_update(t, &old, &vals, old_id)? } else { Vec::new() };
+            // An index whose entry stays the same is left alone, as SQLite leaves the indexes
+            // of columns an UPDATE doesn't change: same rowid, a plain index (not on
+            // expressions, not partial), none of its columns set, their values the same.
+            let same_entry = |ix: &Ix| new_id == old_id && ix.computed.is_none() && ix.cols.iter().all(|&c| !targets.contains(&c) && ((whole && !needed[c]) || old[c] == vals[c]));
+            for ix in ixs.iter().filter(|ix| !same_entry(ix)) {
                 self.remove_entry(ix, &old, old_id)?;
             }
             let tree = self.tree(t.root, false);
@@ -2071,8 +2442,12 @@ impl<'d> W<'d> {
                 tree.delete_row(old_id)?;
             }
             let (cell, at) = self.record_cell(t, &vals, new_id);
-            tree.insert_row_encoded(new_id, cell, at)?;
-            for ix in ixs {
+            if new_id == old_id {
+                tree.update_row_encoded(new_id, &cell, at, &self.row_hint)?;
+            } else {
+                tree.insert_row_encoded(new_id, cell, at)?;
+            }
+            for ix in ixs.iter().filter(|ix| !same_entry(ix)) {
                 self.add_entry(ix, &vals, new_id)?;
             }
             self.fk_actions(pending)?;
@@ -2081,7 +2456,9 @@ impl<'d> W<'d> {
             if self.depth.get() == 0 {
                 // MySQL counts an UPDATE's rows by those whose values changed (the server asks).
                 let (seen, changed) = self.db.update_rows.get();
-                let same = new_id == old_id && vals == old;
+                // With `whole` only the columns set can differ (the others are the old row's own
+                // values); otherwise a generated column, or a trigger, may change another.
+                let same = new_id == old_id && if whole { targets.iter().all(|&c| vals[c] == old[c]) } else { vals == old };
                 self.db.update_rows.set((seen + 1, changed + u64::from(!same)));
             }
             if trig {

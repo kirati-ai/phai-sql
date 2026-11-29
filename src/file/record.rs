@@ -169,6 +169,110 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
     (out, start)
 }
 
+/// A row's new cell made from its old record (UPDATE, as SQLite's OP_MakeRecord takes the old
+/// row's columns as they are): field `i` is `new(i)` when that gives one, else the old field's
+/// serial type and bytes copied. None when the old record has fewer than `n` fields (a column
+/// added since: its value is the column's default, which only the slower way works out).
+/// `fields` is scratch room for the old record's fields.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn splice_cell<'a>(old: &'a [u8], n: usize, new: impl Fn(usize, Raw<'a>) -> Option<std::borrow::Cow<'a, Value>>, enc: TextEncoding, small_ints: bool, rowid: i64, real_col: &dyn Fn(usize) -> bool, fields: &mut Vec<(u64, usize, usize)>, out: &mut Vec<u8>) -> Result<Option<usize>> {
+    let (size, k) = varint::read(old).ok_or_else(|| corrupt("a record's header is cut short"))?;
+    let size = usize::try_from(size).ok().filter(|&s| s >= k && s <= old.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
+    fields.clear();
+    let (mut at, mut body) = (k, size);
+    while at < size {
+        let (t, used) = varint::read(&old[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
+        at += used;
+        let end = body.checked_add(body_len(t)?).filter(|&e| e <= old.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
+        fields.push((t, body, end));
+        body = end;
+    }
+    if fields.len() < n {
+        return Ok(None);
+    }
+    let raw_of = |t: u64, b: &'a [u8]| match t {
+        0 => Raw::Null,
+        1..=6 => Raw::Int(int(b)),
+        7 => Raw::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
+        8 => Raw::Int(0),
+        9 => Raw::Int(1),
+        t if t % 2 == 0 => Raw::Blob(b),
+        _ => Raw::Text(b),
+    };
+    // A whole-number REAL in a REAL column is kept as the integer, as encode_cell keeps it.
+    let stored = |i: usize, v: std::borrow::Cow<'a, Value>| -> std::borrow::Cow<'a, Value> {
+        match &*v {
+            Value::Real(r) if real_col(i) => match real_as_int(*r) {
+                Some(x) => std::borrow::Cow::Owned(Value::Integer(x)),
+                None => v,
+            },
+            _ => v,
+        }
+    };
+    let text_len = |s: &str| if enc == TextEncoding::Utf8 { s.len() } else { 2 * s.encode_utf16().count() };
+    let serial = |v: &Value| -> (u64, usize) {
+        match v {
+            Value::Null => (0, 0),
+            Value::Integer(0) if small_ints => (8, 0),
+            Value::Integer(1) if small_ints => (9, 0),
+            Value::Integer(i) => int_type(*i),
+            Value::Real(_) => (7, 8),
+            Value::Text(s) => {
+                let l = text_len(s);
+                (13 + 2 * l as u64, l)
+            }
+            Value::Blob(b) => (12 + 2 * b.len() as u64, b.len()),
+        }
+    };
+    // Asked twice per field (the header, then the body) rather than kept: for a field copied
+    // the answer is a quick None.
+    let made = |i: usize| -> Option<std::borrow::Cow<'a, Value>> {
+        let (t, s, e) = fields[i];
+        new(i, raw_of(t, &old[s..e])).map(|v| stored(i, v))
+    };
+    let (mut types, mut bodies) = (0, 0);
+    for i in 0..n {
+        let (t, b) = match &made(i) {
+            Some(v) => serial(v),
+            None => (fields[i].0, fields[i].2 - fields[i].1),
+        };
+        types += varint::len(t);
+        bodies += b;
+    }
+    let mut hsize = types + 1;
+    while varint::len(hsize as u64) + types != hsize {
+        hsize = varint::len(hsize as u64) + types;
+    }
+    out.clear();
+    out.reserve(hsize + bodies + 18);
+    varint::push(out, (hsize + bodies) as u64);
+    varint::push(out, rowid as u64);
+    let start = out.len();
+    varint::push(out, hsize as u64);
+    for i in 0..n {
+        varint::push(out, match &made(i) {
+            Some(v) => serial(v).0,
+            None => fields[i].0,
+        });
+    }
+    for i in 0..n {
+        match made(i).as_deref() {
+            None => out.extend_from_slice(&old[fields[i].1..fields[i].2]),
+            Some(Value::Null) => {}
+            Some(Value::Integer(0 | 1)) if small_ints => {}
+            Some(Value::Integer(x)) => {
+                let (_, k) = int_type(*x);
+                out.extend_from_slice(&x.to_be_bytes()[8 - k..]);
+            }
+            Some(Value::Real(r)) => out.extend_from_slice(&r.to_bits().to_be_bytes()),
+            Some(Value::Text(s)) if enc == TextEncoding::Utf8 => out.extend_from_slice(s.as_bytes()),
+            Some(Value::Text(s)) => out.extend_from_slice(&text_bytes(s, enc)),
+            Some(Value::Blob(b)) => out.extend_from_slice(b),
+        }
+    }
+    Ok(Some(start))
+}
+
 /// The values of one record, in the order they are stored.
 pub(crate) fn decode(p: &[u8], enc: TextEncoding) -> Result<Vec<Value>> {
     decode_some(p, enc, None)

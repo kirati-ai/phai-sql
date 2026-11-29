@@ -276,12 +276,31 @@ impl From<Vec<u8>> for Cell {
     }
 }
 
+/// The leaf page a row was last written on, for writing the next row without walking down from
+/// the root (rows an UPDATE changes come in rowid order, so the next is usually on the same
+/// leaf), as SQLite's cursor stays on its page. Good only while the pager's `shape` is what it
+/// was then: no page written whole, given or freed since, so the page is still that tree's leaf.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Hint {
+    valid: bool,
+    root: u32,
+    leaf: u32,
+    /// The leaf is the tree's root (a leaf alone may be emptied).
+    leaf_is_root: bool,
+    shape: u64,
+    /// The row's position on the leaf.
+    pos: usize,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Node {
     pub pgno: u32,
     pub leaf: bool,
     pub cells: Vec<Cell>,
     pub right: u32,
+    /// An interior page on the way down not read yet (`nodes`): `balance` reads only the cells
+    /// it needs from its page, and the whole page only when the parent has to be made again.
+    pub lazy: bool,
 }
 
 pub(crate) struct Tree<'a> {
@@ -360,7 +379,7 @@ impl<'a> Tree<'a> {
             let len = self.cell_len(&page, off, leaf)?;
             cells.push(Cell::Ref(page.clone(), off, off + len));
         }
-        Ok(Node { pgno, leaf, cells, right })
+        Ok(Node { pgno, leaf, cells, right, lazy: false })
     }
 
     fn room(&self, pgno: u32, leaf: bool) -> usize {
@@ -407,7 +426,7 @@ impl<'a> Tree<'a> {
 
     /// An empty root page of this kind.
     pub(crate) fn init_root(&self, pgno: u32) -> Result<()> {
-        self.write(&Node { pgno, leaf: true, cells: Vec::new(), right: 0 })
+        self.write(&Node { pgno, leaf: true, cells: Vec::new(), right: 0, lazy: false })
     }
 
     // ------------------------------------------------------------ cells
@@ -505,6 +524,28 @@ impl<'a> Tree<'a> {
 
     /// Leaf `pgno`'s cell `i`, copied, if it has overflow pages (to free them after it is taken
     /// out); None, with nothing copied, if it hasn't.
+    /// A row's new cell written over its old one when both are the same size and neither has
+    /// overflow pages (SQLite's btreeOverwriteCell does the same): the page is otherwise
+    /// untouched.
+    fn overwrite_same_size(&self, pgno: u32, i: usize, cell: &[u8]) -> Result<bool> {
+        let page = self.pager.page(pgno)?;
+        let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
+        if i >= n {
+            return Ok(false);
+        }
+        let off = Self::cell_at(&page, hdr, hsize, i)?;
+        let len = self.cell_len(&page, off, true)?;
+        if len != cell.len() || off + len > self.usable || self.payload_parts(&page[off..off + len], true)?.2 != 0 || self.payload_parts(cell, true)?.2 != 0 {
+            return Ok(false);
+        }
+        if &page[off..off + len] == cell {
+            return Ok(true);
+        }
+        drop(page);
+        self.pager.modify(pgno, |b| b[off..off + len].copy_from_slice(cell))?;
+        Ok(true)
+    }
+
     fn overflowing_cell(&self, pgno: u32, i: usize) -> Result<Option<Vec<u8>>> {
         let page = self.pager.page(pgno)?;
         let (hdr, _, _, hsize) = Self::head(&page, pgno)?;
@@ -820,9 +861,9 @@ impl<'a> Tree<'a> {
         Ok(done)
     }
 
-    /// The nodes along a path, read whole, for `settle`.
+    /// The nodes along a path, for `settle`: not read yet (see `Node::lazy`).
     fn nodes(&self, path: &[(u32, usize)]) -> Result<Vec<(Node, usize)>> {
-        path.iter().map(|&(pg, k)| Ok((self.read(pg)?, k))).collect()
+        Ok(path.iter().map(|&(pg, k)| (Node { pgno: pg, leaf: false, cells: Vec::new(), right: 0, lazy: true }, k)).collect())
     }
 
     /// The largest rowid in the table, if it has rows.
@@ -844,20 +885,137 @@ impl<'a> Tree<'a> {
     /// Inserts a table row, replacing one with the same rowid.
     pub(crate) fn insert_row(&self, rowid: i64, record: &[u8]) -> Result<()> {
         let cell = self.make_cell(Some(rowid), record)?;
-        self.insert_row_cell(rowid, cell)
+        self.insert_row_cell(rowid, cell, None)
     }
 
     /// insert_row with the cell already made by record::encode_cell (`at`: where the record
     /// starts in it): used whole when it fits its page, else made again with overflow pages.
     pub(crate) fn insert_row_encoded(&self, rowid: i64, cell: Vec<u8>, at: usize) -> Result<()> {
         let cell = if cell.len() - at <= self.usable - 35 { cell } else { self.make_cell(Some(rowid), &cell[at..])? };
-        self.insert_row_cell(rowid, cell)
+        self.insert_row_cell(rowid, cell, None)
     }
 
-    fn insert_row_cell(&self, rowid: i64, cell: Vec<u8>) -> Result<()> {
+    /// A row written over the one with its rowid (UPDATE), on the leaf `hint` remembers when it
+    /// still holds the row, else as `insert_row_encoded` does; `hint` is then the row's leaf.
+    pub(crate) fn update_row_encoded(&self, rowid: i64, cell: &[u8], at: usize, hint: &std::cell::Cell<Hint>) -> Result<()> {
+        let made;
+        let cell: &[u8] = if cell.len() - at <= self.usable - 35 {
+            cell
+        } else {
+            made = self.make_cell(Some(rowid), &cell[at..])?;
+            &made
+        };
+        let h = hint.get();
+        if h.valid && h.root == self.root && h.shape == self.pager.shape() {
+            if let Some(i) = self.find_near(h.leaf, h.pos, rowid)? {
+                if self.overwrite_same_size(h.leaf, i, &cell)? {
+                    return Ok(());
+                }
+                // Another size: out and in again on the same leaf, when it has the room.
+                if self.overflowing_cell(h.leaf, i)?.is_none() && self.delete_in_place(h.leaf, i, h.leaf_is_root)? {
+                    if self.insert_in_place(h.leaf, i, &cell)? {
+                        hint.set(Hint { shape: self.pager.shape(), ..h });
+                        return Ok(());
+                    }
+                    // No room: the row is out; in again by the way an INSERT goes.
+                    hint.set(Hint::default());
+                    return self.insert_row_cell(rowid, cell.to_vec(), None);
+                }
+            }
+        }
+        self.insert_row_cell(rowid, cell.to_vec(), Some(hint))
+    }
+
+    /// `rowid`'s position on leaf `pgno`, looked for first where it was (`pos`) and just after
+    /// (the next row of an UPDATE), then by a search of the leaf.
+    fn find_near(&self, pgno: u32, pos: usize, rowid: i64) -> Result<Option<usize>> {
+        {
+            let page = self.pager.page(pgno)?;
+            if page.get(Self::hdr(pgno)) != Some(&13) {
+                return Ok(None);
+            }
+            let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
+            for i in [pos, pos + 1] {
+                if i < n && Self::key_at(&page, Self::cell_at(&page, hdr, hsize, i)?, true)? == rowid {
+                    return Ok(Some(i));
+                }
+            }
+        }
+        self.find_in_leaf(pgno, rowid)
+    }
+
+    /// The record of the row `rowid` copied into `buf` (false: no such row), found on the leaf
+    /// `hint` remembers when it still holds the row, else from the root; `hint` is then its leaf.
+    pub(crate) fn row_payload(&self, rowid: i64, hint: &std::cell::Cell<Hint>, buf: &mut Vec<u8>) -> Result<bool> {
+        let h = hint.get();
+        let known = if h.valid && h.root == self.root && h.shape == self.pager.shape() { self.find_near(h.leaf, h.pos, rowid)?.map(|i| (h.leaf, i)) } else { None };
+        let (pg, i) = match known {
+            Some((pg, i)) => {
+                hint.set(Hint { pos: i, ..h });
+                (pg, i)
+            }
+            None => {
+                let (path, leaf_pg, i, hit, _) = self.locate(&Key::Rowid(rowid), None)?;
+                if !hit {
+                    return Ok(false);
+                }
+                hint.set(Hint { valid: true, root: self.root, leaf: leaf_pg, leaf_is_root: path.is_empty(), shape: self.pager.shape(), pos: i });
+                (leaf_pg, i)
+            }
+        };
+        let page = self.pager.page(pg)?;
+        let (hdr, _, _, hsize) = Self::head(&page, pg)?;
+        let off = Self::cell_at(&page, hdr, hsize, i)?;
+        let len = self.cell_len(&page, off, true)?;
+        let cell = page.get(off..off + len).ok_or_else(|| corrupt("a cell is past the end of its page"))?;
+        let (at, p, ovfl) = self.payload_parts(cell, true)?;
+        buf.clear();
+        if ovfl == 0 {
+            buf.extend_from_slice(cell.get(at..at + p).ok_or_else(|| corrupt("a cell is cut short"))?);
+        } else {
+            buf.extend_from_slice(&self.payload(cell, true)?);
+        }
+        Ok(true)
+    }
+
+    /// The position of `rowid` on table leaf `pgno`, if it is there.
+    fn find_in_leaf(&self, pgno: u32, rowid: i64) -> Result<Option<usize>> {
+        let page = self.pager.page(pgno)?;
+        if page.get(Self::hdr(pgno)) != Some(&13) {
+            return Ok(None);
+        }
+        let (hdr, leaf, n, hsize) = Self::head(&page, pgno)?;
+        if !leaf {
+            return Ok(None);
+        }
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            match Self::key_at(&page, Self::cell_at(&page, hdr, hsize, mid)?, true)?.cmp(&rowid) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => return Ok(Some(mid)),
+            }
+        }
+        Ok(None)
+    }
+
+    fn insert_row_cell(&self, rowid: i64, cell: Vec<u8>, hint: Option<&std::cell::Cell<Hint>>) -> Result<()> {
         let key = Key::Rowid(rowid);
         let (path, leaf_pg, i, hit, _) = self.locate(&key, None)?;
+        let remember = |hint: Option<&std::cell::Cell<Hint>>| {
+            if let Some(h) = hint {
+                h.set(Hint { valid: true, root: self.root, leaf: leaf_pg, leaf_is_root: path.is_empty(), shape: self.pager.shape(), pos: i });
+            }
+        };
+        if let Some(h) = hint {
+            h.set(Hint::default());
+        }
         if !hit && self.insert_in_place(leaf_pg, i, &cell)? {
+            return Ok(());
+        }
+        if hit && self.overwrite_same_size(leaf_pg, i, &cell)? {
+            remember(hint);
             return Ok(());
         }
         if hit {
@@ -869,6 +1027,7 @@ impl<'a> Tree<'a> {
                     self.free_overflow(&old, true)?;
                 }
                 if self.insert_in_place(leaf_pg, i, &cell)? {
+                    remember(hint);
                     return Ok(());
                 }
                 let nodes = self.nodes(&path)?;
@@ -1022,8 +1181,8 @@ impl<'a> Tree<'a> {
             // The root is full: its cells move to a new child, and the root holds just a
             // pointer to it - then that child splits like any other page.
             let child = alloc(self.pager)?;
-            let moved = Node { pgno: child, leaf: node.leaf, cells: node.cells, right: node.right };
-            let new_root = Node { pgno: node.pgno, leaf: false, cells: Vec::new(), right: child };
+            let moved = Node { pgno: child, leaf: node.leaf, cells: node.cells, right: node.right, lazy: false };
+            let new_root = Node { pgno: node.pgno, leaf: false, cells: Vec::new(), right: child, lazy: false };
             path.push((new_root, 0));
             return self.balance(moved, path);
         }
@@ -1033,7 +1192,7 @@ impl<'a> Tree<'a> {
     /// A root with no cells and one child takes the child's content, if it fits.
     fn shallower(&self, root: Node) -> Result<()> {
         let child = self.read(root.right)?;
-        let lifted = Node { pgno: root.pgno, leaf: child.leaf, cells: child.cells, right: child.right };
+        let lifted = Node { pgno: root.pgno, leaf: child.leaf, cells: child.cells, right: child.right, lazy: false };
         if self.fits(&lifted) {
             self.write(&lifted)?;
             free(self.pager, self.usable, child.pgno)?;
@@ -1047,7 +1206,45 @@ impl<'a> Tree<'a> {
     /// need, and puts the new dividers into the parent (which is then settled in turn).
     fn balance(&self, node: Node, mut path: Vec<(Node, usize)>) -> Result<()> {
         let (mut parent, idx) = path.pop().expect("a non-root page has a parent");
-        let kids_n = parent.cells.len() + 1;
+        // A parent not read yet: its children and dividers read from its page, as they are now
+        // (the snapshot held stays as it is even when the page is changed after).
+        let pview = if parent.lazy { Some(self.pager.page(parent.pgno)?) } else { None };
+        let pmeta = match &pview {
+            Some(pg) => {
+                let (h, pleaf, n, hs) = Self::head(pg, parent.pgno)?;
+                if pleaf {
+                    return Err(corrupt(format!("page {} is a leaf on the way down", parent.pgno)));
+                }
+                Some((h, n, hs))
+            }
+            None => None,
+        };
+        let kids_n = match pmeta {
+            Some((_, n, _)) => n + 1,
+            None => parent.cells.len() + 1,
+        };
+        let child_of = |parent: &Node, k: usize| -> Result<u32> {
+            match (&pview, pmeta) {
+                (Some(pg), Some((h, n, hs))) => {
+                    if k < n {
+                        be32(pg, Self::cell_at(pg, h, hs, k)?)
+                    } else {
+                        be32(pg, h + 8)
+                    }
+                }
+                _ => Ok(Self::child(parent, k)),
+            }
+        };
+        let divider = |parent: &Node, k: usize| -> Result<Vec<u8>> {
+            match (&pview, pmeta) {
+                (Some(pg), Some((h, _, hs))) => {
+                    let off = Self::cell_at(pg, h, hs, k)?;
+                    let len = self.cell_len(pg, off, false)?;
+                    Ok(pg.get(off..off + len).ok_or_else(|| corrupt("a cell is past the end of its page"))?.to_vec())
+                }
+                _ => Ok(parent.cells[k].to_vec()),
+            }
+        };
         let mut lo = idx.saturating_sub(1);
         let hi = (lo + 2).min(kids_n - 1);
         if hi - lo < 2 {
@@ -1062,7 +1259,7 @@ impl<'a> Tree<'a> {
         let mut last_right = 0;
         let mut node = Some(node);
         for k in lo..=hi {
-            let sib = if k == idx { node.take().expect("once") } else { self.read(Self::child(&parent, k))? };
+            let sib = if k == idx { node.take().expect("once") } else { self.read(child_of(&parent, k)?)? };
             if sib.leaf != leaf {
                 return Err(corrupt("siblings of different kinds"));
             }
@@ -1070,7 +1267,7 @@ impl<'a> Tree<'a> {
             let sib_right = sib.right;
             all.extend(sib.cells);
             if k < hi {
-                let div = &parent.cells[k];
+                let div = divider(&parent, k)?;
                 match (self.index, leaf) {
                     (false, true) => {}
                     (false, false) | (true, false) => {
@@ -1149,7 +1346,39 @@ impl<'a> Tree<'a> {
                     (true, true) => divs[g].to_vec(),
                 });
             }
-            self.write(&Node { pgno: pages[g], leaf, cells: std::mem::take(cells), right })?;
+            self.write(&Node { pgno: pages[g], leaf, cells: std::mem::take(cells), right, lazy: false })?;
+        }
+        // A table's leaves spread over the same pages as before: the parent keeps its children
+        // and only its dividers' keys change. When each new key takes the bytes the old one did,
+        // they are written over in place, as SQLite's balance edits a parent's cells where they
+        // are; the pages above are untouched.
+        if !self.index && leaf && pages == old_pages && new_divs.len() == hi - lo {
+            let page = self.pager.page(parent.pgno)?;
+            let (phdr, pleaf, pn, phsize) = Self::head(&page, parent.pgno)?;
+            let mut spots = Vec::with_capacity(new_divs.len());
+            let mut fits = !pleaf && hi <= pn;
+            for (k, d) in new_divs.iter().enumerate() {
+                if !fits {
+                    break;
+                }
+                let off = Self::cell_at(&page, phdr, phsize, lo + k)?;
+                let len = self.cell_len(&page, off, false)?;
+                fits = len == 4 + d.len() && be32(&page, off)? == pages[k];
+                spots.push(off);
+            }
+            if fits {
+                drop(page);
+                self.pager.modify(parent.pgno, |b| {
+                    for (k, d) in new_divs.iter().enumerate() {
+                        b[spots[k] + 4..spots[k] + 4 + d.len()].copy_from_slice(d);
+                    }
+                })?;
+                return Ok(());
+            }
+        }
+        // The parent made again: read whole now (its page hasn't changed since).
+        if parent.lazy {
+            parent = self.read(parent.pgno)?;
         }
         // The parent: its children lo..=hi become `pages`, its dividers lo..hi become `new_divs`.
         // Usually only the cells around the window change; the others stay as they are.

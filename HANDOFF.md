@@ -2891,3 +2891,65 @@ sections above have the details. The last commit before this section is 967ad2b;
 3. The speed of writing, measured best of three, then docs/facts.md.
 4. The engine list above, by what users ask for first (ATTACH and EXPLAIN QUERY PLAN are the
    commonest).
+
+## 2026-11-29, evening: UPDATE as SQLite runs it, and a benchmark against MySQL
+
+The owner asked to compare phai-sql with SQLite and MySQL; the comparison found UPDATE through
+the server 5.4 times slower than MySQL. The cause, and the rest of UPDATE's gap to SQLite, fixed:
+
+- **CHECK constraints were run as a query per row** (`SELECT (check) FROM (SELECT ?1 AS a, ...)`,
+  planned again for every row): 137 us a row on the server's strict-mode tables. Now each CHECK
+  is compiled once per statement with the row's columns as parameters (`check_with_params`; a
+  double-quoted word that is no column becomes a string, as SQLite takes it).
+- **The fast UPDATE** (`update_fast` in src/sql/dml.rs), as SQLite runs the usual one: the rows
+  picked first (rowid and new values only), then each row's record made from its old one with the
+  columns not set copied as bytes (`record::splice_cell`); NOT NULL, STRICT and CHECK only for the
+  columns set (SQLite skips the others: sqlite3ExprReferencesUpdatedColumn), UNIQUE and index
+  changes only for the indexes that hold one. Not taken (the other way, unchanged): triggers, OR
+  REPLACE, RETURNING, FROM, generated columns, foreign keys of or to the table, the rowid set,
+  indexes on expressions or partial, WITHOUT ROWID. A row written before ADD COLUMN is read with
+  its defaults and written whole.
+- **A cursor for writing rows** (`write::Hint`): the leaf the last row was on, and the row's
+  position; the next row is looked for there first. It is good only while the pager's new `shape`
+  counter is unchanged: every whole page written, page given or freed, page count changed,
+  transaction or statement ended or undone, and WAL snapshot read counts; a change made inside a
+  page does not.
+- **A row's cell written over in place** when its size stays (as SQLite's btreeOverwriteCell).
+- **balance**: the path's interior pages are no longer read whole before it (`Node::lazy`: the
+  window's children and dividers come from the page); a table leaf split over the same pages edits
+  the parent's divider keys in place when they keep their size (990 of 1,175 balances in the
+  measured UPDATE).
+- In the other way too: indexes whose columns aren't set are left alone; old values moved rather
+  than copied; foreign keys not looked for on a table that has none.
+
+### Measured (best of several, this laptop varies up to twice between runs)
+
+UPDATE of 100,000 rows (examples/sprof, WAL, an index on name; best of 5, alternating):
+
+| | SQLite 3.54.1 | phai-sql before | phai-sql now |
+|---|---:|---:|---:|
+| `price = price` | 21 ms | 212 ms | 67 ms (3.2x) |
+| `price = price * 1.1` (a quarter of the rows grow: splits) | 21 ms | 960 ms | 115 ms (5.4x) |
+| `name = name || 'x'` on a tenth (the index changes) | 39 ms | | 66 ms (1.7x) |
+| a table with the server's CHECKs (examples/check_update) | ~45 ms | 13,700 ms | ~340 ms |
+
+Through the server (PHP mysqli, 100,000 rows, best of 3): UPDATE every row 5.43 s before, 0.171 s
+now; MySQL 8.0.27 took 1.00 s in the earlier run (not run again with it).
+
+### Not done: what the rest of the gap to SQLite is
+
+- **The executor allocates a vector for every row it gives** (SQLite reuses its registers): about
+  a quarter of an UPDATE's time on Windows' heap. Next: emit a reused `&mut Vec<Value>`.
+- **balance still rebuilds the pages it spreads cells over** (reads them into Nodes, writes them
+  whole), about 50 us each; SQLite edits cells in place. Next.
+- phai-sql takes a column definition after a table constraint (SQLite refuses it), and refuses
+  `WITH ... INSERT` (SQLite takes it): both found while testing, not fixed.
+
+### Tests
+
+- tests/update_paths.rs (7 cases against SQLite, files compared and integrity_check): indexes not
+  set left alone, rows growing and shrinking (splits, overflow pages), generated columns and
+  triggers (the other way), CHECKs as parameters, foreign keys, rows older than a column, STRICT,
+  UNIQUE with OR IGNORE, WAL, the first error of two.
+- Checked: the whole suite (39 test binaries), sqllogictest 622 of 622 files 0 wrong, the
+  10-minute soak (pager.rs and write.rs changed).
