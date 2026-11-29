@@ -2812,3 +2812,82 @@ was run under `php -S` on 127.0.0.1:8089 with cookie login to phai-dbserver on p
 
 - Checked: the whole suite (38 test binaries) passes. Only the server, auth and Cargo changed:
   no sqllogictest or soak needed.
+
+## 2026-11-29, end of the day: everything not done yet
+
+Asked for by the owner ("สรุปที่ยังไม่ได้ทำทั้งหมดไว้ก่อนซิ"). This is the list to start from; the
+sections above have the details. The last commit before this section is 967ad2b; nothing pushed.
+
+### Done today, in one line each
+
+- phpMyAdmin 5.2.3 works against phai-dbserver (e94c28d); TLS 1.2 / 1.3 through SChannel
+  (8436980); passwords as Argon2id on disk with caching_sha2's full authentication, RSA outside
+  TLS (967ad2b). The whole suite passes; sqllogictest 622 of 622.
+
+### Waiting on the owner (nothing decided for you)
+
+1. **docs/dialect.md**: every row is still a proposal. The open questions: text compared with
+   numbers (row 14), collation `utf8mb4_bin` until a Thai one (2), `/` giving REAL not DECIMAL
+   (4), ENUM sorting as text (8), DECIMAL told or refused (25).
+2. **docs/positioning.md**: who the first users are, and which picture of phai-sql. These decide
+   the order of what follows.
+3. **TLS on Linux / macOS**: SChannel is Windows only; OpenSSL or rustls elsewhere is a crate
+   (a download) and a choice.
+4. **Thai full-text search** needs a Thai word list (a download); and whether an index may use
+   `COLLATE THAI` (a file SQLite then can't check).
+5. **Column encryption** for AI data safety: set aside by the owner.
+6. **phpMyAdmin in Docker**, as the blueprint's stage 6 says: it was checked with the copy already
+   in `D:\DesktopServer` instead; Docker would be a download.
+
+### The server and phpMyAdmin (stages 5 and 6)
+
+- **phpMyAdmin pages still not right**: Privileges (it reads `mysql.user`, which isn't there: make
+  a read-only one from `_phai_users`); Advisor (it reads ~20 counters phai-sql doesn't keep; left
+  failing rather than made up); the structure page shows `integer` for an AUTO_INCREMENT `id`, not
+  `int`; phpMyAdmin's own configuration storage (`phpmyadmin` database) never tried.
+- **Four 1205 lock waits**, seen once during a phpMyAdmin import, cause unknown, not reproduced.
+- **Other clients**: HeidiSQL, DBeaver, phai-data's `wire.rs` (none on this computer).
+- **docs/dialect.md rows not finished**: 14 (text vs numbers), 16 (error numbers: the common
+  ones only, the rest 1105), 18 (`LAST_INSERT_ID()` after a multi-row INSERT gives the last id,
+  MySQL the first), 25 (DECIMAL), 27 (user variables: SET works, reading `@x` in a query is
+  refused), 30 (two databases in one statement). The strict-mode CHECKs (rows 1, 3, 6) exist only
+  on tables made through the server.
+- **ALTER TABLE refuses**: FIRST / AFTER, a table with triggers, a TEMPORARY table, renaming a
+  column another table's foreign key points at, FULLTEXT / SPATIAL indexes.
+- **MySQL functions missing** when a client sends them: `REPEAT()` seen today; there will be more.
+- **TLS**: no close_notify sent by the server; renegotiation and TLS 1.3 key updates end the
+  connection; no client certificates (X509 / REQUIRE SUBJECT); a PFX made by openssl.exe with a
+  non-ASCII password doesn't open (the console code page).
+- **Logins**: the RSA key is only in memory, so a client can fetch it (`--get-server-public-key`)
+  but not read it from a file (`--server-public-key-path`); key slots unlocked by the password at
+  login (blueprint "A user may have a slot") not done.
+- The server is still called a **preview** (docs/dialect.md).
+
+### The engine, against SQLite (as listed on 2026-11-28; none of these touched since)
+
+- ATTACH; EXPLAIN QUERY PLAN; ANALYZE; virtual tables (FTS5, R-Tree); triggers on WITHOUT ROWID
+  tables; ALTER TABLE on a table with triggers; window functions in compound SELECTs; VACUUM of
+  auto-vacuum, UTF-16 and encrypted files.
+- **The unix file locks** are written but have never been run (no Linux or WSL here): run
+  tests/concurrency.rs and tests/wal.rs on Linux.
+
+### Speed and numbers for the website
+
+- **Writing**: the last paired run gave 1.02 / 1.13 / 1.09 times SQLite's time (insert / update
+  / delete) with the same 8 MB cache, one run only, and SQLite's own time varies by a quarter
+  between sessions: measure best of three before docs/facts.md publishes it. UPDATE / DELETE's
+  memory (up to temp_memory) is clearly above SQLite's.
+
+### Outside this repo
+
+- Phai Studio browsing a .phdb; phai-data using phai-sql.
+
+### Next, in this order (unless the owner's answers above change it)
+
+1. phpMyAdmin's Privileges page and the `int` / `integer` display (stage 6's "no error on any
+   page", but for the Advisor).
+2. The missing MySQL functions clients send (`REPEAT` and a sweep of the common ones) and
+   dialect.md rows 18 and 27.
+3. The speed of writing, measured best of three, then docs/facts.md.
+4. The engine list above, by what users ask for first (ATTACH and EXPLAIN QUERY PLAN are the
+   commonest).
