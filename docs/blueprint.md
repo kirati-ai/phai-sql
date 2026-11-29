@@ -364,6 +364,26 @@ difference and its decision.
 
 ## Stages
 
+### Where each stage stands (2026-11-29, night)
+
+Every stage of this blueprint is done; what is left in each is in the last column. The details
+are in HANDOFF.md (its sections of the same date), the measured numbers in docs/facts.md.
+
+| Stage | State | Left |
+|---|---|---|
+| 1 Read any SQLite file | Done | nothing |
+| 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong | Phai Studio browsing a .phdb (outside this repo) |
+| 3 Writing, rollback journal | Done; spilling, the 100M-row insert within 35 MB | speed: inserts ~1.4x SQLite's time, UPDATE 2-4x (docs/update-speed.md) |
+| 4 WAL, more than one user | Done on Windows | the unix locks are written but never run (no Linux here) |
+| 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too | nothing |
+| AI agents and private data | Done: limits, safe mode, the audit log, backup_to, private columns masked, roles, the tables chosen per AI, Share a copy | field encryption with the user's key (set aside by the owner) |
+| 5 The server (MySQL's protocol) | Done: handshake, caching_sha2 (fast and full, the password a slow salted hash on disk), TLS by SChannel, COM_QUERY, prepared statements; mysqldump round trip | TLS on unix; client certificates; still called a preview |
+| 6 phpMyAdmin | Done (2026-11-29): every page, user accounts included; 5.2.3 from `D:\DesktopServer` (Docker not needed, the owner's word) | its Tracking page needs phpMyAdmin's own configuration storage (the same on MySQL) |
+| After that, when people ask | Window functions, triggers, WITH RECURSIVE, COLLATE THAI (in queries) done | Thai word splitting for full-text search (a word list: a download), an index on COLLATE THAI (the owner's call), a bytecode executor if needed |
+
+The order after this depends on docs/positioning.md's open questions (who first, which picture
+of phai-sql).
+
 Each stage works on its own and is used before the next starts. The rules for large tables
 apply from the stage that brings each part: streaming and the cache budget from stage 1; spilling
 sorts, the planner's indexes and keyset paging from stage 2; fast loading and bottom-up
@@ -443,7 +463,7 @@ Done when:
 
 Safe when: the crash test of stage 3 passes in WAL mode, with stops during checkpoints too.
 
-### Stage 4.5: encryption (2026-11-27: the page codec checked against SQLCipher 4.6.1 both ways, key slots, re-key; encrypting an existing file and the encrypted crash test left, see HANDOFF.md)
+### Stage 4.5: encryption (2026-11-27: the page codec checked against SQLCipher 4.6.1 both ways, key slots, re-key; encrypting an existing file and the encrypted crash test done 2026-11-28, see HANDOFF.md)
 
 The SQLCipher 4 page codec, in `crypt.rs`:
 - AES-256-CBC for each page, with a random IV
@@ -582,7 +602,8 @@ All of this works with no error on any page.
 - `WITH RECURSIVE` (done 2026-11-28)
 - A Thai collation (`THAI`, dictionary order with leading vowels). Files whose indexes use it
   can't be written by other SQLite tools, so it is only ever used when asked for, and the reason
-  is shown when it is chosen.
+  is shown when it is chosen. (Done 2026-11-29 for queries, `COLLATE THAI`; refused in a stored
+  table or index until the owner decides.)
 - Full-text search that splits Thai words
 - The bytecode executor, if the iterators are too slow
 
