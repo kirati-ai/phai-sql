@@ -248,6 +248,26 @@ pub(crate) fn mysql_view(v: &crate::schema::View) -> Result<String> {
     Ok(format!("CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW {} AS {}", bq(&v.name), expr_text(body.trim())?))
 }
 
+/// A column's type in MySQL's form, as SHOW CREATE TABLE, SHOW COLUMNS and information_schema
+/// all give it: an ENUM made by the server from its CHECK of the values, `int` for the INTEGER
+/// rowid column (made from `int ... AUTO_INCREMENT`), `longblob` for no type at all.
+pub(crate) fn column_type(t: &Table, i: usize, checks: &[(String, Option<String>)]) -> Result<String> {
+    let c = &t.columns[i];
+    let enum_check = checks.iter().find(|(_, name)| name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&format!("phai_enum_{}", c.name))));
+    Ok(if let Some((expr, _)) = enum_check {
+        let up = expr.to_ascii_uppercase();
+        let at = up.find(" IN ").ok_or_else(|| Error::Sql(format!("the ENUM of {}", c.name)))?;
+        let list = expr[at + 4..].trim();
+        format!("enum{}", expr_text(list)?)
+    } else if Some(i) == t.rowid_alias && c.decl_type.eq_ignore_ascii_case("INTEGER") {
+        "int".to_string()
+    } else if c.decl_type.trim().is_empty() {
+        "longblob".to_string()
+    } else {
+        c.decl_type.to_ascii_lowercase()
+    })
+}
+
 /// The table's CREATE TABLE in MySQL's form.
 pub(crate) fn mysql_create(db: &Database, t: &Table) -> Result<String> {
     let toks = tokenize(&t.sql)?;
@@ -256,20 +276,7 @@ pub(crate) fn mysql_create(db: &Database, t: &Table) -> Result<String> {
     let mut lines = Vec::new();
     for (i, c) in t.columns.iter().enumerate() {
         let mut s = format!("  {} ", bq(&c.name));
-        // An ENUM made by the server: its CHECK of the values, given back as the type.
-        let enum_check = checks.iter().find(|(_, name)| name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&format!("phai_enum_{}", c.name))));
-        let ty = if let Some((expr, _)) = enum_check {
-            let up = expr.to_ascii_uppercase();
-            let at = up.find(" IN ").ok_or_else(|| Error::Sql(format!("the ENUM of {}", c.name)))?;
-            let list = expr[at + 4..].trim();
-            format!("enum{}", expr_text(list)?)
-        } else if Some(i) == t.rowid_alias && c.decl_type.eq_ignore_ascii_case("INTEGER") {
-            "int".to_string()
-        } else if c.decl_type.trim().is_empty() {
-            "longblob".to_string()
-        } else {
-            c.decl_type.to_ascii_lowercase()
-        };
+        let ty = column_type(t, i, &checks)?;
         s.push_str(&ty);
         if let (Some(g), Some(e)) = (c.generated, c.generated_expr.as_deref()) {
             s.push_str(&format!(" GENERATED ALWAYS AS ({}) {}", expr_text(e)?, if g == crate::schema::Generated::Stored { "STORED" } else { "VIRTUAL" }));

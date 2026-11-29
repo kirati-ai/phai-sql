@@ -2228,6 +2228,7 @@ impl<'d> Runner<'d> {
         for lv in &c.levels {
             subs.push(match &lv.src {
                 Src::Sub(p) => {
+                    crate::counters::add(&crate::counters::TMP_TABLES, 1);
                     let mut rows = Vec::new();
                     self.run_select(p, outer, params, &mut |r| {
                         rows.push(r);
@@ -2238,6 +2239,7 @@ impl<'d> Runner<'d> {
                 Src::Rec(rp) => Some(Rc::new(self.recursive(rp, outer, params)?)),
                 Src::Queue(q) => Some(q.borrow().clone()),
                 Src::Win(p, wins) => {
+                    crate::counters::add(&crate::counters::TMP_TABLES, 1);
                     let mut rows = Vec::new();
                     self.run_select(p, outer, params, &mut |r| {
                         rows.push(r);
@@ -2707,7 +2709,11 @@ impl<'d> Runner<'d> {
                             (!all && more).then_some(mask)
                         })();
                         let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
+                        crate::counters::add(&crate::counters::FULL_SCANS, 1);
+                        crate::counters::add(if lv.offset == 0 { &crate::counters::FIRST_SCANS } else { &crate::counters::FULL_JOINS }, 1);
+                        let mut scanned = Scanned(0);
                         while let Some((rowid, payload)) = scan.next_row()? {
+                            scanned.0 += 1;
                             if let Some(last) = last_pre {
                                 let mut pass = true;
                                 record::each_raw(payload, |k, v| {
@@ -2757,8 +2763,12 @@ impl<'d> Runner<'d> {
                         }
                     }
                     Access::Scan => {
+                        crate::counters::add(&crate::counters::FULL_SCANS, 1);
+                        crate::counters::add(if lv.offset == 0 { &crate::counters::FIRST_SCANS } else { &crate::counters::FULL_JOINS }, 1);
+                        let mut scanned = Scanned(0);
                         for e in Scan::new(self.db.pager_for(t.temp), usable, t.root, t.without_rowid) {
                             let e = e?;
+                            scanned.0 += 1;
                             fill(e.rowid, &e.payload, row)?;
                             if !each(row, &mut matched)? {
                                 return Ok(false);
@@ -3231,7 +3241,18 @@ fn arith(op: BinOp, x: Value, y: Value) -> Value {
     }
 }
 
+/// Rows read by a full scan, added to the count when the scan ends (however it ends).
+struct Scanned(u64);
+
+impl Drop for Scanned {
+    fn drop(&mut self) {
+        crate::counters::add(&crate::counters::ROWS_SCANNED, self.0);
+    }
+}
+
 fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], spec: &[SortSpec]) {
+    crate::counters::add(&crate::counters::SORTS, 1);
+    crate::counters::add(&crate::counters::SORT_ROWS, rows.len() as u64);
     rows.sort_by(|(a, _), (b, _)| cmp_keys(a, b, spec));
 }
 

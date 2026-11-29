@@ -50,7 +50,12 @@ INSERT INTO COLLATIONS VALUES ('utf8mb4_bin', 'utf8mb4', 46, 'Yes', 'Yes', 1, 'N
 fn types(decl: &str) -> (String, String, Option<i64>) {
     let full = if decl.trim().is_empty() { "blob".to_string() } else { decl.trim().to_ascii_lowercase() };
     let base = full.split(|c: char| c == '(' || c.is_whitespace()).next().unwrap_or("").to_string();
-    let len = full.split_once('(').and_then(|(_, r)| r.split(|c| c == ')' || c == ',').next()).and_then(|n| n.trim().parse().ok());
+    // An ENUM's length is its longest value's, as MySQL gives it.
+    let len = if base == "enum" {
+        full.split_once('(').map(|(_, r)| r.trim_end_matches(')').split(',').map(|v| v.trim().trim_matches('\'').replace("''", "'").chars().count() as i64).max().unwrap_or(0))
+    } else {
+        full.split_once('(').and_then(|(_, r)| r.split(|c| c == ')' || c == ',').next()).and_then(|n| n.trim().parse().ok())
+    };
     (base, full, len)
 }
 
@@ -70,9 +75,10 @@ fn add_schema(info: &Database, name: &str, db: &Database) -> Result<()> {
         let auto = t.sql.to_ascii_uppercase().contains("AUTOINCREMENT");
         ins("TABLES", vec![text("def"), text(name), text(&t.name), text("BASE TABLE"), text("InnoDB"), Value::Integer(10), text("Dynamic"), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, text("utf8mb4_bin"), Value::Null, text(""), text("")])?;
         let own: Vec<_> = indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name)).collect();
+        let checks = crate::sql::dml::checks_named(&t.sql);
         let unique_first = |col: &str, unique: bool| own.iter().any(|ix| ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().contains("UNIQUE")) == unique && ix.columns.as_ref().and_then(|c| c.first()).is_some_and(|c| c.name.eq_ignore_ascii_case(col)));
         for (i, c) in t.columns.iter().enumerate() {
-            let (base, full, len) = types(&c.decl_type);
+            let (base, full, len) = types(&super::showcreate::column_type(t, i, &checks)?);
             let pk = c.primary_key || t.primary_key.iter().any(|p| p.eq_ignore_ascii_case(&c.name));
             let key = if pk { "PRI" } else if unique_first(&c.name, true) { "UNI" } else if unique_first(&c.name, false) { "MUL" } else { "" };
             let extra = if Some(i) == t.rowid_alias && auto { "auto_increment" } else { "" };
@@ -163,6 +169,50 @@ fn add_schema(info: &Database, name: &str, db: &Database) -> Result<()> {
 /// management through SQL: CREATE USER, GRANT), an AI or a guest SELECT.
 const OWNER_PRIVILEGES: [&str; 14] = ["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "REFERENCES", "INDEX", "ALTER", "CREATE TEMPORARY TABLES", "LOCK TABLES", "CREATE VIEW", "SHOW VIEW", "TRIGGER"];
 
+/// The `mysql` schema's tables about users and their rights (MySQL 8.0's columns, from its manual),
+/// for an owner to read: the users of `_users.phdb`, what each may do here. Named `mysql_user` and
+/// so on; the session turns `mysql.user` into that name. Nothing can be written to them: users are
+/// made with `phai-dbserver --set-password` / `--grant`.
+const PRIVS: [&str; 31] = ["Select", "Insert", "Update", "Delete", "Create", "Drop", "Reload", "Shutdown", "Process", "File", "Grant", "References", "Index", "Alter", "Show_db", "Super", "Create_tmp_table", "Lock_tables", "Execute", "Repl_slave", "Repl_client", "Create_view", "Show_view", "Create_routine", "Alter_routine", "Create_user", "Event", "Trigger", "Create_tablespace", "Create_role", "Drop_role"];
+
+/// What an owner may do here, as `mysql.user`'s privilege columns name it (the same set as
+/// USER_PRIVILEGES, and Show_db: an owner sees every database).
+/// And Create_user and Grant: an owner manages the users through SQL (users.rs).
+const OWNER_PRIVS: [&str; 17] = ["Select", "Insert", "Update", "Delete", "Create", "Drop", "References", "Index", "Alter", "Show_db", "Create_tmp_table", "Lock_tables", "Create_view", "Show_view", "Trigger", "Create_user", "Grant"];
+
+const DB_PRIVS: [&str; 19] = ["Select", "Insert", "Update", "Delete", "Create", "Drop", "Grant", "References", "Index", "Alter", "Create_tmp_table", "Lock_tables", "Create_view", "Show_view", "Create_routine", "Alter_routine", "Execute", "Event", "Trigger"];
+
+fn add_mysql(info: &Database, dir: &Path) -> Result<()> {
+    // Typed as their values are here (a right is 'Y' or 'N'), so SHOW COLUMNS describes them.
+    let privs: Vec<String> = PRIVS.iter().map(|p| format!("{p}_priv char(1)")).collect();
+    let db_privs: Vec<String> = DB_PRIVS.iter().map(|p| format!("{p}_priv char(1)")).collect();
+    info.execute(&format!("CREATE TABLE mysql_user(Host char(255), User char(32), {}, ssl_type text, ssl_cipher blob, x509_issuer blob, x509_subject blob, max_questions int, max_updates int, max_connections int, max_user_connections int, plugin char(64), authentication_string text, password_expired char(1), password_last_changed text, password_lifetime int, account_locked char(1), Password_reuse_history int, Password_reuse_time int, Password_require_current char(1), User_attributes text)", privs.join(", ")), &[])?;
+    info.execute(&format!("CREATE TABLE mysql_db(Host char(255), Db char(64), User char(32), {})", db_privs.join(", ")), &[])?;
+    info.execute("CREATE TABLE mysql_tables_priv(Host char(255), Db char(64), User char(32), Table_name char(64), Grantor varchar(288), Timestamp text, Table_priv text, Column_priv text)", &[])?;
+    info.execute("CREATE TABLE mysql_columns_priv(Host char(255), Db char(64), User char(32), Table_name char(64), Column_name char(64), Timestamp text, Column_priv text)", &[])?;
+    info.execute("CREATE TABLE mysql_procs_priv(Host char(255), Db char(64), User char(32), Routine_name char(64), Routine_type text, Grantor varchar(288), Proc_priv text, Timestamp text)", &[])?;
+    info.execute("CREATE TABLE mysql_proxies_priv(Host char(255), User char(32), Proxied_host char(255), Proxied_user char(32), With_grant int, Grantor varchar(288), Timestamp text)", &[])?;
+    info.execute("CREATE TABLE mysql_role_edges(FROM_HOST char(255), FROM_USER char(32), TO_HOST char(255), TO_USER char(32), WITH_ADMIN_OPTION char(1))", &[])?;
+    info.execute("CREATE TABLE mysql_default_roles(HOST char(255), USER char(32), DEFAULT_ROLE_HOST char(255), DEFAULT_ROLE_USER char(32))", &[])?;
+    info.execute("CREATE TABLE mysql_global_grants(USER char(32), HOST char(255), PRIV char(32), WITH_GRANT_OPTION char(1))", &[])?;
+    info.execute("CREATE TABLE mysql_password_history(Host char(255), User char(32), Password_timestamp text, Password text)", &[])?;
+    let marks = (0..PRIVS.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
+    // Host '%': a user here isn't tied to a host (users.rs).
+    let insert = format!("INSERT INTO mysql_user VALUES ('%', ?1, {marks}, '', '', '', '', 0, 0, 0, 0, 'caching_sha2_password', ?2, 'N', NULL, NULL, 'N', NULL, NULL, NULL, NULL)");
+    for (name, role) in super::auth::all_users(dir)? {
+        let owner = role == super::auth::UserRole::Owner;
+        let mut params = vec![Value::Text(name), Value::Text("(set: kept as a slow salted hash, not shown)".into())];
+        for p in PRIVS {
+            params.push(Value::Text(if owner && OWNER_PRIVS.contains(&p) { "Y" } else { "N" }.into()));
+        }
+        info.execute(&insert, &params)?;
+    }
+    for (user, db, table) in super::auth::all_grants(dir)? {
+        info.execute("INSERT INTO mysql_tables_priv VALUES ('%', ?1, ?2, ?3, '', NULL, 'Select', '')", &[Value::Text(db), Value::Text(user), Value::Text(table)])?;
+    }
+    Ok(())
+}
+
 /// information_schema for the served folder (each `.phdb`, the private ones aside), as `user`
 /// sees it.
 pub(crate) fn build(dir: &Path, user: &str, owner: bool) -> Result<Database> {
@@ -170,7 +220,10 @@ pub(crate) fn build(dir: &Path, user: &str, owner: bool) -> Result<Database> {
     info.execute(TABLES, &[])?;
     let grantee = format!("'{}'@'localhost'", user.replace('\'', "''"));
     for p in OWNER_PRIVILEGES.iter().take(if owner { OWNER_PRIVILEGES.len() } else { 1 }) {
-        info.execute("INSERT INTO USER_PRIVILEGES VALUES (?1, 'def', ?2, 'NO')", &[Value::Text(grantee.clone()), Value::Text(p.to_string())])?;
+        info.execute("INSERT INTO USER_PRIVILEGES VALUES (?1, 'def', ?2, ?3)", &[Value::Text(grantee.clone()), Value::Text(p.to_string()), Value::Text(if owner { "YES" } else { "NO" }.into())])?;
+    }
+    if owner {
+        info.execute("INSERT INTO USER_PRIVILEGES VALUES (?1, 'def', 'CREATE USER', 'YES')", &[Value::Text(grantee.clone())])?;
     }
     let mut names: Vec<String> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".phdb")).map(str::to_string)).filter(|n| !n.starts_with('_')).collect();
     names.sort();
@@ -180,6 +233,9 @@ pub(crate) fn build(dir: &Path, user: &str, owner: bool) -> Result<Database> {
         if let Ok(db) = Database::open(dir.join(format!("{n}.phdb"))) {
             add_schema(&info, &n, &db)?;
         }
+    }
+    if owner {
+        add_mysql(&info, dir)?;
     }
     Ok(info)
 }

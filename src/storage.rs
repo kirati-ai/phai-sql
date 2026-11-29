@@ -273,44 +273,53 @@ impl Storage for FileStorage {
 
     #[cfg(windows)]
     fn lock(&self, level: Lock) -> io::Result<bool> {
-        let f = &self.file;
-        if self.lock.get() == Lock::None && level >= Lock::Shared {
-            // SHARED: through PENDING, so a writer waiting for EXCLUSIVE keeps new readers out.
-            if !win_lock(f, PENDING_BYTE, 1, true) {
-                return Ok(false);
-            }
-            let ok = win_lock(f, SHARED_FIRST, SHARED_SIZE, false);
-            win_unlock(f, PENDING_BYTE, 1);
-            if !ok {
-                return Ok(false);
-            }
-            self.lock.set(Lock::Shared);
-        }
-        if self.lock.get() == Lock::Shared && level >= Lock::Reserved {
-            if !win_lock(f, RESERVED_BYTE, 1, true) {
-                return Ok(false);
-            }
-            self.lock.set(Lock::Reserved);
-        }
-        if self.lock.get() == Lock::Reserved && level == Lock::Exclusive {
-            if !self.pending.get() {
+        // Each lock taken at a higher level counts (Table_locks_immediate, with the waits).
+        let before = self.lock.get();
+        let r = (|| -> io::Result<bool> {
+            let f = &self.file;
+            if self.lock.get() == Lock::None && level >= Lock::Shared {
+                // SHARED: through PENDING, so a writer waiting for EXCLUSIVE keeps new readers out.
                 if !win_lock(f, PENDING_BYTE, 1, true) {
                     return Ok(false);
                 }
-                self.pending.set(true);
-            }
-            // Trade the shared hold for the whole range, exclusive; if readers are still there,
-            // take the shared one back and try again later (PENDING stays, new readers wait).
-            win_unlock(f, SHARED_FIRST, SHARED_SIZE);
-            if !win_lock(f, SHARED_FIRST, SHARED_SIZE, true) {
-                if !win_lock(f, SHARED_FIRST, SHARED_SIZE, false) {
-                    return Err(io::Error::other("lost the shared lock"));
+                let ok = win_lock(f, SHARED_FIRST, SHARED_SIZE, false);
+                win_unlock(f, PENDING_BYTE, 1);
+                if !ok {
+                    return Ok(false);
                 }
-                return Ok(false);
+                self.lock.set(Lock::Shared);
             }
-            self.lock.set(Lock::Exclusive);
+            if self.lock.get() == Lock::Shared && level >= Lock::Reserved {
+                if !win_lock(f, RESERVED_BYTE, 1, true) {
+                    return Ok(false);
+                }
+                self.lock.set(Lock::Reserved);
+            }
+            if self.lock.get() == Lock::Reserved && level == Lock::Exclusive {
+                if !self.pending.get() {
+                    if !win_lock(f, PENDING_BYTE, 1, true) {
+                        return Ok(false);
+                    }
+                    self.pending.set(true);
+                }
+                // Trade the shared hold for the whole range, exclusive; if readers are still there,
+                // take the shared one back and try again later (PENDING stays, new readers wait).
+                win_unlock(f, SHARED_FIRST, SHARED_SIZE);
+                if !win_lock(f, SHARED_FIRST, SHARED_SIZE, true) {
+                    if !win_lock(f, SHARED_FIRST, SHARED_SIZE, false) {
+                        return Err(io::Error::other("lost the shared lock"));
+                    }
+                    return Ok(false);
+                }
+                self.lock.set(Lock::Exclusive);
+            }
+            Ok(true)
+
+        })();
+        if matches!(r, Ok(true)) && level > before {
+            crate::counters::add(&crate::counters::LOCKS_TAKEN, 1);
         }
-        Ok(true)
+        r
     }
 
     #[cfg(windows)]
@@ -346,37 +355,46 @@ impl Storage for FileStorage {
     /// still there.
     #[cfg(unix)]
     fn lock(&self, level: Lock) -> io::Result<bool> {
-        let f = &self.file;
-        if self.lock.get() == Lock::None && level >= Lock::Shared {
-            if !unix_lock(f, PENDING_BYTE, 1, Fl::Read) {
-                return Ok(false);
-            }
-            let ok = unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Read);
-            unix_lock(f, PENDING_BYTE, 1, Fl::Unlock);
-            if !ok {
-                return Ok(false);
-            }
-            self.lock.set(Lock::Shared);
-        }
-        if self.lock.get() == Lock::Shared && level >= Lock::Reserved {
-            if !unix_lock(f, RESERVED_BYTE, 1, Fl::Write) {
-                return Ok(false);
-            }
-            self.lock.set(Lock::Reserved);
-        }
-        if self.lock.get() == Lock::Reserved && level == Lock::Exclusive {
-            if !self.pending.get() {
-                if !unix_lock(f, PENDING_BYTE, 1, Fl::Write) {
+        // Each lock taken at a higher level counts (Table_locks_immediate, with the waits).
+        let before = self.lock.get();
+        let r = (|| -> io::Result<bool> {
+            let f = &self.file;
+            if self.lock.get() == Lock::None && level >= Lock::Shared {
+                if !unix_lock(f, PENDING_BYTE, 1, Fl::Read) {
                     return Ok(false);
                 }
-                self.pending.set(true);
+                let ok = unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Read);
+                unix_lock(f, PENDING_BYTE, 1, Fl::Unlock);
+                if !ok {
+                    return Ok(false);
+                }
+                self.lock.set(Lock::Shared);
             }
-            if !unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Write) {
-                return Ok(false);
+            if self.lock.get() == Lock::Shared && level >= Lock::Reserved {
+                if !unix_lock(f, RESERVED_BYTE, 1, Fl::Write) {
+                    return Ok(false);
+                }
+                self.lock.set(Lock::Reserved);
             }
-            self.lock.set(Lock::Exclusive);
+            if self.lock.get() == Lock::Reserved && level == Lock::Exclusive {
+                if !self.pending.get() {
+                    if !unix_lock(f, PENDING_BYTE, 1, Fl::Write) {
+                        return Ok(false);
+                    }
+                    self.pending.set(true);
+                }
+                if !unix_lock(f, SHARED_FIRST, SHARED_SIZE, Fl::Write) {
+                    return Ok(false);
+                }
+                self.lock.set(Lock::Exclusive);
+            }
+            Ok(true)
+
+        })();
+        if matches!(r, Ok(true)) && level > before {
+            crate::counters::add(&crate::counters::LOCKS_TAKEN, 1);
         }
-        Ok(true)
+        r
     }
 
     #[cfg(unix)]

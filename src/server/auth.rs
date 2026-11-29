@@ -250,6 +250,76 @@ pub(crate) fn lookup(dir: &Path, user: &str) -> Result<Option<(Vec<u8>, UserRole
     }))
 }
 
+/// A user gone, with its grants (true: it was there).
+pub(crate) fn delete_user(dir: &Path, user: &str) -> Result<bool> {
+    let path = dir.join(USERS_FILE);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let d = Database::open_writable(&path)?;
+    let n = d.execute("DELETE FROM users WHERE name = ?1", &[Value::Text(user.to_string())])?;
+    if d.table("grants").is_some() {
+        d.execute("DELETE FROM grants WHERE user = ?1", &[Value::Text(user.to_string())])?;
+    }
+    Ok(n > 0)
+}
+
+/// A user's role changed (an owner's grants of tables don't matter: an owner reads them all).
+pub(crate) fn set_role(dir: &Path, user: &str, role: UserRole) -> Result<()> {
+    let d = Database::open_writable(dir.join(USERS_FILE))?;
+    d.execute("UPDATE users SET role = ?1 WHERE name = ?2", &[Value::Text(role.name().to_string()), Value::Text(user.to_string())])?;
+    Ok(())
+}
+
+/// A table no longer granted to `user` (true: it was).
+pub(crate) fn revoke(dir: &Path, user: &str, db: &str, table: &str) -> Result<bool> {
+    let d = Database::open_writable(dir.join(USERS_FILE))?;
+    if d.table("grants").is_none() {
+        return Ok(false);
+    }
+    Ok(d.execute("DELETE FROM grants WHERE user = ?1 AND db = ?2 AND tbl = ?3", &[Value::Text(user.to_string()), Value::Text(db.to_string()), Value::Text(table.to_string())])? > 0)
+}
+
+/// Every table granted to `user` taken back.
+pub(crate) fn revoke_all(dir: &Path, user: &str) -> Result<()> {
+    let d = Database::open_writable(dir.join(USERS_FILE))?;
+    if d.table("grants").is_some() {
+        d.execute("DELETE FROM grants WHERE user = ?1", &[Value::Text(user.to_string())])?;
+    }
+    Ok(())
+}
+
+/// Every user and role, by name.
+pub(crate) fn all_users(dir: &Path) -> Result<Vec<(String, UserRole)>> {
+    let path = dir.join(USERS_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let db = Database::open(&path)?;
+    let Some(t) = db.table("users") else { return Ok(Vec::new()) };
+    let sql = if t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("role")) { "SELECT name, role FROM users ORDER BY name" } else { "SELECT name, 'owner' FROM users ORDER BY name" };
+    Ok(db.query(sql, &[])?.rows.into_iter().filter_map(|row| match (&row[0], &row[1]) {
+        (Value::Text(n), Value::Text(r)) => Some((n.clone(), UserRole::parse(r).unwrap_or(UserRole::Guest))),
+        _ => None,
+    }).collect())
+}
+
+/// Every table granted to an `ai` or `guest` user: (user, database, table).
+pub(crate) fn all_grants(dir: &Path) -> Result<Vec<(String, String, String)>> {
+    let path = dir.join(USERS_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let d = Database::open(&path)?;
+    if d.table("grants").is_none() {
+        return Ok(Vec::new());
+    }
+    Ok(d.query("SELECT user, db, tbl FROM grants ORDER BY user, db, tbl", &[])?.rows.into_iter().filter_map(|row| match (&row[0], &row[1], &row[2]) {
+        (Value::Text(u), Value::Text(d), Value::Text(t)) => Some((u.clone(), d.clone(), t.clone())),
+        _ => None,
+    }).collect())
+}
+
 /// Lets an `ai` or `guest` user read a table (or view) of a database. Such a user reads only the
 /// tables granted: none until one is.
 pub fn grant(dir: &Path, user: &str, db: &str, table: &str) -> Result<()> {

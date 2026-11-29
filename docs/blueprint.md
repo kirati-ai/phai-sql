@@ -562,7 +562,7 @@ What MySQL tools expect to find:
 - `@@version` and the variables phpMyAdmin reads
 - `SET NAMES`
 
-The version string names the engine (`8.0.0-phai-sql-0.1`), and the guide never calls it
+The version string names the engine (`8.0.27-phai-sql-0.1`: clients choose their syntax by the number, and 8.0.27 is the MySQL whose clients the tests use), and the guide never calls it
 MySQL.
 
 Done when: phpMyAdmin 5.2 in Docker, logged in to phai-dbserver, can:

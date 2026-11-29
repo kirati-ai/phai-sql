@@ -18,6 +18,7 @@
 
 mod alter;
 mod auth;
+mod users;
 #[cfg(windows)]
 pub mod tls;
 mod groupby;
@@ -49,6 +50,34 @@ pub(crate) mod stats {
     pub(crate) static QUESTIONS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static BYTES_RECEIVED: AtomicU64 = AtomicU64::new(0);
     pub(crate) static BYTES_SENT: AtomicU64 = AtomicU64::new(0);
+    /// SELECT statements run (Com_select).
+    pub(crate) static COM_SELECT: AtomicU64 = AtomicU64::new(0);
+    /// Statements that took longer than long_query_time (Slow_queries).
+    pub(crate) static SLOW_QUERIES: AtomicU64 = AtomicU64::new(0);
+    /// Connection threads that took longer than slow_launch_time to start (Slow_launch_threads).
+    pub(crate) static SLOW_LAUNCHES: AtomicU64 = AtomicU64::new(0);
+    /// slow_launch_time, in seconds.
+    pub(crate) const SLOW_LAUNCH_SECS: u64 = 2;
+    /// Database files opened by sessions (Opened_tables), and open now (Open_files).
+    pub(crate) static OPENED: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static OPEN_FILES: AtomicU64 = AtomicU64::new(0);
+
+    /// A database file a session holds open: counted while it lives.
+    pub(crate) struct OpenFile;
+
+    impl OpenFile {
+        pub(crate) fn new() -> OpenFile {
+            add(&OPENED, 1);
+            add(&OPEN_FILES, 1);
+            OpenFile
+        }
+    }
+
+    impl Drop for OpenFile {
+        fn drop(&mut self) {
+            OPEN_FILES.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
     pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
 
     pub(crate) fn add(c: &AtomicU64, n: u64) {
@@ -65,7 +94,10 @@ pub(crate) mod stats {
 }
 
 /// The version string clients see: it names the engine, and the guide never calls it MySQL.
-pub const VERSION: &str = "8.0.0-phai-sql-0.1";
+/// 8.0.27: the MySQL 8.0 whose clients (mysql, mysqldump) the tests run with. A client picks its
+/// syntax by this number (phpMyAdmin's CREATE USER ... IDENTIFIED WITH ... BY needs 8.0.11 or
+/// later; below it, it falls back to PASSWORD(), which 8.0 has no more).
+pub const VERSION: &str = "8.0.27-phai-sql-0.1";
 
 /// How a server runs.
 #[derive(Clone, Debug)]
@@ -145,7 +177,11 @@ impl Server {
             let now = stats::get(&stats::OPEN) + 1;
             stats::OPEN.store(now, Ordering::Relaxed);
             stats::MAX_OPEN.fetch_max(now, Ordering::Relaxed);
+            let asked = std::time::Instant::now();
             std::thread::spawn(move || {
+                if asked.elapsed().as_secs() >= stats::SLOW_LAUNCH_SECS {
+                    stats::add(&stats::SLOW_LAUNCHES, 1);
+                }
                 let _ = session::serve(stream, &cfg, id);
                 open.fetch_sub(1, Ordering::SeqCst);
                 stats::OPEN.fetch_sub(1, Ordering::Relaxed);

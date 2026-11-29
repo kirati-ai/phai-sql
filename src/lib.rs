@@ -15,6 +15,7 @@
 //! # Ok::<(), phai_sql::Error>(())
 //! ```
 
+mod counters;
 mod database;
 mod error;
 mod keyslots;

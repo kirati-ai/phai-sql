@@ -265,6 +265,10 @@ fn word(s: &str) -> Tok {
     Tok { k: K::Word, t: s.to_string() }
 }
 
+fn space() -> Tok {
+    Tok { k: K::Space, t: " ".into() }
+}
+
 fn punct(s: &str) -> Tok {
     Tok { k: K::Punct, t: s.to_string() }
 }
@@ -341,11 +345,50 @@ pub(crate) fn strip_current_db(mut t: Vec<Tok>, db: Option<&str>) -> Vec<Tok> {
     t
 }
 
+/// MySQL's compound SELECT with its parts in parentheses (`(SELECT ...) UNION (SELECT ...)
+/// ORDER BY ...`), which SQLite's grammar doesn't take: each part becomes `SELECT * FROM (SELECT
+/// ...)`, the same rows.
+fn compound_parts(t: &mut Vec<Tok>) -> Result<()> {
+    let mut i = 0;
+    let mut depth = 0i32;
+    // The last solid word at the top level: a part may start the statement or follow
+    // UNION / INTERSECT / EXCEPT [ALL | DISTINCT].
+    let mut after_op = true;
+    while i < t.len() {
+        if t[i].k == K::Space {
+            i += 1;
+            continue;
+        }
+        if depth == 0 && t[i].t == "(" && after_op {
+            let close = close_of(t, i)?;
+            let inner = next_solid(t, i + 1).map(|j| t[j].t.to_ascii_uppercase()).unwrap_or_default();
+            if (inner == "SELECT" || inner == "WITH") && close > i {
+                t.splice(i..i, [word("SELECT"), space(), word("*"), space(), word("FROM"), space()]);
+                i = close + 6 + 1;
+                after_op = false;
+                continue;
+            }
+        }
+        if t[i].t == "(" {
+            depth += 1;
+        } else if t[i].t == ")" {
+            depth -= 1;
+        }
+        if depth == 0 {
+            let u = t[i].t.to_ascii_uppercase();
+            after_op = t[i].k == K::Word && matches!(u.as_str(), "UNION" | "INTERSECT" | "EXCEPT" | "ALL" | "DISTINCT") && (after_op || matches!(u.as_str(), "UNION" | "INTERSECT" | "EXCEPT"));
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
     let toks = strip_current_db(toks, cx.db);
     let w0 = toks.iter().find(|t| t.k != K::Space).map(|t| t.t.to_ascii_uppercase()).unwrap_or_default();
     let cx = &Ctx { write: matches!(w0.as_str(), "INSERT" | "UPDATE" | "REPLACE"), ..*cx };
     let mut t = expressions(toks, cx)?;
+    compound_parts(&mut t)?;
     let w = words(&t);
     let first = |n: usize| w.get(n).map(String::as_str).unwrap_or("");
     // START TRANSACTION [READ WRITE | READ ONLY | WITH CONSISTENT SNAPSHOT], BEGIN WORK.
@@ -467,6 +510,35 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                     r.push(punct(")"));
                     t.splice(i..=close, r);
                     continue;
+                }
+            }
+        }
+        // A character set introducer before a string (`_utf8mb4'x'`, `_latin1 ''`, `_binary 'x'`):
+        // utf8 ones dropped; latin1 / ascii dropped when the string is ASCII (the same bytes),
+        // refused otherwise; _binary makes the string's bytes a BLOB, as MySQL's binary string.
+        if t[i].k == K::Word && t[i].t.starts_with('_') {
+            if let Some(v) = next_solid(&t, i + 1).filter(|&j| t[j].k == K::Str) {
+                let cs = t[i].t[1..].to_ascii_lowercase();
+                match cs.as_str() {
+                    "utf8" | "utf8mb4" | "utf8mb3" => {
+                        t.drain(i..v);
+                        continue;
+                    }
+                    "latin1" | "ascii" => {
+                        if !t[v].t.is_ascii() {
+                            return Err(unsupported(format!("a _{cs} string with characters past ASCII (only utf8mb4)")));
+                        }
+                        t.drain(i..v);
+                        continue;
+                    }
+                    "binary" => {
+                        let inner = t[v].t[1..t[v].t.len() - 1].replace("''", "'");
+                        let hex: String = inner.bytes().map(|b| format!("{b:02x}")).collect();
+                        t[v] = word(&format!("x'{hex}'"));
+                        t.drain(i..v);
+                        continue;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -1074,6 +1146,11 @@ y', "col`1" FROM "t""#]);
         assert_eq!(tr("INSERT IGNORE INTO t VALUES (1)"), ["INSERT OR IGNORE INTO t VALUES (1)"]);
         assert_eq!(tr("INSERT INTO t(a, b) VALUES (1, 2) ON DUPLICATE KEY UPDATE b = VALUES(b) + 1"), ["INSERT INTO t(a, b) VALUES (1, 2) ON CONFLICT DO UPDATE SET b = excluded.b + 1"]);
         assert_eq!(tr("SELECT shop.t.a, `shop`.`t`.b FROM `shop`.`t` JOIN other.u ON 1"), [r#"SELECT t.a, "t".b FROM "t" JOIN other.u ON 1"#]);
+        assert_eq!(tr("SELECT _utf8mb4'ก', _latin1 '', _binary 'ab', x = _latin1'a'"), ["SELECT 'ก', '', x'6162', x = 'a'"]);
+        let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
+        assert!(translate(split(tokens("SELECT _latin1 'ก'").unwrap()).remove(0), &cx).is_err());
+        assert_eq!(tr("(SELECT a FROM t) UNION (SELECT b FROM u) ORDER BY a"), ["SELECT * FROM (SELECT a FROM t) UNION SELECT * FROM (SELECT b FROM u) ORDER BY a"]);
+        assert_eq!(tr("SELECT (SELECT 1) UNION ALL (SELECT 2)"), ["SELECT (SELECT 1) UNION ALL SELECT * FROM (SELECT 2)"]);
         assert_eq!(tr("TRUNCATE TABLE `t`"), [r#"DELETE FROM "t""#, "DELETE FROM sqlite_sequence WHERE name = 't'"]);
         assert_eq!(tr("CREATE TRIGGER x AFTER INSERT ON t FOR EACH ROW BEGIN UPDATE u SET n = n + 1; END; SELECT 1").len(), 2);
     }

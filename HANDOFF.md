@@ -2997,3 +2997,66 @@ the website yet.
 
 - balance as SQLite's editPage (the owner's word): the pages a balance spreads cells over edited
   in place, the cells that stay not copied. First: time balance's parts.
+
+## 2026-11-29, night: stage 6 done: every phpMyAdmin page, user accounts included
+
+The owner: "ทำด่านที่ 6 ให้จบเลย". The blueprint's "done when" was met but for "no error on any
+page": the Privileges page (it reads `mysql.user`) and the Advisor (it reads ~20 counters).
+
+### What was done, as MySQL does it
+
+- **The `mysql` schema, read-only, from phai-sql's own users** (infoschema.rs `add_mysql`):
+  `mysql.user`, `db`, `tables_priv`, `columns_priv`, `procs_priv`, `proxies_priv`, `role_edges`,
+  `default_roles`, `global_grants`, `password_history`, with MySQL 8.0's columns (from its manual)
+  and types. An owner reads it (also `USE mysql`, `SHOW TABLES FROM mysql`, `SHOW COLUMNS FROM
+  mysql.user`, prepared statements); anyone else gets 1142 / 1044 as MySQL answers a user without
+  the right. Host is `%`: users here aren't tied to a host. `authentication_string` says a password
+  is set, never the hash.
+- **User accounts through SQL** (src/server/users.rs), on phai-sql's roles: CREATE USER (a guest),
+  ALTER USER / SET PASSWORD, DROP USER, GRANT ALL PRIVILEGES ON *.* (owner), GRANT SELECT ON
+  db.table (reads that table), GRANT USAGE and REQUIRE NONE / MAX_... 0 (nothing), REVOKE. Refused
+  with what there is instead (1235): other rights, other hosts, RENAME USER; and leaving no owner.
+  Only an owner (1227 otherwise). SHOW GRANTS gives each user's real rights (it said ALL for
+  everyone before: wrong for ai and guest). `--log` doesn't write statements carrying a password.
+  Checked in phpMyAdmin: the overview, Add user account (its exact statements), a user's
+  privileges page, Remove selected user accounts.
+- **SHOW GLOBAL STATUS counts for real** (src/counters.rs, and the server's stats): Com_select,
+  Slow_queries, sorts and their rows and merges, full scans and their rows, Select_scan /
+  Select_full_join, temporary results in memory and on disk, files opened and open, lock waits and
+  locks taken, slow thread starts. Zero only where there is nothing to count (no query cache, no
+  MyISAM key cache). The Advisor runs every rule, and its advice is true of phai-sql.
+- **The server says it is 8.0.27** (was 8.0.0): clients pick syntax by the number; phpMyAdmin's
+  CREATE USER needs 8.0.11 or later, else it uses PASSWORD(), which 8.0 removed.
+- **MySQL's compound with parenthesized parts** (`(SELECT ...) UNION (SELECT ...) ORDER BY`), and
+  **charset introducers** (`_utf8mb4'x'`, `_latin1 ''`, `_binary 'x'`).
+- **SHOW COLUMNS / information_schema give `int`** for an AUTO_INCREMENT column and `enum(...)` for
+  an ENUM (one function now, showcreate::column_type), and an ENUM's CHARACTER_MAXIMUM_LENGTH.
+- SHOW BINLOG EVENTS (empty), default_authentication_plugin, open_files_limit, and the like.
+
+### The page sweep
+
+51 phpMyAdmin pages, each fetched and checked for errors: all clean. The one page that still errs,
+Database > Tracking ("Undefined array key ddlog"), errs the same on MySQL 8.0.27 itself (checked:
+the scratchpad's phpMyAdmin copy has the test MySQL on 3310 as server 2): it is phpMyAdmin's,
+without its configuration storage. The server log, after the sweep: only phpMyAdmin looking for
+its `phpmyadmin` database (not set up) and 1381 for SHOW BINARY LOGS (there is no binary log).
+
+### Not done
+
+- **phpMyAdmin in Docker**, as the blueprint words it: checked with the same 5.2.3 from
+  `D:\DesktopServer` instead; Docker would be a download (the owner's word first).
+- information_schema's own columns show as `longblob` in SHOW COLUMNS (its tables have no types).
+
+### Tests
+
+- tests/server.rs `user_accounts`: phpMyAdmin's add-user statements, SHOW GRANTS, `mysql.user` /
+  `tables_priv` / `USE mysql` / SHOW COLUMNS, the parenthesized UNION, what the new user can and
+  can't do, the refusals, the last owner kept, SHOW STATUS's counters and the version;
+  integrity_check on the files.
+- `the_mysql_command` now expects `int` and `enum('food','drink')`, as MySQL describes them.
+- src/server/mysql.rs: the introducers and the parenthesized compound.
+
+### Checked
+
+- The whole suite (39 test binaries), sqllogictest 622 of 622 files 0 wrong, and the 10-minute
+  soak (storage.rs's lock now counts the locks taken).

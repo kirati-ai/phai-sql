@@ -42,6 +42,9 @@ fn wait_more(start: Instant, tries: &mut usize, timeout_ms: u64) -> bool {
         return false;
     }
     let d = DELAYS[(*tries).min(DELAYS.len() - 1)].min(timeout_ms - spent);
+    if *tries == 0 {
+        crate::counters::add(&crate::counters::LOCK_WAITS, 1);
+    }
     *tries += 1;
     std::thread::sleep(Duration::from_millis(d.max(1)));
     true

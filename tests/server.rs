@@ -119,7 +119,7 @@ fn the_mysql_command() {
     let e = mysql(&bin, port, None, "wrong", "SELECT 1").unwrap_err();
     assert!(e.contains("1045") && e.contains("Access denied"), "{e}");
     let out = mysql(&bin, port, None, "ลับ-123", "SELECT @@version, 1 + 1 AS two").unwrap();
-    assert!(out.contains("8.0.0-phai-sql") && out.contains("\t2"), "{out}");
+    assert!(out.contains("8.0.27-phai-sql") && out.contains("\t2"), "{out}");
     mysql(&bin, port, None, "ลับ-123", "CREATE DATABASE shop").unwrap();
     let out = mysql(&bin, port, None, "ลับ-123", "SHOW DATABASES").unwrap();
     assert_eq!(out, "Database\ninformation_schema\nshop\n");
@@ -133,7 +133,9 @@ fn the_mysql_command() {
     assert_eq!(out, "id\tname\tprice\tkind\n1\tข้าวผัด\t45.5\tfood\n2\tต้มยำ\t160\tfood\n4\tชาเย็น\tNULL\tdrink\n");
     let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SHOW TABLES; DESCRIBE items; SELECT LAST_INSERT_ID()").unwrap();
     assert!(out.starts_with("Tables_in_shop\nitems\n"), "{out}");
-    assert!(out.contains("id\tinteger\tNO\tPRI\tNULL\tauto_increment"), "{out}");
+    // As MySQL describes them: `int` (kept as SQLite's INTEGER PRIMARY KEY), the ENUM's values.
+    assert!(out.contains("id\tint\tNO\tPRI\tNULL\tauto_increment"), "{out}");
+    assert!(out.contains("kind\tenum('food','drink')\tYES\t\tfood"), "{out}");
     assert!(out.contains("name\tvarchar(50)\tNO\tMUL\tNULL\t"), "{out}");
     // MySQL's strict mode, with its error numbers: an ENUM value it doesn't list, a text longer
     // than the VARCHAR, an INT out of range or not an integer, a date that isn't one, a duplicate.
@@ -165,7 +167,7 @@ fn the_mysql_command() {
     let out = mysql(&bin, port, None, "ลับ-123", "SELECT TABLE_NAME, TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'shop' ORDER BY TABLE_NAME").unwrap();
     assert_eq!(out, "TABLE_NAME\tTABLE_TYPE\tENGINE\nitems\tBASE TABLE\tInnoDB\ntyped\tBASE TABLE\tInnoDB\n");
     let out = mysql(&bin, port, Some("shop"), "ลับ-123", "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE, COLUMN_KEY, EXTRA FROM `information_schema`.`COLUMNS` WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'items' ORDER BY ORDINAL_POSITION").unwrap();
-    assert_eq!(out, "COLUMN_NAME\tDATA_TYPE\tCHARACTER_MAXIMUM_LENGTH\tIS_NULLABLE\tCOLUMN_KEY\tEXTRA\nid\tinteger\tNULL\tNO\tPRI\tauto_increment\nname\tvarchar\t50\tNO\tMUL\t\nprice\tdouble\tNULL\tYES\t\t\nkind\ttext\tNULL\tYES\t\t\n");
+    assert_eq!(out, "COLUMN_NAME\tDATA_TYPE\tCHARACTER_MAXIMUM_LENGTH\tIS_NULLABLE\tCOLUMN_KEY\tEXTRA\nid\tint\tNULL\tNO\tPRI\tauto_increment\nname\tvarchar\t50\tNO\tMUL\t\nprice\tdouble\tNULL\tYES\t\t\nkind\tenum\t5\tYES\t\t\n");
     let out = mysql(&bin, port, Some("information_schema"), "ลับ-123", "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM STATISTICS WHERE TABLE_NAME = 'items' ORDER BY INDEX_NAME").unwrap();
     assert_eq!(out, "INDEX_NAME\tCOLUMN_NAME\tNON_UNIQUE\nPRIMARY\tid\t0\nitems_name\tname\t1\n");
     assert!(mysql(&bin, port, None, "ลับ-123", "DELETE FROM information_schema.TABLES").unwrap_err().contains("1044"));
@@ -466,4 +468,70 @@ echo "pdo ", $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_version'")->fetch(PDO::F
     assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(stdout, "big 2850000 same\npdo TLSv1.3 1\n");
     common::integrity(&dir.join("big.phdb"));
+}
+
+/// Stage 6's user accounts through SQL (phpMyAdmin's "User accounts" page): users made, granted,
+/// shown and dropped on phai-sql's roles; the `mysql` schema readable by an owner only; what has no
+/// counterpart refused; SHOW STATUS counting for real.
+#[test]
+fn user_accounts() {
+    let Some(bin) = tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe") else {
+        eprintln!("no mysql command here: skipped");
+        return;
+    };
+    let (dir, port) = start("users");
+    let run = |user: &str, pw: &str, db: Option<&str>, sql: &str| -> Result<String, String> {
+        let mut cmd = Command::new(&bin);
+        cmd.args(["--protocol=TCP", "--get-server-public-key", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", user, "--batch", "--skip-column-names", "--default-character-set=utf8mb4"]);
+        cmd.arg(format!("--password={pw}"));
+        if let Some(d) = db {
+            cmd.args(["-D", d]);
+        }
+        let out = cmd.args(["-e", sql]).output().unwrap();
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    };
+    let owner = |sql: &str| run("phai", "ลับ-123", None, sql);
+    owner("CREATE DATABASE shop; USE shop; CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20)); CREATE TABLE secret (x INT); INSERT INTO items (name) VALUES ('a'), ('b')").unwrap();
+    // phpMyAdmin's way of adding a user, then a table granted.
+    owner("CREATE USER 'reader'@'%' IDENTIFIED WITH caching_sha2_password BY 'r-1'; GRANT USAGE ON *.* TO 'reader'@'%' REQUIRE NONE WITH MAX_QUERIES_PER_HOUR 0 MAX_CONNECTIONS_PER_HOUR 0 MAX_UPDATES_PER_HOUR 0 MAX_USER_CONNECTIONS 0; ALTER USER 'reader'@'%' REQUIRE NONE WITH MAX_QUERIES_PER_HOUR 0; GRANT SELECT ON `shop`.`items` TO 'reader'@'%'").unwrap();
+    assert_eq!(owner("SHOW GRANTS FOR 'reader'@'%'").unwrap(), "GRANT USAGE ON *.* TO `reader`@`%`\nGRANT SELECT ON `shop`.`items` TO `reader`@`%`\n");
+    assert_eq!(owner("SELECT User, Host, Select_priv, Create_user_priv FROM mysql.user ORDER BY User").unwrap(), "phai\t%\tY\tY\nreader\t%\tN\tN\n");
+    assert_eq!(owner("SELECT Db, User, Table_name, Table_priv FROM mysql.tables_priv").unwrap(), "shop\treader\titems\tSelect\n");
+    assert_eq!(owner("USE mysql; SELECT count(*) FROM user; SHOW TABLES LIKE 'user'").unwrap(), "2\nuser\n");
+    assert!(owner("SHOW COLUMNS FROM `mysql`.`user`").unwrap().starts_with("Host\tchar(255)"));
+    // MySQL's compound with its parts in parentheses, as phpMyAdmin lists the users.
+    assert_eq!(owner("(SELECT DISTINCT `User` FROM `mysql`.`user`) UNION (SELECT DISTINCT `User` FROM `mysql`.`tables_priv`) ORDER BY `User`").unwrap(), "phai\nreader\n");
+    // The user reads what was granted, and nothing else; can't manage users or read `mysql`.
+    let reader = |sql: &str| run("reader", "r-1", Some("shop"), sql);
+    assert_eq!(reader("SELECT count(*) FROM items").unwrap(), "2\n");
+    assert!(reader("SELECT * FROM secret").is_err());
+    assert!(reader("INSERT INTO items (name) VALUES ('c')").is_err());
+    assert!(reader("CREATE USER x IDENTIFIED BY 'y'").unwrap_err().contains("1227"));
+    assert!(reader("SELECT * FROM mysql.user").unwrap_err().contains("1142"));
+    assert!(reader("SHOW GRANTS FOR phai").unwrap_err().contains("1044"));
+    reader("SET PASSWORD = 'r-2'").unwrap();
+    assert!(run("reader", "r-2", Some("shop"), "SELECT 1").is_ok());
+    // What has no counterpart here is refused, with what there is instead.
+    for bad in ["GRANT INSERT ON shop.items TO reader", "GRANT SELECT ON shop.* TO reader", "CREATE USER 'h'@'10.0.0.1' IDENTIFIED BY 'z'", "RENAME USER reader TO r2"] {
+        let e = owner(bad).unwrap_err();
+        assert!(e.contains("1235") && e.contains("roles"), "{bad}: {e}");
+    }
+    assert!(owner("CREATE USER reader IDENTIFIED BY 'z'").unwrap_err().contains("1396"));
+    // The last owner can't be dropped or demoted; another owner first, then it can.
+    assert!(owner("REVOKE ALL PRIVILEGES, GRANT OPTION FROM phai").unwrap_err().contains("no owner"));
+    owner("GRANT ALL PRIVILEGES ON *.* TO reader").unwrap();
+    assert!(owner("SHOW GRANTS FOR reader").unwrap().contains("CREATE USER ON *.*"));
+    owner("REVOKE ALL PRIVILEGES, GRANT OPTION FROM reader").unwrap();
+    owner("DROP USER 'reader'@'%'").unwrap();
+    assert_eq!(owner("SELECT User FROM mysql.user").unwrap(), "phai\n");
+    assert!(owner("DROP USER phai").unwrap_err().contains("no owner"));
+    // SHOW STATUS counts what the server does (the Advisor reads these).
+    let status = owner("SELECT 1; SELECT 2; SHOW GLOBAL STATUS LIKE 'Com_select'; SHOW GLOBAL STATUS LIKE 'Select_scan'; SHOW VARIABLES LIKE 'version'").unwrap();
+    assert!(status.contains("Com_select\t") && status.contains("Select_scan\t") && status.contains("8.0.27-phai-sql"), "{status}");
+    common::integrity(&dir.join("shop.phdb"));
+    common::integrity(&dir.join("_users.phdb"));
 }

@@ -179,7 +179,10 @@ impl<'a> Sorter<'a> {
 
     /// Hands every row out in order until `f` returns false.
     pub(crate) fn finish(mut self, f: &mut dyn FnMut(Vec<Value>) -> Result<bool>) -> Result<()> {
+        crate::counters::add(&crate::counters::SORTS, 1);
+        crate::counters::add(&crate::counters::TMP_TABLES, 1);
         if self.runs.is_empty() {
+            crate::counters::add(&crate::counters::SORT_ROWS, self.buf.len() as u64);
             self.sort_buf();
             for (_, v) in self.buf.drain(..) {
                 if !f(v)? {
@@ -191,6 +194,8 @@ impl<'a> Sorter<'a> {
         if !self.buf.is_empty() {
             self.spill()?;
         }
+        crate::counters::add(&crate::counters::SORT_MERGES, 1);
+        crate::counters::add(&crate::counters::TMP_DISK_TABLES, 1);
         let mut readers = self.runs.iter().map(|r| File::open(&r.path).map(BufReader::new)).collect::<std::io::Result<Vec<_>>>()?;
         let mut heap = BinaryHeap::new();
         for (i, r) in readers.iter_mut().enumerate() {
@@ -232,6 +237,7 @@ pub(crate) struct RowList {
 
 impl RowList {
     pub(crate) fn new(budget: usize, to_disk: bool) -> RowList {
+        crate::counters::add(&crate::counters::TMP_TABLES, 1);
         RowList { flat: Vec::new(), lens: Vec::new(), bytes: 0, budget: budget.max(1 << 16), to_disk, file: None, on_disk: 0 }
     }
 
@@ -246,6 +252,7 @@ impl RowList {
     fn after_push(&mut self) -> Result<()> {
         if self.to_disk && self.bytes > self.budget {
             if self.file.is_none() {
+                crate::counters::add(&crate::counters::TMP_DISK_TABLES, 1);
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let run = Run { path: std::env::temp_dir().join(format!("phai-rows-{}-{n}.tmp", std::process::id())) };
