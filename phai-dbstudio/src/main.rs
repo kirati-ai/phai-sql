@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod csv;
+mod dump;
 mod engine;
 mod main_window;
 mod main_window_ui;

@@ -17,6 +17,8 @@ items = [
   { id = "key_slots", label = "Key Slots..." },
   { separator = true },
   { id = "new_query", label = "New Query", key = "Ctrl+Q" },
+  { id = "run_sql_file", label = "Run SQL File..." },
+  { id = "export_sql", label = "Export as SQL..." },
   { separator = true },
   { id = "exit", label = "Exit" },
 ]

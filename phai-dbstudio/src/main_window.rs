@@ -272,6 +272,53 @@ impl MainWindowEvents for MainWindow {
         self.slots(ui, i);
     }
 
+    /// A .sql file run against the chosen database, all of it - a script Export as SQL wrote,
+    /// or one from elsewhere.
+    fn run_sql_file(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else {
+            ui.alert(t("Choose a connection or a database first"));
+            return;
+        };
+        let Some(p) = ui.open_file("SQL files|*.sql|All files|*.*") else { return };
+        let script = match std::fs::read_to_string(&p) {
+            Ok(s) => s,
+            Err(e) => {
+                ui.alert(&e.to_string());
+                return;
+            }
+        };
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !ui.confirm(&tf("Run {0} against {1}?", &[&name, &crate::source::label(&self.connections[i])])) {
+            return;
+        }
+        let c = self.connections[i].clone();
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Run SQL File"), t("Running..."), move |_| c.query(Some(&db), &script)) {
+            Some(Ok(g)) => {
+                let keep = self.chosen(ui);
+                self.fill(ui, keep.as_ref());
+                ui.status.set_part_text(0, &tf("{0}: {1}", &[&name, &crate::query_window::summary(&g)]));
+            }
+            Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// The chosen database as a SQL script that makes it again.
+    fn export_sql(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else {
+            ui.alert(t("Choose a connection or a database first"));
+            return;
+        };
+        let c = self.connections[i].clone();
+        let stem = if c.kind == Kind::Sqlite { std::path::Path::new(&c.host).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { db.clone() };
+        let Some(p) = ui.save_file("SQL files|*.sql", &format!("{stem}.sql")) else { return };
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Export as SQL"), t("Writing..."), move |_| crate::dump::dump(&c, &db).and_then(|s| std::fs::write(&p, s).map_err(|e| e.to_string()).map(|_| p))) {
+            Some(Ok(p)) => ui.status.set_part_text(0, &tf("Saved {0}", &[&p.display()])),
+            Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
     fn exit(&mut self, ui: &MainWindowUi) {
         ui.close();
     }

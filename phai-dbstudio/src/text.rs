@@ -154,6 +154,13 @@ pub static THAI: &[(&str, &str)] = &[
     ("The file's recovery key opens it when every password is lost. It is shown only now: print it, or keep it somewhere safe and away from the computer.", "recovery key เปิดไฟล์ได้เมื่อรหัสผ่านทุกอันหาย แสดงแค่ครั้งนี้ครั้งเดียว พิมพ์เก็บไว้ หรือเก็บไว้ที่ปลอดภัยนอกเครื่องนี้"),
     ("Copy", "คัดลอก"),
     ("I have kept the recovery key somewhere safe", "ฉันเก็บ recovery key ไว้ที่ปลอดภัยแล้ว"),
+    ("Run SQL File...", "รันไฟล์ SQL..."),
+    ("Export as SQL...", "ส่งออกเป็น SQL..."),
+    ("Run {0} against {1}?", "รัน {0} กับ {1} ไหม?"),
+    ("Run SQL File", "รันไฟล์ SQL"),
+    ("{0}: {1}", "{0}: {1}"),
+    ("Export as SQL", "ส่งออกเป็น SQL"),
+    ("Writing...", "กำลังเขียน..."),
 ];
 
 /// Names, the same in Thai.
