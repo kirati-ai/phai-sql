@@ -3618,3 +3618,47 @@ a page didn't ask the program for the page (Windows raises PageChanged then; the
   without the fix (waited for the bar hidden on Structure).
 - In a browser (Claude's): page numbers, arrows, rows a page, both kinds of paging, an edit
   kept across pages, a double-click on the bar adding no row, a phone-width screen.
+
+## 2026-11-30: the table's SQL tab as phpMyAdmin's: its fields, statements to start from, Format
+
+The owner: on a table's SQL tab, the fields to choose from as phpMyAdmin has them.
+
+### What it does
+
+- The title says where the SQL runs: "Run SQL query/queries on table orders:" (a server's
+  `db.table`; a SQLite file's table alone - its one database is "main").
+- The box starts with `SELECT * FROM "t" WHERE 1`, as before. Beside it, the table's fields
+  (several may be chosen); a double-click on one, or `<<` with the chosen ones, puts their names
+  in at the caret, quoted as the connection quotes (`"a"` for SQLite and PostgreSQL, `` `a` ``
+  for MySQL), commas between.
+- SELECT * / SELECT / INSERT / UPDATE / DELETE write the statement to start from, as phpMyAdmin's
+  buttons do: `SELECT "id", "name" FROM "t" WHERE 1`, `INSERT INTO "t" ("id", "name") VALUES
+  ('[value-1]', '[value-2]')`, `UPDATE "t" SET "id" = '[value-1]', ... WHERE 1`, `DELETE FROM "t"
+  WHERE 0` (nothing deleted until the rows are written). A view's INSERT, UPDATE and DELETE are
+  greyed. Clear empties the box.
+- Format lays the query out a clause a line, keywords in capitals (SELECT / FROM / WHERE ... on
+  lines of their own, what they take indented, a list's items a line each, AND / OR starting
+  their lines, joins on one line, a blank line between statements). Only spaces, line ends and
+  keywords' case change: strings, quoted names (with doubled quotes and MySQL's `\'`) and
+  comments stay as written; formatting twice gives the same text.
+
+The formatter and the statements are Phai Studio's (`phai_data::sqltext`), so Studio has them
+too: Data > Format Query lays out the query file in front (one undo step).
+
+### Not done
+
+- phpMyAdmin's options under the box (Bind parameters, Show this query here again, Retain query
+  box, Rollback when finished, foreign key checks) are not here. The box keeps the query after Go
+  already; Rollback would need the statements run on one connection in a transaction, and
+  `Connection::query` opens one each time.
+- Format knows the usual clauses; anything else (CREATE TABLE's columns, CASE) keeps its words on
+  one line.
+
+### Tests
+
+- phai-data `sqltext`: five tests - clauses a line (SELECT with a join, GROUP BY, ORDER BY, LIMIT;
+  UPDATE; INSERT; DELETE with BETWEEN ... AND), what is quoted untouched (every token kept in
+  order), statements and comments, formatted twice = once, the five statements to start from.
+- dbstudio `the_sql_tab_writes_with_the_tables_fields` (selftest `sql_tab`): the title, the
+  first query, the fields listed; each button's statement exactly; Clear; two fields chosen and
+  `<<` between SELECT and FROM; a double-click at the end; Format; Go runs the formatted query.

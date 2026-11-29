@@ -302,10 +302,15 @@ pub static THAI: &[(&str, &str)] = &[
     ("Remove Column", "ลบคอลัมน์"),
     ("Double-click a table to open it; right-click for more.", "ดับเบิลคลิกตารางเพื่อเปิด คลิกขวาเพื่อดูคำสั่งอื่น"),
     ("Values {0}-{1} of {2} · page {3} of {4}", "ค่า {0}-{1} จาก {2} · หน้า {3} จาก {4}"),
+    ("Run SQL query/queries on the table:", "รันคำสั่ง SQL บนตาราง:"),
+    ("Run SQL query/queries on {0} {1}:", "รันคำสั่ง SQL บน{0} {1}:"),
+    ("Double-click, or choose and <<: the field's name in at the caret", "ดับเบิลคลิก หรือเลือกแล้วกด <<: ใส่ชื่อฟิลด์ที่ตำแหน่งเคอร์เซอร์"),
+    ("The chosen fields in at the caret", "ใส่ฟิลด์ที่เลือกที่ตำแหน่งเคอร์เซอร์"),
+    ("Format", "จัดรูปแบบ"),
 ];
 
 /// Names, the same in Thai.
-pub static KEEP: &[&str] = &["Phai Database Studio", "MySQL / MariaDB", "PostgreSQL", "SQL", "Query", "&Query"];
+pub static KEEP: &[&str] = &["Phai Database Studio", "MySQL / MariaDB", "PostgreSQL", "SQL", "Query", "&Query", "SELECT *", "SELECT", "INSERT", "UPDATE", "DELETE", "<<"];
 
 /// Thai when started with `--thai`, else English.
 pub fn load() {

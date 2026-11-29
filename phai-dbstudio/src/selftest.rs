@@ -76,6 +76,7 @@ pub fn start() {
             "structure" => structure(),
             "db_tables" => db_tables(),
             "values_paging" => values_paging(),
+            "sql_tab" => sql_tab(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -633,6 +634,66 @@ fn paging() -> Result<(), String> {
     wait_until("the paging bar back on Browse", || shown(bar).then_some(()))?;
     bar_click(bar, phai_ui::grid::BAR_PAGES + 1)?;
     bar_says(bar, "Rows 51-60 of 60")?;
+    Ok(())
+}
+
+/// The table's SQL tab as phpMyAdmin's: the table's fields beside the box, put in at the caret
+/// (chosen and <<, or a double-click); SELECT * / SELECT / INSERT / UPDATE / DELETE, Clear,
+/// Format; then Go.
+fn sql_tab() -> Result<(), String> {
+    let w = main_window()?;
+    phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).select_tab(2);
+    wait_text(w, "sql_title", "table customer:")?;
+    wait_text(w, "sql", "SELECT * FROM \"customer\" WHERE 1")?;
+    let list = ctl(w, "sql_fields")?;
+    let fields = phai_ui::ctl::ListBox(list);
+    let names: Vec<String> = (0..fields.items_count()).map(|i| fields.item(i)).collect();
+    if names != ["id", "name", "phone"] {
+        return Err(format!("the fields listed: {names:?}"));
+    }
+    let says = |what: &str| -> Result<(), String> {
+        let h = ctl(w, "sql")?;
+        wait_until(&format!("the SQL box to say {what:?}"), || (win::text_of(h) == what).then_some(())).map_err(|e| format!("{e} (it says {:?})", win::text_of(h)))
+    };
+    click(w, "sql_select")?;
+    says("SELECT \"id\", \"name\", \"phone\" FROM \"customer\" WHERE 1")?;
+    click(w, "sql_insert")?;
+    says("INSERT INTO \"customer\" (\"id\", \"name\", \"phone\") VALUES ('[value-1]', '[value-2]', '[value-3]')")?;
+    click(w, "sql_update")?;
+    says("UPDATE \"customer\" SET \"id\" = '[value-1]', \"name\" = '[value-2]', \"phone\" = '[value-3]' WHERE 1")?;
+    click(w, "sql_delete")?;
+    says("DELETE FROM \"customer\" WHERE 0")?;
+    click(w, "sql_clear")?;
+    says("")?;
+    // Two fields chosen, << : in at the caret, between SELECT and FROM.
+    let sql = ctl(w, "sql")?;
+    type_into(w, "sql", "SELECT  FROM customer")?;
+    const EM_SETSEL: u32 = 0x00B1;
+    const LB_SETSEL: u32 = 0x0185;
+    unsafe {
+        wm::SendMessageW(sql, EM_SETSEL, Some(WPARAM(7)), Some(LPARAM(7)));
+        wm::SendMessageW(list, LB_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        wm::SendMessageW(list, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(1)));
+        wm::SendMessageW(list, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(2)));
+    }
+    click(w, "sql_put_fields")?;
+    says("SELECT \"name\", \"phone\" FROM customer")?;
+    // A double-click on a field: that one in at the caret (the end).
+    unsafe {
+        wm::SendMessageW(list, LB_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        wm::SendMessageW(list, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(0)));
+        let end = win::text_of(sql).encode_utf16().count();
+        wm::SendMessageW(sql, EM_SETSEL, Some(WPARAM(end)), Some(LPARAM(end as isize)));
+        wm::SendMessageW(list, wm::WM_LBUTTONDBLCLK, Some(WPARAM(1)), Some(LPARAM(0x0005_0005)));
+    }
+    says("SELECT \"name\", \"phone\" FROM customer\"id\"")?;
+    // Format: a clause a line, keywords in capitals.
+    type_into(w, "sql", "select id, name from customer where phone is null")?;
+    click(w, "sql_format")?;
+    says("SELECT\r\n    id,\r\n    name\r\nFROM\r\n    customer\r\nWHERE\r\n    phone IS NULL")?;
+    // Go: the formatted query runs.
+    click(w, "run_sql")?;
+    wait_until("Narin found", || (cell(w, "sql_results", 0, 1).ok().as_deref() == Some("Narin")).then_some(())).map_err(|e| format!("{e} ({:?})", cell(w, "sql_results", 0, 1)))?;
     Ok(())
 }
 

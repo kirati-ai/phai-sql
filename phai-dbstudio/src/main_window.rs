@@ -449,8 +449,19 @@ impl MainWindow {
         for b in [ui.s_add_column, ui.s_remove_column, ui.s_up, ui.s_down, ui.s_add_index, ui.s_remove_index, ui.s_add_fkey, ui.s_remove_fkey] {
             b.set_enabled(!view);
         }
-        // SQL, as phpMyAdmin starts it.
-        ui.sql.set_text(&format!("SELECT * FROM {} WHERE 1", c.table_ref(&db, &table)));
+        // SQL, as phpMyAdmin starts it: SELECT * of the table, its fields beside the box. A view
+        // takes no INSERT, UPDATE or DELETE.
+        ui.sql.set_text(&phai_data::sqltext::select_all(&c.table_ref(&db, &table)));
+        // A file has one database (SQLite's "main"): the table alone names it.
+        let named = if c.kind == Kind::Sqlite { table.clone() } else { format!("{db}.{table}") };
+        ui.sql_title.set_text(&tf("Run SQL query/queries on {0} {1}:", &[&kind, &named]));
+        ui.sql_fields.items_clear();
+        for col in &def.columns {
+            ui.sql_fields.items_add(&col.name);
+        }
+        for b in [ui.sql_insert, ui.sql_update, ui.sql_delete] {
+            b.set_enabled(!view);
+        }
         // Search and Insert: a row a column.
         ui.search_form.fill(&def.columns.iter().map(|col| vec![col.name.clone(), col.ty.clone(), String::new(), String::new()]).collect::<Vec<_>>());
         let mut op = ui.search_form.column(2);
@@ -697,6 +708,23 @@ impl MainWindow {
                 false
             }
         }
+    }
+
+    /// The SQL tab's table as a statement names it, and its fields quoted - all of them, or only
+    /// the ones chosen in the list.
+    fn sql_names(&self, ui: &MainWindowUi, chosen: bool) -> Option<(String, Vec<String>)> {
+        let s = self.shown.as_ref()?;
+        let c = &self.connections[s.i];
+        let rows: Vec<usize> = if chosen { ui.sql_fields.selected_indices() } else { (0..ui.sql_fields.items_count()).collect() };
+        Some((c.table_ref(&s.db, &s.table), rows.into_iter().map(|r| c.q(&ui.sql_fields.item(r))).collect()))
+    }
+
+    /// The SQL box given `sql` (its lines as a box keeps them), the caret at its end.
+    fn sql_say(&self, ui: &MainWindowUi, sql: &str) {
+        let text = sql.replace("\r\n", "\n").replace('\n', "\r\n");
+        ui.sql.set_text(&text);
+        ui.sql.focus();
+        ui.sql.select(text.encode_utf16().count(), 0);
     }
 
     /// Every table of the connection's databases (or of `db`), for a user to be granted.
@@ -996,6 +1024,64 @@ impl MainWindowEvents for MainWindow {
 
     fn filter_changed(&mut self, ui: &MainWindowUi) {
         ui.browse.find(&ui.filter.text());
+    }
+
+    /// SQL's statements to start from, as phpMyAdmin's buttons write them.
+    fn sql_select_all_clicked(&mut self, ui: &MainWindowUi) {
+        if let Some((table, _)) = self.sql_names(ui, false) {
+            self.sql_say(ui, &phai_data::sqltext::select_all(&table));
+        }
+    }
+
+    fn sql_select_clicked(&mut self, ui: &MainWindowUi) {
+        if let Some((table, cols)) = self.sql_names(ui, false) {
+            self.sql_say(ui, &phai_data::sqltext::select(&table, &cols));
+        }
+    }
+
+    fn sql_insert_clicked(&mut self, ui: &MainWindowUi) {
+        if let Some((table, cols)) = self.sql_names(ui, false) {
+            self.sql_say(ui, &phai_data::sqltext::insert(&table, &cols));
+        }
+    }
+
+    fn sql_update_clicked(&mut self, ui: &MainWindowUi) {
+        if let Some((table, cols)) = self.sql_names(ui, false) {
+            self.sql_say(ui, &phai_data::sqltext::update(&table, &cols));
+        }
+    }
+
+    fn sql_delete_clicked(&mut self, ui: &MainWindowUi) {
+        if let Some((table, _)) = self.sql_names(ui, false) {
+            self.sql_say(ui, &phai_data::sqltext::delete(&table));
+        }
+    }
+
+    fn sql_clear_clicked(&mut self, ui: &MainWindowUi) {
+        self.sql_say(ui, "");
+    }
+
+    /// The query laid out a clause a line, keywords in capitals.
+    fn sql_format_clicked(&mut self, ui: &MainWindowUi) {
+        let sql = ui.sql.text();
+        if !sql.trim().is_empty() {
+            self.sql_say(ui, &phai_data::sqltext::format(&sql));
+        }
+    }
+
+    /// << : the chosen fields in at the caret, commas between.
+    fn sql_put_fields_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((_, cols)) = self.sql_names(ui, true) else { return };
+        if cols.is_empty() {
+            return;
+        }
+        ui.sql.focus();
+        ui.sql.paste_text(&cols.join(", "));
+    }
+
+    /// A field double-clicked: its name in at the caret.
+    fn sql_field_chosen(&mut self, ui: &MainWindowUi) {
+        self.sql_put_fields_clicked(ui);
     }
 
     /// SQL: the query run on the database of what is chosen.

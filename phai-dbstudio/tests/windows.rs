@@ -300,3 +300,12 @@ fn a_fields_values_are_paged() {
     run(&dir, &db, &["--select", "sale.qty", "--selftest", "values_paging"]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The table's SQL tab as phpMyAdmin's: its fields beside the box and put in at the caret, the
+/// statements to start from, Clear, Format, then Go.
+#[test]
+fn the_sql_tab_writes_with_the_tables_fields() {
+    let (dir, db) = scratch("sql-tab");
+    run(&dir, &db, &["--select", "customer", "--selftest", "sql_tab"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

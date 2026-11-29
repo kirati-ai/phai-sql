@@ -459,18 +459,121 @@ font_family = "Consolas"
 page = 1
 
 [[control]]
+kind = "label"
+id = "sql_title"
+text = "Run SQL query/queries on the table:"
+bounds = [284, 74, 540, 20]
+anchor = "left top right"
+bold = true
+page = 2
+
+[[control]]
 kind = "textarea"
 id = "sql"
-bounds = [284, 72, 716, 140]
+bounds = [284, 98, 540, 150]
 anchor = "left top right"
 font_family = "Consolas"
+page = 2
+
+[[control]]
+kind = "label"
+id = "sql_fields_label"
+text = "Fields"
+bounds = [832, 78, 168, 18]
+anchor = "top right"
+class = "muted"
+page = 2
+
+[[control]]
+kind = "listbox"
+id = "sql_fields"
+bounds = [832, 98, 168, 150]
+anchor = "top right"
+selection_mode = "multi"
+tooltip = "Double-click, or choose and <<: the field's name in at the caret"
+page = 2
+
+[control.events]
+double_click = "sql_field_chosen"
+
+[[control]]
+kind = "button"
+id = "sql_put_fields"
+text = "<<"
+bounds = [832, 254, 44, 25]
+anchor = "top right"
+tooltip = "The chosen fields in at the caret"
+on_click = "sql_put_fields_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_select_all"
+text = "SELECT *"
+bounds = [284, 254, 76, 25]
+anchor = "left top"
+on_click = "sql_select_all_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_select"
+text = "SELECT"
+bounds = [362, 254, 68, 25]
+anchor = "left top"
+on_click = "sql_select_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_insert"
+text = "INSERT"
+bounds = [432, 254, 68, 25]
+anchor = "left top"
+on_click = "sql_insert_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_update"
+text = "UPDATE"
+bounds = [502, 254, 72, 25]
+anchor = "left top"
+on_click = "sql_update_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_delete"
+text = "DELETE"
+bounds = [576, 254, 68, 25]
+anchor = "left top"
+on_click = "sql_delete_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_clear"
+text = "Clear"
+bounds = [656, 254, 64, 25]
+anchor = "left top"
+on_click = "sql_clear_clicked"
+page = 2
+
+[[control]]
+kind = "button"
+id = "sql_format"
+text = "Format"
+bounds = [722, 254, 68, 25]
+anchor = "left top"
+on_click = "sql_format_clicked"
 page = 2
 
 [[control]]
 kind = "button"
 id = "run_sql"
 text = "Go"
-bounds = [284, 218, 75, 25]
+bounds = [284, 290, 75, 25]
 class = "primary"
 anchor = "left top"
 on_click = "run_sql_clicked"
@@ -479,7 +582,7 @@ page = 2
 [[control]]
 kind = "label"
 id = "sql_result"
-bounds = [368, 221, 632, 20]
+bounds = [368, 293, 632, 20]
 anchor = "left top right"
 class = "muted"
 page = 2
@@ -488,7 +591,7 @@ page = 2
 kind = "grid"
 id = "sql_results"
 columns = [["Result", 200]]
-bounds = [284, 250, 716, 310]
+bounds = [284, 322, 716, 238]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false

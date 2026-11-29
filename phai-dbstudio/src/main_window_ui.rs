@@ -74,6 +74,18 @@ pub const TEXTS: &[&str] = &[
     "On delete",
     "On update",
     "The SQL it runs",
+    "Run SQL query/queries on the table:",
+    "Fields",
+    "Double-click, or choose and <<: the field's name in at the caret",
+    "<<",
+    "The chosen fields in at the caret",
+    "SELECT *",
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "Clear",
+    "Format",
     "Go",
     "Result",
     "Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL.",
@@ -81,7 +93,6 @@ pub const TEXTS: &[&str] = &[
     "Type",
     "Operator",
     "Value",
-    "Clear",
     "Null",
     "Then insert another row",
     "Export the table - or, with a database chosen, the whole database.",
@@ -106,7 +117,6 @@ pub const TEXTS: &[&str] = &[
     "Table",
     "Kind",
     "Rows",
-    "Fields",
     "The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers.",
     "A SQL file run on the database - one Export as SQL wrote, or another.",
     "Add User...",
@@ -164,29 +174,37 @@ const ID_STRUCTURE_ADD_INDEX: i32 = 1031;
 const ID_STRUCTURE_REMOVE_INDEX: i32 = 1032;
 const ID_STRUCTURE_ADD_FKEY: i32 = 1033;
 const ID_STRUCTURE_REMOVE_FKEY: i32 = 1034;
-const ID_RUN_SQL_CLICKED: i32 = 1035;
-const ID_SEARCH_FORM_CHANGED: i32 = 1036;
-const ID_RUN_SEARCH_CLICKED: i32 = 1037;
-const ID_CLEAR_SEARCH_CLICKED: i32 = 1038;
-const ID_INSERT_ROW_CLICKED: i32 = 1039;
-const ID_EXPORT_CLICKED: i32 = 1040;
-const ID_IMPORT_CSV_CLICKED: i32 = 1041;
-const ID_RENAME_CLICKED: i32 = 1042;
-const ID_COPY_CLICKED: i32 = 1043;
-const ID_CHECK_CLICKED: i32 = 1044;
-const ID_VACUUM_CLICKED: i32 = 1045;
-const ID_EMPTY_CLICKED: i32 = 1046;
-const ID_DB_PAGE_CHANGED: i32 = 1047;
-const ID_DB_RUN_SQL_CLICKED: i32 = 1048;
-const ID_ADD_USER_CLICKED: i32 = 1049;
-const ID_EDIT_USER_CLICKED: i32 = 1050;
-const ID_DROP_USER_CLICKED: i32 = 1051;
-const ID_ENCRYPT_CLICKED: i32 = 1052;
-const ID_DECRYPT_CLICKED: i32 = 1053;
-const ID_FIELD_PAGE_CHANGED: i32 = 1054;
-const ID_FIELD_FORM_CHANGED: i32 = 1055;
-const ID_FIELD_SAVE_CLICKED: i32 = 1056;
-const ID_FIELD_DROP_CLICKED: i32 = 1057;
+const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1035;
+const ID_SQL_SELECT_ALL_CLICKED: i32 = 1036;
+const ID_SQL_SELECT_CLICKED: i32 = 1037;
+const ID_SQL_INSERT_CLICKED: i32 = 1038;
+const ID_SQL_UPDATE_CLICKED: i32 = 1039;
+const ID_SQL_DELETE_CLICKED: i32 = 1040;
+const ID_SQL_CLEAR_CLICKED: i32 = 1041;
+const ID_SQL_FORMAT_CLICKED: i32 = 1042;
+const ID_RUN_SQL_CLICKED: i32 = 1043;
+const ID_SEARCH_FORM_CHANGED: i32 = 1044;
+const ID_RUN_SEARCH_CLICKED: i32 = 1045;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1046;
+const ID_INSERT_ROW_CLICKED: i32 = 1047;
+const ID_EXPORT_CLICKED: i32 = 1048;
+const ID_IMPORT_CSV_CLICKED: i32 = 1049;
+const ID_RENAME_CLICKED: i32 = 1050;
+const ID_COPY_CLICKED: i32 = 1051;
+const ID_CHECK_CLICKED: i32 = 1052;
+const ID_VACUUM_CLICKED: i32 = 1053;
+const ID_EMPTY_CLICKED: i32 = 1054;
+const ID_DB_PAGE_CHANGED: i32 = 1055;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1056;
+const ID_ADD_USER_CLICKED: i32 = 1057;
+const ID_EDIT_USER_CLICKED: i32 = 1058;
+const ID_DROP_USER_CLICKED: i32 = 1059;
+const ID_ENCRYPT_CLICKED: i32 = 1060;
+const ID_DECRYPT_CLICKED: i32 = 1061;
+const ID_FIELD_PAGE_CHANGED: i32 = 1062;
+const ID_FIELD_FORM_CHANGED: i32 = 1063;
+const ID_FIELD_SAVE_CLICKED: i32 = 1064;
+const ID_FIELD_DROP_CLICKED: i32 = 1065;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER_MENU: i32 = 2001;
@@ -221,91 +239,102 @@ const CONTROL_S_REMOVE_FKEY: i32 = 2029;
 const CONTROL_FKEYS: i32 = 2030;
 const CONTROL_S_SQL_LABEL: i32 = 2031;
 const CONTROL_S_SQL: i32 = 2032;
-const CONTROL_SQL: i32 = 2033;
-const CONTROL_RUN_SQL: i32 = 2034;
-const CONTROL_SQL_RESULT: i32 = 2035;
-const CONTROL_SQL_RESULTS: i32 = 2036;
-const CONTROL_SEARCH_INTRO: i32 = 2037;
-const CONTROL_SEARCH_FORM: i32 = 2038;
-const CONTROL_RUN_SEARCH: i32 = 2039;
-const CONTROL_CLEAR_SEARCH: i32 = 2040;
-const CONTROL_SEARCH_RESULT: i32 = 2041;
-const CONTROL_SEARCH_RESULTS: i32 = 2042;
-const CONTROL_INSERT_FORM: i32 = 2043;
-const CONTROL_INSERT_ROW: i32 = 2044;
-const CONTROL_INSERT_AGAIN: i32 = 2045;
-const CONTROL_INSERT_RESULT: i32 = 2046;
-const CONTROL_EXPORT_INTRO: i32 = 2047;
-const CONTROL_EXPORT_AS_SQL: i32 = 2048;
-const CONTROL_EXPORT_AS_CSV: i32 = 2049;
-const CONTROL_EXPORT_GO: i32 = 2050;
-const CONTROL_EXPORT_RESULT: i32 = 2051;
-const CONTROL_IMPORT_INTRO: i32 = 2052;
-const CONTROL_IMPORT_CSV: i32 = 2053;
-const CONTROL_IMPORT_SQL: i32 = 2054;
-const CONTROL_IMPORT_RESULT: i32 = 2055;
-const CONTROL_RENAME_LABEL: i32 = 2056;
-const CONTROL_RENAME_TO: i32 = 2057;
-const CONTROL_RENAME_GO: i32 = 2058;
-const CONTROL_COPY_LABEL: i32 = 2059;
-const CONTROL_COPY_TO: i32 = 2060;
-const CONTROL_COPY_ROWS: i32 = 2061;
-const CONTROL_COPY_GO: i32 = 2062;
-const CONTROL_MAINTENANCE_LABEL: i32 = 2063;
-const CONTROL_CHECK_DB: i32 = 2064;
-const CONTROL_VACUUM_DB: i32 = 2065;
-const CONTROL_EMPTY_TABLE: i32 = 2066;
-const CONTROL_DROP_TABLE_BUTTON: i32 = 2067;
-const CONTROL_OPERATIONS_RESULT: i32 = 2068;
-const CONTROL_DB_TABS: i32 = 2069;
-const CONTROL_DB_NEW_TABLE: i32 = 2070;
-const CONTROL_DB_TABLES_HINT: i32 = 2071;
-const CONTROL_DB_TABLES: i32 = 2072;
-const CONTROL_DB_SQL: i32 = 2073;
-const CONTROL_DB_RUN_SQL: i32 = 2074;
-const CONTROL_DB_SQL_RESULT: i32 = 2075;
-const CONTROL_DB_SQL_RESULTS: i32 = 2076;
-const CONTROL_DB_EXPORT_INTRO: i32 = 2077;
-const CONTROL_DB_EXPORT: i32 = 2078;
-const CONTROL_DB_EXPORT_RESULT: i32 = 2079;
-const CONTROL_DB_IMPORT_INTRO: i32 = 2080;
-const CONTROL_DB_IMPORT: i32 = 2081;
-const CONTROL_DB_IMPORT_RESULT: i32 = 2082;
-const CONTROL_USERS_NOTE: i32 = 2083;
-const CONTROL_ADD_USER: i32 = 2084;
-const CONTROL_EDIT_USER: i32 = 2085;
-const CONTROL_DROP_USER: i32 = 2086;
-const CONTROL_USERS: i32 = 2087;
-const CONTROL_ENC_STATE: i32 = 2088;
-const CONTROL_ENC_NOTE: i32 = 2089;
-const CONTROL_ENC_KEY_LABEL: i32 = 2090;
-const CONTROL_ENC_KEY: i32 = 2091;
-const CONTROL_ENC_AGAIN_LABEL: i32 = 2092;
-const CONTROL_ENC_AGAIN: i32 = 2093;
-const CONTROL_ENC_GO: i32 = 2094;
-const CONTROL_ENC_REMOVE: i32 = 2095;
-const CONTROL_ENC_SLOTS: i32 = 2096;
-const CONTROL_ENC_RESULT: i32 = 2097;
-const CONTROL_DB_CHECK: i32 = 2098;
-const CONTROL_DB_VACUUM: i32 = 2099;
-const CONTROL_DB_KEYS: i32 = 2100;
-const CONTROL_DB_OPERATIONS_RESULT: i32 = 2101;
-const CONTROL_FIELD_TABS: i32 = 2102;
-const CONTROL_FC_NAME_LABEL: i32 = 2103;
-const CONTROL_FC_NAME: i32 = 2104;
-const CONTROL_FC_TYPE_LABEL: i32 = 2105;
-const CONTROL_FC_TYPE: i32 = 2106;
-const CONTROL_FC_DEFAULT_LABEL: i32 = 2107;
-const CONTROL_FC_DEFAULT: i32 = 2108;
-const CONTROL_FC_NULL: i32 = 2109;
-const CONTROL_FC_PK: i32 = 2110;
-const CONTROL_FC_AUTO: i32 = 2111;
-const CONTROL_FC_SAVE: i32 = 2112;
-const CONTROL_FC_DROP: i32 = 2113;
-const CONTROL_FC_RESULT: i32 = 2114;
-const CONTROL_FC_SQL_LABEL: i32 = 2115;
-const CONTROL_FC_SQL: i32 = 2116;
-const CONTROL_FC_VALUES: i32 = 2117;
+const CONTROL_SQL_TITLE: i32 = 2033;
+const CONTROL_SQL: i32 = 2034;
+const CONTROL_SQL_FIELDS_LABEL: i32 = 2035;
+const CONTROL_SQL_FIELDS: i32 = 2036;
+const CONTROL_SQL_PUT_FIELDS: i32 = 2037;
+const CONTROL_SQL_SELECT_ALL: i32 = 2038;
+const CONTROL_SQL_SELECT: i32 = 2039;
+const CONTROL_SQL_INSERT: i32 = 2040;
+const CONTROL_SQL_UPDATE: i32 = 2041;
+const CONTROL_SQL_DELETE: i32 = 2042;
+const CONTROL_SQL_CLEAR: i32 = 2043;
+const CONTROL_SQL_FORMAT: i32 = 2044;
+const CONTROL_RUN_SQL: i32 = 2045;
+const CONTROL_SQL_RESULT: i32 = 2046;
+const CONTROL_SQL_RESULTS: i32 = 2047;
+const CONTROL_SEARCH_INTRO: i32 = 2048;
+const CONTROL_SEARCH_FORM: i32 = 2049;
+const CONTROL_RUN_SEARCH: i32 = 2050;
+const CONTROL_CLEAR_SEARCH: i32 = 2051;
+const CONTROL_SEARCH_RESULT: i32 = 2052;
+const CONTROL_SEARCH_RESULTS: i32 = 2053;
+const CONTROL_INSERT_FORM: i32 = 2054;
+const CONTROL_INSERT_ROW: i32 = 2055;
+const CONTROL_INSERT_AGAIN: i32 = 2056;
+const CONTROL_INSERT_RESULT: i32 = 2057;
+const CONTROL_EXPORT_INTRO: i32 = 2058;
+const CONTROL_EXPORT_AS_SQL: i32 = 2059;
+const CONTROL_EXPORT_AS_CSV: i32 = 2060;
+const CONTROL_EXPORT_GO: i32 = 2061;
+const CONTROL_EXPORT_RESULT: i32 = 2062;
+const CONTROL_IMPORT_INTRO: i32 = 2063;
+const CONTROL_IMPORT_CSV: i32 = 2064;
+const CONTROL_IMPORT_SQL: i32 = 2065;
+const CONTROL_IMPORT_RESULT: i32 = 2066;
+const CONTROL_RENAME_LABEL: i32 = 2067;
+const CONTROL_RENAME_TO: i32 = 2068;
+const CONTROL_RENAME_GO: i32 = 2069;
+const CONTROL_COPY_LABEL: i32 = 2070;
+const CONTROL_COPY_TO: i32 = 2071;
+const CONTROL_COPY_ROWS: i32 = 2072;
+const CONTROL_COPY_GO: i32 = 2073;
+const CONTROL_MAINTENANCE_LABEL: i32 = 2074;
+const CONTROL_CHECK_DB: i32 = 2075;
+const CONTROL_VACUUM_DB: i32 = 2076;
+const CONTROL_EMPTY_TABLE: i32 = 2077;
+const CONTROL_DROP_TABLE_BUTTON: i32 = 2078;
+const CONTROL_OPERATIONS_RESULT: i32 = 2079;
+const CONTROL_DB_TABS: i32 = 2080;
+const CONTROL_DB_NEW_TABLE: i32 = 2081;
+const CONTROL_DB_TABLES_HINT: i32 = 2082;
+const CONTROL_DB_TABLES: i32 = 2083;
+const CONTROL_DB_SQL: i32 = 2084;
+const CONTROL_DB_RUN_SQL: i32 = 2085;
+const CONTROL_DB_SQL_RESULT: i32 = 2086;
+const CONTROL_DB_SQL_RESULTS: i32 = 2087;
+const CONTROL_DB_EXPORT_INTRO: i32 = 2088;
+const CONTROL_DB_EXPORT: i32 = 2089;
+const CONTROL_DB_EXPORT_RESULT: i32 = 2090;
+const CONTROL_DB_IMPORT_INTRO: i32 = 2091;
+const CONTROL_DB_IMPORT: i32 = 2092;
+const CONTROL_DB_IMPORT_RESULT: i32 = 2093;
+const CONTROL_USERS_NOTE: i32 = 2094;
+const CONTROL_ADD_USER: i32 = 2095;
+const CONTROL_EDIT_USER: i32 = 2096;
+const CONTROL_DROP_USER: i32 = 2097;
+const CONTROL_USERS: i32 = 2098;
+const CONTROL_ENC_STATE: i32 = 2099;
+const CONTROL_ENC_NOTE: i32 = 2100;
+const CONTROL_ENC_KEY_LABEL: i32 = 2101;
+const CONTROL_ENC_KEY: i32 = 2102;
+const CONTROL_ENC_AGAIN_LABEL: i32 = 2103;
+const CONTROL_ENC_AGAIN: i32 = 2104;
+const CONTROL_ENC_GO: i32 = 2105;
+const CONTROL_ENC_REMOVE: i32 = 2106;
+const CONTROL_ENC_SLOTS: i32 = 2107;
+const CONTROL_ENC_RESULT: i32 = 2108;
+const CONTROL_DB_CHECK: i32 = 2109;
+const CONTROL_DB_VACUUM: i32 = 2110;
+const CONTROL_DB_KEYS: i32 = 2111;
+const CONTROL_DB_OPERATIONS_RESULT: i32 = 2112;
+const CONTROL_FIELD_TABS: i32 = 2113;
+const CONTROL_FC_NAME_LABEL: i32 = 2114;
+const CONTROL_FC_NAME: i32 = 2115;
+const CONTROL_FC_TYPE_LABEL: i32 = 2116;
+const CONTROL_FC_TYPE: i32 = 2117;
+const CONTROL_FC_DEFAULT_LABEL: i32 = 2118;
+const CONTROL_FC_DEFAULT: i32 = 2119;
+const CONTROL_FC_NULL: i32 = 2120;
+const CONTROL_FC_PK: i32 = 2121;
+const CONTROL_FC_AUTO: i32 = 2122;
+const CONTROL_FC_SAVE: i32 = 2123;
+const CONTROL_FC_DROP: i32 = 2124;
+const CONTROL_FC_RESULT: i32 = 2125;
+const CONTROL_FC_SQL_LABEL: i32 = 2126;
+const CONTROL_FC_SQL: i32 = 2127;
+const CONTROL_FC_VALUES: i32 = 2128;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct MainWindowUi {
@@ -411,9 +440,42 @@ pub struct MainWindowUi {
     /// The TextBox `s_sql` on this window: `ui.s_sql.` lists what it can do.
     /// ไทย: TextBox ชื่อ s_sql บนหน้าต่างนี้ - พิมพ์ ui.s_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub s_sql: phai_ui::ctl::TextBox,
+    /// The Label `sql_title` on this window: `ui.sql_title.` lists what it can do.
+    /// ไทย: Label ชื่อ sql_title บนหน้าต่างนี้ - พิมพ์ ui.sql_title. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_title: phai_ui::ctl::Label,
     /// The TextBox `sql` on this window: `ui.sql.` lists what it can do.
     /// ไทย: TextBox ชื่อ sql บนหน้าต่างนี้ - พิมพ์ ui.sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub sql: phai_ui::ctl::TextBox,
+    /// The Label `sql_fields_label` on this window: `ui.sql_fields_label.` lists what it can do.
+    /// ไทย: Label ชื่อ sql_fields_label บนหน้าต่างนี้ - พิมพ์ ui.sql_fields_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_fields_label: phai_ui::ctl::Label,
+    /// The ListBox `sql_fields` on this window: `ui.sql_fields.` lists what it can do.
+    /// ไทย: ListBox ชื่อ sql_fields บนหน้าต่างนี้ - พิมพ์ ui.sql_fields. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_fields: phai_ui::ctl::ListBox,
+    /// The Button `sql_put_fields` on this window: `ui.sql_put_fields.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_put_fields บนหน้าต่างนี้ - พิมพ์ ui.sql_put_fields. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_put_fields: phai_ui::ctl::Button,
+    /// The Button `sql_select_all` on this window: `ui.sql_select_all.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_select_all บนหน้าต่างนี้ - พิมพ์ ui.sql_select_all. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_select_all: phai_ui::ctl::Button,
+    /// The Button `sql_select` on this window: `ui.sql_select.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_select บนหน้าต่างนี้ - พิมพ์ ui.sql_select. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_select: phai_ui::ctl::Button,
+    /// The Button `sql_insert` on this window: `ui.sql_insert.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_insert บนหน้าต่างนี้ - พิมพ์ ui.sql_insert. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_insert: phai_ui::ctl::Button,
+    /// The Button `sql_update` on this window: `ui.sql_update.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_update บนหน้าต่างนี้ - พิมพ์ ui.sql_update. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_update: phai_ui::ctl::Button,
+    /// The Button `sql_delete` on this window: `ui.sql_delete.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_delete บนหน้าต่างนี้ - พิมพ์ ui.sql_delete. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_delete: phai_ui::ctl::Button,
+    /// The Button `sql_clear` on this window: `ui.sql_clear.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_clear บนหน้าต่างนี้ - พิมพ์ ui.sql_clear. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_clear: phai_ui::ctl::Button,
+    /// The Button `sql_format` on this window: `ui.sql_format.` lists what it can do.
+    /// ไทย: Button ชื่อ sql_format บนหน้าต่างนี้ - พิมพ์ ui.sql_format. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_format: phai_ui::ctl::Button,
     /// The Button `run_sql` on this window: `ui.run_sql.` lists what it can do.
     /// ไทย: Button ชื่อ run_sql บนหน้าต่างนี้ - พิมพ์ ui.run_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub run_sql: phai_ui::ctl::Button,
@@ -708,6 +770,14 @@ pub trait MainWindowEvents {
     fn structure_remove_index(&mut self, ui: &MainWindowUi) {}
     fn structure_add_fkey(&mut self, ui: &MainWindowUi) {}
     fn structure_remove_fkey(&mut self, ui: &MainWindowUi) {}
+    fn sql_put_fields_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_select_all_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_select_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_insert_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_update_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_delete_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_clear_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_format_clicked(&mut self, ui: &MainWindowUi) {}
     fn run_sql_clicked(&mut self, ui: &MainWindowUi) {}
     fn search_form_changed(&mut self, ui: &MainWindowUi) {}
     fn run_search_clicked(&mut self, ui: &MainWindowUi) {}
@@ -732,6 +802,7 @@ pub trait MainWindowEvents {
     fn field_save_clicked(&mut self, ui: &MainWindowUi) {}
     fn field_drop_clicked(&mut self, ui: &MainWindowUi) {}
     fn browse_page_changed(&mut self, ui: &MainWindowUi) {}
+    fn sql_field_chosen(&mut self, ui: &MainWindowUi) {}
     fn open_db_table_clicked(&mut self, ui: &MainWindowUi) {}
     fn values_page_changed(&mut self, ui: &MainWindowUi) {}
 }
@@ -1070,19 +1141,66 @@ impl MainWindowUi {
         phai_ui::props::read_only(s_sql, true);
         win::show(s_sql, false);
         layout.add(s_sql, Item { bounds: Rect::new(284, 490, 716, 70), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
+        let sql_title = win::label(hwnd, t("Run SQL query/queries on the table:"), CONTROL_SQL_TITLE, font);
+        win::set_css(sql_title, "", "sql_title");
+        let _ = win::set_own_style(sql_title, "font-weight: bold");
+        win::show(sql_title, false);
+        layout.add(sql_title, Item { bounds: Rect::new(284, 74, 540, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let sql = win::textarea_with(hwnd, "", CONTROL_SQL, font, true, "vertical");
         win::set_css(sql, "", "sql");
         let _ = win::set_own_style(sql, "font-family: Consolas");
         win::show(sql, false);
-        layout.add(sql, Item { bounds: Rect::new(284, 72, 716, 140), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        layout.add(sql, Item { bounds: Rect::new(284, 98, 540, 150), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let sql_fields_label = win::label(hwnd, t("Fields"), CONTROL_SQL_FIELDS_LABEL, font);
+        win::set_css(sql_fields_label, "muted", "sql_fields_label");
+        win::show(sql_fields_label, false);
+        layout.add(sql_fields_label, Item { bounds: Rect::new(832, 78, 168, 18), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        let sql_fields = phai_ui::extra::list_box(hwnd, CONTROL_SQL_FIELDS, font, &[], true, false);
+        win::set_css(sql_fields, "", "sql_fields");
+        phai_ui::props::tooltip(sql_fields, t("Double-click, or choose and <<: the field's name in at the caret"));
+        win::show(sql_fields, false);
+        layout.add(sql_fields, Item { bounds: Rect::new(832, 98, 168, 150), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        let sql_put_fields = win::button(hwnd, t("<<"), CONTROL_SQL_PUT_FIELDS, font, false);
+        win::set_css(sql_put_fields, "", "sql_put_fields");
+        phai_ui::props::tooltip(sql_put_fields, t("The chosen fields in at the caret"));
+        win::show(sql_put_fields, false);
+        layout.add(sql_put_fields, Item { bounds: Rect::new(832, 254, 44, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        let sql_select_all = win::button(hwnd, t("SELECT *"), CONTROL_SQL_SELECT_ALL, font, false);
+        win::set_css(sql_select_all, "", "sql_select_all");
+        win::show(sql_select_all, false);
+        layout.add(sql_select_all, Item { bounds: Rect::new(284, 254, 76, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_select = win::button(hwnd, t("SELECT"), CONTROL_SQL_SELECT, font, false);
+        win::set_css(sql_select, "", "sql_select");
+        win::show(sql_select, false);
+        layout.add(sql_select, Item { bounds: Rect::new(362, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_insert = win::button(hwnd, t("INSERT"), CONTROL_SQL_INSERT, font, false);
+        win::set_css(sql_insert, "", "sql_insert");
+        win::show(sql_insert, false);
+        layout.add(sql_insert, Item { bounds: Rect::new(432, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_update = win::button(hwnd, t("UPDATE"), CONTROL_SQL_UPDATE, font, false);
+        win::set_css(sql_update, "", "sql_update");
+        win::show(sql_update, false);
+        layout.add(sql_update, Item { bounds: Rect::new(502, 254, 72, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_delete = win::button(hwnd, t("DELETE"), CONTROL_SQL_DELETE, font, false);
+        win::set_css(sql_delete, "", "sql_delete");
+        win::show(sql_delete, false);
+        layout.add(sql_delete, Item { bounds: Rect::new(576, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_clear = win::button(hwnd, t("Clear"), CONTROL_SQL_CLEAR, font, false);
+        win::set_css(sql_clear, "", "sql_clear");
+        win::show(sql_clear, false);
+        layout.add(sql_clear, Item { bounds: Rect::new(656, 254, 64, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_format = win::button(hwnd, t("Format"), CONTROL_SQL_FORMAT, font, false);
+        win::set_css(sql_format, "", "sql_format");
+        win::show(sql_format, false);
+        layout.add(sql_format, Item { bounds: Rect::new(722, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let run_sql = win::button(hwnd, t("Go"), CONTROL_RUN_SQL, font, false);
         win::set_css(run_sql, "primary", "run_sql");
         win::show(run_sql, false);
-        layout.add(run_sql, Item { bounds: Rect::new(284, 218, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(run_sql, Item { bounds: Rect::new(284, 290, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_result = win::label(hwnd, t(""), CONTROL_SQL_RESULT, font);
         win::set_css(sql_result, "muted", "sql_result");
         win::show(sql_result, false);
-        layout.add(sql_result, Item { bounds: Rect::new(368, 221, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        layout.add(sql_result, Item { bounds: Rect::new(368, 293, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let sql_results = phai_ui::grid::grid(hwnd, CONTROL_SQL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(sql_results, "", "sql_results");
         phai_ui::props::read_only(sql_results, true);
@@ -1091,7 +1209,7 @@ impl MainWindowUi {
         phai_ui::props::alternate_row_color(sql_results, "#fdf6f6");
         phai_ui::props::header_back_color(sql_results, "#fbeeee");
         win::show(sql_results, false);
-        layout.add(sql_results, Item { bounds: Rect::new(284, 250, 716, 310), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        layout.add(sql_results, Item { bounds: Rect::new(284, 322, 716, 238), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let search_intro = win::label(hwnd, t("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."), CONTROL_SEARCH_INTRO, font);
         win::set_css(search_intro, "muted", "search_intro");
         win::show(search_intro, false);
@@ -1450,9 +1568,10 @@ impl MainWindowUi {
         win::show(fc_values, false);
         layout.add(fc_values, Item { bounds: Rect::new(284, 72, 716, 488), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         phai_ui::events::hook(browse, hwnd, 2015, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
-        phai_ui::events::hook(db_tables, hwnd, 2072, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(fc_values, hwnd, 2117, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
-        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_save, s_add_column, s_remove_column, s_up, s_down, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
+        phai_ui::events::hook(sql_fields, hwnd, 2036, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
+        phai_ui::events::hook(db_tables, hwnd, 2083, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
+        phai_ui::events::hook(fc_values, hwnd, 2128, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
+        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_save, s_add_column, s_remove_column, s_up, s_down, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
         MainWindowUi {
             hwnd,
             font,
@@ -1490,7 +1609,18 @@ impl MainWindowUi {
             fkeys: phai_ui::ctl::Grid(fkeys),
             s_sql_label: phai_ui::ctl::Label(s_sql_label),
             s_sql: phai_ui::ctl::TextBox(s_sql),
+            sql_title: phai_ui::ctl::Label(sql_title),
             sql: phai_ui::ctl::TextBox(sql),
+            sql_fields_label: phai_ui::ctl::Label(sql_fields_label),
+            sql_fields: phai_ui::ctl::ListBox(sql_fields),
+            sql_put_fields: phai_ui::ctl::Button(sql_put_fields),
+            sql_select_all: phai_ui::ctl::Button(sql_select_all),
+            sql_select: phai_ui::ctl::Button(sql_select),
+            sql_insert: phai_ui::ctl::Button(sql_insert),
+            sql_update: phai_ui::ctl::Button(sql_update),
+            sql_delete: phai_ui::ctl::Button(sql_delete),
+            sql_clear: phai_ui::ctl::Button(sql_clear),
+            sql_format: phai_ui::ctl::Button(sql_format),
             run_sql: phai_ui::ctl::Button(run_sql),
             sql_result: phai_ui::ctl::Label(sql_result),
             sql_results: phai_ui::ctl::Grid(sql_results),
@@ -1808,6 +1938,18 @@ impl MainWindowUi {
         win::set_text(self.s_add_fkey, t("Add"));
         win::set_text(self.s_remove_fkey, t("Remove"));
         win::set_text(self.s_sql_label, t("The SQL it runs"));
+        win::set_text(self.sql_title, t("Run SQL query/queries on the table:"));
+        win::set_text(self.sql_fields_label, t("Fields"));
+        phai_ui::props::tooltip(self.sql_fields.hwnd(), t("Double-click, or choose and <<: the field's name in at the caret"));
+        win::set_text(self.sql_put_fields, t("<<"));
+        phai_ui::props::tooltip(self.sql_put_fields.hwnd(), t("The chosen fields in at the caret"));
+        win::set_text(self.sql_select_all, t("SELECT *"));
+        win::set_text(self.sql_select, t("SELECT"));
+        win::set_text(self.sql_insert, t("INSERT"));
+        win::set_text(self.sql_update, t("UPDATE"));
+        win::set_text(self.sql_delete, t("DELETE"));
+        win::set_text(self.sql_clear, t("Clear"));
+        win::set_text(self.sql_format, t("Format"));
         win::set_text(self.run_sql, t("Go"));
         win::set_text(self.sql_result, t(""));
         win::set_text(self.search_intro, t("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."));
@@ -1906,7 +2048,18 @@ impl MainWindowUi {
             win::show(self.fkeys, page == 1);
             win::show(self.s_sql_label, page == 1);
             win::show(self.s_sql, page == 1);
+            win::show(self.sql_title, page == 2);
             win::show(self.sql, page == 2);
+            win::show(self.sql_fields_label, page == 2);
+            win::show(self.sql_fields, page == 2);
+            win::show(self.sql_put_fields, page == 2);
+            win::show(self.sql_select_all, page == 2);
+            win::show(self.sql_select, page == 2);
+            win::show(self.sql_insert, page == 2);
+            win::show(self.sql_update, page == 2);
+            win::show(self.sql_delete, page == 2);
+            win::show(self.sql_clear, page == 2);
+            win::show(self.sql_format, page == 2);
             win::show(self.run_sql, page == 2);
             win::show(self.sql_result, page == 2);
             win::show(self.sql_results, page == 2);
@@ -1970,7 +2123,18 @@ impl MainWindowUi {
             win::show(self.fkeys, page == 1);
             win::show(self.s_sql_label, page == 1);
             win::show(self.s_sql, page == 1);
+            win::show(self.sql_title, page == 2);
             win::show(self.sql, page == 2);
+            win::show(self.sql_fields_label, page == 2);
+            win::show(self.sql_fields, page == 2);
+            win::show(self.sql_put_fields, page == 2);
+            win::show(self.sql_select_all, page == 2);
+            win::show(self.sql_select, page == 2);
+            win::show(self.sql_insert, page == 2);
+            win::show(self.sql_update, page == 2);
+            win::show(self.sql_delete, page == 2);
+            win::show(self.sql_clear, page == 2);
+            win::show(self.sql_format, page == 2);
             win::show(self.run_sql, page == 2);
             win::show(self.sql_result, page == 2);
             win::show(self.sql_results, page == 2);
@@ -2184,6 +2348,14 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 CONTROL_S_ADD_FKEY if code == 0 => events.structure_add_fkey(ui),
                 CONTROL_S_REMOVE_FKEY if code == 0 => events.structure_remove_fkey(ui),
                 CONTROL_FKEYS if code == 0x0300 => events.structure_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
+                CONTROL_SQL_PUT_FIELDS if code == 0 => events.sql_put_fields_clicked(ui),
+                CONTROL_SQL_SELECT_ALL if code == 0 => events.sql_select_all_clicked(ui),
+                CONTROL_SQL_SELECT if code == 0 => events.sql_select_clicked(ui),
+                CONTROL_SQL_INSERT if code == 0 => events.sql_insert_clicked(ui),
+                CONTROL_SQL_UPDATE if code == 0 => events.sql_update_clicked(ui),
+                CONTROL_SQL_DELETE if code == 0 => events.sql_delete_clicked(ui),
+                CONTROL_SQL_CLEAR if code == 0 => events.sql_clear_clicked(ui),
+                CONTROL_SQL_FORMAT if code == 0 => events.sql_format_clicked(ui),
                 CONTROL_RUN_SQL if code == 0 => events.run_sql_clicked(ui),
                 CONTROL_SEARCH_FORM if code == 0x0300 => events.search_form_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
                 CONTROL_RUN_SEARCH if code == 0 => events.run_search_clicked(ui),
@@ -2258,6 +2430,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
             let Host { ui, events, .. } = host;
             match phai_ui::events::decode(w) {
                 (CONTROL_BROWSE, phai_ui::events::PAGE_CHANGED) => events.browse_page_changed(ui),
+                (CONTROL_SQL_FIELDS, phai_ui::events::DOUBLE_CLICK) => events.sql_field_chosen(ui),
                 (CONTROL_DB_TABLES, phai_ui::events::DOUBLE_CLICK) => events.open_db_table_clicked(ui),
                 (CONTROL_FC_VALUES, phai_ui::events::PAGE_CHANGED) => events.values_page_changed(ui),
                 _ => {}
