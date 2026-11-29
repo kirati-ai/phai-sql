@@ -37,6 +37,21 @@ impl Path {
         self.n += 1;
         Ok(())
     }
+
+    fn pop(&mut self) -> Option<(u32, usize)> {
+        if self.n == 0 {
+            None
+        } else {
+            self.n -= 1;
+            Some(self.steps[self.n])
+        }
+    }
+}
+
+impl Default for Path {
+    fn default() -> Path {
+        Path::new()
+    }
 }
 
 impl std::ops::Deref for Path {
@@ -285,11 +300,11 @@ pub(crate) struct Hint {
     valid: bool,
     root: u32,
     leaf: u32,
-    /// The leaf is the tree's root (a leaf alone may be emptied).
-    leaf_is_root: bool,
     shape: u64,
     /// The row's position on the leaf.
     pos: usize,
+    /// The interior path down to `leaf` while `shape` holds.
+    path: Path,
 }
 
 #[derive(Clone, Debug)]
@@ -333,7 +348,29 @@ impl<'a> Tree<'a> {
     }
 
     /// The length of the cell at `off`.
+    #[inline]
     fn cell_len(&self, page: &[u8], off: usize, leaf: bool) -> Result<usize> {
+        // Fast path for a standard table leaf cell whose payload is < 128 bytes (never overflows
+        // even on 512-byte pages, where max_local = 512 - 35 = 477).
+        if leaf && !self.index {
+            if let Some(rest @ &[p, ..]) = page.get(off..) {
+                if p < 0x80 {
+                    let n2 = match rest.get(1..) {
+                        Some(&[a, ..]) if a < 0x80 => Some(1usize),
+                        Some(&[_, b, ..]) if b < 0x80 => Some(2),
+                        Some(&[_, _, c, ..]) if c < 0x80 => Some(3),
+                        Some(s) => varint::read(s).map(|(_, n)| n),
+                        None => None,
+                    };
+                    if let Some(n2) = n2 {
+                        let len = 1 + n2 + usize::from(p);
+                        if off + len <= page.len() {
+                            return Ok(len);
+                        }
+                    }
+                }
+            }
+        }
         let short = || corrupt("a cell is cut short");
         let mut at = off;
         if !leaf {
@@ -395,17 +432,9 @@ impl<'a> Tree<'a> {
         Self::used(&n.cells) <= self.room(n.pgno, n.leaf)
     }
 
-    pub(crate) fn write(&self, n: &Node) -> Result<()> {
-        if !self.fits(n) {
-            return Err(Error::Corrupt(format!("internal: page {} written over full", n.pgno)));
-        }
-        let ps = self.pager.page_size();
-        // Made in place as the shared bytes the pager keeps: one allocation, no copy after.
-        let mut rc: Rc<[u8]> = std::iter::repeat_n(0u8, ps).collect();
-        let first = if n.pgno == 1 { Some(self.pager.page(1)?) } else { None };
-        let b = Rc::get_mut(&mut rc).expect("just made");
+    fn fill_page(&self, n: &Node, first: Option<&[u8]>, b: &mut [u8]) {
         let hdr = Self::hdr(n.pgno);
-        if let Some(p1) = &first {
+        if let Some(p1) = first {
             b[..100].copy_from_slice(&p1[..100]);
         }
         b[hdr] = self.kind(n.leaf);
@@ -423,8 +452,52 @@ impl<'a> Tree<'a> {
         if !n.leaf {
             set32(b, hdr + 8, n.right);
         }
+    }
+
+    pub(crate) fn write(&self, n: &Node) -> Result<()> {
+        if !self.fits(n) {
+            return Err(Error::Corrupt(format!("internal: page {} written over full", n.pgno)));
+        }
+        let ps = self.pager.page_size();
+        let first = if n.pgno == 1 { Some(self.pager.page(1)?) } else { None };
+        if ps <= 4096 {
+            let mut stack = [0u8; 4096];
+            self.fill_page(n, first.as_deref(), &mut stack[..ps]);
+            drop(first);
+            self.pager.put_slice(n.pgno, &stack[..ps]);
+            return Ok(());
+        }
+        let mut rc: Rc<[u8]> = std::iter::repeat_n(0u8, ps).collect();
+        let b = Rc::get_mut(&mut rc).expect("just made");
+        self.fill_page(n, first.as_deref(), b);
         drop(first);
         self.pager.put_page(n.pgno, rc);
+        Ok(())
+    }
+
+    /// Writes `n` and drops its `Cell::Ref` handles before storing the page, so `put_slice` can
+    /// reuse `n.pgno`'s dirty buffer in place when no other node still borrows from it.
+    fn write_node(&self, n: Node) -> Result<()> {
+        if !self.fits(&n) {
+            return Err(Error::Corrupt(format!("internal: page {} written over full", n.pgno)));
+        }
+        let ps = self.pager.page_size();
+        let pgno = n.pgno;
+        let first = if pgno == 1 { Some(self.pager.page(1)?) } else { None };
+        if ps <= 4096 {
+            let mut stack = [0u8; 4096];
+            self.fill_page(&n, first.as_deref(), &mut stack[..ps]);
+            drop(first);
+            drop(n);
+            self.pager.put_slice(pgno, &stack[..ps]);
+            return Ok(());
+        }
+        let mut rc: Rc<[u8]> = std::iter::repeat_n(0u8, ps).collect();
+        let b = Rc::get_mut(&mut rc).expect("just made");
+        self.fill_page(&n, first.as_deref(), b);
+        drop(first);
+        drop(n);
+        self.pager.put_page(pgno, rc);
         Ok(())
     }
 
@@ -524,30 +597,6 @@ impl<'a> Tree<'a> {
             ovfl = next;
         }
         Ok(())
-    }
-
-    /// Leaf `pgno`'s cell `i`, copied, if it has overflow pages (to free them after it is taken
-    /// out); None, with nothing copied, if it hasn't.
-    /// A row's new cell written over its old one when both are the same size and neither has
-    /// overflow pages (SQLite's btreeOverwriteCell does the same): the page is otherwise
-    /// untouched.
-    fn overwrite_same_size(&self, pgno: u32, i: usize, cell: &[u8]) -> Result<bool> {
-        let page = self.pager.page(pgno)?;
-        let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
-        if i >= n {
-            return Ok(false);
-        }
-        let off = Self::cell_at(&page, hdr, hsize, i)?;
-        let len = self.cell_len(&page, off, true)?;
-        if len != cell.len() || off + len > self.usable || self.payload_parts(&page[off..off + len], true)?.2 != 0 || self.payload_parts(cell, true)?.2 != 0 {
-            return Ok(false);
-        }
-        if &page[off..off + len] == cell {
-            return Ok(true);
-        }
-        drop(page);
-        self.pager.modify(pgno, |b| b[off..off + len].copy_from_slice(cell))?;
-        Ok(true)
     }
 
     fn overflowing_cell(&self, pgno: u32, i: usize) -> Result<Option<Vec<u8>>> {
@@ -809,18 +858,50 @@ impl<'a> Tree<'a> {
             return Ok(false);
         }
         let mut cells = Vec::with_capacity(n);
+        let mut sum_cells = 0usize;
         for k in 0..n {
             let off = Self::cell_at(&page, hdr, hsize, k)?;
-            cells.push((off, self.cell_len(&page, off, true)?));
+            let len = self.cell_len(&page, off, true)?;
+            sum_cells += len.max(4);
+            cells.push((off, len));
+        }
+        let usable = self.usable;
+        if ptr_end + 2 + space + sum_cells > usable {
+            return Ok(false);
+        }
+        if usable <= 4096 {
+            let mut stack = [0u8; 4096];
+            stack[..usable].copy_from_slice(&page[..usable]);
+            drop(page);
+            self.pager.modify(pgno, |b| {
+                let mut top = usable;
+                for (k, &(off, len)) in cells.iter().enumerate() {
+                    top -= len.max(4);
+                    b[top..top + len].copy_from_slice(&stack[off..off + len]);
+                    if len < 4 {
+                        b[top + len..top + 4].fill(0);
+                    }
+                    let p = hdr + hsize + 2 * k;
+                    b[p..p + 2].copy_from_slice(&(top as u16).to_be_bytes());
+                }
+                b[hdr + 1..hdr + 3].fill(0);
+                b[hdr + 7] = 0;
+                b[ptr_end..top].fill(0);
+                let start = top - space;
+                put(b, start, start);
+            })?;
+            return Ok(true);
         }
         let old = page.to_vec();
         drop(page);
-        let usable = self.usable;
         self.pager.modify(pgno, |b| {
             let mut top = usable;
             for (k, &(off, len)) in cells.iter().enumerate() {
                 top -= len.max(4);
                 b[top..top + len].copy_from_slice(&old[off..off + len]);
+                if len < 4 {
+                    b[top + len..top + 4].fill(0);
+                }
                 let p = hdr + hsize + 2 * k;
                 b[p..p + 2].copy_from_slice(&(top as u16).to_be_bytes());
             }
@@ -831,6 +912,240 @@ impl<'a> Tree<'a> {
             put(b, start, start);
         })?;
         Ok(true)
+    }
+
+    /// Replaces cell `i` on leaf `pgno` in place (same size, shrunk, or grown) in a single pager
+    /// modification, without shifting the cell pointer array out and back in. Returns `Ok(false)`
+    /// (leaving the page untouched) when either cell has overflow pages or the leaf lacks room.
+    pub(crate) fn replace_cell_in_place(&self, pgno: u32, i: usize, cell: &[u8]) -> Result<bool> {
+        let page = self.pager.page(pgno)?;
+        if page.get(Self::hdr(pgno)) != Some(&self.kind(true)) {
+            return Ok(false);
+        }
+        let (hdr, leaf, n, hsize) = Self::head(&page, pgno)?;
+        if !leaf || i >= n {
+            return Ok(false);
+        }
+        let old_off = Self::cell_at(&page, hdr, hsize, i)?;
+        let old_len = self.cell_len(&page, old_off, true)?;
+        if old_off + old_len > self.usable || self.payload_parts(&page[old_off..old_off + old_len], true)?.2 != 0 || self.payload_parts(cell, true)?.2 != 0 {
+            return Ok(false);
+        }
+        if old_len == cell.len() {
+            if &page[old_off..old_off + old_len] == cell {
+                return Ok(true);
+            }
+            drop(page);
+            self.pager.modify(pgno, |b| b[old_off..old_off + cell.len()].copy_from_slice(cell))?;
+            return Ok(true);
+        }
+        let rd = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
+        let content = match rd(&page, hdr + 5) {
+            0 => 65536,
+            c => c,
+        };
+        let ptr_end = hdr + hsize + 2 * n;
+        if content > self.usable || content < ptr_end {
+            return Ok(false);
+        }
+        let old_space = old_len.max(4);
+        let new_space = cell.len().max(4);
+        let ptr_at = hdr + hsize + 2 * i;
+        // Fast shrink at the start of the content area: the free gap grows directly.
+        if new_space < old_space && old_off == content {
+            drop(page);
+            let start = old_off + (old_space - new_space);
+            self.pager.modify(pgno, |b| {
+                b[old_off..start].fill(0);
+                b[start..start + cell.len()].copy_from_slice(cell);
+                if cell.len() < new_space {
+                    b[start + cell.len()..start + new_space].fill(0);
+                }
+                b[ptr_at..ptr_at + 2].copy_from_slice(&(start as u16).to_be_bytes());
+                let c = if start == 65536 { 0 } else { start as u16 };
+                b[hdr + 5..hdr + 7].copy_from_slice(&c.to_be_bytes());
+            })?;
+            return Ok(true);
+        }
+        // Validate the freeblock list and sum free room before mutating anything.
+        let mut blocks = 0usize;
+        let mut has_fit_fb = false;
+        let (mut fb, mut guard) = (rd(&page, hdr + 1), 0usize);
+        while fb != 0 {
+            guard += 1;
+            if fb < ptr_end || fb + 4 > self.usable || guard > 2000 {
+                return Ok(false);
+            }
+            let (next, size) = (rd(&page, fb), rd(&page, fb + 2));
+            if size < 4 || fb + size > self.usable || (next != 0 && next <= fb + size) {
+                return Ok(false);
+            }
+            if size >= new_space + 4 {
+                has_fit_fb = true;
+            }
+            blocks += size;
+            fb = next;
+        }
+        let frag = usize::from(page[hdr + 7]);
+        if (content - ptr_end) + blocks + frag + old_space < new_space {
+            return Ok(false);
+        }
+        let usable = self.usable;
+        let put_at = |b: &mut [u8], start: usize| {
+            b[start..start + cell.len()].copy_from_slice(cell);
+            if cell.len() < new_space {
+                b[start + cell.len()..start + new_space].fill(0);
+            }
+            b[ptr_at..ptr_at + 2].copy_from_slice(&(start as u16).to_be_bytes());
+        };
+        // Step 1/2/3 are guaranteed to place the cell without full compaction whenever the gap
+        // already fits `new_space`, a freeblock fits `new_space + 4`, or there are no prior
+        // freeblocks and `gap + old_space >= new_space`. Only collect cell spans in the rare
+        // multi-freeblock / fragment-compaction case.
+        let no_compact = (content - ptr_end) >= new_space || has_fit_fb || (guard == 0 && (content - ptr_end) + old_space >= new_space);
+        let cells_if_compact = if no_compact {
+            None
+        } else {
+            let mut cs = Vec::with_capacity(n);
+            let mut sum = new_space;
+            for k in 0..n {
+                if k == i {
+                    cs.push((0, 0));
+                    continue;
+                }
+                let off = Self::cell_at(&page, hdr, hsize, k)?;
+                let len = self.cell_len(&page, off, true)?;
+                sum += len.max(4);
+                cs.push((off, len));
+            }
+            if ptr_end + sum > usable {
+                return Ok(false);
+            }
+            Some(cs)
+        };
+        drop(page);
+        let mut done = false;
+        self.pager.modify(pgno, |b| {
+            if !free_space(b, hdr, old_off, old_space, content, usable) {
+                return;
+            }
+            let c_now = match rd(b, hdr + 5) {
+                0 => 65536,
+                c => c,
+            };
+            let frag_now = usize::from(b[hdr + 7]);
+            // 1. Fits in the unallocated gap.
+            if c_now >= ptr_end + new_space {
+                let start = c_now - new_space;
+                put_at(b, start);
+                b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+                done = true;
+                return;
+            }
+            // 2. Fits in a freeblock, or 3. One freeblock merged into the gap.
+            let mut found = None;
+            let mut first_fb = None;
+            let (mut prev, mut cur, mut cnt) = (hdr + 1, rd(b, hdr + 1), 0usize);
+            while cur != 0 {
+                cnt += 1;
+                let (next, size) = (rd(b, cur), rd(b, cur + 2));
+                if found.is_none() && size >= new_space {
+                    found = Some((prev, cur, next, size));
+                }
+                if cnt == 1 {
+                    first_fb = Some((cur, size));
+                }
+                prev = cur;
+                cur = next;
+            }
+            if let Some((prev, fb, next, size)) = found {
+                let left = size - new_space;
+                if left >= 4 {
+                    b[fb + 2..fb + 4].copy_from_slice(&(left as u16).to_be_bytes());
+                    put_at(b, fb + left);
+                    done = true;
+                    return;
+                }
+                if frag_now + left <= 60 {
+                    b[prev..prev + 2].copy_from_slice(&(next as u16).to_be_bytes());
+                    b[hdr + 7] = (frag_now + left) as u8;
+                    put_at(b, fb);
+                    done = true;
+                    return;
+                }
+            }
+            if let (1, Some((fb, size))) = (cnt, first_fb) {
+                if fb >= c_now && (c_now - ptr_end) + size >= new_space {
+                    b.copy_within(c_now..fb, c_now + size);
+                    for k in 0..n {
+                        if k == i {
+                            continue;
+                        }
+                        let p = hdr + hsize + 2 * k;
+                        let off = rd(b, p);
+                        if off < fb {
+                            b[p..p + 2].copy_from_slice(&((off + size) as u16).to_be_bytes());
+                        }
+                    }
+                    b[hdr + 1..hdr + 3].fill(0);
+                    let start = c_now + size - new_space;
+                    b[ptr_end..start].fill(0);
+                    put_at(b, start);
+                    b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+                    done = true;
+                    return;
+                }
+            }
+            // 4. Compact all remaining cells at the top of the page.
+            let Some(cs) = &cells_if_compact else { return };
+            if usable <= 4096 {
+                let mut stack = [0u8; 4096];
+                stack[..usable].copy_from_slice(&b[..usable]);
+                let mut top = usable;
+                for (k, &(off, len)) in cs.iter().enumerate() {
+                    if k == i {
+                        continue;
+                    }
+                    top -= len.max(4);
+                    b[top..top + len].copy_from_slice(&stack[off..off + len]);
+                    if len < 4 {
+                        b[top + len..top + 4].fill(0);
+                    }
+                    let p = hdr + hsize + 2 * k;
+                    b[p..p + 2].copy_from_slice(&(top as u16).to_be_bytes());
+                }
+                let start = top - new_space;
+                b[hdr + 1..hdr + 3].fill(0);
+                b[hdr + 7] = 0;
+                b[ptr_end..start].fill(0);
+                put_at(b, start);
+                b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+                done = true;
+            } else {
+                let old = b[..usable].to_vec();
+                let mut top = usable;
+                for (k, &(off, len)) in cs.iter().enumerate() {
+                    if k == i {
+                        continue;
+                    }
+                    top -= len.max(4);
+                    b[top..top + len].copy_from_slice(&old[off..off + len]);
+                    if len < 4 {
+                        b[top + len..top + 4].fill(0);
+                    }
+                    let p = hdr + hsize + 2 * k;
+                    b[p..p + 2].copy_from_slice(&(top as u16).to_be_bytes());
+                }
+                let start = top - new_space;
+                b[hdr + 1..hdr + 3].fill(0);
+                b[hdr + 7] = 0;
+                b[ptr_end..start].fill(0);
+                put_at(b, start);
+                b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+                done = true;
+            }
+        })?;
+        Ok(done)
     }
 
     /// Takes a cell out of a leaf, its room given back to the page. False when that would empty a
@@ -916,16 +1231,21 @@ impl<'a> Tree<'a> {
                 return Ok(());
             }
             if let Some(i) = found {
-                // Another size: out and in again on the same leaf, when it has the room.
-                if self.overflowing_cell(h.leaf, i)?.is_none() && self.delete_in_place(h.leaf, i, h.leaf_is_root)? {
-                    if self.insert_in_place(h.leaf, i, &cell)? {
-                        hint.set(Hint { shape: self.pager.shape(), ..h });
-                        return Ok(());
-                    }
-                    // No room: the row is out; in again by the way an INSERT goes.
-                    hint.set(Hint::default());
-                    return self.insert_row_cell(rowid, cell.to_vec(), None);
+                if self.replace_cell_in_place(h.leaf, i, cell)? {
+                    hint.set(Hint { pos: i, shape: self.pager.shape(), ..h });
+                    return Ok(());
                 }
+                let nodes = self.nodes(&h.path)?;
+                let mut leaf = self.read(h.leaf)?;
+                let old = std::mem::replace(&mut leaf.cells[i], cell.to_vec().into());
+                self.free_overflow(&old, true)?;
+                self.settle(leaf, nodes)?;
+                if let Ok((p2, l2, i2, true, _)) = self.locate(&Key::Rowid(rowid), None) {
+                    hint.set(Hint { valid: true, root: self.root, leaf: l2, shape: self.pager.shape(), pos: i2, path: p2 });
+                } else {
+                    hint.set(Hint::default());
+                }
+                return Ok(());
             }
         }
         self.insert_row_cell(rowid, cell.to_vec(), Some(hint))
@@ -1022,7 +1342,7 @@ impl<'a> Tree<'a> {
                 if !hit {
                     return Ok(false);
                 }
-                hint.set(Hint { valid: true, root: self.root, leaf: leaf_pg, leaf_is_root: path.is_empty(), shape: self.pager.shape(), pos: i });
+                hint.set(Hint { valid: true, root: self.root, leaf: leaf_pg, shape: self.pager.shape(), pos: i, path });
                 let page = self.pager.page(leaf_pg)?;
                 let (hdr, _, _, hsize) = Self::head(&page, leaf_pg)?;
                 (leaf_pg, i, page, hdr, hsize)
@@ -1048,7 +1368,7 @@ impl<'a> Tree<'a> {
         let (path, leaf_pg, i, hit, _) = self.locate(&key, None)?;
         let remember = |hint: Option<&std::cell::Cell<Hint>>| {
             if let Some(h) = hint {
-                h.set(Hint { valid: true, root: self.root, leaf: leaf_pg, leaf_is_root: path.is_empty(), shape: self.pager.shape(), pos: i });
+                h.set(Hint { valid: true, root: self.root, leaf: leaf_pg, shape: self.pager.shape(), pos: i, path });
             }
         };
         if let Some(h) = hint {
@@ -1057,27 +1377,9 @@ impl<'a> Tree<'a> {
         if !hit && self.insert_in_place(leaf_pg, i, &cell)? {
             return Ok(());
         }
-        if hit && self.overwrite_same_size(leaf_pg, i, &cell)? {
+        if hit && self.replace_cell_in_place(leaf_pg, i, &cell)? {
             remember(hint);
             return Ok(());
-        }
-        if hit {
-            // The old row out (its overflow pages freed), then the new one in, both in place when
-            // they fit.
-            let old = self.overflowing_cell(leaf_pg, i)?;
-            if self.delete_in_place(leaf_pg, i, path.is_empty())? {
-                if let Some(old) = old {
-                    self.free_overflow(&old, true)?;
-                }
-                if self.insert_in_place(leaf_pg, i, &cell)? {
-                    remember(hint);
-                    return Ok(());
-                }
-                let nodes = self.nodes(&path)?;
-                let mut leaf = self.read(leaf_pg)?;
-                leaf.cells.insert(i, cell.into());
-                return self.settle(leaf, nodes);
-            }
         }
         let nodes = self.nodes(&path)?;
         let mut leaf = self.read(leaf_pg)?;
@@ -1087,6 +1389,111 @@ impl<'a> Tree<'a> {
         } else {
             leaf.cells.insert(i, cell.into());
         }
+        self.settle(leaf, nodes)?;
+        if let Some(h) = hint {
+            if let Ok((p2, l2, i2, true, _)) = self.locate(&Key::Rowid(rowid), None) {
+                h.set(Hint { valid: true, root: self.root, leaf: l2, shape: self.pager.shape(), pos: i2, path: p2 });
+            }
+        }
+        Ok(())
+    }
+
+    /// Leftmost leaf of a table B-tree, with its interior path.
+    pub(crate) fn first_leaf(&self) -> Result<(Path, u32)> {
+        let mut path = Path::new();
+        let mut pg = self.root;
+        for _ in 0..64 {
+            let page = self.pager.page(pg)?;
+            let (hdr, leaf, n, hsize) = Self::head(&page, pg)?;
+            if leaf {
+                return Ok((path, pg));
+            }
+            let child = if n > 0 { be32(&page, Self::cell_at(&page, hdr, hsize, 0)?)? } else { be32(&page, hdr + 8)? };
+            path.push((pg, 0))?;
+            pg = child;
+        }
+        Err(corrupt("a B-tree is deeper than any real one"))
+    }
+
+    /// Next leaf to the right of `path` in a table B-tree, updating `path` in place.
+    pub(crate) fn next_leaf(&self, path: &mut Path) -> Result<Option<u32>> {
+        while let Some((parent_pg, idx)) = path.pop() {
+            let page = self.pager.page(parent_pg)?;
+            let (hdr, leaf, n, hsize) = Self::head(&page, parent_pg)?;
+            if leaf {
+                return Err(corrupt("a leaf is on the interior path"));
+            }
+            if idx < n {
+                let next_idx = idx + 1;
+                let mut pg = if next_idx < n { be32(&page, Self::cell_at(&page, hdr, hsize, next_idx)?)? } else { be32(&page, hdr + 8)? };
+                drop(page);
+                path.push((parent_pg, next_idx))?;
+                for _ in 0..64 {
+                    let cpage = self.pager.page(pg)?;
+                    let (chdr, cleaf, cn, chsize) = Self::head(&cpage, pg)?;
+                    if cleaf {
+                        return Ok(Some(pg));
+                    }
+                    let child = if cn > 0 { be32(&cpage, Self::cell_at(&cpage, chdr, chsize, 0)?)? } else { be32(&cpage, chdr + 8)? };
+                    path.push((pg, 0))?;
+                    pg = child;
+                }
+                return Err(corrupt("a B-tree is deeper than any real one"));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn locate_rowid(&self, rowid: i64) -> Result<(Path, u32, usize, bool)> {
+        let (path, pg, lo, hit, _) = self.locate(&Key::Rowid(rowid), None)?;
+        Ok((path, pg, lo, hit))
+    }
+
+    pub(crate) fn table_leaf_head(page: &[u8], pgno: u32) -> Result<(usize, usize, usize)> {
+        let hdr = Self::hdr(pgno);
+        if page.get(hdr) != Some(&13) {
+            return Err(corrupt(format!("page {pgno} is not a table leaf")));
+        }
+        let n = usize::from(u16_at(page, hdr + 3).ok_or_else(|| corrupt("a page header is cut short"))?);
+        Ok((hdr, n, 8))
+    }
+
+    /// Reads a table leaf cell's `(cell_off, cell_len, rowid, payload_start, payload_len, ovfl)`
+    /// in one pass without re-reading its varints.
+    #[inline]
+    pub(crate) fn table_leaf_cell(&self, page: &[u8], hdr: usize, hsize: usize, i: usize) -> Result<(usize, usize, i64, usize, usize, u32)> {
+        let short = || corrupt("a cell is cut short");
+        let off = Self::cell_at(page, hdr, hsize, i)?;
+        if let Some(rest @ &[p, ..]) = page.get(off..) {
+            if p < 0x80 {
+                if let Some((r, n2)) = rest.get(1..).and_then(varint::read) {
+                    let p = usize::from(p);
+                    let start = off + 1 + n2;
+                    let end = start + p;
+                    if end <= page.len() {
+                        return Ok((off, 1 + n2 + p, r as i64, start, p, 0));
+                    }
+                }
+            }
+        }
+        let (p, n1) = varint::read(page.get(off..).unwrap_or(&[])).ok_or_else(short)?;
+        let (r, n2) = varint::read(page.get(off + n1..).unwrap_or(&[])).ok_or_else(short)?;
+        let p = usize::try_from(p).map_err(|_| short())?;
+        let start = off + n1 + n2;
+        let local = local_size(p, self.usable, true);
+        let ovfl = if local < p { u32_at(page, start + local).ok_or_else(short)? } else { 0 };
+        let end = start + local + if local < p { 4 } else { 0 };
+        if end > page.len() {
+            return Err(short());
+        }
+        Ok((off, end - off, r as i64, start, p, ovfl))
+    }
+
+    pub(crate) fn split_replace_row(&self, path: &Path, leaf_pg: u32, i: usize, cell: Vec<u8>) -> Result<()> {
+        let nodes = self.nodes(path)?;
+        let mut leaf = self.read(leaf_pg)?;
+        let old = std::mem::replace(&mut leaf.cells[i], cell.into());
+        self.free_overflow(&old, true)?;
         self.settle(leaf, nodes)
     }
 
@@ -1215,11 +1622,11 @@ impl<'a> Tree<'a> {
             if root && !node.leaf && node.cells.is_empty() {
                 return self.shallower(node);
             }
-            return self.write(&node);
+            return self.write_node(node);
         }
         if root {
             if self.fits(&node) {
-                return self.write(&node);
+                return self.write_node(node);
             }
             // The root is full: its cells move to a new child, and the root holds just a
             // pointer to it - then that child splits like any other page.
@@ -1237,11 +1644,11 @@ impl<'a> Tree<'a> {
         let child = self.read(root.right)?;
         let lifted = Node { pgno: root.pgno, leaf: child.leaf, cells: child.cells, right: child.right, lazy: false };
         if self.fits(&lifted) {
-            self.write(&lifted)?;
+            self.write_node(lifted)?;
             free(self.pager, self.usable, child.pgno)?;
             Ok(())
         } else {
-            self.write(&root)
+            self.write_node(root)
         }
     }
 
@@ -1324,6 +1731,7 @@ impl<'a> Tree<'a> {
                 last_right = sib_right;
             }
         }
+        drop(pview);
         // Cut into pages. A table leaf divides by key; every other kind gives up one cell between
         // pages to the parent.
         let promote = self.index || !leaf;
@@ -1389,7 +1797,7 @@ impl<'a> Tree<'a> {
                     (true, true) => divs[g].to_vec(),
                 });
             }
-            self.write(&Node { pgno: pages[g], leaf, cells: std::mem::take(cells), right, lazy: false })?;
+            self.write_node(Node { pgno: pages[g], leaf, cells: std::mem::take(cells), right, lazy: false })?;
         }
         // A table's leaves spread over the same pages as before: the parent keeps its children
         // and only its dividers' keys change. When each new key takes the bytes the old one did,

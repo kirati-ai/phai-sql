@@ -766,6 +766,8 @@ pub(super) struct W<'d> {
     check_plans: RefCell<std::collections::HashMap<String, Rc<super::exec::SelPlan>>>,
     /// The leaf the last row an UPDATE wrote is on (see `write::Hint`).
     row_hint: std::cell::Cell<crate::file::write::Hint>,
+    /// Reused scratch buffer for encoding index entries without allocating per row.
+    ix_buf: RefCell<Vec<u8>>,
 }
 
 /// What `update_fast` works out once for a statement.
@@ -817,7 +819,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::with_capacity(128)) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -1566,9 +1568,30 @@ impl<'d> W<'d> {
     }
 
     fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
+        if ix.computed.is_none() {
+            let r = Value::Integer(rowid);
+            let k = ix.cols.len();
+            let mut cell = self.ix_buf.borrow_mut();
+            let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
+            let e = &cell[at..];
+            let enc = self.enc;
+            let ep = e.as_ptr();
+            if k + 1 <= 8 {
+                let mut pbuf = [record::Raw::Null; 8];
+                let mut pn = 0;
+                for item in record::RawIter::new(e)? {
+                    pbuf[pn] = item?;
+                    pn += 1;
+                }
+                let probe = &pbuf[..pn];
+                let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+                return self.tree(ix.root, true).insert_entry_encoded(Some(&cell), e, &cmp);
+            }
+            let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+            return self.tree(ix.root, true).insert_entry_encoded(Some(&cell), e, &cmp);
+        }
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
-        // The entry made inside its cell's bytes, and parsed once for the many comparisons on
-        // the way down (each then reads only the cell's side).
         let r = Value::Integer(rowid);
         let k = key.len();
         let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false));
@@ -1581,9 +1604,33 @@ impl<'d> W<'d> {
     }
 
     fn remove_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
+        if ix.computed.is_none() {
+            let r = Value::Integer(rowid);
+            let k = ix.cols.len();
+            let mut cell = self.ix_buf.borrow_mut();
+            let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
+            let e = &cell[at..];
+            let enc = self.enc;
+            let ep = e.as_ptr();
+            if k + 1 <= 8 {
+                let mut pbuf = [record::Raw::Null; 8];
+                let mut pn = 0;
+                for item in record::RawIter::new(e)? {
+                    pbuf[pn] = item?;
+                    pn += 1;
+                }
+                let probe = &pbuf[..pn];
+                let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+                self.tree(ix.root, true).delete_entry(e, &cmp)?;
+                return Ok(());
+            }
+            let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+            self.tree(ix.root, true).delete_entry(e, &cmp)?;
+            return Ok(());
+        }
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
         let e = self.entry(&key, ix, rowid);
-        // Parsed once, as for add_entry.
         let probe: Vec<record::Raw> = record::RawIter::new(&e)?.collect::<Result<_>>()?;
         let enc = self.enc;
         let ep = e.as_ptr();
@@ -1738,19 +1785,11 @@ impl<'d> W<'d> {
                     p
                 }
             };
-            let mut row: Vec<Value> = Vec::new();
-            super::exec::run_plan(self.db, &plan, vals, &mut |r| {
-                row = r.to_vec();
-                false
-            })?;
-            for (k, (_, label)) in checks.iter().enumerate() {
-                let v = row.get(k).cloned().unwrap_or(Value::Null);
-                if truth(&v) == Some(false) {
-                    if conflict == Conflict::Ignore {
-                        return Ok(false);
-                    }
-                    return Err(sql_err(format!("CHECK constraint failed: {label}")));
+            if let Some(k) = super::exec::eval_checks(self.db, &plan, vals)? {
+                if conflict == Conflict::Ignore {
+                    return Ok(false);
                 }
+                return Err(sql_err(format!("CHECK constraint failed: {}", checks[k].1)));
             }
         }
         Ok(true)
@@ -2034,13 +2073,34 @@ impl<'d> W<'d> {
         Ok(Some(FastPlan { read, changed, checks }))
     }
 
-    /// UPDATE as SQLite runs the usual one: the WHERE's rows picked first (their rowids and new
-    /// values), then each row's record made from its old one, the columns not set copied as they
-    /// are; NOT NULL and STRICT checked for the columns set, the CHECKs that read one of them,
-    /// UNIQUE only on the indexes that hold one, and only those indexes changed. The row is
-    /// found and written again on the leaf the last one was on (`write::Hint`).
+    /// UPDATE as SQLite runs the usual one: one-pass directly on the table's leaves when the scan
+    /// is in rowid order without subqueries (or a single-row lookup by rowid), else two-pass via
+    /// `RowList`. Unchanged columns stay as bytes (`record::splice_parsed`); NOT NULL, STRICT,
+    /// CHECK and index maintenance run only for columns actually set.
     #[allow(clippy::too_many_arguments)]
     fn update_fast(&self, info: &Info, plan: &FastPlan, conflict: Conflict, targets: &[usize], exprs: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        #[derive(Clone, Copy)]
+        enum StrictKind {
+            Any,
+            Int,
+            Real,
+            Text,
+            Blob,
+        }
+        fn copy_val(dst: &mut Value, src: &Value) {
+            match (dst, src) {
+                (Value::Text(d), Value::Text(s)) => {
+                    d.clear();
+                    d.push_str(s);
+                }
+                (Value::Blob(d), Value::Blob(s)) => {
+                    d.clear();
+                    d.extend_from_slice(s);
+                }
+                (d, s) => *d = s.clone(),
+            }
+        }
+
         let t = &info.t;
         let ncols = t.columns.len();
         let check_plan = if plan.checks.is_empty() {
@@ -2055,9 +2115,91 @@ impl<'d> W<'d> {
         let real_col = |i: usize| t.columns[i].affinity == Affinity::Real;
         let mut in_order = targets.to_vec();
         in_order.sort_unstable();
-        // What the new record does with each field, worked out once: set, copied, or copied
-        // unless its column's affinity would change how it is stored (SQLite applies the
-        // affinity to every column of the new row).
+        in_order.dedup();
+        let strict_checks: Vec<(usize, bool, StrictKind)> = in_order
+            .iter()
+            .map(|&ci| {
+                let c = &t.columns[ci];
+                let sk = if !t.strict {
+                    StrictKind::Any
+                } else if c.decl_type.eq_ignore_ascii_case("INT") || c.decl_type.eq_ignore_ascii_case("INTEGER") {
+                    StrictKind::Int
+                } else if c.decl_type.eq_ignore_ascii_case("REAL") {
+                    StrictKind::Real
+                } else if c.decl_type.eq_ignore_ascii_case("TEXT") {
+                    StrictKind::Text
+                } else if c.decl_type.eq_ignore_ascii_case("BLOB") {
+                    StrictKind::Blob
+                } else {
+                    StrictKind::Any
+                };
+                (ci, c.not_null, sk)
+            })
+            .collect();
+        let check_constraints = |vals: &[Value]| -> Result<bool> {
+            for &(ci, not_null, sk) in &strict_checks {
+                if not_null && matches!(vals[ci], Value::Null) {
+                    return match conflict {
+                        Conflict::Ignore => Ok(false),
+                        _ => Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, t.columns[ci].name))),
+                    };
+                }
+                if !matches!(sk, StrictKind::Any) && !matches!(vals[ci], Value::Null) {
+                    let ok = match sk {
+                        StrictKind::Int => matches!(vals[ci], Value::Integer(_)),
+                        StrictKind::Real => matches!(vals[ci], Value::Real(_)),
+                        StrictKind::Text => matches!(vals[ci], Value::Text(_)),
+                        StrictKind::Blob => matches!(vals[ci], Value::Blob(_)),
+                        StrictKind::Any => true,
+                    };
+                    if !ok {
+                        let have = match vals[ci] {
+                            Value::Integer(_) => "INTEGER",
+                            Value::Real(_) => "REAL",
+                            Value::Text(_) => "TEXT",
+                            Value::Blob(_) => "BLOB",
+                            Value::Null => "NULL",
+                        };
+                        let want = t.columns[ci].decl_type.to_ascii_uppercase();
+                        return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, t.columns[ci].name)));
+                    }
+                }
+            }
+            if let Some(cp) = &check_plan {
+                if let Some(j) = super::exec::eval_checks(self.db, cp, vals)? {
+                    if conflict == Conflict::Ignore {
+                        return Ok(false);
+                    }
+                    return Err(sql_err(format!("CHECK constraint failed: {}", plan.checks[j].1)));
+                }
+            }
+            Ok(true)
+        };
+        let check_uniques = |vals: &[Value], rowid: i64| -> Result<bool> {
+            for &x in &plan.changed {
+                let ix = &info.ixs[x];
+                if !ix.unique {
+                    continue;
+                }
+                let Some(key) = self.ix_key(ix, vals, rowid)? else { continue };
+                if !self.conflicts(ix, &key, Some(rowid))?.is_empty() {
+                    if conflict == Conflict::Ignore {
+                        return Ok(false);
+                    }
+                    return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix))));
+                }
+            }
+            Ok(true)
+        };
+        let fix = |i: usize, raw: record::Raw| -> Option<Value> {
+            let v = match raw {
+                record::Raw::Text(b) => Value::Text(record::text(b, self.enc)),
+                record::Raw::Int(x) => Value::Integer(x),
+                record::Raw::Real(x) => Value::Real(x),
+                _ => return None,
+            };
+            Some(apply_affinity(v, t.columns[i].affinity))
+        };
         let kinds: Vec<record::Splice> = t
             .columns
             .iter()
@@ -2077,21 +2219,306 @@ impl<'d> W<'d> {
                 }
             })
             .collect();
+
+        let sel = self.pick_select(t, exprs, None, filter, false);
+        let sel_plan = super::exec::compile_select(self.db, &sel)?;
         let mut buf: Vec<u8> = Vec::new();
         let mut fields: Vec<(u64, usize, usize)> = Vec::new();
         let mut cellbuf: Vec<u8> = Vec::new();
-        // Kept from row to row (their room reused).
+
+        // One-pass direct update on the table B-tree when safe (not OR FAIL, no subqueries, and
+        // scanning the table by rowid or looking up a single rowid).
+        if conflict != Conflict::Fail {
+            if let Some((dkind, mut direct)) = super::exec::DirectEval::try_new(self.db, sel_plan.clone(), &plan.read) {
+                if !direct.pre_ok(params)? {
+                    return Ok(0);
+                }
+                let mut new_vals: Vec<Value> = vec![Value::Null; targets.len()];
+                let mut old_targets: Vec<Value> = vec![Value::Null; targets.len()];
+                let mut saved_new: Vec<Value> = vec![Value::Null; targets.len()];
+                match dkind {
+                    super::exec::DirectKind::ExactRowid => {
+                        let Some(rowid) = direct.exact_rowid(params)? else { return Ok(0) };
+                        let (path, leaf_pg, idx, hit) = tree.locate_rowid(rowid)?;
+                        if !hit {
+                            return Ok(0);
+                        }
+                        let rowid_only = direct.filter_rowid_only();
+                        if rowid_only && !direct.passes_rowid(rowid, t.rowid_alias, params)? {
+                            return Ok(0);
+                        }
+                        let page = tree.pager.page(leaf_pg)?;
+                        let (hdr, _, hsize) = Tree::table_leaf_head(&page, leaf_pg)?;
+                        let (cell_off, cell_len, _, pay_start, pay_len, ovfl) = tree.table_leaf_cell(&page, hdr, hsize, idx)?;
+                        let payload: &[u8] = if ovfl == 0 {
+                            &page[pay_start..pay_start + pay_len]
+                        } else {
+                            buf.clear();
+                            buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
+                            &buf
+                        };
+                        if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, &mut new_vals, params)? {
+                            return Ok(0);
+                        }
+                        let short = fields.len() < ncols;
+                        let cols = direct.cols_mut(ncols);
+                        for (j, &ci) in targets.iter().enumerate() {
+                            copy_val(&mut old_targets[j], &cols[ci]);
+                        }
+                        for (j, &ci) in targets.iter().enumerate() {
+                            cols[ci] = apply_affinity(std::mem::replace(&mut new_vals[j], Value::Null), t.columns[ci].affinity);
+                        }
+                        if !check_constraints(cols)? || !check_uniques(cols, rowid)? {
+                            return Ok(0);
+                        }
+                        let same = (0..targets.len()).all(|j| cols[targets[j]] == old_targets[j]);
+                        let (made_unchanged, at) = if short {
+                            for (k, c) in t.columns.iter().enumerate() {
+                                if !targets.contains(&k) && Some(k) != t.rowid_alias {
+                                    cols[k] = apply_affinity(std::mem::replace(&mut cols[k], Value::Null), c.affinity);
+                                }
+                            }
+                            let (c, a) = self.record_cell(t, cols, rowid);
+                            cellbuf = c;
+                            (false, a)
+                        } else {
+                            match record::splice_parsed(payload, &kinds, &|k| &cols[k], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf) {
+                                record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name))),
+                                record::Spliced::Unchanged => (true, 0),
+                                record::Spliced::Made(a) => (false, a),
+                            }
+                        };
+                        drop(page);
+                        if !made_unchanged || !plan.changed.is_empty() {
+                            if !plan.changed.is_empty() {
+                                for (j, &ci) in targets.iter().enumerate() {
+                                    copy_val(&mut saved_new[j], &cols[ci]);
+                                }
+                                for (j, &ci) in targets.iter().enumerate().rev() {
+                                    copy_val(&mut cols[ci], &old_targets[j]);
+                                }
+                                for &x in &plan.changed {
+                                    self.remove_entry(&info.ixs[x], cols, rowid)?;
+                                }
+                                for (j, &ci) in targets.iter().enumerate() {
+                                    cols[ci] = std::mem::replace(&mut saved_new[j], Value::Null);
+                                }
+                            }
+                            if !made_unchanged {
+                                let over;
+                                let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
+                                    &cellbuf
+                                } else {
+                                    over = tree.make_cell(Some(rowid), &cellbuf[at..])?;
+                                    &over
+                                };
+                                if !tree.replace_cell_in_place(leaf_pg, idx, final_cell)? {
+                                    tree.split_replace_row(&path, leaf_pg, idx, final_cell.to_vec())?;
+                                }
+                            }
+                            for &x in &plan.changed {
+                                self.add_entry(&info.ixs[x], cols, rowid)?;
+                            }
+                        }
+                        if self.depth.get() == 0 {
+                            let (seen, ch) = self.db.update_rows.get();
+                            self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+                        }
+                        return Ok(1);
+                    }
+                    super::exec::DirectKind::Scan => {
+                        crate::counters::add(&crate::counters::FULL_SCANS, 1);
+                        crate::counters::add(&crate::counters::FIRST_SCANS, 1);
+                        let rowid_only = direct.filter_rowid_only();
+                        let (mut path, mut leaf_pg) = tree.first_leaf()?;
+                        let mut start_i = 0usize;
+                        let mut n = 0usize;
+                        let mut scanned = 0u64;
+                        let mut patches: Vec<(usize, usize, usize)> = Vec::new();
+                        let mut patch_bytes: Vec<u8> = Vec::new();
+                        let flush_patches = |pg: u32, patches: &mut Vec<(usize, usize, usize)>, bytes: &mut Vec<u8>| -> Result<()> {
+                            if !patches.is_empty() {
+                                tree.pager.modify(pg, |b| {
+                                    for &(off, s, e) in patches.iter() {
+                                        b[off..off + (e - s)].copy_from_slice(&bytes[s..e]);
+                                    }
+                                })?;
+                                patches.clear();
+                                bytes.clear();
+                            }
+                            Ok(())
+                        };
+                        'leaves: loop {
+                            let mut page_opt = Some(tree.pager.page(leaf_pg)?);
+                            let (hdr, cn, hsize) = Tree::table_leaf_head(page_opt.as_ref().expect("open"), leaf_pg)?;
+                            let mut i = start_i;
+                            while i < cn {
+                                scanned += 1;
+                                let page: &[u8] = page_opt.as_ref().expect("open");
+                                let (cell_off, cell_len, rowid, pay_start, pay_len, ovfl) = tree.table_leaf_cell(page, hdr, hsize, i)?;
+                                if rowid_only && !direct.passes_rowid(rowid, t.rowid_alias, params)? {
+                                    i += 1;
+                                    continue;
+                                }
+                                let payload: &[u8] = if ovfl == 0 {
+                                    &page[pay_start..pay_start + pay_len]
+                                } else {
+                                    buf.clear();
+                                    buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
+                                    &buf
+                                };
+                                if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, &mut new_vals, params)? {
+                                    i += 1;
+                                    continue;
+                                }
+                                let short = fields.len() < ncols;
+                                let cols = direct.cols_mut(ncols);
+                                for (j, &ci) in targets.iter().enumerate() {
+                                    copy_val(&mut old_targets[j], &cols[ci]);
+                                }
+                                for (j, &ci) in targets.iter().enumerate() {
+                                    cols[ci] = apply_affinity(std::mem::replace(&mut new_vals[j], Value::Null), t.columns[ci].affinity);
+                                }
+                                if !check_constraints(cols)? || !check_uniques(cols, rowid)? {
+                                    i += 1;
+                                    continue;
+                                }
+                                let mut same = true;
+                                for j in 0..targets.len() {
+                                    if cols[targets[j]] != old_targets[j] {
+                                        same = false;
+                                        break;
+                                    }
+                                }
+                                let (unchanged, at) = if short {
+                                    for (k, c) in t.columns.iter().enumerate() {
+                                        if !targets.contains(&k) && Some(k) != t.rowid_alias {
+                                            cols[k] = apply_affinity(std::mem::replace(&mut cols[k], Value::Null), c.affinity);
+                                        }
+                                    }
+                                    let (c, a) = self.record_cell(t, cols, rowid);
+                                    cellbuf = c;
+                                    (false, a)
+                                } else {
+                                    match record::splice_parsed(payload, &kinds, &|k| &cols[k], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf) {
+                                        record::Spliced::Short => {
+                                            crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
+                                            return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name)));
+                                        }
+                                        record::Spliced::Unchanged => (true, 0),
+                                        record::Spliced::Made(a) => (false, a),
+                                    }
+                                };
+                                if unchanged && (plan.changed.is_empty() || same) {
+                                    n += 1;
+                                    if self.depth.get() == 0 {
+                                        let (seen, ch) = self.db.update_rows.get();
+                                        self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+                                    }
+                                    i += 1;
+                                    continue;
+                                }
+                                // Same-size local cell with no index changes: batch into one `modify` for the whole leaf!
+                                if !unchanged && plan.changed.is_empty() && ovfl == 0 && cellbuf.len() - at <= self.usable - 35 && cellbuf.len() == cell_len {
+                                    let ps = patch_bytes.len();
+                                    patch_bytes.extend_from_slice(&cellbuf);
+                                    patches.push((cell_off, ps, patch_bytes.len()));
+                                    n += 1;
+                                    if self.depth.get() == 0 {
+                                        let (seen, ch) = self.db.update_rows.get();
+                                        self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+                                    }
+                                    i += 1;
+                                    continue;
+                                }
+                                // Cell changed size, overflows, or updates secondary indexes: flush pending patches first.
+                                page_opt = None;
+                                flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
+                                if !plan.changed.is_empty() {
+                                    for (j, &ci) in targets.iter().enumerate() {
+                                        copy_val(&mut saved_new[j], &cols[ci]);
+                                    }
+                                    for (j, &ci) in targets.iter().enumerate().rev() {
+                                        copy_val(&mut cols[ci], &old_targets[j]);
+                                    }
+                                    for &x in &plan.changed {
+                                        self.remove_entry(&info.ixs[x], cols, rowid)?;
+                                    }
+                                    for (j, &ci) in targets.iter().enumerate() {
+                                        cols[ci] = std::mem::replace(&mut saved_new[j], Value::Null);
+                                    }
+                                }
+                                let mut reshaped = false;
+                                if !unchanged {
+                                    let over;
+                                    let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
+                                        &cellbuf
+                                    } else {
+                                        over = tree.make_cell(Some(rowid), &cellbuf[at..])?;
+                                        &over
+                                    };
+                                    if !tree.replace_cell_in_place(leaf_pg, i, final_cell)? {
+                                        tree.split_replace_row(&path, leaf_pg, i, final_cell.to_vec())?;
+                                        reshaped = true;
+                                    }
+                                }
+                                for &x in &plan.changed {
+                                    self.add_entry(&info.ixs[x], cols, rowid)?;
+                                }
+                                n += 1;
+                                if self.depth.get() == 0 {
+                                    let (seen, ch) = self.db.update_rows.get();
+                                    self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+                                }
+                                if reshaped {
+                                    if rowid == i64::MAX {
+                                        crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
+                                        return Ok(n);
+                                    }
+                                    let (np, nl, ni, _) = tree.locate_rowid(rowid + 1)?;
+                                    path = np;
+                                    leaf_pg = nl;
+                                    start_i = ni;
+                                    continue 'leaves;
+                                }
+                                i += 1;
+                                if i >= cn {
+                                    break;
+                                }
+                                page_opt = Some(tree.pager.page(leaf_pg)?);
+                            }
+                            drop(page_opt);
+                            flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
+                            match tree.next_leaf(&mut path)? {
+                                Some(next_pg) => {
+                                    leaf_pg = next_pg;
+                                    start_i = 0;
+                                }
+                                None => break,
+                            }
+                        }
+                        crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
+                        return Ok(n);
+                    }
+                }
+            }
+        }
+
+        // Two-pass fallback (index seeks, rowid ranges/lists, subqueries, or OR FAIL).
+        let mut picked = {
+            let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
+            super::exec::run_plan_ref(self.db, &sel_plan, params, &mut |r| rows.push_slice(r).map(|()| true))?;
+            rows.into_rows()?
+        };
         let mut old: Vec<Value> = Vec::with_capacity(ncols);
         let mut vals: Vec<Value> = Vec::with_capacity(ncols);
         let mut n = 0;
-        let mut picked = self.pick(t, exprs, None, filter, params, false)?;
         let mut r: Vec<Value> = Vec::with_capacity(1 + targets.len());
         'rows: while picked.next_into(&mut r)? {
             let Some(Value::Integer(rowid)) = r.first().cloned() else { continue };
             if !tree.row_payload(rowid, &self.row_hint, &mut buf)? {
                 continue;
             }
-            // The old values read (the others stay bytes), and the new row's values.
             old.clear();
             old.resize(ncols, Value::Null);
             let fields_held = record::decode_each(&buf, self.enc, |i, v| {
@@ -2100,8 +2527,6 @@ impl<'d> W<'d> {
                 }
                 true
             }, Some(&plan.read))?;
-            // A row written before a column was added holds fewer fields: read whole, with the
-            // added columns' defaults (as the slower way reads it), and written whole.
             let short = fields_held < ncols;
             if short {
                 old = assemble(t, rowid, record::decode(&buf, self.enc)?)?.values;
@@ -2113,71 +2538,12 @@ impl<'d> W<'d> {
             for (j, &ci) in targets.iter().enumerate() {
                 vals[ci] = apply_affinity(std::mem::replace(&mut r[j + 1], Value::Null), t.columns[ci].affinity);
             }
-            // NOT NULL and STRICT, for the columns set (SQLite skips the others), in column
-            // order as the other way checks them.
-            for &ci in &in_order {
-                let c = &t.columns[ci];
-                if c.not_null && matches!(vals[ci], Value::Null) {
-                    match conflict {
-                        Conflict::Ignore => continue 'rows,
-                        _ => return Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, c.name))),
-                    }
-                }
-                if t.strict && !matches!(vals[ci], Value::Null) {
-                    let want = c.decl_type.to_ascii_uppercase();
-                    let ok = match want.as_str() {
-                        "INT" | "INTEGER" => matches!(vals[ci], Value::Integer(_)),
-                        "REAL" => matches!(vals[ci], Value::Real(_)),
-                        "TEXT" => matches!(vals[ci], Value::Text(_)),
-                        "BLOB" => matches!(vals[ci], Value::Blob(_)),
-                        _ => true,
-                    };
-                    if !ok {
-                        let have = match vals[ci] {
-                            Value::Integer(_) => "INTEGER",
-                            Value::Real(_) => "REAL",
-                            Value::Text(_) => "TEXT",
-                            Value::Blob(_) => "BLOB",
-                            Value::Null => "NULL",
-                        };
-                        return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, c.name)));
-                    }
-                }
-            }
-            if let Some(cp) = &check_plan {
-                let mut row: Vec<Value> = Vec::new();
-                super::exec::run_plan(self.db, cp, &vals, &mut |x| {
-                    row = x.to_vec();
-                    false
-                })?;
-                for (j, (_, label)) in plan.checks.iter().enumerate() {
-                    if truth(row.get(j).unwrap_or(&Value::Null)) == Some(false) {
-                        if conflict == Conflict::Ignore {
-                            continue 'rows;
-                        }
-                        return Err(sql_err(format!("CHECK constraint failed: {label}")));
-                    }
-                }
-            }
-            for &x in &plan.changed {
-                let ix = &info.ixs[x];
-                if !ix.unique {
-                    continue;
-                }
-                let Some(key) = self.ix_key(ix, &vals, rowid)? else { continue };
-                if !self.conflicts(ix, &key, Some(rowid))?.is_empty() {
-                    if conflict == Conflict::Ignore {
-                        continue 'rows;
-                    }
-                    return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix))));
-                }
+            if !check_constraints(&vals)? || !check_uniques(&vals, rowid)? {
+                continue 'rows;
             }
             for &x in &plan.changed {
                 self.remove_entry(&info.ixs[x], &old, rowid)?;
             }
-            // The new record: the columns set made again, a value whose stored form its column's
-            // affinity would change (SQLite applies it to every column) made again, the rest
-            // copied.
             if short {
                 for (i, c) in t.columns.iter().enumerate() {
                     if !targets.contains(&i) && Some(i) != t.rowid_alias {
@@ -2197,18 +2563,12 @@ impl<'d> W<'d> {
                 }
                 continue;
             }
-            let fix = |i: usize, raw: record::Raw| -> Option<Value> {
-                let v = match raw {
-                    record::Raw::Text(b) => Value::Text(record::text(b, self.enc)),
-                    record::Raw::Int(x) => Value::Integer(x),
-                    record::Raw::Real(x) => Value::Real(x),
-                    _ => return None,
-                };
-                Some(apply_affinity(v, t.columns[i].affinity))
-            };
-            let made = record::splice_cell(&buf, &kinds, &|i| &vals[i], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf)?;
-            let Some(at) = made else { return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields while being updated", t.name))) };
-            tree.update_row_encoded(rowid, &cellbuf, at, &self.row_hint)?;
+            record::parse_fields(&buf, &mut fields)?;
+            match record::splice_parsed(&buf, &kinds, &|i| &vals[i], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf) {
+                record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields while being updated", t.name))),
+                record::Spliced::Unchanged => {}
+                record::Spliced::Made(at) => tree.update_row_encoded(rowid, &cellbuf, at, &self.row_hint)?,
+            }
             for &x in &plan.changed {
                 self.add_entry(&info.ixs[x], &vals, rowid)?;
             }
@@ -2222,33 +2582,34 @@ impl<'d> W<'d> {
         Ok(n)
     }
 
-    /// The rowids (and, for UPDATE, the new values) of the rows a WHERE picks, all read before
-    /// any is changed.
-    /// With `whole`, each row also carries all the table's columns after the extras, as the row
-    /// read would give them, so the row needn't be looked up again.
-    fn pick(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<super::spill::RowIter> {
+    fn pick_select(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, whole: bool) -> Select {
         let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
-        // Qualified: with UPDATE ... FROM another table has a rowid too.
         let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into() }, None, rid.into())];
         cols.extend(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())));
         if whole {
             cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
         }
-        // UPDATE ... FROM: the other tables joined on (each row of the table picked as often as
-        // it matches; the update takes the first).
         let mut joins = Vec::new();
         if let Some(f) = from {
             joins.push(Join { kind: JoinKind::Inner, natural: false, src: f.first.clone(), on: None, using: Vec::new() });
             joins.extend(f.joins.iter().cloned());
         }
-        let sel = Select {
+        Select {
             with: Vec::new(),
             first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
             offset: None,
-        };
+        }
+    }
+
+    /// The rowids (and, for UPDATE, the new values) of the rows a WHERE picks, all read before
+    /// any is changed.
+    /// With `whole`, each row also carries all the table's columns after the extras, as the row
+    /// read would give them, so the row needn't be looked up again.
+    fn pick(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, params: &[Value], whole: bool) -> Result<super::spill::RowIter> {
+        let sel = self.pick_select(t, extra, from, filter, whole);
         // Kept out of memory past temp_memory (in memory for an encrypted file).
         let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
         super::exec::select_each_ref(self.db, &sel, params, &mut |r| rows.push_slice(r).map(|()| true))?;

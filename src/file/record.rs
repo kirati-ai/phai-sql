@@ -99,10 +99,22 @@ pub(crate) fn encode_fields<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc:
 /// `real_col`: whether a field is in a column of REAL affinity (whole numbers there are stored
 /// as integers).
 pub(crate) fn encode_cell<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, rowid: Option<i64>, real_col: &dyn Fn(usize) -> bool) -> (Vec<u8>, usize) {
-    encode_into(n, get, enc, small_ints, Some(rowid), real_col)
+    let mut out = Vec::new();
+    let start = encode_into_buf(n, get, enc, small_ints, Some(rowid), real_col, &mut out);
+    (out, start)
+}
+
+pub(crate) fn encode_cell_buf<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, rowid: Option<i64>, real_col: &dyn Fn(usize) -> bool, out: &mut Vec<u8>) -> usize {
+    encode_into_buf(n, get, enc, small_ints, Some(rowid), real_col, out)
 }
 
 fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, cell: Option<Option<i64>>, real_col: &dyn Fn(usize) -> bool) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    let start = encode_into_buf(n, get, enc, small_ints, cell, real_col, &mut out);
+    (out, start)
+}
+
+fn encode_into_buf<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, cell: Option<Option<i64>>, real_col: &dyn Fn(usize) -> bool, out: &mut Vec<u8>) -> usize {
     // A whole-number REAL in a column of REAL affinity is stored as the integer, as SQLite does
     // (it reads back as REAL): a smaller record.
     let get = |i: usize| -> std::borrow::Cow<'a, Value> {
@@ -140,17 +152,18 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
     while varint::len(size as u64) + types != size {
         size = varint::len(size as u64) + types;
     }
-    let mut out = Vec::with_capacity(size + body + 18);
+    out.clear();
+    out.reserve(size + body + 18);
     if let Some(rowid) = cell {
-        varint::push(&mut out, (size + body) as u64);
+        varint::push(out, (size + body) as u64);
         if let Some(r) = rowid {
-            varint::push(&mut out, r as u64);
+            varint::push(out, r as u64);
         }
     }
     let start = out.len();
-    varint::push(&mut out, size as u64);
+    varint::push(out, size as u64);
     for i in 0..n {
-        varint::push(&mut out, serial(&get(i)).0);
+        varint::push(out, serial(&get(i)).0);
     }
     for i in 0..n {
         match &*get(i) {
@@ -166,7 +179,7 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
             Value::Blob(b) => out.extend_from_slice(b),
         }
     }
-    (out, start)
+    start
 }
 
 /// What `splice_cell` does with a field of the old record.
@@ -182,27 +195,62 @@ pub(crate) enum Splice {
     Check { text_col: bool, real_col: bool },
 }
 
-/// A row's new cell made from its old record into `out` (UPDATE, as SQLite's OP_MakeRecord takes
-/// the old row's columns as they are): each field as `kinds` says, `set(i)` giving a field set,
-/// `fix(i, old)` a field whose stored form its affinity changes. None when the old record holds
-/// fewer than `kinds.len()` fields (a column added since). `fields` is scratch room. Gives where
-/// the record starts in `out`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn splice_cell<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize) -> &'v Value, fix: &dyn Fn(usize, Raw) -> Option<Value>, enc: TextEncoding, small_ints: bool, rowid: i64, real_col: &dyn Fn(usize) -> bool, fields: &mut Vec<(u64, usize, usize)>, out: &mut Vec<u8>) -> Result<Option<usize>> {
-    let n = kinds.len();
+/// Outcome of splicing a row's new cell from its old record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spliced {
+    /// Fewer fields than `kinds.len()`: older row before ADD COLUMN.
+    Short,
+    /// Every byte of the record is identical to `old`.
+    Unchanged,
+    /// Written into `out`, record starting at `usize`.
+    Made(usize),
+}
+
+/// Parses a record's field spans `(serial_type, body_start, body_end)` into `fields`.
+#[inline]
+pub(crate) fn parse_fields(old: &[u8], fields: &mut Vec<(u64, usize, usize)>) -> Result<()> {
     let (size, k) = varint::read(old).ok_or_else(|| corrupt("a record's header is cut short"))?;
     let size = usize::try_from(size).ok().filter(|&s| s >= k && s <= old.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
     fields.clear();
     let (mut at, mut body) = (k, size);
     while at < size {
+        let b0 = old[at];
+        if b0 < 0x80 {
+            at += 1;
+            let len = match b0 {
+                0 | 8 | 9 => 0usize,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                5 => 6,
+                6 | 7 => 8,
+                10 | 11 => return Err(corrupt(format!("serial type {b0} is reserved"))),
+                t => usize::from(t - 12) >> 1,
+            };
+            let end = body + len;
+            if end > old.len() {
+                return Err(corrupt("a record's values are cut short"));
+            }
+            fields.push((u64::from(b0), body, end));
+            body = end;
+            continue;
+        }
         let (t, used) = varint::read(&old[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
         at += used;
         let end = body.checked_add(body_len(t)?).filter(|&e| e <= old.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;
         fields.push((t, body, end));
         body = end;
     }
+    Ok(())
+}
+
+/// `splice_cell` when `fields` already holds `old`'s parsed `(serial_type, body_start, body_end)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize) -> &'v Value, fix: &dyn Fn(usize, Raw) -> Option<Value>, enc: TextEncoding, small_ints: bool, rowid: i64, real_col: &dyn Fn(usize) -> bool, fields: &mut [(u64, usize, usize)], out: &mut Vec<u8>) -> Spliced {
+    let n = kinds.len();
     if fields.len() < n {
-        return Ok(None);
+        return Spliced::Short;
     }
     let text_len = |s: &str| if enc == TextEncoding::Utf8 { s.len() } else { 2 * s.encode_utf16().count() };
     let serial = |v: &Value| -> (u64, usize) {
@@ -240,6 +288,72 @@ pub(crate) fn splice_cell<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize) 
                     fixed.push((i, v));
                 }
             }
+        }
+    }
+    // Fast path: no column's affinity changed its stored form, the record has exactly `n` fields,
+    // and every `Set` column keeps the exact same serial type (so header and offsets stay identical).
+    if fixed.is_empty() && fields.len() == n {
+        let mut same_types = true;
+        let mut all_same_bytes = true;
+        for (i, kind) in kinds.iter().enumerate() {
+            if *kind == Splice::Set {
+                let v = set(i);
+                let sv = stored(i, v);
+                let vr = sv.as_ref().unwrap_or(v);
+                let (nt, _) = serial(vr);
+                if nt != fields[i].0 {
+                    same_types = false;
+                    break;
+                }
+                if all_same_bytes {
+                    let (_, s, e) = fields[i];
+                    let old_b = &old[s..e];
+                    let eq = match vr {
+                        Value::Null => true,
+                        Value::Integer(0 | 1) if small_ints => true,
+                        Value::Integer(x) => &x.to_be_bytes()[8 - (e - s)..] == old_b,
+                        Value::Real(r) => r.to_bits().to_be_bytes().as_slice() == old_b,
+                        Value::Text(st) if enc == TextEncoding::Utf8 => st.as_bytes() == old_b,
+                        Value::Text(st) => text_bytes(st, enc).as_slice() == old_b,
+                        Value::Blob(b) => b.as_slice() == old_b,
+                    };
+                    if !eq {
+                        all_same_bytes = false;
+                    }
+                }
+            }
+        }
+        if same_types {
+            if all_same_bytes {
+                return Spliced::Unchanged;
+            }
+            out.clear();
+            out.reserve(old.len() + 18);
+            varint::push(out, old.len() as u64);
+            varint::push(out, rowid as u64);
+            let start = out.len();
+            out.extend_from_slice(old);
+            for (i, kind) in kinds.iter().enumerate() {
+                if *kind == Splice::Set {
+                    let (_, s, e) = fields[i];
+                    if s == e {
+                        continue;
+                    }
+                    let dst = &mut out[start + s..start + e];
+                    let v = set(i);
+                    let sv = stored(i, v);
+                    match sv.as_ref().unwrap_or(v) {
+                        Value::Null => {}
+                        Value::Integer(0 | 1) if small_ints => {}
+                        Value::Integer(x) => dst.copy_from_slice(&x.to_be_bytes()[8 - (e - s)..]),
+                        Value::Real(r) => dst.copy_from_slice(&r.to_bits().to_be_bytes()),
+                        Value::Text(st) if enc == TextEncoding::Utf8 => dst.copy_from_slice(st.as_bytes()),
+                        Value::Text(st) => dst.copy_from_slice(&text_bytes(st, enc)),
+                        Value::Blob(b) => dst.copy_from_slice(b),
+                    }
+                }
+            }
+            return Spliced::Made(start);
         }
     }
     let value_of = |i: usize| -> Option<std::borrow::Cow<'_, Value>> {
@@ -315,10 +429,10 @@ pub(crate) fn splice_cell<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize) 
             Some(Value::Blob(b)) => out.extend_from_slice(b),
         }
     }
-    Ok(Some(start))
+    Spliced::Made(start)
 }
 
-fn raw_value(t: u64, b: &[u8]) -> Raw<'_> {
+pub(crate) fn raw_value(t: u64, b: &[u8]) -> Raw<'_> {
     match t {
         0 => Raw::Null,
         1..=6 => Raw::Int(int(b)),
@@ -356,6 +470,7 @@ pub(crate) fn decode_some(p: &[u8], enc: TextEncoding, wanted: Option<&[bool]>) 
 }
 
 /// A value seen in place in a record, without building it.
+#[derive(Clone, Copy)]
 pub(crate) enum Raw<'a> {
     Null,
     Int(i64),

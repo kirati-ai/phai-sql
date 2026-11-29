@@ -1857,8 +1857,42 @@ impl<'d> Runner<'d> {
                     }
                     _ => {}
                 }
-                // The everyday text functions read their arguments in place.
+                // The everyday text functions read their arguments in place; up to 3 arguments stay
+                // on the stack so hot loops (typeof, length, substr, lower, upper) never touch the heap.
                 if func::has_ref(name) {
+                    match args.as_slice() {
+                        [] => {
+                            if let Some(r) = func::call_ref(name, &[]) {
+                                return r;
+                            }
+                            return func::call(name, &[]);
+                        }
+                        [a] => {
+                            let c0 = self.eval_cow(a, env)?;
+                            if let Some(r) = func::call_ref(name, &[&*c0]) {
+                                return r;
+                            }
+                            return func::call(name, &[c0.into_owned()]);
+                        }
+                        [a, b] => {
+                            let c0 = self.eval_cow(a, env)?;
+                            let c1 = self.eval_cow(b, env)?;
+                            if let Some(r) = func::call_ref(name, &[&*c0, &*c1]) {
+                                return r;
+                            }
+                            return func::call(name, &[c0.into_owned(), c1.into_owned()]);
+                        }
+                        [a, b, c] => {
+                            let c0 = self.eval_cow(a, env)?;
+                            let c1 = self.eval_cow(b, env)?;
+                            let c2 = self.eval_cow(c, env)?;
+                            if let Some(r) = func::call_ref(name, &[&*c0, &*c1, &*c2]) {
+                                return r;
+                            }
+                            return func::call(name, &[c0.into_owned(), c1.into_owned(), c2.into_owned()]);
+                        }
+                        _ => {}
+                    }
                     let cows = args.iter().map(|a| self.eval_cow(a, env)).collect::<Result<Vec<_>>>()?;
                     let refs: Vec<&Value> = cows.iter().map(|c| &**c).collect();
                     if let Some(r) = func::call_ref(name, &refs) {
@@ -1867,8 +1901,16 @@ impl<'d> Runner<'d> {
                     let vals: Vec<Value> = cows.into_iter().map(Cow::into_owned).collect();
                     return func::call(name, &vals);
                 }
-                let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
-                func::call(name, &vals)?
+                match args.as_slice() {
+                    [] => func::call(name, &[])?,
+                    [a] => func::call(name, &[self.eval(a, env)?])?,
+                    [a, b] => func::call(name, &[self.eval(a, env)?, self.eval(b, env)?])?,
+                    [a, b, c] => func::call(name, &[self.eval(a, env)?, self.eval(b, env)?, self.eval(c, env)?])?,
+                    _ => {
+                        let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
+                        func::call(name, &vals)?
+                    }
+                }
             }
             CE::Exists(plan, cache) => {
                 if let Some((run, b)) = *cache.borrow() {
@@ -2529,8 +2571,10 @@ impl<'d> Runner<'d> {
     #[allow(clippy::too_many_arguments)]
     fn join_at(&self, c: &CorePlan, i: usize, lv: &Level, row: &mut Vec<Value>, subs: &[Option<Rc<Vec<Vec<Value>>>>], outer: Option<&Env>, params: &[Value], f: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<bool> {
         let mut matched = false;
+        let filters_done = Cell::new(false);
         // The row's slots for this level are filled; check the conditions and go on.
         let mut each = |row: &mut Vec<Value>, matched: &mut bool| -> Result<bool> {
+            let skip_filters = filters_done.replace(false);
             if let (Some(skip), Value::Integer(id)) = (&lv.skip, &row[lv.offset]) {
                 if skip.borrow().contains(id) {
                     return Ok(true);
@@ -2550,10 +2594,12 @@ impl<'d> Runner<'d> {
                     if let (Some(seen), Value::Integer(id)) = (&lv.seen, &env.row[lv.offset]) {
                         seen.borrow_mut().insert(*id);
                     }
-                    for w in &lv.filters {
-                        if truth(&self.eval(w, &env)?) != Some(true) {
-                            ok = false;
-                            break;
+                    if !skip_filters {
+                        for w in &lv.filters {
+                            if truth(&self.eval(w, &env)?) != Some(true) {
+                                ok = false;
+                                break;
+                            }
                         }
                     }
                 }
@@ -2609,6 +2655,19 @@ impl<'d> Runner<'d> {
                     row[lv.offset] = if t.without_rowid { Value::Null } else { Value::Integer(rowid) };
                     let wanted = lv.wanted.as_deref();
                     let want = |k: usize| wanted.is_none_or(|w| w.get(k).copied().unwrap_or(true)) && only.is_none_or(|o| o.get(k).copied().unwrap_or(false));
+                    if only.is_some() && lv.gen.is_empty() && !(0..t.storage.len()).any(&want) {
+                        if let Some(a) = t.rowid_alias {
+                            row[base + a] = Value::Integer(rowid);
+                        }
+                        return Ok(());
+                    }
+                    if let Some(a) = t.rowid_alias {
+                        if only.is_none() || t.storage.iter().enumerate().any(|(k, &c)| c == a && want(k)) {
+                            row[base + a] = Value::Null;
+                        } else {
+                            row[base + a] = Value::Integer(rowid);
+                        }
+                    }
                     let n = record::each_raw(payload, |k, v| {
                         if want(k) {
                             if let Some(&col) = t.storage.get(k) {
@@ -2693,8 +2752,8 @@ impl<'d> Runner<'d> {
                         // filled whole: a row it turns away has its other values (a name, say)
                         // never made. Only for WHERE terms that are columns, constants and
                         // operators, so that checking them twice (again in `each`) changes nothing.
-                        let early: Option<Vec<bool>> = (|| {
-                            if lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.gen.is_empty() || !lv.filters.iter().all(plain_expr) {
+                        let early: Option<(Vec<bool>, Vec<bool>)> = (|| {
+                            if lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.gen.is_empty() || lv.skip.is_some() || lv.seen.is_some() || !lv.filters.iter().all(plain_expr) {
                                 return None;
                             }
                             let mut read = vec![false; lv.offset + 1 + t.columns.len()];
@@ -2702,11 +2761,12 @@ impl<'d> Runner<'d> {
                             for f in &lv.filters {
                                 collect_cols(f, &mut read, &mut all);
                             }
-                            let mask: Vec<bool> = t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect();
+                            let mask: Vec<bool> = t.storage.iter().map(|&col| t.rowid_alias != Some(col) && read[lv.offset + 1 + col]).collect();
                             let wanted = |k: usize| lv.wanted.as_ref().is_none_or(|w| w.get(k).copied().unwrap_or(true));
                             // Worth it only when the row has wanted values the WHERE doesn't read.
-                            let more = (0..t.storage.len()).any(|k| wanted(k) && !mask[k]);
-                            (!all && more).then_some(mask)
+                            let rest: Vec<bool> = (0..t.storage.len()).map(|k| wanted(k) && !mask[k]).collect();
+                            let more = rest.iter().any(|&b| b) || mask.iter().all(|&b| !b);
+                            (!all && more).then_some((mask, rest))
                         })();
                         let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
                         crate::counters::add(&crate::counters::FULL_SCANS, 1);
@@ -2742,7 +2802,7 @@ impl<'d> Runner<'d> {
                                     continue;
                                 }
                             }
-                            if let Some(mask) = &early {
+                            if let Some((mask, rest)) = &early {
                                 fill_some(rowid, payload, row, Some(mask))?;
                                 let env = Env { row, aggs: &[], outer, params };
                                 let mut ok = true;
@@ -2755,6 +2815,12 @@ impl<'d> Runner<'d> {
                                 if !ok {
                                     continue;
                                 }
+                                fill_some(rowid, payload, row, Some(rest))?;
+                                filters_done.set(true);
+                                if !each(row, &mut matched)? {
+                                    return Ok(false);
+                                }
+                                continue;
                             }
                             fill(rowid, payload, row)?;
                             if !each(row, &mut matched)? {
@@ -3333,6 +3399,251 @@ impl SelPlan {
 pub(crate) fn run_plan(db: &Database, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
     Runner::new(db).run_select_ref(plan, None, params, &mut |row| Ok(emit(row)))?;
     Ok(plan.names.clone())
+}
+
+/// Runs a compiled SELECT, lending each row to `emit` without cloning column names.
+pub(crate) fn run_plan_ref(db: &Database, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<()> {
+    Runner::new(db).run_select_ref(plan, None, params, emit)
+}
+
+fn has_sub(e: &CE) -> bool {
+    match e {
+        CE::InSub(..) | CE::Exists(..) | CE::Scalar(..) => true,
+        CE::Unary(_, a) | CE::Cast(a, _) => has_sub(a),
+        CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => has_sub(a) || has_sub(b),
+        CE::Between(a, b, c, ..) => has_sub(a) || has_sub(b) || has_sub(c),
+        CE::InList(a, list, _) => has_sub(a) || list.iter().any(|(x, _)| has_sub(x)),
+        CE::Like { e, pat, esc, .. } => has_sub(e) || has_sub(pat) || esc.as_deref().is_some_and(has_sub),
+        CE::Case { base, whens, otherwise } => base.as_deref().is_some_and(has_sub) || whens.iter().any(|(a, b, _)| has_sub(a) || has_sub(b)) || otherwise.as_deref().is_some_and(has_sub),
+        CE::Func(_, args) => args.iter().any(has_sub),
+        CE::Lit(_) | CE::Raise(..) | CE::Param(_) | CE::Col { .. } | CE::Agg(_) => false,
+    }
+}
+
+/// Evaluates a compiled CHECK plan against `params` without allocating result vectors or cloning
+/// column names. Returns `Ok(Some(index))` for the first CHECK expression whose truth is `false`.
+pub(crate) fn eval_checks(db: &Database, plan: &SelPlan, params: &[Value]) -> Result<Option<usize>> {
+    if plan.cores.len() == 1 && plan.sort.is_empty() && plan.limit.is_none() && plan.offset.is_none() {
+        let c = &plan.cores[0].1;
+        if c.levels.is_empty() && c.values.is_none() && !c.is_agg && !c.distinct && c.pre.is_empty() {
+            let sub = c.result.iter().any(has_sub);
+            let runner = if sub {
+                Runner::new(db)
+            } else {
+                Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) }
+            };
+            let env = Env { row: &[], aggs: &[], outer: None, params };
+            for (k, e) in c.result.iter().enumerate() {
+                if truth(&runner.eval(e, &env)?) == Some(false) {
+                    return Ok(Some(k));
+                }
+            }
+            return Ok(None);
+        }
+    }
+    let mut failed = None;
+    Runner::new(db).run_select_ref(plan, None, params, &mut |row| {
+        for (k, v) in row.iter().enumerate() {
+            if truth(v) == Some(false) {
+                failed = Some(k);
+                break;
+            }
+        }
+        Ok(false)
+    })?;
+    Ok(failed)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectKind {
+    Scan,
+    ExactRowid,
+}
+
+/// Evaluates an UPDATE's WHERE and SET expressions directly on a table's B-tree rows in one pass
+/// (no intermediate `RowList`), reusing a single row buffer across all rows.
+pub(crate) struct DirectEval<'d> {
+    runner: Runner<'d>,
+    plan: Rc<SelPlan>,
+    row: Vec<Value>,
+    filter_cols: Vec<(usize, bool)>,
+    any_filter_col: bool,
+    has_filters: bool,
+    rest_cols: Vec<(usize, bool)>,
+    filter_mask: Vec<bool>,
+    enc: crate::file::header::TextEncoding,
+}
+
+impl<'d> DirectEval<'d> {
+    pub(crate) fn try_new(db: &'d Database, plan: Rc<SelPlan>, extra_read: &[bool]) -> Option<(DirectKind, DirectEval<'d>)> {
+        if plan.cores.len() != 1 || !plan.sort.is_empty() || plan.limit.is_some() || plan.offset.is_some() {
+            return None;
+        }
+        let c = &plan.cores[0].1;
+        if c.values.is_some() || c.is_agg || c.distinct || c.levels.len() != 1 || !c.right.is_empty() {
+            return None;
+        }
+        let lv = &c.levels[0];
+        if lv.left || !lv.on.is_empty() || !lv.gen.is_empty() {
+            return None;
+        }
+        let Src::Table(t) = &lv.src else { return None };
+        if t.without_rowid || t.storage.len() != t.columns.len() || t.storage.iter().enumerate().any(|(i, &col)| i != col) || t.columns.iter().any(|col| col.default_unreadable) {
+            return None;
+        }
+        if c.pre.iter().any(has_sub) || c.result.iter().any(has_sub) || lv.filters.iter().any(has_sub) {
+            return None;
+        }
+        let kind = match &lv.access {
+            Access::Scan => DirectKind::Scan,
+            Access::Rowid { eq: Some(eq), .. } if !has_sub(eq) => DirectKind::ExactRowid,
+            _ => return None,
+        };
+        let ncols = t.columns.len();
+        let mut f_read = vec![false; 1 + ncols];
+        let mut f_all = false;
+        for f in &lv.filters {
+            collect_cols(f, &mut f_read, &mut f_all);
+        }
+        if f_all {
+            return None;
+        }
+        let filter_mask: Vec<bool> = (0..ncols).map(|col| t.rowid_alias != Some(col) && f_read[1 + col]).collect();
+        let filter_cols: Vec<(usize, bool)> = (0..ncols).filter(|&c| filter_mask[c]).map(|c| (c, t.columns[c].affinity == Affinity::Real)).collect();
+        let any_filter_col = !filter_cols.is_empty();
+        let has_filters = !lv.filters.is_empty();
+        let mut s_read = vec![false; 1 + ncols];
+        let mut s_all = false;
+        for e in &c.result[1..] {
+            collect_cols(e, &mut s_read, &mut s_all);
+        }
+        if s_all {
+            return None;
+        }
+        let rest_cols: Vec<(usize, bool)> = (0..ncols)
+            .filter(|&col| t.rowid_alias != Some(col) && !filter_mask[col] && (s_read[1 + col] || extra_read.get(col).copied().unwrap_or(false)))
+            .map(|c| (c, t.columns[c].affinity == Affinity::Real))
+            .collect();
+        let enc = db.cached_header().text_encoding;
+        let runner = Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) };
+        let row = vec![Value::Null; c.width];
+        Some((kind, DirectEval { runner, plan, row, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
+    }
+
+    pub(crate) fn pre_ok(&self, params: &[Value]) -> Result<bool> {
+        let c = &self.plan.cores[0].1;
+        if c.pre.is_empty() {
+            return Ok(true);
+        }
+        let env = Env { row: &self.row, aggs: &[], outer: None, params };
+        for p in &c.pre {
+            if truth(&self.runner.eval(p, &env)?) != Some(true) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn exact_rowid(&self, params: &[Value]) -> Result<Option<i64>> {
+        let lv = &self.plan.cores[0].1.levels[0];
+        let Access::Rowid { eq: Some(k), .. } = &lv.access else { return Ok(None) };
+        let env = Env { row: &self.row, aggs: &[], outer: None, params };
+        Ok(rowid_key(self.runner.eval(k, &env)?))
+    }
+
+    /// True when WHERE reads only the rowid (or rowid alias), so non-matching rows can be rejected
+    /// before touching the cell's payload bytes.
+    pub(crate) fn filter_rowid_only(&self) -> bool {
+        self.has_filters && !self.any_filter_col
+    }
+
+    pub(crate) fn passes_rowid(&mut self, rowid: i64, rowid_alias: Option<usize>, params: &[Value]) -> Result<bool> {
+        self.row[0] = Value::Integer(rowid);
+        if let Some(a) = rowid_alias {
+            self.row[1 + a] = Value::Integer(rowid);
+        }
+        let lv = &self.plan.cores[0].1.levels[0];
+        let env = Env { row: &self.row, aggs: &[], outer: None, params };
+        for w in &lv.filters {
+            if truth(&self.runner.eval(w, &env)?) != Some(true) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Parses `payload` into `fields`, checks WHERE (if not already checked by `passes_rowid`),
+    /// decodes needed columns into `self.row[1..]`, and evaluates SET expressions into `new_vals`.
+    #[inline]
+    pub(crate) fn eval_row(&mut self, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, new_vals: &mut [Value], params: &[Value]) -> Result<bool> {
+        let ncols = t.columns.len();
+        self.row[0] = Value::Integer(rowid);
+        if let Some(a) = t.rowid_alias {
+            self.row[1 + a] = Value::Integer(rowid);
+        }
+        let enc = self.enc;
+        record::parse_fields(payload, fields)?;
+        let short = fields.len() < ncols;
+        let c = &self.plan.cores[0].1;
+        let lv = &c.levels[0];
+        if !rowid_checked && self.has_filters {
+            for &(idx, is_real) in &self.filter_cols {
+                if idx < fields.len() {
+                    let (st, s, e) = fields[idx];
+                    put_raw(&mut self.row[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                } else {
+                    self.row[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                }
+                if is_real {
+                    if let Value::Integer(x) = self.row[1 + idx] {
+                        self.row[1 + idx] = Value::Real(x as f64);
+                    }
+                }
+            }
+            let env = Env { row: &self.row, aggs: &[], outer: None, params };
+            for w in &lv.filters {
+                if truth(&self.runner.eval(w, &env)?) != Some(true) {
+                    return Ok(false);
+                }
+            }
+        }
+        if !short {
+            for &(idx, is_real) in &self.rest_cols {
+                let (st, s, e) = fields[idx];
+                put_raw(&mut self.row[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                if is_real {
+                    if let Value::Integer(x) = self.row[1 + idx] {
+                        self.row[1 + idx] = Value::Real(x as f64);
+                    }
+                }
+            }
+        } else {
+            for idx in 0..ncols {
+                if !self.filter_mask[idx] && t.rowid_alias != Some(idx) {
+                    if idx < fields.len() {
+                        let (st, s, e) = fields[idx];
+                        put_raw(&mut self.row[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                    } else {
+                        self.row[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                    }
+                    if t.columns[idx].affinity == Affinity::Real {
+                        if let Value::Integer(x) = self.row[1 + idx] {
+                            self.row[1 + idx] = Value::Real(x as f64);
+                        }
+                    }
+                }
+            }
+        }
+        let env = Env { row: &self.row, aggs: &[], outer: None, params };
+        for (j, e) in c.result[1..].iter().enumerate() {
+            new_vals[j] = self.runner.eval(e, &env)?;
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn cols_mut(&mut self, ncols: usize) -> &mut [Value] {
+        &mut self.row[1..1 + ncols]
+    }
 }
 
 pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {

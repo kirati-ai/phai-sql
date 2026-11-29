@@ -329,6 +329,25 @@ impl Pager {
         self.store_rc(n, data);
     }
 
+    /// `put` from a slice: reuses `n`'s existing dirty buffer in place when nobody else holds it
+    /// (and `undo` already saved its original), avoiding a new page allocation during `balance`.
+    pub(crate) fn put_slice(&self, n: u32, data: &[u8]) {
+        debug_assert_eq!(data.len(), self.page_size);
+        self.reshaped();
+        {
+            let undo = self.undo.borrow();
+            let saved = undo.as_ref().is_none_or(|(pages, _)| pages.contains_key(&n));
+            if saved {
+                let mut dirty = self.dirty.borrow_mut();
+                if let Some(buf) = dirty.get_mut(&n).and_then(Rc::get_mut) {
+                    buf.copy_from_slice(data);
+                    return;
+                }
+            }
+        }
+        self.store_rc(n, Rc::from(data));
+    }
+
     /// `put` without counting a change of shape: the page's own content, changed in place.
     fn store(&self, n: u32, data: Vec<u8>) {
         self.store_rc(n, Rc::from(data));
@@ -336,7 +355,17 @@ impl Pager {
 
     fn store_rc(&self, n: u32, data: Rc<[u8]>) {
         debug_assert_eq!(data.len(), self.page_size);
-        self.cache.borrow_mut().pages.remove(&n);
+        {
+            let mut c = self.cache.borrow_mut();
+            if self.spill.borrow().spilled {
+                c.pages.remove(&n);
+            } else {
+                let dlen = self.dirty.borrow().len();
+                if c.pages.len() + dlen >= c.capacity {
+                    c.pages.remove(&n);
+                }
+            }
+        }
         let before = self.dirty.borrow_mut().insert(n, data);
         if let Some((pages, _)) = self.undo.borrow_mut().as_mut() {
             pages.entry(n).or_insert(match before {
@@ -544,7 +573,9 @@ impl Pager {
         let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
         for (n, p) in dirty {
-            if c.pages.len() < c.capacity {
+            if let Some(slot) = c.pages.get_mut(&n) {
+                *slot = p;
+            } else if c.pages.len() < c.capacity {
                 c.pages.insert(n, p);
                 c.order.push_back(n);
             }
@@ -558,7 +589,7 @@ impl Pager {
     /// hold them, so it is emptied (the caller has put the file back, or the WAL forgets them).
     pub(crate) fn rolled_back(&self) {
         self.reshaped();
-        let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+        let _dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
         if self.spill.borrow().spilled {
             c.pages.clear();
@@ -568,10 +599,8 @@ impl Pager {
                 w.discard_pending();
             }
         } else {
-            for n in dirty.keys() {
-                c.pages.remove(n);
-            }
-            c.order.retain(|n| !dirty.contains_key(n));
+            let orig = self.orig_count.get();
+            c.pages.retain(|&n, _| n <= orig);
         }
         drop(c);
         self.page_count.set(self.orig_count.get());
@@ -619,15 +648,20 @@ impl Pager {
         for (&n, &at) in s.sub.borrow().iter() {
             back.push((n, self.read_sub(n, at)?));
         }
+        let spilled = self.spill.borrow().spilled;
         let mut dirty = self.dirty.borrow_mut();
         let mut c = self.cache.borrow_mut();
-        for n in dirty.keys().chain(s.dirty.keys()) {
-            c.pages.remove(n);
+        if spilled {
+            for n in dirty.keys().chain(s.dirty.keys()) {
+                c.pages.remove(n);
+            }
+            c.order.retain(|n| !dirty.contains_key(n) && !s.dirty.contains_key(n));
         }
-        c.order.retain(|n| !dirty.contains_key(n) && !s.dirty.contains_key(n));
         *dirty = s.dirty.clone();
         for (n, p) in back {
-            c.pages.remove(&n);
+            if spilled {
+                c.pages.remove(&n);
+            }
             dirty.insert(n, p);
         }
         self.page_count.set(s.count);
@@ -652,10 +686,13 @@ impl Pager {
             };
             back.push((n, p));
         }
+        let spilled = self.spill.borrow().spilled;
         let mut dirty = self.dirty.borrow_mut();
         let mut c = self.cache.borrow_mut();
         for (n, before) in back {
-            c.pages.remove(&n);
+            if spilled {
+                c.pages.remove(&n);
+            }
             match before {
                 Some(p) => {
                     dirty.insert(n, p);
