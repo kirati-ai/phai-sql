@@ -3060,3 +3060,65 @@ its `phpmyadmin` database (not set up) and 1381 for SHOW BINARY LOGS (there is n
 
 - The whole suite (39 test binaries), sqllogictest 622 of 622 files 0 wrong, and the 10-minute
   soak (storage.rs's lock now counts the locks taken).
+
+## 2026-11-29, night, end of the day: where the whole project stands
+
+Read this first (it replaces "2026-11-29, end of the day: everything not done yet" above, which
+was written before the evening's work). The last commit is the one with this section; nothing is
+pushed. docs/blueprint.md's "Where each stage stands" has the same picture as a table.
+
+### Every stage of the blueprint is done
+
+- Stages 1, 2, 3, 4 (Windows), 4.5, the AI data safety, 5 (the server: TLS by SChannel, passwords
+  as Argon2id with caching_sha2's full authentication) and 6 (phpMyAdmin: every page, user
+  accounts included; the owner said the 5.2.3 in `D:\DesktopServer` is enough, no Docker).
+- Checked on the last code commit (8e4f461): the whole suite (39 test binaries), sqllogictest
+  622 of 622 files 0 wrong, the 10-minute soak.
+
+### Done today, in one line each (the sections above have the details)
+
+- phpMyAdmin working (e94c28d); TLS (8436980); slow salted hash + full auth, RSA outside TLS
+  (967ad2b); UPDATE as SQLite runs it (d7f2063); the executor lending its rows (4a14461);
+  stage 6 finished: `mysql` schema, user accounts, real status counters, version 8.0.27 (8e4f461).
+- A benchmark against MySQL 8.0.27 (same machine, PHP mysqli, 100,000 rows): phai-dbserver ahead
+  on almost every step, UPDATE 9x, the server's memory 38 MB against 489 MB; one writer only.
+- docs/update-speed.md: UPDATE against SQLite (2-4x its time), what was tried (the editPage
+  balance on branch `editpage-try`, no measured gain, not merged) and what to try next. The owner
+  plans to give that to another session.
+
+### For the owner to decide (nothing was decided for you on these)
+
+1. docs/positioning.md's questions: who the first users are, which picture of phai-sql. They set
+   the order of what follows.
+2. docs/dialect.md: every row is a proposal; open: rows 14 (text vs numbers), 2 (collation), 4
+   (`/` gives REAL), 8 (ENUM sorts as text), 25 (DECIMAL).
+3. TLS on Linux / macOS (OpenSSL or rustls: a crate, a download).
+4. Thai full-text search (a Thai word list: a download); an index on COLLATE THAI (a file SQLite
+   then can't check).
+5. Field encryption with the user's key (set aside).
+
+### Next, in this order (unless the owner's answers change it)
+
+1. **UPDATE's speed** (docs/update-speed.md; the owner may give it to another session): keep the
+   write hint across a split, fewer pager lookups per row, pass 1 without the executor when there
+   is no WHERE. Any change to write.rs / pager.rs: the soak.
+2. **Insert speed** (~1.4x SQLite's at 1M rows) and the write numbers for docs/facts.md, measured
+   best of three on an idle machine (this laptop varies up to twice between runs).
+3. **Small gaps found today**: `WITH ... INSERT` (SQLite takes it, phai-sql doesn't); a column
+   after a table constraint (SQLite refuses it, phai-sql takes it); `REPEAT()` and the other
+   MySQL functions clients send; dialect.md rows 16, 18, 27, 30.
+4. **Other clients** for the server: HeidiSQL, DBeaver, phai-data's `wire.rs` (none here).
+5. **The engine against SQLite**: ATTACH, EXPLAIN QUERY PLAN, ANALYZE, virtual tables (FTS5,
+   R-Tree), triggers on WITHOUT ROWID tables, ALTER TABLE on a table with triggers, windows in
+   compound SELECTs, VACUUM of auto-vacuum / UTF-16 / encrypted files; the unix locks run on Linux.
+
+### Things to know
+
+- The test setup used today lives in the scratchpad (it may be gone): a phpMyAdmin copy on
+  127.0.0.1:8089 with phai-dbserver on 3307 (user admin) and a MySQL 8.0.27 test instance on 3310
+  (its own data folder, `--no-defaults`; the owner's MySQL on 3306 was never touched).
+- tests/server.rs runs `D:\DesktopServer`'s mysql / mysqldump / php / openssl; without them it
+  skips with a note.
+- The owner's rules still hold: commit locally, push only when asked; ask before downloading;
+  never read MySQL / MariaDB code; RustCrypto only; integrity_check on every file written; the
+  soak after wal.rs, pager.rs or the B-tree writer.

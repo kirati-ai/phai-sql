@@ -7,9 +7,10 @@ in Thai.
 
 ## Before any work
 
-1. Read **HANDOFF.md's last section**, "2026-11-28, end of the day: where the whole project
-   stands" (or a newer end-of-day section, if there is one). It says where each stage is and
-   what comes next, in order.
+1. Read **HANDOFF.md's last section**, "2026-11-29, night, end of the day: where the whole
+   project stands" (or a newer end-of-day section, if there is one). It says where each stage is
+   and what comes next, in order. Every stage of the blueprint is done; UPDATE's speed has its
+   own notes in docs/update-speed.md.
 2. Read **docs/positioning.md**: what phai-sql competes on, who would use it, and the owner's
    questions still open. Their answers may change the order of the work.
 3. **docs/blueprint.md** is the plan, with its stages. **docs/facts.md** holds the measured facts
