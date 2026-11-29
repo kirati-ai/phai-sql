@@ -118,6 +118,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Save (Ctrl+S)", "บันทึก (Ctrl+S)"),
     ("Reload (F5)", "อ่านใหม่ (F5)"),
     ("Column", "คอลัมน์"),
+    ("The connections could not be remembered: {0}", "จำการเชื่อมต่อไว้ไม่ได้: {0}"),
 ];
 
 /// Names, the same in Thai.

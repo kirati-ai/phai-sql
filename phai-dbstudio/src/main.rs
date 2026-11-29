@@ -8,6 +8,7 @@ mod csv;
 mod engine;
 mod main_window;
 mod main_window_ui;
+mod saved;
 mod source;
 mod text;
 // ConnectDialog: show it from another window with ConnectDialogUi::show(ui.hwnd, connect_dialog::ConnectDialog::default())

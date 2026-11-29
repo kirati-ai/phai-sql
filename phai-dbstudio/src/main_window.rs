@@ -41,6 +41,8 @@ impl Item {
 #[derive(Default)]
 pub struct MainWindow {
     connections: Vec<Connection>,
+    /// How many at the front were named on the command line: this run's only, not remembered.
+    temporary: usize,
     /// Each node and what it stands for.
     nodes: Vec<(isize, Item)>,
 }
@@ -106,6 +108,13 @@ impl MainWindow {
             ui.explorer.select(n);
         }
         ui.status.set_part_text(0, &tf("{0} connection(s)", &[&self.connections.len()]));
+    }
+
+    /// The connections remembered for the next run (those named on the command line left out).
+    fn remember(&self, ui: &MainWindowUi) {
+        if let Err(e) = crate::saved::save(&self.connections[self.temporary..]) {
+            ui.alert(&tf("The connections could not be remembered: {0}", &[&e]));
+        }
     }
 
     /// The connection and database a new table goes in: the chosen node's.
@@ -176,6 +185,8 @@ impl MainWindowEvents for MainWindow {
                 }
             }
         }
+        self.temporary = self.connections.len();
+        self.connections.extend(crate::saved::load());
         self.fill(ui, None);
         if !missing.is_empty() {
             ui.status.set_part_text(0, &tf("No such file: {0}", &[&missing.join(", ")]));
@@ -211,6 +222,7 @@ impl MainWindowEvents for MainWindow {
     fn add_connection(&mut self, ui: &MainWindowUi) {
         if let (DialogResult::Ok, Some(ConnectDialog { chosen: Some(s) })) = ConnectDialogUi::show_dialog_for(ui.hwnd, ConnectDialog::default()) {
             self.connections.push(s);
+            self.remember(ui);
             self.fill(ui, None);
         }
     }
@@ -219,6 +231,11 @@ impl MainWindowEvents for MainWindow {
         let Some(i) = self.chosen(ui).map(|it| it.connection()) else { return };
         if ui.confirm(&tf("Remove {0} from the list?", &[&crate::source::label(&self.connections[i])])) {
             self.connections.remove(i);
+            if i < self.temporary {
+                self.temporary -= 1;
+            } else {
+                self.remember(ui);
+            }
             self.fill(ui, None);
         }
     }
