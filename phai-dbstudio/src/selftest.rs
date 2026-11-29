@@ -528,13 +528,59 @@ fn bar_enabled(bar: HWND, id: i32) -> Result<bool, String> {
     Ok(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(bar_item(bar, id)?) }.as_bool())
 }
 
-/// A click on one of the bar's buttons, as a person's; refused when it is greyed.
+/// Whether window `h` is shown (its own WS_VISIBLE).
+fn shown(h: HWND) -> bool {
+    (unsafe { wm::GetWindowLongW(h, wm::GWL_STYLE) } as u32) & wm::WS_VISIBLE.0 != 0
+}
+
+/// A window's class name.
+fn class_name(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { wm::GetClassNameW(h, &mut buf) }.max(0) as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// What a click at the middle of control `c` reaches: the window under it, from the form
+/// down through what is shown - the control itself, or something over it.
+fn under_middle_of(c: HWND) -> HWND {
+    let mut r = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = wm::GetWindowRect(c, &mut r);
+    }
+    let middle = windows::Win32::Foundation::POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+    let mut at = unsafe { wm::GetAncestor(c, wm::GA_ROOT) };
+    loop {
+        let mut p = middle;
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(at, &mut p);
+        }
+        let next = unsafe { wm::ChildWindowFromPointEx(at, p, wm::CWP_SKIPINVISIBLE) };
+        if next.is_invalid() || next == at {
+            return at;
+        }
+        at = next;
+    }
+}
+
+/// A click on one of the bar's buttons, as a person's: refused when it is greyed, or when what
+/// is under the mouse there is not the button (the bar hidden, its picture left on the screen);
+/// then pressed and let go on it.
 fn bar_click(bar: HWND, id: i32) -> Result<(), String> {
     if !bar_enabled(bar, id)? {
         return Err(format!("the bar's button {id} is greyed"));
     }
     let b = bar_item(bar, id)?;
-    unsafe { wm::PostMessageW(Some(bar), wm::WM_COMMAND, WPARAM(id as usize), LPARAM(b.0 as isize)) }.map_err(|e| e.to_string())
+    let under = under_middle_of(b);
+    if under != b {
+        return Err(format!("a click on the bar's button {id} reaches {} {:?}, not the button", class_name(under), win::text_of(under)));
+    }
+    // Sent, not posted: a quiet program drops mouse messages in its queue (a test never takes
+    // the person's mouse).
+    unsafe {
+        wm::SendMessageW(b, wm::WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(0x000A_000A)));
+        wm::SendMessageW(b, wm::WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0x000A_000A)));
+    }
+    Ok(())
 }
 
 fn bar_says(bar: HWND, words: &str) -> Result<(), String> {
@@ -576,7 +622,18 @@ fn page_through(w: HWND, grid: &str, second: &str) -> Result<(), String> {
 
 fn paging() -> Result<(), String> {
     let w = main_window()?;
-    page_through(w, "browse", "26")
+    page_through(w, "browse", "26")?;
+    // Another tab and back: the bar goes and comes back with the grid, and its page numbers
+    // take a click (once it stayed hidden, its picture still on the screen).
+    let bar = paging_bar(w, "browse")?;
+    let tabs = phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?);
+    tabs.select_tab(1);
+    wait_until("the paging bar hidden on Structure", || (!shown(bar)).then_some(()))?;
+    tabs.select_tab(0);
+    wait_until("the paging bar back on Browse", || shown(bar).then_some(()))?;
+    bar_click(bar, phai_ui::grid::BAR_PAGES + 1)?;
+    bar_says(bar, "Rows 51-60 of 60")?;
+    Ok(())
 }
 
 fn operations() -> Result<(), String> {

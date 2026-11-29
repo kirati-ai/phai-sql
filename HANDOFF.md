@@ -3562,3 +3562,59 @@ infinities; text with quotes, controls, Thai, a 4-byte character; blobs with NUL
 `*` widths and precisions -12..25, and 60,000 random formats (up to 3 fields, random flags,
 widths, precisions, `*`, `l`, words around). About 5 s. A changed digit limit (16 to 15) makes
 4,151 of them differ, so it does see. sqllogictest not run: none of its files uses printf.
+
+## 2026-11-30: the paging bar's page numbers take a click again; paging on the web (Phai Studio)
+
+The owner: the page numbers under Browse could not be clicked, and Studio's HTML (the web
+version of a form) should page too. Both are in Phai Studio (`D:\Project.NET\phai-studio`),
+so every program made with it gets them.
+
+### Why a click did nothing
+
+Clicks sent to the program as messages changed the page every time, so the logic was right.
+The bar itself was not there: after the Structure tab (or any other) and back to Browse, the
+bar's window stayed hidden while its picture stayed on the screen, and a click went to the grid
+under it. A tab's page is changed with the form's drawing off (`win::without_flicker`); with
+drawing off, Windows sends WM_SHOWWINDOW *before* it changes the grid's WS_VISIBLE, and no
+WM_WINDOWPOSCHANGED after. The grid placed the bar (and the find box) by its WS_VISIBLE, so it
+got it backwards: shown when the grid was hidden, hidden when the grid came back. Now
+WM_SHOWWINDOW's own "shown or hidden" is used (`place_bar_as` / `place_find_as` in grid.rs).
+
+### Paging on the web
+
+phai-web (the same `phai_ui` API on a web page) has a grid's paging as Windows has it:
+`crates/phai-web/src/pager.rs`. Both kinds: the grid pages its own rows (edits on a page kept
+when another is shown), or the program fills each page (PageChanged is the grid's DOM event
+`phai-page`; hearing it turns that on, as on Windows). The bar is a `div.phai-pager` under the
+rows, held at the bottom while they scroll, wrapping on a phone; its buttons take the theme's
+`button.pager`, `pager-page`, `pager-current`, `pager-gap`. Which page numbers show
+(`page_slots`), how many (7) and the rows a page offered are one file both use:
+`crates/phai-ui/src/paging.rs` (phai-web takes it by `#[path]`). Studio's web code generator
+writes `set_page_size` / `set_page_buttons` from PageSize / PageButtons and hears `page_changed`.
+
+While trying it in a browser, two web bugs came out and were fixed: filling a page reset the
+bar to page 1 (the program's paging empties the grid before it fills it), and choosing the rows
+a page didn't ask the program for the page (Windows raises PageChanged then; the web now does).
+
+### Not done
+
+- dbstudio itself does not build for the web (it opens files and databases on this computer);
+  the web paging was tried in a page built from a small form of its own (two grids: 53 rows of
+  its own, 100,000 the program's), not in dbstudio.
+- A real mouse click from a script was refused here; the tests check that what is under a page
+  number is the button (ChildWindowFromPointEx from the form down) and then send the button its
+  mouse press and release.
+
+### Tests
+
+- phai-ui `the_paging_bar_follows_the_grid_when_a_tab_changes`: hides and shows the grid with
+  drawing off, as a tab does; the bar follows, and page 2's button is what is under its middle.
+  Fails without the fix ("the bar hidden with the grid").
+- phai-form `a_grid_s_paging_reaches_the_page`: the web code sets PageSize and PageButtons and
+  hears `phai-page`; the bar's CSS and the theme's pager classes reach the page.
+- dbstudio `browse_pages_through_a_table` (selftest `paging`): `bar_click` now refuses when
+  what is under the button is not the button, then sends a mouse press and release; after
+  paging, Structure and back to Browse, the bar hidden and shown again, page 2 clicked. Fails
+  without the fix (waited for the bar hidden on Structure).
+- In a browser (Claude's): page numbers, arrows, rows a page, both kinds of paging, an edit
+  kept across pages, a double-click on the bar adding no row, a phone-width screen.
