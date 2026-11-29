@@ -51,3 +51,15 @@ pub use value::Value;
 pub fn split_statements(sql: &str) -> Result<Vec<&str>> {
     sql::parser::statement_texts(sql)
 }
+
+/// A REAL as SQLite writes it as text (`CAST(x AS TEXT)`, the sqlite3 shell): always with a
+/// decimal point, the exponent form below 1e-4 and from 1e17 - `25.0`, `0.1`, `1.0e+20`. For a
+/// program that shows values as SQLite's tools do.
+///
+/// ```
+/// assert_eq!(phai_sql::real_to_text(25.0), "25.0");
+/// assert_eq!(phai_sql::real_to_text(1e20), "1.0e+20");
+/// ```
+pub fn real_to_text(r: f64) -> String {
+    sql::convert::real_to_text(r)
+}
