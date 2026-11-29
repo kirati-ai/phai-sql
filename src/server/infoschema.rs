@@ -197,18 +197,21 @@ fn add_mysql(info: &Database, dir: &Path) -> Result<()> {
     info.execute("CREATE TABLE mysql_global_grants(USER char(32), HOST char(255), PRIV char(32), WITH_GRANT_OPTION char(1))", &[])?;
     info.execute("CREATE TABLE mysql_password_history(Host char(255), User char(32), Password_timestamp text, Password text)", &[])?;
     let marks = (0..PRIVS.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(", ");
-    // Host '%': a user here isn't tied to a host (users.rs).
-    let insert = format!("INSERT INTO mysql_user VALUES ('%', ?1, {marks}, '', '', '', '', 0, 0, 0, 0, 'caching_sha2_password', ?2, 'N', NULL, NULL, 'N', NULL, NULL, NULL, NULL)");
+    // Host: 'localhost' (this computer only) or '%' (anywhere), as each user was made (users.rs).
+    let insert = format!("INSERT INTO mysql_user VALUES (?{}, ?1, {marks}, '', '', '', '', 0, 0, 0, 0, 'caching_sha2_password', ?2, 'N', NULL, NULL, 'N', NULL, NULL, NULL, NULL)", PRIVS.len() + 3);
     for (name, role) in super::auth::all_users(dir)? {
         let owner = role == super::auth::UserRole::Owner;
+        let host = super::auth::host_of(dir, &name)?;
         let mut params = vec![Value::Text(name), Value::Text("(set: kept as a slow salted hash, not shown)".into())];
         for p in PRIVS {
             params.push(Value::Text(if owner && OWNER_PRIVS.contains(&p) { "Y" } else { "N" }.into()));
         }
+        params.push(Value::Text(host));
         info.execute(&insert, &params)?;
     }
     for (user, db, table) in super::auth::all_grants(dir)? {
-        info.execute("INSERT INTO mysql_tables_priv VALUES ('%', ?1, ?2, ?3, '', NULL, 'Select', '')", &[Value::Text(db), Value::Text(user), Value::Text(table)])?;
+        let host = super::auth::host_of(dir, &user)?;
+        info.execute("INSERT INTO mysql_tables_priv VALUES (?4, ?1, ?2, ?3, '', NULL, 'Select', '')", &[Value::Text(db), Value::Text(user), Value::Text(table), Value::Text(host)])?;
     }
     Ok(())
 }

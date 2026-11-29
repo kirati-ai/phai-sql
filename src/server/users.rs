@@ -11,8 +11,11 @@
 //! - Any other right (per database, INSERT on a table, ...) has no counterpart here: refused,
 //!   with what there is instead.
 //!
-//! Users aren't bound to a host here: `'u'@'localhost'` and `'u'@'%'` are the same user `u`; any
-//! other host is refused. Only an owner may do any of this (MySQL's CREATE USER privilege).
+//! A user connects from this computer only (`'u'@'localhost'`, also `127.0.0.1` and `::1`) or from
+//! anywhere (`'u'@'%'`), as MySQL's accounts do; a user has one of the two here, so `'u'@'%'`
+//! and `'u'@'localhost'` both at once are refused, as is any other host. A statement naming a
+//! user with the other host finds no such account, as in MySQL. Only an owner may do any of this
+//! (MySQL's CREATE USER privilege).
 
 use std::path::Path;
 
@@ -43,8 +46,9 @@ fn unsupported(what: &str) -> Err {
     (1235, "42000", format!("phai-sql doesn't support this: {what}. Rights here are roles: an owner has every right (GRANT ALL PRIVILEGES ON *.* TO u), an ai or guest user reads the tables granted to it (GRANT SELECT ON db.table TO u)"))
 }
 
-/// The account at `s[*i]` (`'u'@'h'`, `u@h`, `u`), its host checked: the user's name.
-fn account(s: &[&Tok], i: &mut usize) -> Result<String, Err> {
+/// The account at `s[*i]` (`'u'@'h'`, `u@h`, `u`): the user's name and its host, `localhost` or
+/// `%`.
+fn account(s: &[&Tok], i: &mut usize) -> Result<(String, String), Err> {
     let t = s.get(*i).ok_or_else(|| (1064, "42000", "You have an error in your SQL syntax: an account is missing".to_string()))?;
     *i += 1;
     let (user, host) = if t.k == K::Word && t.t.contains('@') {
@@ -55,7 +59,7 @@ fn account(s: &[&Tok], i: &mut usize) -> Result<String, Err> {
             if s.get(*i).is_some_and(|x| x.t == "(") && s.get(*i + 1).is_some_and(|x| x.t == ")") {
                 *i += 2;
             }
-            return Ok(String::new());
+            return Ok((String::new(), String::new()));
         } else {
             text(t)
         };
@@ -67,13 +71,25 @@ fn account(s: &[&Tok], i: &mut usize) -> Result<String, Err> {
             (user, "%".to_string())
         }
     };
-    if !(host == "%" || host.eq_ignore_ascii_case("localhost") || host.is_empty()) {
-        return Err(unsupported(&format!("a user bound to host '{host}' (users here aren't tied to a host: use '%' or 'localhost')")));
-    }
+    let host = if host == "%" || host.is_empty() {
+        "%".to_string()
+    } else if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
+        "localhost".to_string()
+    } else {
+        return Err(unsupported(&format!("a user bound to host '{host}' (a user here connects from this computer, 'localhost', or from anywhere, '%')")));
+    };
     if user.is_empty() || user.len() > 32 {
         return Err((1470, "HY000", format!("String '{user}' is too long for user name (should be no longer than 32)")));
     }
-    Ok(user)
+    Ok((user, host))
+}
+
+/// The account `user`@`host` if there is one: a user with the other host is not it.
+fn account_role(dir: &Path, user: &str, host: &str) -> Result<Option<UserRole>, Err> {
+    match exists(dir, user)? {
+        Some(r) if auth::host_of(dir, user).map_err(io)? == host => Ok(Some(r)),
+        _ => Ok(None),
+    }
 }
 
 /// `IDENTIFIED [WITH plugin] BY 'password'` at `s[*i]`, if there.
@@ -162,14 +178,19 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
             }
             let mut n = 0;
             loop {
-                let user = account(&s, &mut i)?;
+                let (user, host) = account(&s, &mut i)?;
                 let pw = identified(&s, &mut i)?.unwrap_or_default();
                 if exists(dir, &user)?.is_some() {
+                    let had = auth::host_of(dir, &user).map_err(io)?;
+                    if had != host {
+                        return Err(unsupported(&format!("'{user}'@'{host}' beside '{user}'@'{had}' (a user here has one host: '{had}')")));
+                    }
                     if !if_not {
-                        return Err((1396, "HY000", format!("Operation CREATE USER failed for '{user}'@'%'")));
+                        return Err((1396, "HY000", format!("Operation CREATE USER failed for '{user}'@'{host}'")));
                     }
                 } else {
                     auth::set_user(dir, &user, &pw, Some(UserRole::Guest)).map_err(io)?;
+                    auth::set_host(dir, &user, &host).map_err(io)?;
                     n += 1;
                 }
                 if s.get(i).is_some_and(|x| x.t == ",") {
@@ -189,9 +210,9 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
             }
             let mut n = 0;
             loop {
-                let user = account(&s, &mut i)?;
-                match exists(dir, &user)? {
-                    None if !if_exists => return Err((1396, "HY000", format!("Operation DROP USER failed for '{user}'@'%'"))),
+                let (user, host) = account(&s, &mut i)?;
+                match account_role(dir, &user, &host)? {
+                    None if !if_exists => return Err((1396, "HY000", format!("Operation DROP USER failed for '{user}'@'{host}'"))),
                     None => {}
                     Some(r) => {
                         if r == UserRole::Owner {
@@ -216,14 +237,15 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
             if if_exists {
                 i = 4;
             }
-            let mut user = account(&s, &mut i)?;
+            let (mut user, mut host) = account(&s, &mut i)?;
             if user.is_empty() {
                 user = me.to_string();
+                host = auth::host_of(dir, me).map_err(io)?;
             }
             let pw = identified(&s, &mut i)?;
             options(&s, i)?;
-            if exists(dir, &user)?.is_none() {
-                return if if_exists { Ok(Some(0)) } else { Err((1396, "HY000", format!("Operation ALTER USER failed for '{user}'@'%'"))) };
+            if account_role(dir, &user, &host)?.is_none() {
+                return if if_exists { Ok(Some(0)) } else { Err((1396, "HY000", format!("Operation ALTER USER failed for '{user}'@'{host}'"))) };
             }
             if let Some(pw) = pw {
                 auth::set_user(dir, &user, &pw, None).map_err(io)?;
@@ -233,19 +255,21 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
         "SET PASSWORD" => {
             i = 2;
             let mut user = me.to_string();
+            let mut host = auth::host_of(dir, me).map_err(io)?;
             if w(2) == "FOR" {
                 i = 3;
-                let u = account(&s, &mut i)?;
+                let (u, h) = account(&s, &mut i)?;
                 if !u.is_empty() {
                     user = u;
+                    host = h;
                 }
             }
             if !s.get(i).is_some_and(|x| x.t == "=" || up(x) == "TO") {
                 return Err((1064, "42000", "You have an error in your SQL syntax: SET PASSWORD needs = 'password'".into()));
             }
             let pw = s.get(i + 1).filter(|x| x.k == K::Str).map(|x| text(x)).ok_or_else(|| unsupported("SET PASSWORD to something other than a string"))?;
-            if exists(dir, &user)?.is_none() {
-                return Err((1133, "28000", format!("Can't find any matching row in the user table for '{user}'")));
+            if account_role(dir, &user, &host)?.is_none() {
+                return Err((1133, "28000", format!("Can't find any matching row in the user table for '{user}'@'{host}'")));
             }
             auth::set_user(dir, &user, &pw, None).map_err(io)?;
             Ok(Some(0))
@@ -272,8 +296,8 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
             i = to_at + 1;
             let mut users = Vec::new();
             loop {
-                let u = account(&s, &mut i)?;
-                users.push(if u.is_empty() { me.to_string() } else { u });
+                let (u, h) = account(&s, &mut i)?;
+                users.push(if u.is_empty() { (me.to_string(), auth::host_of(dir, me).map_err(io)?) } else { (u, h) });
                 if s.get(i).is_some_and(|x| x.t == ",") {
                     i += 1;
                     continue;
@@ -290,9 +314,9 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
             }
             options(&s, i)?;
             let mut n = 0;
-            for user in users {
-                let Some(urole) = exists(dir, &user)? else {
-                    return Err(if grant { (1410, "42000", "You are not allowed to create a user with GRANT".into()) } else { (1141, "42000", format!("There is no such grant defined for user '{user}' on host '%'")) });
+            for (user, host) in users {
+                let Some(urole) = account_role(dir, &user, &host)? else {
+                    return Err(if grant { (1410, "42000", "You are not allowed to create a user with GRANT".into()) } else { (1141, "42000", format!("There is no such grant defined for user '{user}' on host '{host}'")) });
                 };
                 if privs.iter().all(|p| p == "USAGE") {
                     continue;
@@ -323,7 +347,7 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
                 if grant {
                     auth::grant(dir, &user, &tdb, &ttable).map_err(io)?;
                 } else if !auth::revoke(dir, &user, &tdb, &ttable).map_err(io)? {
-                    return Err((1147, "42000", format!("There is no such grant defined for user '{user}' on host '%' on table '{ttable}'")));
+                    return Err((1147, "42000", format!("There is no such grant defined for user '{user}' on host '{host}' on table '{ttable}'")));
                 }
                 n += 1;
             }
@@ -335,15 +359,25 @@ pub(crate) fn run(dir: &Path, me: &str, role: UserRole, db: Option<&str>, st: &[
 /// SHOW GRANTS [FOR u]: the rights `user` has here, as MySQL writes them.
 pub(crate) fn grants_of(dir: &Path, user: &str) -> Result<Vec<String>, Err> {
     let role = exists(dir, user)?.ok_or_else(|| (1141, "42000", format!("There is no such grant defined for user '{user}' on host '%'")))?;
+    let host = auth::host_of(dir, user).map_err(io)?;
     let q = |s: &str| s.replace('`', "``");
     if role == UserRole::Owner {
-        return Ok(vec![format!("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, SHOW DATABASES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW, TRIGGER, CREATE USER ON *.* TO `{}`@`%` WITH GRANT OPTION", q(user))]);
+        return Ok(vec![format!("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, SHOW DATABASES, CREATE TEMPORARY TABLES, LOCK TABLES, CREATE VIEW, SHOW VIEW, TRIGGER, CREATE USER ON *.* TO `{}`@`{host}` WITH GRANT OPTION", q(user))]);
     }
-    let mut out = vec![format!("GRANT USAGE ON *.* TO `{}`@`%`", q(user))];
+    let mut out = vec![format!("GRANT USAGE ON *.* TO `{}`@`{host}`", q(user))];
     for (u, d, t) in auth::all_grants(dir).map_err(io)? {
         if u == user {
-            out.push(format!("GRANT SELECT ON `{}`.`{}` TO `{}`@`%`", q(&d), q(&t), q(user)));
+            out.push(format!("GRANT SELECT ON `{}`.`{}` TO `{}`@`{host}`", q(&d), q(&t), q(user)));
         }
     }
     Ok(out)
+}
+
+/// SHOW GRANTS FOR `user`@`host`: the account's grants, when it is that account.
+pub(crate) fn grants_for(dir: &Path, user: &str, host: &str) -> Result<Vec<String>, Err> {
+    let host = if host == "%" || host.is_empty() { "%" } else if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" { "localhost" } else { host };
+    if account_role(dir, user, host)?.is_none() {
+        return Err((1141, "42000", format!("There is no such grant defined for user '{user}' on host '{host}'")));
+    }
+    grants_of(dir, user)
 }

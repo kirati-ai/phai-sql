@@ -250,6 +250,45 @@ pub(crate) fn lookup(dir: &Path, user: &str) -> Result<Option<(Vec<u8>, UserRole
     }))
 }
 
+/// Where `user` may connect from: `localhost` (this computer only) or `%` (anywhere, and what a
+/// user made before hosts were kept has).
+pub(crate) fn host_of(dir: &Path, user: &str) -> Result<String> {
+    let path = dir.join(USERS_FILE);
+    if !path.exists() {
+        return Ok("%".into());
+    }
+    let db = Database::open(&path)?;
+    if !db.table("users").is_some_and(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("host"))) {
+        return Ok("%".into());
+    }
+    let r = db.query("SELECT host FROM users WHERE name = ?", &[Value::Text(user.to_string())])?;
+    Ok(match r.rows.first().and_then(|row| row.first()) {
+        Some(Value::Text(h)) if h == "localhost" => "localhost".into(),
+        _ => "%".into(),
+    })
+}
+
+/// Where `user` may connect from, set: `localhost` or `%`.
+pub(crate) fn set_host(dir: &Path, user: &str, host: &str) -> Result<()> {
+    let d = Database::open_writable(dir.join(USERS_FILE))?;
+    if !d.table("users").is_some_and(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("host"))) {
+        d.execute("ALTER TABLE users ADD COLUMN host TEXT NOT NULL DEFAULT '%'", &[])?;
+    }
+    d.execute("UPDATE users SET host = ?1 WHERE name = ?2", &[Value::Text(host.to_string()), Value::Text(user.to_string())])?;
+    Ok(())
+}
+
+/// Whether a client at `peer` is on this computer (a loopback address).
+pub(crate) fn is_local_peer(peer: Option<std::net::IpAddr>) -> bool {
+    peer.is_none_or(|ip| ip.is_loopback() || ip.to_canonical().is_loopback())
+}
+
+/// Whether a user whose host is `host` may log in from `peer`: from anywhere with `%`, from this
+/// computer only with `localhost`.
+pub(crate) fn may_connect(host: &str, peer: Option<std::net::IpAddr>) -> bool {
+    host == "%" || is_local_peer(peer)
+}
+
 /// A user gone, with its grants (true: it was there).
 pub(crate) fn delete_user(dir: &Path, user: &str) -> Result<bool> {
     let path = dir.join(USERS_FILE);
@@ -373,6 +412,15 @@ pub fn set_user(dir: &Path, user: &str, password: &str, role: Option<UserRole>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 'u'@'localhost' logs in from this computer only; 'u'@'%' from anywhere.
+    #[test]
+    fn a_localhost_user_logs_in_from_this_computer_only() {
+        let ip = |s: &str| Some(s.parse::<std::net::IpAddr>().unwrap());
+        assert!(may_connect("localhost", ip("127.0.0.1")) && may_connect("localhost", ip("::1")) && may_connect("localhost", ip("::ffff:127.0.0.1")));
+        assert!(!may_connect("localhost", ip("192.168.1.20")) && !may_connect("localhost", ip("fe80::1")));
+        assert!(may_connect("%", ip("192.168.1.20")) && may_connect("%", ip("127.0.0.1")));
+    }
 
     /// What a client computes (MySQL's documented scheme), to check `check` against.
     fn client(password: &str, scramble: &[u8]) -> Vec<u8> {

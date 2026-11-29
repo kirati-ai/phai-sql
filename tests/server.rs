@@ -521,6 +521,22 @@ fn user_accounts() {
         assert!(e.contains("1235") && e.contains("roles"), "{bad}: {e}");
     }
     assert!(owner("CREATE USER reader IDENTIFIED BY 'z'").unwrap_err().contains("1396"));
+    // This computer only, or anywhere: 'u'@'localhost' and 'u'@'%' as MySQL keeps them - one host a
+    // user here, the other host no such account.
+    owner("CREATE USER 'clerk'@'localhost' IDENTIFIED BY 'c-123456'; GRANT SELECT ON shop.items TO 'clerk'@'localhost'").unwrap();
+    assert_eq!(owner("SELECT User, Host FROM mysql.user WHERE User = 'clerk'").unwrap(), "clerk	localhost
+");
+    assert_eq!(owner("SHOW GRANTS FOR 'clerk'@'localhost'").unwrap(), "GRANT USAGE ON *.* TO `clerk`@`localhost`
+GRANT SELECT ON `shop`.`items` TO `clerk`@`localhost`
+");
+    assert!(owner("SHOW GRANTS FOR 'clerk'@'%'").unwrap_err().contains("1141"));
+    assert!(owner("DROP USER 'clerk'@'%'").unwrap_err().contains("1396"));
+    assert!(owner("CREATE USER 'clerk'@'%' IDENTIFIED BY 'x-123456'").unwrap_err().contains("1235"));
+    assert_eq!(owner("SELECT Host, User, Table_name FROM mysql.tables_priv WHERE User = 'clerk'").unwrap(), "localhost	clerk	items
+");
+    assert_eq!(run("clerk", "c-123456", Some("shop"), "SELECT count(*) FROM items").unwrap(), "2
+", "from this computer it logs in");
+    owner("DROP USER 'clerk'@'127.0.0.1'").unwrap();
     // The last owner can't be dropped or demoted; another owner first, then it can.
     assert!(owner("REVOKE ALL PRIVILEGES, GRANT OPTION FROM phai").unwrap_err().contains("no owner"));
     owner("GRANT ALL PRIVILEGES ON *.* TO reader").unwrap();

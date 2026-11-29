@@ -229,6 +229,9 @@ fn loggable(sql: &str) -> String {
 const LONG_QUERY_TIME: f64 = 10.0;
 
 pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> {
+    // Where the client is: a user made for this computer only ('u'@'localhost') may not log in
+    // from another.
+    let peer = stream.peer_addr().ok().map(|a| a.ip());
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(cfg.login_timeout))?;
     stream.set_write_timeout(Some(std::time::Duration::from_secs(60)))?;
@@ -304,12 +307,16 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         None => full_auth(&mut c, cfg, &user, k, &scramble, tls.is_some())? && kept.is_some(),
     };
     let role = kept.map_or(auth::UserRole::Guest, |(_, r)| r);
+    // From another computer, as a user who may connect only from this one: no such account for
+    // that host, as MySQL answers (the same words and the same wait as a wrong password).
+    let ok = ok && auth::may_connect(&auth::host_of(&cfg.dir, &user).map_err(|e| io::Error::other(e.to_string()))?, peer);
     if !ok {
         // A wrong password costs time, the same for a user that isn't there.
         super::stats::add(&super::stats::ABORTED_CONNECTS, 1);
         std::thread::sleep(std::time::Duration::from_secs(1));
         let using = if answer.is_empty() { "NO" } else { "YES" };
-        c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'localhost' (using password: {using})")))?;
+        let from = if auth::is_local_peer(peer) { "localhost".to_string() } else { peer.map(|p| p.to_string()).unwrap_or_default() };
+        c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
     let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0 };
@@ -1429,7 +1436,19 @@ impl Session<'_> {
                 // SHOW GRANTS [FOR u]: the rights the user has here (users.rs); another's only for an owner.
                 let solid: Vec<&mysql::Tok> = st.iter().filter(|x| x.k != mysql::K::Space).collect();
                 let mut who = self.user.clone();
+                let mut host: Option<String> = None;
                 if let Some(f) = solid.iter().position(|x| x.t.eq_ignore_ascii_case("FOR")) {
+                    // 'u'@'h': the host, after the @ (a part of its own, or in one word).
+                    let unq = |tk: &mysql::Tok| match tk.k {
+                        mysql::K::Str => tk.t[1..tk.t.len() - 1].replace("''", "'"),
+                        mysql::K::Name => tk.t.trim_matches('"').trim_matches('`').to_string(),
+                        _ => tk.t.clone(),
+                    };
+                    if solid.get(f + 2).is_some_and(|x| x.t == "@") {
+                        host = solid.get(f + 3).map(|x| unq(x));
+                    } else if let Some((_, h)) = solid.get(f + 1).and_then(|x| x.t.split_once('@')) {
+                        host = Some(h.trim_matches('\'').trim_matches('`').to_string());
+                    }
                     let tk = solid.get(f + 1).ok_or_else(|| MyErr::new(1064, "42000", "You have an error in your SQL syntax: SHOW GRANTS FOR needs a user"))?;
                     let name = match tk.k {
                         mysql::K::Str => tk.t[1..tk.t.len() - 1].replace("''", "'"),
@@ -1443,9 +1462,14 @@ impl Session<'_> {
                         who = name;
                     }
                 }
-                let lines = super::users::grants_of(&self.cfg.dir, &who).map_err(|(code, state, msg)| MyErr::new(code, state, msg))?;
+                let lines = match &host {
+                    Some(h) => super::users::grants_for(&self.cfg.dir, &who, h),
+                    None => super::users::grants_of(&self.cfg.dir, &who),
+                }
+                .map_err(|(code, state, msg)| MyErr::new(code, state, msg))?;
+                let shown_host = auth::host_of(&self.cfg.dir, &who).unwrap_or_else(|_| "%".into());
                 let rows = lines.iter().map(|l| vec![t(l)]).collect();
-                self.send_rows(c, &[&format!("Grants for {who}@%")], rows, more)
+                self.send_rows(c, &[&format!("Grants for {who}@{shown_host}")], rows, more)
             }
             "PROCESSLIST" => {
                 let row = vec![Value::Integer(i64::from(self.id)), t(&self.user), t("localhost"), self.db_name.clone().map_or(Value::Null, Value::Text), t("Query"), Value::Integer(0), t("starting"), t("SHOW PROCESSLIST")];
