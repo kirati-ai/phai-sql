@@ -1,10 +1,19 @@
 //! phai-sql as phai-data's file engine: every file a connection names (`Kind::Sqlite`) is opened
 //! by phai-sql itself - encrypted as SQLCipher 4 does when the connection has a password - and
 //! not by the SQLite library phai-data has built in. Set once, at start ([`install`]).
+//!
+//! A file with key slots (`<file>-keys` beside it, phai-sql's KeySlots) opens with any one
+//! person's password, or - the password left empty - with the Windows user signed in when one of
+//! the slots is theirs. Unlocking a slot is slow on purpose (Argon2id, about half a second), so
+//! the file key it gives is kept for this run, by file and password, in memory only.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
 
 use phai_data::sqlite::{FileEngine, FileSession};
 use phai_data::wire::Result1;
-use phai_sql::{Database, Key, Value};
+use phai_sql::{Database, Key, KeySlots, Value};
 
 pub struct PhaiSql;
 
@@ -13,13 +22,42 @@ pub fn install() {
     phai_data::sqlite::set_file_engine(PhaiSql);
 }
 
+/// The file keys key slots gave this run, by file and the password that unlocked it.
+static UNLOCKED: Mutex<Option<HashMap<(String, String), Key>>> = Mutex::new(None);
+
+/// Whether `path` has key slots beside it.
+pub fn has_slots(path: &str) -> bool {
+    KeySlots::path_for(Path::new(path)).is_file()
+}
+
+/// The key that opens `path` with `password`: a key slot's file key when the file has slots
+/// (unlocked once, then kept), else the password itself; `None` for a file without either.
+pub fn key_for(path: &str, password: &str) -> Result<Option<Key>, String> {
+    if !has_slots(path) {
+        return Ok((!password.is_empty()).then(|| Key::Password(password.into())));
+    }
+    let id = (path.to_string(), password.to_string());
+    if let Some(k) = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&id) {
+        return Ok(Some(k.clone()));
+    }
+    let slots = KeySlots::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let key = if password.is_empty() { slots.unlock_windows_user() } else { slots.unlock_password(password) }.map_err(|e| e.to_string())?;
+    UNLOCKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id, key.clone());
+    Ok(Some(key))
+}
+
+/// What was kept for `path` forgotten: after its slots change or it is re-keyed.
+pub fn forget(path: &str) {
+    UNLOCKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).retain(|(p, _), _| p != path);
+}
+
 fn open(path: &str, password: &str) -> Result<Database, String> {
-    let exists = std::path::Path::new(path).exists();
-    let db = match (password.is_empty(), exists) {
-        (true, true) => Database::open_writable(path),
-        (true, false) => Database::create(path),
-        (false, true) => Database::open_writable_encrypted(path, &Key::Password(password.into())),
-        (false, false) => Database::create_encrypted(path, &Key::Password(password.into())),
+    let exists = Path::new(path).exists();
+    let db = match (key_for(path, password)?, exists) {
+        (None, true) => Database::open_writable(path),
+        (None, false) => Database::create(path),
+        (Some(k), true) => Database::open_writable_encrypted(path, &k),
+        (Some(k), false) => Database::create_encrypted(path, &k),
     };
     db.map_err(|e| e.to_string())
 }

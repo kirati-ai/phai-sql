@@ -14,6 +14,7 @@ label = "&File"
 items = [
   { id = "add_connection", label = "Add Connection...", key = "Ctrl+N" },
   { id = "remove_connection", label = "Remove Connection" },
+  { id = "key_slots", label = "Key Slots..." },
   { separator = true },
   { id = "new_query", label = "New Query", key = "Ctrl+Q" },
   { separator = true },

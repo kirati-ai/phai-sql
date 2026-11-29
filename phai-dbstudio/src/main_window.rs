@@ -5,6 +5,8 @@
 
 use crate::connect_dialog::ConnectDialog;
 use crate::connect_dialog_ui::ConnectDialogUi;
+use crate::key_slots_window::KeySlotsWindow;
+use crate::key_slots_window_ui::KeySlotsWindowUi;
 use crate::main_window_ui::{MainWindowEvents, MainWindowUi};
 use crate::query_window::QueryWindow;
 use crate::query_window_ui::{QueryWindowEvents, QueryWindowUi};
@@ -136,6 +138,23 @@ impl MainWindow {
         QueryWindowUi::show(ui.hwnd, QueryWindow::new(self.connections[i].clone(), db, sql));
     }
 
+    /// The Key Slots window for connection `i` (a file); its password follows what was done there.
+    fn slots(&mut self, ui: &MainWindowUi, i: usize) {
+        if self.connections[i].kind != Kind::Sqlite {
+            ui.alert(t("Key slots are for a phai-sql file; a server keeps its own users"));
+            return;
+        }
+        if let (_, Some(w)) = KeySlotsWindowUi::show_dialog_for(ui.hwnd, KeySlotsWindow::new(self.connections[i].clone())) {
+            if let Some(pw) = w.new_password {
+                self.connections[i].password = pw;
+                if i >= self.temporary {
+                    self.remember(ui);
+                }
+                self.fill(ui, Some(&Item::Connection(i)));
+            }
+        }
+    }
+
     /// The rows of `table` in a window of its own.
     fn rows(&mut self, ui: &MainWindowUi, i: usize, db: &str, table: &str, view: bool) {
         match TableData::new(self.connections[i].clone(), db, table, view) {
@@ -205,6 +224,10 @@ impl MainWindowEvents for MainWindow {
                 QueryWindowUi::begin_invoke(phai_ui::invoke::Invoker::new(w), |me: &mut QueryWindow, ui| me.run(ui));
             }
         }
+        // `--keys`: the Key Slots window of the first file, for a picture of it.
+        if args.iter().any(|a| a == "--keys") && !self.connections.is_empty() {
+            MainWindowUi::begin_invoke(ui.invoker(), |me: &mut MainWindow, ui| me.slots(ui, 0));
+        }
         // `--rows <table>`: its rows, for a picture of them.
         if let Some(table) = args.iter().position(|a| a == "--rows").and_then(|i| args.get(i + 1)).cloned() {
             if !self.connections.is_empty() {
@@ -238,6 +261,15 @@ impl MainWindowEvents for MainWindow {
             }
             self.fill(ui, None);
         }
+    }
+
+    /// Who can open the chosen file: its key slots.
+    fn key_slots(&mut self, ui: &MainWindowUi) {
+        let Some(i) = self.chosen(ui).map(|it| it.connection()) else {
+            ui.alert(t("Choose a file first"));
+            return;
+        };
+        self.slots(ui, i);
     }
 
     fn exit(&mut self, ui: &MainWindowUi) {

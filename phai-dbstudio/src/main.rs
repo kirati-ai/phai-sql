@@ -9,6 +9,7 @@ mod engine;
 mod main_window;
 mod main_window_ui;
 mod saved;
+mod slots;
 mod source;
 mod text;
 // ConnectDialog: show it from another window with ConnectDialogUi::show(ui.hwnd, connect_dialog::ConnectDialog::default())
@@ -35,6 +36,24 @@ mod query_window_ui;
 mod table_data;
 #[allow(dead_code)]
 mod table_data_ui;
+// KeySlotsWindow: show it from another window with KeySlotsWindowUi::show(ui.hwnd, key_slots_window::KeySlotsWindow::default())
+// (or KeySlotsWindowUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod key_slots_window;
+#[allow(dead_code)]
+mod key_slots_window_ui;
+// PersonDialog: show it from another window with PersonDialogUi::show(ui.hwnd, person_dialog::PersonDialog::default())
+// (or PersonDialogUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod person_dialog;
+#[allow(dead_code)]
+mod person_dialog_ui;
+// RecoveryKeyDialog: show it from another window with RecoveryKeyDialogUi::show(ui.hwnd, recovery_key_dialog::RecoveryKeyDialog::default())
+// (or RecoveryKeyDialogUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod recovery_key_dialog;
+#[allow(dead_code)]
+mod recovery_key_dialog_ui;
 
 fn main() {
     text::load();

@@ -1,0 +1,50 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "RecoveryKeyDialog"
+title = "Recovery Key"
+size = [560, 230]
+theme = "../theme.css"
+start = "center"
+border = "fixed_dialog"
+accept_button = "ok"
+maximize_box = false
+minimize_box = false
+control_box = false
+
+[[control]]
+kind = "label"
+id = "intro"
+text = "The file's recovery key opens it when every password is lost. It is shown only now: print it, or keep it somewhere safe and away from the computer."
+bounds = [12, 12, 536, 44]
+
+[[control]]
+kind = "edit"
+id = "key_text"
+bounds = [12, 64, 536, 25]
+read_only = true
+font_family = "Consolas"
+
+[[control]]
+kind = "button"
+id = "copy"
+text = "Copy"
+bounds = [12, 98, 75, 25]
+on_click = "copy_clicked"
+
+[[control]]
+kind = "checkbox"
+id = "kept"
+text = "I have kept the recovery key somewhere safe"
+bounds = [12, 146, 420, 23]
+on_click = "kept_clicked"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [473, 192, 75, 25]
+class = "primary"
+enabled = false
+on_click = "ok_clicked"

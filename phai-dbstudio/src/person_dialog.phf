@@ -1,0 +1,75 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "PersonDialog"
+title = "Person"
+size = [400, 210]
+theme = "../theme.css"
+start = "center"
+border = "fixed_dialog"
+accept_button = "ok"
+cancel_button = "cancel"
+maximize_box = false
+minimize_box = false
+
+[[control]]
+kind = "label"
+id = "intro"
+bounds = [12, 12, 376, 23]
+
+[[control]]
+kind = "label"
+id = "person_label"
+text = "Name"
+bounds = [12, 46, 110, 23]
+
+[[control]]
+kind = "edit"
+id = "person"
+bounds = [128, 44, 260, 23]
+
+[[control]]
+kind = "label"
+id = "password_label"
+text = "Password"
+bounds = [12, 76, 110, 23]
+
+[[control]]
+kind = "edit"
+id = "password"
+bounds = [128, 74, 260, 23]
+password = true
+
+[[control]]
+kind = "label"
+id = "again_label"
+text = "Password again"
+bounds = [12, 106, 110, 23]
+
+[[control]]
+kind = "edit"
+id = "again"
+bounds = [128, 104, 260, 23]
+password = true
+
+[[control]]
+kind = "label"
+id = "problem"
+bounds = [12, 138, 376, 23]
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [232, 172, 75, 25]
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [313, 172, 75, 25]
+dialog_result = "cancel"
