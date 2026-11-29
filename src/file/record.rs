@@ -169,13 +169,27 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
     (out, start)
 }
 
-/// A row's new cell made from its old record (UPDATE, as SQLite's OP_MakeRecord takes the old
-/// row's columns as they are): field `i` is `new(i)` when that gives one, else the old field's
-/// serial type and bytes copied. None when the old record has fewer than `n` fields (a column
-/// added since: its value is the column's default, which only the slower way works out).
-/// `fields` is scratch room for the old record's fields.
+/// What `splice_cell` does with a field of the old record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Splice {
+    /// Copied as it is.
+    Copy,
+    /// The new value given for it.
+    Set,
+    /// Copied, unless its serial type is one its column's affinity changes (`fix` then gives the
+    /// value to store): `true` for a TEXT column (numbers become text), `false` for an INTEGER /
+    /// NUMERIC column (text and REAL may become integers).
+    Check { text_col: bool, real_col: bool },
+}
+
+/// A row's new cell made from its old record into `out` (UPDATE, as SQLite's OP_MakeRecord takes
+/// the old row's columns as they are): each field as `kinds` says, `set(i)` giving a field set,
+/// `fix(i, old)` a field whose stored form its affinity changes. None when the old record holds
+/// fewer than `kinds.len()` fields (a column added since). `fields` is scratch room. Gives where
+/// the record starts in `out`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn splice_cell<'a>(old: &'a [u8], n: usize, new: impl Fn(usize, Raw<'a>) -> Option<std::borrow::Cow<'a, Value>>, enc: TextEncoding, small_ints: bool, rowid: i64, real_col: &dyn Fn(usize) -> bool, fields: &mut Vec<(u64, usize, usize)>, out: &mut Vec<u8>) -> Result<Option<usize>> {
+pub(crate) fn splice_cell<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize) -> &'v Value, fix: &dyn Fn(usize, Raw) -> Option<Value>, enc: TextEncoding, small_ints: bool, rowid: i64, real_col: &dyn Fn(usize) -> bool, fields: &mut Vec<(u64, usize, usize)>, out: &mut Vec<u8>) -> Result<Option<usize>> {
+    let n = kinds.len();
     let (size, k) = varint::read(old).ok_or_else(|| corrupt("a record's header is cut short"))?;
     let size = usize::try_from(size).ok().filter(|&s| s >= k && s <= old.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
     fields.clear();
@@ -190,25 +204,6 @@ pub(crate) fn splice_cell<'a>(old: &'a [u8], n: usize, new: impl Fn(usize, Raw<'
     if fields.len() < n {
         return Ok(None);
     }
-    let raw_of = |t: u64, b: &'a [u8]| match t {
-        0 => Raw::Null,
-        1..=6 => Raw::Int(int(b)),
-        7 => Raw::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
-        8 => Raw::Int(0),
-        9 => Raw::Int(1),
-        t if t % 2 == 0 => Raw::Blob(b),
-        _ => Raw::Text(b),
-    };
-    // A whole-number REAL in a REAL column is kept as the integer, as encode_cell keeps it.
-    let stored = |i: usize, v: std::borrow::Cow<'a, Value>| -> std::borrow::Cow<'a, Value> {
-        match &*v {
-            Value::Real(r) if real_col(i) => match real_as_int(*r) {
-                Some(x) => std::borrow::Cow::Owned(Value::Integer(x)),
-                None => v,
-            },
-            _ => v,
-        }
-    };
     let text_len = |s: &str| if enc == TextEncoding::Utf8 { s.len() } else { 2 * s.encode_utf16().count() };
     let serial = |v: &Value| -> (u64, usize) {
         match v {
@@ -224,21 +219,63 @@ pub(crate) fn splice_cell<'a>(old: &'a [u8], n: usize, new: impl Fn(usize, Raw<'
             Value::Blob(b) => (12 + 2 * b.len() as u64, b.len()),
         }
     };
-    // Asked twice per field (the header, then the body) rather than kept: for a field copied
-    // the answer is a quick None.
-    let made = |i: usize| -> Option<std::borrow::Cow<'a, Value>> {
-        let (t, s, e) = fields[i];
-        new(i, raw_of(t, &old[s..e])).map(|v| stored(i, v))
+    // A whole-number REAL in a REAL column is kept as the integer, as encode_cell keeps it.
+    let stored = |i: usize, v: &Value| -> Option<Value> {
+        match v {
+            Value::Real(r) if real_col(i) => real_as_int(*r).map(Value::Integer),
+            _ => None,
+        }
     };
+    // Fields whose affinity changes their stored form: rare, kept here when they come.
+    let mut fixed: Vec<(usize, Value)> = Vec::new();
+    for (i, kind) in kinds.iter().enumerate() {
+        if let Splice::Check { text_col, real_col: r } = *kind {
+            let t = fields[i].0;
+            let differs = if text_col { (1..=7).contains(&t) || t == 8 || t == 9 } else { (t >= 13 && t % 2 == 1) || (t == 7 && !r) };
+            if differs {
+                let (t, s, e) = fields[i];
+                let raw = raw_value(t, &old[s..e]);
+                if let Some(v) = fix(i, raw) {
+                    let v = stored(i, &v).unwrap_or(v);
+                    fixed.push((i, v));
+                }
+            }
+        }
+    }
+    let value_of = |i: usize| -> Option<std::borrow::Cow<'_, Value>> {
+        match kinds[i] {
+            Splice::Set => {
+                let v = set(i);
+                Some(match stored(i, v) {
+                    Some(x) => std::borrow::Cow::Owned(x),
+                    None => std::borrow::Cow::Borrowed(v),
+                })
+            }
+            Splice::Check { .. } if !fixed.is_empty() => fixed.iter().find(|(j, _)| *j == i).map(|(_, v)| std::borrow::Cow::Borrowed(v)),
+            _ => None,
+        }
+    };
+    // The header pass keeps each field's new serial type in `fields` and marks the fields made
+    // (`made`, past 128 fields worked out again), so the body pass asks only for those.
     let (mut types, mut bodies) = (0, 0);
+    let mut made = 0u128;
     for i in 0..n {
-        let (t, b) = match &made(i) {
-            Some(v) => serial(v),
+        let (t, b) = match value_of(i) {
+            Some(v) => {
+                if i < 128 {
+                    made |= 1 << i;
+                }
+                serial(&v)
+            }
             None => (fields[i].0, fields[i].2 - fields[i].1),
         };
+        if i < 128 {
+            fields[i].0 = t;
+        }
         types += varint::len(t);
         bodies += b;
     }
+    let is_made = |i: usize| i >= 128 || made & (1 << i) != 0;
     let mut hsize = types + 1;
     while varint::len(hsize as u64) + types != hsize {
         hsize = varint::len(hsize as u64) + types;
@@ -250,13 +287,21 @@ pub(crate) fn splice_cell<'a>(old: &'a [u8], n: usize, new: impl Fn(usize, Raw<'
     let start = out.len();
     varint::push(out, hsize as u64);
     for i in 0..n {
-        varint::push(out, match &made(i) {
-            Some(v) => serial(v).0,
-            None => fields[i].0,
-        });
+        if i < 128 {
+            varint::push(out, fields[i].0);
+        } else {
+            varint::push(out, match value_of(i) {
+                Some(v) => serial(&v).0,
+                None => fields[i].0,
+            });
+        }
     }
     for i in 0..n {
-        match made(i).as_deref() {
+        if !is_made(i) {
+            out.extend_from_slice(&old[fields[i].1..fields[i].2]);
+            continue;
+        }
+        match value_of(i).as_deref() {
             None => out.extend_from_slice(&old[fields[i].1..fields[i].2]),
             Some(Value::Null) => {}
             Some(Value::Integer(0 | 1)) if small_ints => {}
@@ -271,6 +316,18 @@ pub(crate) fn splice_cell<'a>(old: &'a [u8], n: usize, new: impl Fn(usize, Raw<'
         }
     }
     Ok(Some(start))
+}
+
+fn raw_value(t: u64, b: &[u8]) -> Raw<'_> {
+    match t {
+        0 => Raw::Null,
+        1..=6 => Raw::Int(int(b)),
+        7 => Raw::Real(f64::from_bits(u64::from_be_bytes(b.try_into().expect("8 bytes")))),
+        8 => Raw::Int(0),
+        9 => Raw::Int(1),
+        t if t % 2 == 0 => Raw::Blob(b),
+        _ => Raw::Text(b),
+    }
 }
 
 /// The values of one record, in the order they are stored.

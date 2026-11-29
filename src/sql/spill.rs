@@ -220,7 +220,9 @@ impl<'a> Sorter<'a> {
 /// `to_disk` false (an encrypted database: its rows must not reach a plain file) they all stay in
 /// memory.
 pub(crate) struct RowList {
-    buf: Vec<Vec<Value>>,
+    /// The rows in memory one after another, and each one's length.
+    flat: Vec<Value>,
+    lens: Vec<u32>,
     bytes: usize,
     budget: usize,
     to_disk: bool,
@@ -230,12 +232,18 @@ pub(crate) struct RowList {
 
 impl RowList {
     pub(crate) fn new(budget: usize, to_disk: bool) -> RowList {
-        RowList { buf: Vec::new(), bytes: 0, budget: budget.max(1 << 16), to_disk, file: None, on_disk: 0 }
+        RowList { flat: Vec::new(), lens: Vec::new(), bytes: 0, budget: budget.max(1 << 16), to_disk, file: None, on_disk: 0 }
     }
 
-    pub(crate) fn push(&mut self, row: Vec<Value>) -> Result<()> {
-        self.bytes += 56 + row.iter().map(size).sum::<usize>();
-        self.buf.push(row);
+    /// `push` of a row lent (its values copied in).
+    pub(crate) fn push_slice(&mut self, row: &[Value]) -> Result<()> {
+        self.bytes += 8 + row.iter().map(size).sum::<usize>();
+        self.lens.push(row.len() as u32);
+        self.flat.extend_from_slice(row);
+        self.after_push()
+    }
+
+    fn after_push(&mut self) -> Result<()> {
         if self.to_disk && self.bytes > self.budget {
             if self.file.is_none() {
                 static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -245,13 +253,17 @@ impl RowList {
                 self.file = Some((run, w));
             }
             let (_, w) = self.file.as_mut().expect("made");
-            for r in self.buf.drain(..) {
-                w.write_all(&(r.len() as u32).to_le_bytes())?;
-                for v in &r {
+            let mut at = 0;
+            for &n in &self.lens {
+                w.write_all(&n.to_le_bytes())?;
+                for v in &self.flat[at..at + n as usize] {
                     write_value(w, v)?;
                 }
+                at += n as usize;
                 self.on_disk += 1;
             }
+            self.flat.clear();
+            self.lens.clear();
             self.bytes = 0;
         }
         Ok(())
@@ -268,32 +280,48 @@ impl RowList {
             }
             None => None,
         };
-        Ok(RowIter { file, on_disk: self.on_disk, buf: self.buf.into_iter() })
+        Ok(RowIter { file, on_disk: self.on_disk, flat: self.flat.into_iter(), lens: self.lens.into_iter() })
     }
 }
 
 pub(crate) struct RowIter {
     file: Option<(Run, BufReader<File>)>,
     on_disk: usize,
-    buf: std::vec::IntoIter<Vec<Value>>,
+    flat: std::vec::IntoIter<Value>,
+    lens: std::vec::IntoIter<u32>,
+}
+
+impl RowIter {
+    /// The next row moved into `row` (its room used again): false when there are no more.
+    pub(crate) fn next_into(&mut self, row: &mut Vec<Value>) -> Result<bool> {
+        row.clear();
+        if self.on_disk > 0 {
+            self.on_disk -= 1;
+            let (_, r) = self.file.as_mut().expect("rows on disk");
+            let mut n = [0u8; 4];
+            r.read_exact(&mut n)?;
+            for _ in 0..u32::from_le_bytes(n) {
+                row.push(read_value(r)?);
+            }
+            return Ok(true);
+        }
+        self.file = None;
+        let Some(n) = self.lens.next() else { return Ok(false) };
+        row.extend(self.flat.by_ref().take(n as usize));
+        Ok(true)
+    }
 }
 
 impl Iterator for RowIter {
     type Item = Result<Vec<Value>>;
 
     fn next(&mut self) -> Option<Result<Vec<Value>>> {
-        if self.on_disk > 0 {
-            self.on_disk -= 1;
-            let (_, r) = self.file.as_mut().expect("rows on disk");
-            let row = (|| -> std::io::Result<Vec<Value>> {
-                let mut n = [0u8; 4];
-                r.read_exact(&mut n)?;
-                (0..u32::from_le_bytes(n)).map(|_| read_value(r)).collect()
-            })();
-            return Some(row.map_err(Into::into));
+        let mut row = Vec::new();
+        match self.next_into(&mut row) {
+            Ok(true) => Some(Ok(row)),
+            Ok(false) => None,
+            Err(e) => Some(Err(e)),
         }
-        self.file = None;
-        self.buf.next().map(Ok)
     }
 }
 
@@ -305,7 +333,7 @@ mod tests {
     fn rows_keep_their_order_through_the_file() {
         let mut l = RowList::new(0, true);
         for i in 0..10_000 {
-            l.push(vec![Value::Integer(i), Value::Text(format!("แถว {i}"))]).unwrap();
+            l.push_slice(&[Value::Integer(i), Value::Text(format!("แถว {i}"))]).unwrap();
         }
         assert!(l.on_disk > 0);
         let got: Vec<i64> = l.into_rows().unwrap().map(|r| match r.unwrap()[0] { Value::Integer(i) => i, _ => -1 }).collect();

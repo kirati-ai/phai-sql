@@ -323,11 +323,21 @@ impl Pager {
         self.store(n, data);
     }
 
+    /// `put` of a page already made as shared bytes (no copy).
+    pub(crate) fn put_page(&self, n: u32, data: Rc<[u8]>) {
+        self.reshaped();
+        self.store_rc(n, data);
+    }
+
     /// `put` without counting a change of shape: the page's own content, changed in place.
     fn store(&self, n: u32, data: Vec<u8>) {
+        self.store_rc(n, Rc::from(data));
+    }
+
+    fn store_rc(&self, n: u32, data: Rc<[u8]>) {
         debug_assert_eq!(data.len(), self.page_size);
         self.cache.borrow_mut().pages.remove(&n);
-        let before = self.dirty.borrow_mut().insert(n, Rc::from(data));
+        let before = self.dirty.borrow_mut().insert(n, data);
         if let Some((pages, _)) = self.undo.borrow_mut().as_mut() {
             pages.entry(n).or_insert(match before {
                 Some(p) => Before::Mem(p),

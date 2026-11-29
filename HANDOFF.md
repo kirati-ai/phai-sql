@@ -2953,3 +2953,47 @@ now; MySQL 8.0.27 took 1.00 s in the earlier run (not run again with it).
   UNIQUE with OR IGNORE, WAL, the first error of two.
 - Checked: the whole suite (39 test binaries), sqllogictest 622 of 622 files 0 wrong, the
   10-minute soak (pager.rs and write.rs changed).
+
+## 2026-11-29, evening: rows lent by the executor, and the benchmark again
+
+- **The executor lends its rows** (`run_core_ref`, `run_select_ref`, `select_each_ref` in
+  src/sql/exec.rs): a plain core (no aggregate, no DISTINCT, not VALUES, one core, no ORDER BY)
+  works each result row out into one vector used again for the next, as SQLite's registers are;
+  `run_plan`, `run_stmt` (so `query_each`) and UPDATE's pick use it. The rest goes the way it went.
+- **RowList is one flat list** (values and each row's length) with `next_into`, which moves a
+  row into a vector used again: no allocation per row picked.
+- **splice_cell** decides each field once per statement (`record::Splice`), checks affinity by the
+  serial type without decoding, and asks for a new value only for the fields set. The leaf's search
+  and the overwrite share one look at the page (`overwrite_hinted`); `row_payload` one too.
+  Tree::write makes its page as the pager's shared bytes (one allocation; `Pager::put_page`).
+- UPDATE of 100,000 rows against SQLite now (best of 5, alternating): `price = price` 2.1x,
+  `price = price * 1.1` (splits) 3.9x, a tenth with an index 1.8x.
+
+### The benchmark against MySQL 8.0.27 in the same round (PHP mysqli, 100,000 rows, best of 3)
+
+| | phai-dbserver | MySQL |
+|---|---:|---:|
+| insert in one transaction | 13.48 s | 22.22 s |
+| 500 single-row commits | 0.21 s | 0.41 s |
+| 20,000 lookups by id | 3.55 s | 3.49 s |
+| 5,000 lookups by index | 1.15 s | 1.10 s |
+| count, sum, avg x5 | 0.059 s | 0.125 s |
+| GROUP BY x5 | 0.120 s | 0.263 s |
+| read every row | 0.124 s | 0.141 s |
+| UPDATE every row | 0.107 s | 0.960 s |
+| DELETE half | 0.247 s | 0.648 s |
+| the server's peak memory | 38 MB | 489 MB |
+
+MySQL ran with its defaults (binlog on, 128 MB buffer pool) in an instance of its own (port
+3310, data in the scratchpad; the owner's MySQL on 3306 untouched). One writer only: many writers
+at once, MySQL's strength, not measured. This laptop's times vary up to twice between runs: not for
+the website yet.
+
+### Checked
+
+- The whole suite (39 test binaries), sqllogictest 622 of 622 files 0 wrong, the 10-minute soak.
+
+### Next
+
+- balance as SQLite's editPage (the owner's word): the pages a balance spreads cells over edited
+  in place, the cells that stay not copied. First: time balance's parts.

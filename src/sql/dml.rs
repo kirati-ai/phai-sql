@@ -2055,6 +2055,28 @@ impl<'d> W<'d> {
         let real_col = |i: usize| t.columns[i].affinity == Affinity::Real;
         let mut in_order = targets.to_vec();
         in_order.sort_unstable();
+        // What the new record does with each field, worked out once: set, copied, or copied
+        // unless its column's affinity would change how it is stored (SQLite applies the
+        // affinity to every column of the new row).
+        let kinds: Vec<record::Splice> = t
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if targets.contains(&i) {
+                    record::Splice::Set
+                } else if Some(i) == t.rowid_alias {
+                    record::Splice::Copy
+                } else {
+                    match c.affinity {
+                        Affinity::Text => record::Splice::Check { text_col: true, real_col: false },
+                        Affinity::Integer | Affinity::Numeric => record::Splice::Check { text_col: false, real_col: false },
+                        Affinity::Real => record::Splice::Check { text_col: false, real_col: true },
+                        Affinity::Blob => record::Splice::Copy,
+                    }
+                }
+            })
+            .collect();
         let mut buf: Vec<u8> = Vec::new();
         let mut fields: Vec<(u64, usize, usize)> = Vec::new();
         let mut cellbuf: Vec<u8> = Vec::new();
@@ -2062,8 +2084,9 @@ impl<'d> W<'d> {
         let mut old: Vec<Value> = Vec::with_capacity(ncols);
         let mut vals: Vec<Value> = Vec::with_capacity(ncols);
         let mut n = 0;
-        'rows: for r in self.pick(t, exprs, None, filter, params, false)? {
-            let mut r = r?;
+        let mut picked = self.pick(t, exprs, None, filter, params, false)?;
+        let mut r: Vec<Value> = Vec::with_capacity(1 + targets.len());
+        'rows: while picked.next_into(&mut r)? {
             let Some(Value::Integer(rowid)) = r.first().cloned() else { continue };
             if !tree.row_payload(rowid, &self.row_hint, &mut buf)? {
                 continue;
@@ -2174,41 +2197,16 @@ impl<'d> W<'d> {
                 }
                 continue;
             }
-            let made = record::splice_cell(
-                &buf,
-                ncols,
-                |i, raw| {
-                    if targets.contains(&i) {
-                        return Some(std::borrow::Cow::Borrowed(&vals[i]));
-                    }
-                    if Some(i) == t.rowid_alias {
-                        return None;
-                    }
-                    let a = t.columns[i].affinity;
-                    let differs = match raw {
-                        record::Raw::Text(_) => matches!(a, Affinity::Integer | Affinity::Real | Affinity::Numeric),
-                        record::Raw::Int(_) => a == Affinity::Text,
-                        record::Raw::Real(_) => matches!(a, Affinity::Text | Affinity::Integer | Affinity::Numeric),
-                        _ => false,
-                    };
-                    if !differs {
-                        return None;
-                    }
-                    let v = match raw {
-                        record::Raw::Text(b) => Value::Text(record::text(b, self.enc)),
-                        record::Raw::Int(x) => Value::Integer(x),
-                        record::Raw::Real(x) => Value::Real(x),
-                        _ => return None,
-                    };
-                    Some(std::borrow::Cow::Owned(apply_affinity(v, a)))
-                },
-                self.enc,
-                self.small_ints,
-                rowid,
-                &real_col,
-                &mut fields,
-                &mut cellbuf,
-            )?;
+            let fix = |i: usize, raw: record::Raw| -> Option<Value> {
+                let v = match raw {
+                    record::Raw::Text(b) => Value::Text(record::text(b, self.enc)),
+                    record::Raw::Int(x) => Value::Integer(x),
+                    record::Raw::Real(x) => Value::Real(x),
+                    _ => return None,
+                };
+                Some(apply_affinity(v, t.columns[i].affinity))
+            };
+            let made = record::splice_cell(&buf, &kinds, &|i| &vals[i], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf)?;
             let Some(at) = made else { return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields while being updated", t.name))) };
             tree.update_row_encoded(rowid, &cellbuf, at, &self.row_hint)?;
             for &x in &plan.changed {
@@ -2253,7 +2251,7 @@ impl<'d> W<'d> {
         };
         // Kept out of memory past temp_memory (in memory for an encrypted file).
         let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
-        super::exec::select_each(self.db, &sel, params, &mut |r| rows.push(r).map(|()| true))?;
+        super::exec::select_each_ref(self.db, &sel, params, &mut |r| rows.push_slice(r).map(|()| true))?;
         rows.into_rows()
     }
 

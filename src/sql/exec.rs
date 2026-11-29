@@ -2205,7 +2205,25 @@ impl<'d> Runner<'d> {
             }
             return Ok(());
         }
-        // Subqueries in FROM, made once for this run.
+        let subs = self.core_subs(c, outer, params)?;
+        let row = vec![Value::Null; c.width];
+        let pre_ok = {
+            let env = Env { row: &row, aggs: &[], outer, params };
+            let mut ok = true;
+            for p in &c.pre {
+                if truth(&self.eval(p, &env)?) != Some(true) {
+                    ok = false;
+                    break;
+                }
+            }
+            ok
+        };
+        self.run_core_rest(c, outer, params, want, emit, subs, row, pre_ok)
+    }
+
+    /// Subqueries in FROM, made once for a run of a core.
+    #[allow(clippy::type_complexity)]
+    fn core_subs(&self, c: &CorePlan, outer: Option<&Env>, params: &[Value]) -> Result<Vec<Option<Rc<Vec<Vec<Value>>>>>> {
         let mut subs: Vec<Option<Rc<Vec<Vec<Value>>>>> = Vec::new();
         for lv in &c.levels {
             subs.push(match &lv.src {
@@ -2231,18 +2249,82 @@ impl<'d> Runner<'d> {
                 Src::Table(_) | Src::Tvf(..) => None,
             });
         }
+        Ok(subs)
+    }
+
+    /// A plain core (no aggregate, no DISTINCT, not VALUES) run with each result row worked out
+    /// into one vector used again for the next, lent to `emit`: no allocation per row, as
+    /// SQLite's registers are used again. False: not such a core (the caller goes the other way).
+    fn run_core_ref(&self, c: &CorePlan, outer: Option<&Env>, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<bool> {
+        if c.values.is_some() || c.is_agg || c.distinct {
+            return Ok(false);
+        }
+        let subs = self.core_subs(c, outer, params)?;
         let mut row = vec![Value::Null; c.width];
-        let pre_ok = {
+        {
             let env = Env { row: &row, aggs: &[], outer, params };
-            let mut ok = true;
             for p in &c.pre {
                 if truth(&self.eval(p, &env)?) != Some(true) {
-                    ok = false;
-                    break;
+                    return Ok(true);
                 }
             }
-            ok
-        };
+        }
+        let mut vbuf: Vec<Value> = Vec::with_capacity(c.result.len());
+        self.join_all(c, &mut row, &subs, outer, params, &mut |r| {
+            let env = Env { row: r, aggs: &[], outer, params };
+            vbuf.clear();
+            for e in &c.result {
+                vbuf.push(self.eval(e, &env)?);
+            }
+            emit(&vbuf)
+        })?;
+        Ok(true)
+    }
+
+    /// `run_select` lending each row (`run_core_ref`) when the SELECT is one plain core without
+    /// ORDER BY; otherwise the rows as `run_select` makes them.
+    fn run_select_ref(&self, p: &SelPlan, outer: Option<&Env>, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<()> {
+        if p.cores.len() == 1 && p.sort.is_empty() {
+            let no_row: [Value; 0] = [];
+            let env = Env { row: &no_row, aggs: &[], outer, params };
+            let limit = match &p.limit {
+                Some(e) => match apply_affinity(self.eval(e, &env)?, Affinity::Numeric) {
+                    Value::Integer(i) => Some(i),
+                    _ => return Err(sql_err("datatype mismatch")),
+                },
+                None => None,
+            };
+            let offset = match &p.offset {
+                Some(e) => match apply_affinity(self.eval(e, &env)?, Affinity::Numeric) {
+                    Value::Integer(i) => i.max(0),
+                    _ => return Err(sql_err("datatype mismatch")),
+                },
+                None => 0,
+            };
+            let limit = limit.filter(|l| *l >= 0);
+            if limit == Some(0) {
+                return Ok(());
+            }
+            let (mut skipped, mut sent) = (0i64, 0i64);
+            let done = self.run_core_ref(&p.cores[0].1, outer, params, &mut |row| {
+                if skipped < offset {
+                    skipped += 1;
+                    return Ok(true);
+                }
+                sent += 1;
+                let more = emit(row)?;
+                Ok(more && limit.is_none_or(|l| sent < l))
+            })?;
+            if done {
+                return Ok(());
+            }
+        }
+        self.run_select(p, outer, params, &mut |row| emit(&row))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::type_complexity)]
+    fn run_core_rest(&self, c: &CorePlan, outer: Option<&Env>, params: &[Value], want: Option<&dyn Fn(&[Value]) -> bool>, emit: &mut dyn FnMut(Vec<Value>, Vec<Value>) -> Result<bool>, subs: Vec<Option<Rc<Vec<Vec<Value>>>>>, mut row: Vec<Value>, pre_ok: bool) -> Result<()> {
         let mut seen: BTreeSet<Key> = BTreeSet::new();
         let mut out = |vals: Vec<Value>, keys: Vec<Value>, emit: &mut dyn FnMut(Vec<Value>, Vec<Value>) -> Result<bool>| -> Result<bool> {
             if c.distinct && !seen.insert(Key { vals: vals.clone(), colls: c.result_colls.clone() }) {
@@ -3206,13 +3288,11 @@ pub(crate) fn select_rows(db: &Database, s: &Select, params: &[Value]) -> Result
     Ok(out)
 }
 
-/// A SELECT's rows handed to `f` one by one, as they are made.
-pub(crate) fn select_each(db: &Database, s: &Select, params: &[Value], f: &mut dyn FnMut(Vec<Value>) -> Result<bool>) -> Result<()> {
+/// A SELECT's rows lent to `f` one by one, as they are made (no vector each when it can).
+pub(crate) fn select_each_ref(db: &Database, s: &Select, params: &[Value], f: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<()> {
     let mut c = Compiler::new(db);
     let plan = c.select(s, None)?;
-    let r = Runner::new(db);
-    r.run_select(&plan, None, params, f)?;
-    Ok(())
+    Runner::new(db).run_select_ref(&plan, None, params, f)
 }
 
 /// A SELECT compiled, to be kept and run again (a prepared statement).
@@ -3230,7 +3310,7 @@ impl SelPlan {
 
 /// Runs a compiled SELECT; gives its columns' names.
 pub(crate) fn run_plan(db: &Database, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
-    Runner::new(db).run_select(plan, None, params, &mut |row| Ok(emit(&row)))?;
+    Runner::new(db).run_select_ref(plan, None, params, &mut |row| Ok(emit(row)))?;
     Ok(plan.names.clone())
 }
 
@@ -3240,7 +3320,7 @@ pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut d
             let mut c = Compiler::new(db);
             let plan = c.select(&s, None)?;
             let r = Runner::new(db);
-            r.run_select(&plan, None, params, &mut |row| Ok(emit(&row)))?;
+            r.run_select_ref(&plan, None, params, &mut |row| Ok(emit(row)))?;
             Ok(plan.names.clone())
         }
         Stmt::ShowTables => {

@@ -400,10 +400,13 @@ impl<'a> Tree<'a> {
             return Err(Error::Corrupt(format!("internal: page {} written over full", n.pgno)));
         }
         let ps = self.pager.page_size();
-        let mut b = vec![0u8; ps];
+        // Made in place as the shared bytes the pager keeps: one allocation, no copy after.
+        let mut rc: Rc<[u8]> = std::iter::repeat_n(0u8, ps).collect();
+        let first = if n.pgno == 1 { Some(self.pager.page(1)?) } else { None };
+        let b = Rc::get_mut(&mut rc).expect("just made");
         let hdr = Self::hdr(n.pgno);
-        if n.pgno == 1 {
-            b[..100].copy_from_slice(&self.pager.page(1)?[..100]);
+        if let Some(p1) = &first {
+            b[..100].copy_from_slice(&p1[..100]);
         }
         b[hdr] = self.kind(n.leaf);
         let hsize = if n.leaf { 8 } else { 12 };
@@ -418,9 +421,10 @@ impl<'a> Tree<'a> {
         let start = if end == 65536 { 0 } else { end as u16 };
         b[hdr + 5..hdr + 7].copy_from_slice(&start.to_be_bytes());
         if !n.leaf {
-            set32(&mut b, hdr + 8, n.right);
+            set32(b, hdr + 8, n.right);
         }
-        self.pager.put(n.pgno, b);
+        drop(first);
+        self.pager.put_page(n.pgno, rc);
         Ok(())
     }
 
@@ -907,10 +911,11 @@ impl<'a> Tree<'a> {
         };
         let h = hint.get();
         if h.valid && h.root == self.root && h.shape == self.pager.shape() {
-            if let Some(i) = self.find_near(h.leaf, h.pos, rowid)? {
-                if self.overwrite_same_size(h.leaf, i, &cell)? {
-                    return Ok(());
-                }
+            let (found, done) = self.overwrite_hinted(h.leaf, h.pos, rowid, cell)?;
+            if done {
+                return Ok(());
+            }
+            if let Some(i) = found {
                 // Another size: out and in again on the same leaf, when it has the room.
                 if self.overflowing_cell(h.leaf, i)?.is_none() && self.delete_in_place(h.leaf, i, h.leaf_is_root)? {
                     if self.insert_in_place(h.leaf, i, &cell)? {
@@ -926,45 +931,104 @@ impl<'a> Tree<'a> {
         self.insert_row_cell(rowid, cell.to_vec(), Some(hint))
     }
 
-    /// `rowid`'s position on leaf `pgno`, looked for first where it was (`pos`) and just after
-    /// (the next row of an UPDATE), then by a search of the leaf.
-    fn find_near(&self, pgno: u32, pos: usize, rowid: i64) -> Result<Option<usize>> {
-        {
-            let page = self.pager.page(pgno)?;
-            if page.get(Self::hdr(pgno)) != Some(&13) {
-                return Ok(None);
+    /// The row `rowid` on the hinted leaf `pgno` (looked for at `pos`, just after, then by a
+    /// search), written over with `cell` when the sizes match and neither has overflow pages: its
+    /// position (None: not there) and whether it was written. One look at the page for both.
+    fn overwrite_hinted(&self, pgno: u32, pos: usize, rowid: i64, cell: &[u8]) -> Result<(Option<usize>, bool)> {
+        let page = self.pager.page(pgno)?;
+        if page.get(Self::hdr(pgno)) != Some(&13) {
+            return Ok((None, false));
+        }
+        let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
+        let key = |i: usize| -> Result<i64> { Self::key_at(&page, Self::cell_at(&page, hdr, hsize, i)?, true) };
+        let mut found = None;
+        for i in [pos, pos + 1] {
+            if i < n && key(i)? == rowid {
+                found = Some(i);
+                break;
             }
-            let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
-            for i in [pos, pos + 1] {
-                if i < n && Self::key_at(&page, Self::cell_at(&page, hdr, hsize, i)?, true)? == rowid {
-                    return Ok(Some(i));
+        }
+        if found.is_none() {
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                match key(mid)?.cmp(&rowid) {
+                    Ordering::Less => lo = mid + 1,
+                    Ordering::Greater => hi = mid,
+                    Ordering::Equal => {
+                        found = Some(mid);
+                        break;
+                    }
                 }
             }
         }
-        self.find_in_leaf(pgno, rowid)
+        let Some(i) = found else { return Ok((None, false)) };
+        let off = Self::cell_at(&page, hdr, hsize, i)?;
+        let len = self.cell_len(&page, off, true)?;
+        if len != cell.len() || off + len > self.usable || self.payload_parts(&page[off..off + len], true)?.2 != 0 || self.payload_parts(cell, true)?.2 != 0 {
+            return Ok((Some(i), false));
+        }
+        if &page[off..off + len] == cell {
+            return Ok((Some(i), true));
+        }
+        drop(page);
+        self.pager.modify(pgno, |b| b[off..off + len].copy_from_slice(cell))?;
+        Ok((Some(i), true))
     }
+
 
     /// The record of the row `rowid` copied into `buf` (false: no such row), found on the leaf
     /// `hint` remembers when it still holds the row, else from the root; `hint` is then its leaf.
     pub(crate) fn row_payload(&self, rowid: i64, hint: &std::cell::Cell<Hint>, buf: &mut Vec<u8>) -> Result<bool> {
         let h = hint.get();
-        let known = if h.valid && h.root == self.root && h.shape == self.pager.shape() { self.find_near(h.leaf, h.pos, rowid)?.map(|i| (h.leaf, i)) } else { None };
-        let (pg, i) = match known {
-            Some((pg, i)) => {
-                hint.set(Hint { pos: i, ..h });
-                (pg, i)
+        // On the hinted leaf: at the next position, at the same, else by a search there.
+        let mut on_leaf = None;
+        if h.valid && h.root == self.root && h.shape == self.pager.shape() {
+            let page = self.pager.page(h.leaf)?;
+            if page.get(Self::hdr(h.leaf)) == Some(&13) {
+                let (hdr, _, n, hsize) = Self::head(&page, h.leaf)?;
+                let key = |i: usize| -> Result<i64> { Self::key_at(&page, Self::cell_at(&page, hdr, hsize, i)?, true) };
+                let mut found = None;
+                for i in [h.pos + 1, h.pos] {
+                    if i < n && key(i)? == rowid {
+                        found = Some(i);
+                        break;
+                    }
+                }
+                if found.is_none() {
+                    let (mut lo, mut hi) = (0, n);
+                    while lo < hi {
+                        let mid = (lo + hi) / 2;
+                        match key(mid)?.cmp(&rowid) {
+                            Ordering::Less => lo = mid + 1,
+                            Ordering::Greater => hi = mid,
+                            Ordering::Equal => {
+                                found = Some(mid);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Some(i) = found {
+                    hint.set(Hint { pos: i, ..h });
+                    on_leaf = Some((h.leaf, i, page.clone(), hdr, hsize));
+                }
             }
+        }
+        let (pg, i, page, hdr, hsize) = match on_leaf {
+            Some(x) => x,
             None => {
                 let (path, leaf_pg, i, hit, _) = self.locate(&Key::Rowid(rowid), None)?;
                 if !hit {
                     return Ok(false);
                 }
                 hint.set(Hint { valid: true, root: self.root, leaf: leaf_pg, leaf_is_root: path.is_empty(), shape: self.pager.shape(), pos: i });
-                (leaf_pg, i)
+                let page = self.pager.page(leaf_pg)?;
+                let (hdr, _, _, hsize) = Self::head(&page, leaf_pg)?;
+                (leaf_pg, i, page, hdr, hsize)
             }
         };
-        let page = self.pager.page(pg)?;
-        let (hdr, _, _, hsize) = Self::head(&page, pg)?;
+        let _ = pg;
         let off = Self::cell_at(&page, hdr, hsize, i)?;
         let len = self.cell_len(&page, off, true)?;
         let cell = page.get(off..off + len).ok_or_else(|| corrupt("a cell is past the end of its page"))?;
@@ -978,27 +1042,6 @@ impl<'a> Tree<'a> {
         Ok(true)
     }
 
-    /// The position of `rowid` on table leaf `pgno`, if it is there.
-    fn find_in_leaf(&self, pgno: u32, rowid: i64) -> Result<Option<usize>> {
-        let page = self.pager.page(pgno)?;
-        if page.get(Self::hdr(pgno)) != Some(&13) {
-            return Ok(None);
-        }
-        let (hdr, leaf, n, hsize) = Self::head(&page, pgno)?;
-        if !leaf {
-            return Ok(None);
-        }
-        let (mut lo, mut hi) = (0, n);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            match Self::key_at(&page, Self::cell_at(&page, hdr, hsize, mid)?, true)?.cmp(&rowid) {
-                Ordering::Less => lo = mid + 1,
-                Ordering::Greater => hi = mid,
-                Ordering::Equal => return Ok(Some(mid)),
-            }
-        }
-        Ok(None)
-    }
 
     fn insert_row_cell(&self, rowid: i64, cell: Vec<u8>, hint: Option<&std::cell::Cell<Hint>>) -> Result<()> {
         let key = Key::Rowid(rowid);
