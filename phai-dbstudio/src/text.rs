@@ -298,6 +298,10 @@ pub static THAI: &[(&str, &str)] = &[
     ("A table keeps at least one column", "ตารางต้องมีอย่างน้อยหนึ่งคอลัมน์"),
     ("Drop the column {0} and every value in it? This cannot be undone.", "ลบคอลัมน์ {0} และทุกค่าในคอลัมน์นี้? ย้อนกลับไม่ได้"),
     ("Dropped {0}", "ลบ {0} แล้ว"),
+    ("Add Column", "เพิ่มคอลัมน์"),
+    ("Remove Column", "ลบคอลัมน์"),
+    ("Double-click a table to open it; right-click for more.", "ดับเบิลคลิกตารางเพื่อเปิด คลิกขวาเพื่อดูคำสั่งอื่น"),
+    ("Values {0}-{1} of {2} · page {3} of {4}", "ค่า {0}-{1} จาก {2} · หน้า {3} จาก {4}"),
 ];
 
 /// Names, the same in Thai.

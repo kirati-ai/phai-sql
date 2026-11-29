@@ -6,6 +6,7 @@
 
 mod accounts;
 mod csv;
+mod design;
 mod dump;
 mod engine;
 mod main_window;

@@ -132,3 +132,10 @@ button.pager          { background: var(--accent); border-color: var(--accent); 
 button.pager:hover    { background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff; }
 button.pager:pressed  { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #ffffff; }
 button.pager:disabled { background: #f6d2d6; border-color: #f6d2d6; color: #ffffff; }
+/* The page numbers on a grid's paging bar (PageButtons): the page shown red, the others white. */
+button.pager-page             { background: #ffffff; border-color: var(--rule); color: var(--accent-pressed); border-radius: 6px; }
+button.pager-page:hover       { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-pressed); }
+button.pager-current          { background: var(--accent); border-color: var(--accent); color: #ffffff; border-radius: 6px; font-weight: bold; }
+button.pager-current:disabled { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+button.pager-gap              { background: #ffffff; border-color: #ffffff; color: #8a7474; }
+button.pager-gap:disabled     { background: #ffffff; border-color: #ffffff; color: #8a7474; }

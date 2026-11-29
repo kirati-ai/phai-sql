@@ -257,3 +257,46 @@ fn a_databases_tabs_and_its_encryption() {
     assert_eq!(sqlite_says(&db), "ok");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The Structure tab, edited in place: rename, add, index, default (the table made anew), remove.
+#[test]
+fn the_structure_tab_changes_the_table_in_place() {
+    let (dir, db) = scratch("structure");
+    run(&dir, &db, &["--select", "customer", "--tab", "1", "--selftest", "structure"]);
+    assert_eq!(columns(&db, "customer"), ["id", "name", "mobile"]);
+    let c = rusqlite::Connection::open(&db).unwrap();
+    let phones: Vec<Option<String>> = c.prepare("SELECT mobile FROM customer ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(phones, [Some("1".to_string()), Some("2".to_string()), None]);
+    drop(c);
+    assert_eq!(count(&db, "SELECT count(*) FROM pragma_index_list('customer') AS l, pragma_index_info(l.name) AS i WHERE i.name = 'name'"), 1);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The database's tables: a double-click and the right-click menu.
+#[test]
+fn the_databases_tables_open_by_double_click_and_menu() {
+    let (dir, db) = scratch("db-tables");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY, n INTEGER); INSERT INTO orders (n) VALUES (1), (2); CREATE TABLE product (id INTEGER PRIMARY KEY);").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_phai-dbstudio"))
+        .arg(&db)
+        .args(["--select", ".", "--selftest", "db_tables"])
+        .env("PHAI_DBSTUDIO_SETTINGS", &dir)
+        .env("PHAI_MENU_ANSWERS", "Structure|Search|Insert|Empty the Table...|Delete the Table...")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(tables(&db), ["customer", "orders"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM orders"), 0);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A field's Values tab, paged as Browse is.
+#[test]
+fn a_fields_values_are_paged() {
+    let (dir, db) = scratch("values-paging");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE sale (id INTEGER PRIMARY KEY, qty INTEGER); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60) INSERT INTO sale SELECT i, i * 2 FROM n;").unwrap();
+    run(&dir, &db, &["--select", "sale.qty", "--selftest", "values_paging"]);
+    let _ = std::fs::remove_dir_all(dir);
+}

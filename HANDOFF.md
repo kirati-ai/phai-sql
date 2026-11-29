@@ -3359,6 +3359,13 @@ first, Open Table gone - a double-click opens a table on Browse, its right-click
 Structure, Search or Insert, or empties or deletes it. The Values tab is paged as Browse is
 (red buttons, values a page). Window tests for each (18 now); Phai Studio got PHAI_MENU_ANSWERS
 for a test to choose from a context menu (phai-studio, after 23c2f9f).
+Then the owner: paging belongs in Phai Studio's grid, so both projects have it ("anything good
+goes into Studio too"), with page number buttons (how many: a property). Phai Studio 88e4cb2: a
+grid's `page_size` puts a paging bar under its rows - arrows, page numbers (`page_buttons`, 7:
+`1 ... 4 5 [6] 7 8 ... 40`), "Rows a-b of n", rows a page; the grid pages its own rows, or with
+`page_changed` heard the program fills each page (`page()`, `page_size()`, `fill`, `set_total`,
+`move_to_page`). Browse and Values now use it; their hand-made bars are gone. phai-ui tests cover
+both ways, the slots and the bar under a horizontal scroll bar.
 Not driven by a window test: a server connection's Users tab (accounts.rs tests it against
 phai-dbserver), the Table Designer's every field, the right-click menu.
 - The icon: 16-48 px drawn on their own (simplified, sharpened), the .ico holds 15 sizes, and

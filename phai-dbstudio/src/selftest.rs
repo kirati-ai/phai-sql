@@ -29,6 +29,13 @@
 //!   Check, then Encryption - two keys not the same refused, a key given twice encrypts the file,
 //!   Remove Encryption (No, then Yes) decrypts it.
 //!
+//! - `structure` (`--select customer --tab 1`): the Structure tab edited in place - a column
+//!   renamed, one added, an index added, a default given (the table made anew, asked first), a
+//!   column removed - each saved.
+//! - `db_tables` (`--select .`, PHAI_MENU_ANSWERS): the database's tables - a double-click opens
+//!   one on Browse; its right-click menu opens Structure, Search, Insert, and empties and deletes.
+//! - `values_paging` (`--select sale.qty`, 60 values): the Values tab's pages.
+//!
 //! A question box is answered as a person answers it (Yes or No, posted to it); a file dialog by
 //! PHAI_FILE_ANSWERS (phai-ui's quiet mode).
 //! - `keys` (`--keys`): Set Up Key Slots, a person typed, the recovery key kept (written to the
@@ -66,6 +73,9 @@ pub fn start() {
             "operations" => operations(),
             "export_import" => export_import(),
             "database" => database(),
+            "structure" => structure(),
+            "db_tables" => db_tables(),
+            "values_paging" => values_paging(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -504,38 +514,69 @@ fn insert() -> Result<(), String> {
     Ok(())
 }
 
-fn paging() -> Result<(), String> {
-    let w = main_window()?;
-    wait_text(w, "page_info", "Rows 1-25 of 60")?;
-    if enabled(w, "prev_page")? || enabled(w, "first_page")? {
+/// Grid `grid`'s paging bar (Phai Studio's: the grid's own, PageSize).
+fn paging_bar(w: HWND, grid: &str) -> Result<HWND, String> {
+    let g = ctl(w, grid)?;
+    wait_until(&format!("{grid}'s paging bar"), || phai_ui::grid::paging_bar(g))
+}
+
+fn bar_item(bar: HWND, id: i32) -> Result<HWND, String> {
+    unsafe { wm::GetDlgItem(Some(bar), id) }.map_err(|e| e.to_string())
+}
+
+fn bar_enabled(bar: HWND, id: i32) -> Result<bool, String> {
+    Ok(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(bar_item(bar, id)?) }.as_bool())
+}
+
+/// A click on one of the bar's buttons, as a person's; refused when it is greyed.
+fn bar_click(bar: HWND, id: i32) -> Result<(), String> {
+    if !bar_enabled(bar, id)? {
+        return Err(format!("the bar's button {id} is greyed"));
+    }
+    let b = bar_item(bar, id)?;
+    unsafe { wm::PostMessageW(Some(bar), wm::WM_COMMAND, WPARAM(id as usize), LPARAM(b.0 as isize)) }.map_err(|e| e.to_string())
+}
+
+fn bar_says(bar: HWND, words: &str) -> Result<(), String> {
+    let info = bar_item(bar, phai_ui::grid::BAR_INFO)?;
+    wait_until(&format!("the paging bar to say \"{words}\""), || win::text_of(info).contains(words).then_some(())).map_err(|e| format!("{e} (it says \"{}\")", win::text_of(info)))
+}
+
+/// Grid `grid` paged through its bar: 60 rows, 25 a page - next, last, previous, first, then 50
+/// a page. `second` is the first cell of page 2.
+fn page_through(w: HWND, grid: &str, second: &str) -> Result<(), String> {
+    use phai_ui::grid::{BAR_FIRST, BAR_LAST, BAR_NEXT, BAR_PREV, BAR_SIZE};
+    let bar = paging_bar(w, grid)?;
+    bar_says(bar, "Rows 1-25 of 60")?;
+    if bar_enabled(bar, BAR_PREV)? || bar_enabled(bar, BAR_FIRST)? {
         return Err("previous or first clickable on the first page".into());
     }
-    click(w, "next_page")?;
-    wait_text(w, "page_info", "Rows 26-50 of 60")?;
-    if cell(w, "browse", 0, 0)? != "26" {
-        return Err(format!("page 2 starts at {}", cell(w, "browse", 0, 0)?));
-    }
-    click(w, "last_page")?;
-    wait_text(w, "page_info", "Rows 51-60 of 60")?;
-    if enabled(w, "next_page")? || enabled(w, "last_page")? {
+    bar_click(bar, BAR_NEXT)?;
+    bar_says(bar, "Rows 26-50 of 60")?;
+    wait_until(&format!("page 2 starting at {second}"), || (cell(w, grid, 0, 0).ok().as_deref() == Some(second)).then_some(())).map_err(|e| format!("{e} (it starts at {:?})", cell(w, grid, 0, 0)))?;
+    bar_click(bar, BAR_LAST)?;
+    bar_says(bar, "Rows 51-60 of 60")?;
+    if bar_enabled(bar, BAR_NEXT)? || bar_enabled(bar, BAR_LAST)? {
         return Err("next or last clickable on the last page".into());
     }
-    click(w, "prev_page")?;
-    wait_text(w, "page_info", "Rows 26-50 of 60")?;
-    click(w, "first_page")?;
-    wait_text(w, "page_info", "Rows 1-25 of 60")?;
-    // 50 rows a page, chosen as a person chooses it.
-    let combo = ctl(w, "page_size")?;
+    bar_click(bar, BAR_PREV)?;
+    bar_says(bar, "Rows 26-50 of 60")?;
+    bar_click(bar, BAR_FIRST)?;
+    bar_says(bar, "Rows 1-25 of 60")?;
+    // 50 a page, chosen as a person chooses it.
+    let combo = bar_item(bar, BAR_SIZE)?;
     let cb = phai_ui::ctl::ComboBox(combo);
-    let at = (0..cb.items_count()).position(|i| cb.item(i) == "50").ok_or("no 50 rows a page")?;
+    let at = (0..cb.items_count()).position(|i| cb.item(i) == "50").ok_or("no 50 a page")?;
     cb.set_selected_index(Some(at));
-    let cid = unsafe { wm::GetDlgCtrlID(combo) } as usize;
-    let parent = unsafe { wm::GetParent(combo) }.map_err(|e| e.to_string())?;
-    // CBN_SELCHANGE, as the list sends it.
-    unsafe { wm::PostMessageW(Some(parent), wm::WM_COMMAND, WPARAM((1 << 16) | cid), LPARAM(combo.0 as isize)) }.map_err(|e| e.to_string())?;
-    wait_text(w, "page_info", "Rows 1-50 of 60")?;
-    wait_until("50 rows shown", || (rows_in(w, "browse").ok() == Some(50)).then_some(()))?;
+    unsafe { wm::PostMessageW(Some(bar), wm::WM_COMMAND, WPARAM((1 << 16) | BAR_SIZE as usize), LPARAM(combo.0 as isize)) }.map_err(|e| e.to_string())?;
+    bar_says(bar, "Rows 1-50 of 60")?;
+    wait_until("50 rows shown", || (rows_in(w, grid).ok() == Some(50)).then_some(()))?;
     Ok(())
+}
+
+fn paging() -> Result<(), String> {
+    let w = main_window()?;
+    page_through(w, "browse", "26")
 }
 
 fn operations() -> Result<(), String> {
@@ -627,4 +668,182 @@ fn database() -> Result<(), String> {
         return Err("not plain after Remove Encryption".into());
     }
     Ok(())
+}
+
+/// A cell edited as a person edits one: its text, then the grid telling its window, as the grid's
+/// own editor does when the edit is done.
+fn edit_cell(form: HWND, grid: &str, row: usize, col: usize, text: &str) -> Result<(), String> {
+    let h = ctl(form, grid)?;
+    phai_ui::grid::set_cell(h, row, col, text);
+    let id = unsafe { wm::GetDlgCtrlID(h) } as usize;
+    let parent = unsafe { wm::GetParent(h) }.map_err(|e| e.to_string())?;
+    unsafe { wm::PostMessageW(Some(parent), wm::WM_COMMAND, WPARAM(((win::VALUE_CHANGED as usize) << 16) | (id & 0xFFFF)), LPARAM(h.0 as isize)) }.map_err(|e| e.to_string())
+}
+
+/// This program's question boxes now showing.
+fn question_boxes() -> Vec<(HWND, String)> {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let all = unsafe { &mut *(l.0 as *mut Vec<HWND>) };
+        let mut pid = 0u32;
+        unsafe {
+            wm::GetWindowThreadProcessId(h, Some(&mut pid));
+        }
+        let mut class = [0u16; 16];
+        let n = unsafe { wm::GetClassNameW(h, &mut class) } as usize;
+        if pid == std::process::id() && unsafe { wm::IsWindowVisible(h) }.as_bool() && String::from_utf16_lossy(&class[..n]) == "#32770" {
+            all.push(h);
+        }
+        true.into()
+    }
+    unsafe extern "system" fn words(c: HWND, l: LPARAM) -> BOOL {
+        let text = unsafe { &mut *(l.0 as *mut String) };
+        text.push_str(&win::text_of(c));
+        text.push('\n');
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = wm::EnumWindows(Some(each), LPARAM(&mut all as *mut Vec<HWND> as isize));
+    }
+    all.into_iter()
+        .map(|h| {
+            let mut text = String::new();
+            unsafe {
+                let _ = wm::EnumChildWindows(Some(h), Some(words), LPARAM(&mut text as *mut String as isize));
+            }
+            (h, text)
+        })
+        .collect()
+}
+
+/// The Structure tab's Save, answering Yes if it asks to make the table anew; done when the status
+/// line says it saved.
+fn structure_save(w: HWND) -> Result<(), String> {
+    click(w, "s_save")?;
+    let status = ctl(w, "s_status")?;
+    wait_until("Saved customer", || {
+        for (b, words) in question_boxes() {
+            if words.contains("makes the table anew") {
+                unsafe {
+                    let _ = wm::PostMessageW(Some(b), wm::WM_COMMAND, WPARAM(wm::IDYES.0 as usize), LPARAM(0));
+                }
+            }
+        }
+        win::text_of(status).contains("Saved customer").then_some(())
+    })
+    .map_err(|e| format!("{e} (it says \"{}\")", win::text_of(status)))?;
+    if tabs_shown(w)? != "detail" || phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).selected_index() != 1 {
+        return Err("not on the Structure tab after Save".into());
+    }
+    Ok(())
+}
+
+fn structure() -> Result<(), String> {
+    let w = main_window()?;
+    wait_until("the fields", || (rows_in(w, "fields").ok() == Some(3)).then_some(()))?;
+    if enabled(w, "s_save")? {
+        return Err("Save clickable with nothing changed".into());
+    }
+    // A column renamed.
+    edit_cell(w, "fields", 2, 0, "mobile")?;
+    wait_text(w, "s_sql", "mobile")?;
+    structure_save(w)?;
+    wait_until("mobile read back", || (cell(w, "fields", 2, 0).ok().as_deref() == Some("mobile")).then_some(()))?;
+    // A column added.
+    click(w, "s_add_column")?;
+    wait_until("the new column's row", || (rows_in(w, "fields").ok() == Some(4)).then_some(()))?;
+    edit_cell(w, "fields", 3, 0, "email")?;
+    wait_text(w, "s_sql", "email")?;
+    structure_save(w)?;
+    wait_until("email read back", || (cell(w, "fields", 3, 0).ok().as_deref() == Some("email")).then_some(()))?;
+    // An index on name.
+    click(w, "s_add_index")?;
+    wait_until("the new index's row", || (rows_in(w, "indexes").ok() == Some(1)).then_some(()))?;
+    edit_cell(w, "indexes", 0, 1, "name")?;
+    wait_text(w, "s_sql", "CREATE INDEX")?;
+    structure_save(w)?;
+    wait_until("the index read back", || (rows_in(w, "indexes").ok() == Some(1) && cell(w, "indexes", 0, 1).ok().as_deref() == Some("name")).then_some(()))?;
+    // A default: the table made anew (asked first).
+    edit_cell(w, "fields", 3, 5, "'none'")?;
+    wait_text(w, "s_sql", "'none'")?;
+    structure_save(w)?;
+    wait_until("the default read back", || (cell(w, "fields", 3, 5).ok().as_deref() == Some("'none'")).then_some(()))?;
+    // A column removed.
+    phai_ui::ctl::Grid(ctl(w, "fields")?).select_row(3);
+    click(w, "s_remove_column")?;
+    wait_until("the row gone", || (rows_in(w, "fields").ok() == Some(3)).then_some(()))?;
+    structure_save(w)?;
+    wait_until("email gone", || (rows_in(w, "fields").ok() == Some(3)).then_some(()))?;
+    Ok(())
+}
+
+/// Row `name` of the database's tables chosen.
+fn choose_db_table(w: HWND, name: &str) -> Result<(), String> {
+    let tree = ctl(w, "explorer")?;
+    let db = wait_until("the database's node", || tree_nodes(tree).into_iter().next().map(|(n, _)| n))?;
+    phai_ui::ctl::TreeView(tree).select(db);
+    wait_until("the database's tabs", || (tabs_shown(w).ok() == Some("db")).then_some(()))?;
+    let row = wait_until(&format!("{name} in the tables"), || (0..rows_in(w, "db_tables").unwrap_or(0)).find(|r| cell(w, "db_tables", *r, 0).ok().as_deref() == Some(name)))?;
+    phai_ui::ctl::Grid(ctl(w, "db_tables")?).select_row(row);
+    Ok(())
+}
+
+/// A right-click on the database's tables (the menu's choice is PHAI_MENU_ANSWERS' next).
+fn right_click_db_tables(w: HWND) -> Result<(), String> {
+    let g = ctl(w, "db_tables")?;
+    unsafe { wm::PostMessageW(Some(w), wm::WM_CONTEXTMENU, WPARAM(g.0 as usize), LPARAM(-1)) }.map_err(|e| e.to_string())
+}
+
+fn on_tab(w: HWND, title: &str, tab: usize) -> Result<(), String> {
+    wait_text(w, "details_title", title)?;
+    let tabs = ctl(w, "detail_tabs")?;
+    wait_until(&format!("tab {tab}"), || (tabs_shown(w).ok() == Some("detail") && phai_ui::ctl::TabControl(tabs).selected_index() == tab).then_some(()))
+}
+
+fn db_tables() -> Result<(), String> {
+    let w = main_window()?;
+    if ctl(w, "open_db_table").is_ok() {
+        return Err("Open Table is still there".into());
+    }
+    // A double-click opens a table on Browse.
+    choose_db_table(w, "customer")?;
+    let g = ctl(w, "db_tables")?;
+    let row = phai_ui::ctl::Grid(g).selected_row().ok_or("no row chosen")?;
+    let mut r = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        // LVM_GETITEMRECT, LVIR_BOUNDS.
+        wm::SendMessageW(g, 0x100E, Some(WPARAM(row)), Some(LPARAM(&mut r as *mut _ as isize)));
+    }
+    let at = (((r.top + 4) as u32) << 16 | ((r.left + 8) as u32 & 0xFFFF)) as isize;
+    // Sent, not posted: a quiet program drops mouse messages from its queue (a person's).
+    unsafe {
+        wm::SendMessageW(g, wm::WM_LBUTTONDBLCLK, Some(WPARAM(1)), Some(LPARAM(at)));
+    }
+    on_tab(w, "customer  (table)", 0)?;
+    // The menu: Structure, Search, Insert, Empty, Delete.
+    choose_db_table(w, "orders")?;
+    right_click_db_tables(w)?;
+    on_tab(w, "orders  (table)", 1)?;
+    choose_db_table(w, "product")?;
+    right_click_db_tables(w)?;
+    on_tab(w, "product  (table)", 3)?;
+    choose_db_table(w, "customer")?;
+    right_click_db_tables(w)?;
+    on_tab(w, "customer  (table)", 4)?;
+    choose_db_table(w, "orders")?;
+    right_click_db_tables(w)?;
+    answer("Delete every row of orders", true)?;
+    wait_text(w, "operations_result", "2 row(s) deleted")?;
+    choose_db_table(w, "product")?;
+    right_click_db_tables(w)?;
+    answer("Delete product", true)?;
+    let tree = ctl(w, "explorer")?;
+    wait_until("product gone", || (!tree_nodes(tree).iter().any(|(_, t)| t == "product")).then_some(()))?;
+    Ok(())
+}
+
+fn values_paging() -> Result<(), String> {
+    let w = main_window()?;
+    phai_ui::ctl::TabControl(ctl(w, "field_tabs")?).select_tab(1);
+    page_through(w, "fc_values", "52")
 }

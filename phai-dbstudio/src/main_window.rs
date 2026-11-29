@@ -38,7 +38,6 @@ use phai_ui::prelude::*;
 
 /// The tabs, in the form's order.
 const BROWSE: usize = 0;
-#[allow(dead_code)]
 const STRUCTURE: usize = 1;
 const SQL_TAB: usize = 2;
 
@@ -93,10 +92,12 @@ pub struct MainWindow {
     accounts: Vec<crate::accounts::Account>,
     /// The key slots the Users tab lists (a file's), by name.
     slot_names: Vec<String>,
-    /// Browse's page (from 0), rows a page, and the table's rows.
-    page: usize,
-    per_page: usize,
+    /// The table's rows (Browse's grid pages them).
     total: usize,
+    /// The Structure tab's grids being filled: their change events are not the person's.
+    filling: bool,
+    /// The field's distinct values (the Values grid pages them).
+    values_total: usize,
 }
 
 impl MainWindow {
@@ -288,11 +289,8 @@ impl MainWindow {
         for g in [ui.browse, ui.fields, ui.indexes, ui.fkeys, ui.search_form, ui.search_results, ui.insert_form] {
             g.rows_clear();
         }
-        ui.page_info.set_text("");
         ui.filter.set_text("");
-        for b in [ui.first_page, ui.prev_page, ui.next_page, ui.last_page] {
-            b.set_enabled(false);
-        }
+        ui.browse.set_total(0);
         ui.db_tables.rows_clear();
         for l in [ui.sql_result, ui.search_result, ui.insert_result, ui.export_result, ui.import_result, ui.operations_result, ui.db_sql_result, ui.db_export_result, ui.db_import_result, ui.db_operations_result] {
             l.set_text("");
@@ -438,17 +436,19 @@ impl MainWindow {
         ui.show_tabs_field_tabs(false);
         ui.show_tabs_detail_tabs(true);
         self.field = None;
-        // Structure.
-        let yes = |b: bool| if b { t("Yes") } else { t("No") }.to_string();
-        let fields: Vec<Vec<String>> = def
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(n, col)| vec![(n + 1).to_string(), col.name.clone(), col.ty.clone(), yes(col.nullable), if col.pk { t("Primary").to_string() } else { String::new() }, col.default.clone(), if col.auto { t("auto number").to_string() } else { String::new() }])
-            .collect();
-        ui.fields.fill(&fields);
-        ui.indexes.fill(&def.indexes.iter().map(|x| vec![x.name.clone(), x.columns.join(", "), yes(x.unique)]).collect::<Vec<_>>());
-        ui.fkeys.fill(&def.fkeys.iter().map(|f| vec![f.name.clone(), f.columns.join(", "), f.ref_table.clone(), f.ref_columns.join(", "), f.on_delete.clone(), f.on_update.clone()]).collect::<Vec<_>>());
+        // Structure: the design in grids edited in place, as the Table Designer's (a view's read
+        // only: its fields come from its query).
+        self.filling = true;
+        for g in [ui.fields, ui.indexes, ui.fkeys] {
+            g.set_read_only(view);
+        }
+        let tables: Vec<String> = c.tables(&db).unwrap_or_default().into_iter().filter(|(_, v)| !v).map(|(n, _)| n).collect();
+        crate::design::set_editors(ui.fields, ui.fkeys, c.kind, &tables);
+        crate::design::fill(ui.fields, ui.indexes, ui.fkeys, &def);
+        self.filling = false;
+        for b in [ui.s_add_column, ui.s_remove_column, ui.s_up, ui.s_down, ui.s_add_index, ui.s_remove_index, ui.s_add_fkey, ui.s_remove_fkey] {
+            b.set_enabled(!view);
+        }
         // SQL, as phpMyAdmin starts it.
         ui.sql.set_text(&format!("SELECT * FROM {} WHERE 1", c.table_ref(&db, &table)));
         // Search and Insert: a row a column.
@@ -498,7 +498,9 @@ impl MainWindow {
             }
         }
         self.shown = Some(Shown { i, db, table, view, def });
-        self.page = 0;
+        self.structure_say(ui);
+        ui.browse.set_total(self.total);
+        ui.browse.move_to_page(0);
         self.show_page(ui);
     }
 
@@ -533,13 +535,13 @@ impl MainWindow {
             win_enable(w, !view);
         }
         ui.fc_result.set_text(if view { t("A view's fields come from its query: change it on the view's SQL tab") } else { "" });
-        // Its values, the most frequent first.
+        // Its values, the most frequent first, a page at a time.
         let q = c.q(name);
-        let sql = format!("SELECT {q}, count(*) FROM {} GROUP BY {q} ORDER BY count(*) DESC LIMIT 1000", c.table_ref(&s.db, &s.table));
-        match c.query(Some(&s.db), &sql) {
-            Ok(g) => ui.fc_values.fill(&g.rows),
-            Err(e) => ui.fc_result.set_text(&e),
-        }
+        let sql = format!("SELECT count(*) FROM (SELECT 1 AS one FROM {} GROUP BY {q}) AS v", c.table_ref(&s.db, &s.table));
+        self.values_total = c.query(Some(&s.db), &sql).ok().and_then(|g| g.rows.first().and_then(|r| r.first()).and_then(|n| n.parse().ok())).unwrap_or(0);
+        ui.fc_values.set_total(self.values_total);
+        ui.fc_values.move_to_page(0);
+        self.show_values(ui);
         ui.show_tabs_detail_tabs(false);
         ui.show_tabs_db_tabs(false);
         ui.show_tabs_field_tabs(true);
@@ -571,8 +573,67 @@ impl MainWindow {
         }
     }
 
-    fn last_page(&self) -> usize {
-        self.total.saturating_sub(1) / self.per_page.max(1)
+    /// The Values tab's page: each value of the field and how many rows hold it, the most
+    /// frequent first.
+    fn show_values(&mut self, ui: &MainWindowUi) {
+        let (Some(s), Some(name)) = (self.shown.clone(), self.field.clone()) else { return };
+        let c = &self.connections[s.i];
+        let per = ui.fc_values.page_size().max(1);
+        let q = c.q(&name);
+        let sql = format!("SELECT {q}, count(*) FROM {} GROUP BY {q} ORDER BY count(*) DESC, {q} LIMIT {per} OFFSET {}", c.table_ref(&s.db, &s.table), ui.fc_values.page() * per);
+        match c.query(Some(&s.db), &sql) {
+            Ok(g) => ui.fc_values.fill(&g.rows),
+            Err(e) => ui.fc_result.set_text(&e),
+        }
+        ui.fc_values.set_total(self.values_total);
+    }
+
+    /// The Structure tab's design as its grids say.
+    fn structure_design(&self, ui: &MainWindowUi) -> Option<(Shown, TableDef)> {
+        let s = self.shown.clone()?;
+        let d = crate::design::read(ui.fields, ui.indexes, ui.fkeys, &s.table, Some(&s.def));
+        Some((s, d))
+    }
+
+    /// What the Structure tab's edits would run: the line beside Save, the SQL under the grids.
+    fn structure_say(&self, ui: &MainWindowUi) {
+        let Some((s, d)) = self.structure_design(ui) else { return };
+        if s.view {
+            ui.s_status.set_text(t("A view's fields come from its query: change it on the view's SQL tab"));
+            ui.s_sql.set_text("");
+            ui.s_save.set_enabled(false);
+            return;
+        }
+        let script = crate::design::script(&self.connections[s.i], &s.db, Some(&s.def), &d);
+        ui.s_status.set_text(&crate::design::script_summary(&script));
+        ui.s_sql.set_text(&crate::design::script_text(&script));
+        ui.s_save.set_enabled(script.is_ok_and(|x| !x.is_empty()));
+    }
+
+    /// Table `name` of database `db` on connection `i` chosen in the explorer, its tab `tab` shown.
+    fn open_table_tab(&mut self, ui: &MainWindowUi, i: usize, db: &str, name: &str, tab: usize) -> bool {
+        let Some(n) = self.nodes.iter().find(|(_, it)| matches!(it, Item::Table(ci, cdb, cname, _) if *ci == i && cdb == db && cname == name)).map(|(h, _)| Node(*h)) else { return false };
+        ui.explorer.select(n);
+        if !self.shown.as_ref().is_some_and(|s| s.i == i && s.db == db && s.table == name) || self.field.is_some() {
+            self.show_chosen(ui);
+        }
+        ui.detail_tabs.select_tab(tab);
+        true
+    }
+
+    /// The table chosen in the database's Structure tab: its connection, database and name.
+    fn db_table_row(&self, ui: &MainWindowUi) -> Option<(usize, String, String)> {
+        let row = ui.db_tables.selected_row()?;
+        let name = ui.db_tables.cell(row, 0);
+        let (i, db) = self.place(ui)?;
+        Some((i, db, name))
+    }
+
+    fn db_table_tab(&mut self, ui: &MainWindowUi, tab: usize) -> bool {
+        match self.db_table_row(ui) {
+            Some((i, db, name)) => self.open_table_tab(ui, i, &db, &name, tab),
+            None => false,
+        }
     }
 
     /// Browse: the rows of the page now (LIMIT and OFFSET, which every kind of database here
@@ -580,25 +641,18 @@ impl MainWindow {
     fn show_page(&mut self, ui: &MainWindowUi) {
         let Some(s) = self.shown.clone() else { return };
         let c = &self.connections[s.i];
-        let per = self.per_page.max(1);
-        let sql = format!("SELECT * FROM {} LIMIT {per} OFFSET {}", c.table_ref(&s.db, &s.table), self.page * per);
+        let per = ui.browse.page_size().max(1);
+        let sql = format!("SELECT * FROM {} LIMIT {per} OFFSET {}", c.table_ref(&s.db, &s.table), ui.browse.page() * per);
         match c.query(Some(&s.db), &sql) {
             Ok(g) => {
                 ui.browse.suspend_layout();
                 ui.browse.fill(&g.rows);
                 ui.browse.find(&ui.filter.text());
                 ui.browse.resume_layout();
-                let from = if g.rows.is_empty() { 0 } else { self.page * per + 1 };
-                let to = self.page * per + g.rows.len();
-                ui.page_info.set_text(&tf("Rows {0}-{1} of {2} \u{00B7} page {3} of {4}", &[&from, &to, &self.total, &(self.page + 1), &(self.last_page() + 1)]));
             }
-            Err(e) => ui.page_info.set_text(&e),
+            Err(e) => ui.status.set_part_text(0, &e),
         }
-        let (first, last) = (self.page == 0, self.page >= self.last_page());
-        ui.first_page.set_enabled(!first);
-        ui.prev_page.set_enabled(!first);
-        ui.next_page.set_enabled(!last);
-        ui.last_page.set_enabled(!last);
+        ui.browse.set_total(self.total);
     }
 
     /// The table shown, or a word to the label that it needs one.
@@ -679,8 +733,6 @@ impl MainWindowEvents for MainWindow {
     /// A file named on the command line opens at once: `phai-dbstudio shop.phdb`. Only a file
     /// that is there: a name mistyped is said, not made into a new, empty file.
     fn loaded(&mut self, ui: &MainWindowUi) {
-        self.per_page = 25;
-        ui.page_size.set_selected_index(Some(0));
         // The explorer as wide as it was left.
         if let Some(d) = crate::saved::setting("sidebar").and_then(|v| v.parse::<i32>().ok()) {
             ui.panes.set_splitter_distance(d.max(SIDEBAR_LEAST));
@@ -855,7 +907,9 @@ impl MainWindowEvents for MainWindow {
 
     fn design_table(&mut self, ui: &MainWindowUi) {
         match self.chosen_table(ui) {
-            Some((i, db, name, false)) => self.design(ui, i, &db, Some(&name)),
+            Some((i, db, name, false)) => {
+                self.open_table_tab(ui, i, &db, &name, STRUCTURE);
+            }
             Some((_, _, _, true)) => ui.alert(t("A view is not designed here: it is a query")),
             _ => ui.alert(t("Choose a table first")),
         }
@@ -935,31 +989,8 @@ impl MainWindowEvents for MainWindow {
         }
     }
 
-    fn first_page_clicked(&mut self, ui: &MainWindowUi) {
-        self.page = 0;
-        self.show_page(ui);
-    }
-
-    fn prev_page_clicked(&mut self, ui: &MainWindowUi) {
-        self.page = self.page.saturating_sub(1);
-        self.show_page(ui);
-    }
-
-    fn next_page_clicked(&mut self, ui: &MainWindowUi) {
-        self.page = (self.page + 1).min(self.last_page());
-        self.show_page(ui);
-    }
-
-    fn last_page_clicked(&mut self, ui: &MainWindowUi) {
-        self.page = self.last_page();
-        self.show_page(ui);
-    }
-
-    /// Another number of rows a page: the first row shown stays on the page shown.
-    fn page_size_changed(&mut self, ui: &MainWindowUi) {
-        let first = self.page * self.per_page.max(1);
-        self.per_page = ui.page_size.selected_item().and_then(|s| s.parse().ok()).unwrap_or(25);
-        self.page = first / self.per_page.max(1);
+    /// A page chosen on Browse's paging bar (the grid's own): that page read.
+    fn browse_page_changed(&mut self, ui: &MainWindowUi) {
         self.show_page(ui);
     }
 
@@ -1178,15 +1209,131 @@ impl MainWindowEvents for MainWindow {
         }
     }
 
-    /// The table chosen in the database's Structure tab opened: chosen in the explorer, its tabs
-    /// shown.
+    /// A table double-clicked in the database's Structure tab: opened on its Browse tab.
     fn open_db_table_clicked(&mut self, ui: &MainWindowUi) {
-        let Some(row) = ui.db_tables.selected_row() else { return };
-        let name = ui.db_tables.cell(row, 0);
-        let Some((i, db)) = self.place(ui) else { return };
-        if let Some(n) = self.nodes.iter().find(|(_, it)| matches!(it, Item::Table(ci, cdb, cname, _) if *ci == i && *cdb == db && *cname == name)).map(|(h, _)| Node(*h)) {
-            ui.explorer.select(n);
+        self.db_table_tab(ui, BROWSE);
+    }
+
+    fn db_table_browse(&mut self, ui: &MainWindowUi) {
+        self.db_table_tab(ui, BROWSE);
+    }
+
+    fn db_table_structure(&mut self, ui: &MainWindowUi) {
+        self.db_table_tab(ui, STRUCTURE);
+    }
+
+    fn db_table_search(&mut self, ui: &MainWindowUi) {
+        self.db_table_tab(ui, 3);
+    }
+
+    fn db_table_insert(&mut self, ui: &MainWindowUi) {
+        self.db_table_tab(ui, 4);
+    }
+
+    fn db_table_empty(&mut self, ui: &MainWindowUi) {
+        if self.db_table_tab(ui, 7) {
+            self.empty_clicked(ui);
         }
+    }
+
+    fn db_table_drop(&mut self, ui: &MainWindowUi) {
+        if self.db_table_tab(ui, 7) {
+            self.drop_table(ui);
+        }
+    }
+
+    fn structure_changed(&mut self, ui: &MainWindowUi) {
+        if !self.filling {
+            self.structure_say(ui);
+        }
+    }
+
+    fn structure_add_column(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.shown.clone().filter(|s| !s.view) else { return };
+        let name = crate::design::fresh(ui.fields, "column");
+        let ty = crate::design::text_type(self.connections[s.i].kind);
+        crate::design::add_row(ui.fields, &[&name, ty, "1", "0", "0", ""]);
+        self.structure_say(ui);
+    }
+
+    fn structure_remove_column(&mut self, ui: &MainWindowUi) {
+        if crate::design::remove_row(ui.fields) {
+            self.structure_say(ui);
+        }
+    }
+
+    fn structure_up(&mut self, ui: &MainWindowUi) {
+        if crate::design::move_row(ui.fields, -1) {
+            self.structure_say(ui);
+        }
+    }
+
+    fn structure_down(&mut self, ui: &MainWindowUi) {
+        if crate::design::move_row(ui.fields, 1) {
+            self.structure_say(ui);
+        }
+    }
+
+    fn structure_add_index(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.shown.clone().filter(|s| !s.view) else { return };
+        let first = ui.fields.rows().into_iter().map(|r| r[0].clone()).find(|n| !n.is_empty()).unwrap_or_default();
+        let name = crate::design::fresh(ui.indexes, &format!("ix_{}_", s.table));
+        crate::design::add_row(ui.indexes, &[&name, &first, "0"]);
+        self.structure_say(ui);
+    }
+
+    fn structure_remove_index(&mut self, ui: &MainWindowUi) {
+        if crate::design::remove_row(ui.indexes) {
+            self.structure_say(ui);
+        }
+    }
+
+    fn structure_add_fkey(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.shown.clone().filter(|s| !s.view) else { return };
+        let target = self.connections[s.i].tables(&s.db).unwrap_or_default().into_iter().find(|(n, v)| !v && *n != s.table).map(|(n, _)| n).unwrap_or_default();
+        let name = crate::design::fresh(ui.fkeys, &format!("fk_{}_", s.table));
+        crate::design::add_row(ui.fkeys, &[&name, "", &target, "id", "NO ACTION", "NO ACTION"]);
+        self.structure_say(ui);
+    }
+
+    fn structure_remove_fkey(&mut self, ui: &MainWindowUi) {
+        if crate::design::remove_row(ui.fkeys) {
+            self.structure_say(ui);
+        }
+    }
+
+    /// Save: the Structure tab's edits run - ALTER TABLE where it can, the table made anew (its
+    /// rows kept, asked first) where a file's can't - and the table read back.
+    fn structure_save_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((s, d)) = self.structure_design(ui) else { return };
+        let c = self.connections[s.i].clone();
+        let script = match crate::design::script(&c, &s.db, Some(&s.def), &d) {
+            Ok(x) if x.is_empty() => return,
+            Ok(x) => x,
+            Err(e) => {
+                ui.s_status.set_text(&e);
+                return;
+            }
+        };
+        if crate::design::rebuilds(&script) && !ui.confirm(t("This change makes the table anew and copies its rows into it. Save?")) {
+            return;
+        }
+        let (db, sql) = (s.db.clone(), script.join(";\n") + ";");
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Structure"), t("Saving..."), move |_| c.query(Some(&db), &sql)) {
+            Some(Ok(_)) => {
+                self.shown = None;
+                self.fill(ui, Some(&Item::Table(s.i, s.db.clone(), s.table.clone(), false)));
+                ui.detail_tabs.select_tab(STRUCTURE);
+                ui.s_status.set_text(&tf("Saved {0}", &[&s.table]));
+            }
+            Some(Err(e)) => ui.s_status.set_text(&tf("Not saved: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// A page chosen on the Values grid's paging bar: that page read.
+    fn values_page_changed(&mut self, ui: &MainWindowUi) {
+        self.show_values(ui);
     }
 
     /// A value typed beside a column with no operator: the operator it means put in, so the row
@@ -1269,7 +1416,8 @@ impl MainWindowEvents for MainWindow {
                         ui.insert_form.set_cell(r, 2, "0");
                     }
                 } else {
-                    self.page = self.last_page();
+                    ui.browse.set_total(self.total);
+                    ui.browse.move_to_page(usize::MAX);
                     self.show_page(ui);
                     ui.detail_tabs.select_tab(BROWSE);
                 }

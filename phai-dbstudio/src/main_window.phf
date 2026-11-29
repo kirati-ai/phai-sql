@@ -102,6 +102,19 @@ items = [
 
 [[control]]
 kind = "contextmenu"
+id = "db_table_menu"
+items = [
+  "db_table_browse | Browse",
+  "db_table_structure | Structure",
+  "db_table_search | Search",
+  "db_table_insert | Insert",
+  "-",
+  "db_table_empty | Empty the Table...",
+  "db_table_drop | Delete the Table...",
+]
+
+[[control]]
+kind = "contextmenu"
 id = "browse_menu"
 items = [
   "edit_rows | Edit Rows",
@@ -201,7 +214,7 @@ page = 0
 kind = "grid"
 id = "browse"
 columns = [["", 100]]
-bounds = [284, 102, 716, 422]
+bounds = [284, 102, 716, 458]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false
@@ -209,143 +222,240 @@ header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
 read_only = true
 context_menu = "browse_menu"
+page_size = 25
 page = 0
+
+[control.events]
+page_changed = "browse_page_changed"
 
 [[control]]
 kind = "button"
-id = "first_page"
-text = "«"
-bounds = [284, 530, 34, 25]
-anchor = "left bottom"
-tooltip = "First page"
-on_click = "first_page_clicked"
-class = "pager"
-page = 0
-
-[[control]]
-kind = "button"
-id = "prev_page"
-text = "‹"
-bounds = [322, 530, 34, 25]
-anchor = "left bottom"
-tooltip = "Previous page"
-on_click = "prev_page_clicked"
-class = "pager"
-page = 0
-
-[[control]]
-kind = "label"
-id = "page_info"
-bounds = [364, 533, 250, 20]
-anchor = "left bottom"
-page = 0
-
-[[control]]
-kind = "button"
-id = "next_page"
-text = "›"
-bounds = [618, 530, 34, 25]
-anchor = "left bottom"
-tooltip = "Next page"
-on_click = "next_page_clicked"
-class = "pager"
-page = 0
-
-[[control]]
-kind = "button"
-id = "last_page"
-text = "»"
-bounds = [656, 530, 34, 25]
-anchor = "left bottom"
-tooltip = "Last page"
-on_click = "last_page_clicked"
-class = "pager"
-page = 0
-
-[[control]]
-kind = "label"
-id = "page_size_label"
-text = "Rows per page"
-bounds = [820, 533, 106, 20]
-class = "muted"
-anchor = "right bottom"
-text_align = "right"
-page = 0
-
-[[control]]
-kind = "combo"
-id = "page_size"
-bounds = [932, 530, 68, 23]
-items = ["25", "50", "100", "250", "500", "1000"]
-anchor = "right bottom"
-on_change = "page_size_changed"
-page = 0
-
-[[control]]
-kind = "button"
-id = "change_structure"
-text = "Change Structure..."
-bounds = [284, 72, 150, 25]
+id = "s_save"
+text = "Save"
+bounds = [284, 72, 80, 25]
+class = "primary"
 anchor = "left top"
-on_click = "design_table"
+on_click = "structure_save_clicked"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_add_column"
+text = "Add Column"
+bounds = [370, 72, 110, 25]
+anchor = "left top"
+on_click = "structure_add_column"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_remove_column"
+text = "Remove Column"
+bounds = [486, 72, 120, 25]
+anchor = "left top"
+on_click = "structure_remove_column"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_up"
+text = "Move up"
+bounds = [612, 72, 80, 25]
+anchor = "left top"
+on_click = "structure_up"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_down"
+text = "Move down"
+bounds = [698, 72, 90, 25]
+anchor = "left top"
+on_click = "structure_down"
+page = 1
+
+[[control]]
+kind = "label"
+id = "s_status"
+bounds = [798, 75, 202, 20]
+anchor = "left top right"
+class = "muted"
 page = 1
 
 [[control]]
 kind = "grid"
 id = "fields"
-columns = [["#", 40], ["Name", 180], ["Type", 130], ["Null", 60], ["Key", 80], ["Default", 160], ["Extra", 130]]
-bounds = [284, 102, 716, 230]
-anchor = "left top right"
-allow_add_rows = false
-allow_delete_rows = false
-header_back_color = "#fbeeee"
-alternate_row_color = "#fdf6f6"
-read_only = true
-allow_filter = false
-page = 1
-
-[[control]]
-kind = "label"
-id = "indexes_label"
-text = "Indexes"
-bounds = [284, 340, 300, 20]
-bold = true
-page = 1
-
-[[control]]
-kind = "grid"
-id = "indexes"
-columns = [["Name", 220], ["Columns", 300], ["Unique", 90]]
-bounds = [284, 362, 716, 90]
-anchor = "left top right"
-allow_add_rows = false
-allow_delete_rows = false
-header_back_color = "#fbeeee"
-alternate_row_color = "#fdf6f6"
-read_only = true
-allow_filter = false
-page = 1
-
-[[control]]
-kind = "label"
-id = "fkeys_label"
-text = "Foreign keys"
-bounds = [284, 460, 300, 20]
-bold = true
-page = 1
-
-[[control]]
-kind = "grid"
-id = "fkeys"
-columns = [["Name", 130], ["Columns", 130], ["References", 130], ["Their columns", 130], ["On delete", 90], ["On update", 90]]
-bounds = [284, 482, 716, 78]
+columns = [["Name", 160], ["Data type", 130], ["Allow nulls", 90], ["Primary key", 90], ["Auto number", 100], ["Default", 140]]
+bounds = [284, 102, 716, 134]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false
 header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
-read_only = true
 allow_filter = false
+header_menu = false
+on_change = "structure_changed"
+page = 1
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control]]
+kind = "label"
+id = "indexes_label"
+text = "Indexes"
+bounds = [284, 250, 300, 20]
+bold = true
+anchor = "left bottom"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_add_index"
+text = "Add"
+bounds = [834, 247, 80, 25]
+anchor = "right bottom"
+on_click = "structure_add_index"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_remove_index"
+text = "Remove"
+bounds = [920, 247, 80, 25]
+anchor = "right bottom"
+on_click = "structure_remove_index"
+page = 1
+
+[[control]]
+kind = "grid"
+id = "indexes"
+columns = [["Name", 200], ["Columns", 380], ["Unique", 80]]
+bounds = [284, 278, 716, 74]
+anchor = "left bottom right"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+allow_filter = false
+header_menu = false
+on_change = "structure_changed"
+page = 1
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control]]
+kind = "label"
+id = "fkeys_label"
+text = "Foreign keys"
+bounds = [284, 358, 300, 20]
+bold = true
+anchor = "left bottom"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_add_fkey"
+text = "Add"
+bounds = [834, 355, 80, 25]
+anchor = "right bottom"
+on_click = "structure_add_fkey"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_remove_fkey"
+text = "Remove"
+bounds = [920, 355, 80, 25]
+anchor = "right bottom"
+on_click = "structure_remove_fkey"
+page = 1
+
+[[control]]
+kind = "grid"
+id = "fkeys"
+columns = [["Name", 130], ["Columns", 120], ["References table", 140], ["Referenced columns", 130], ["On delete", 95], ["On update", 95]]
+bounds = [284, 386, 716, 74]
+anchor = "left bottom right"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+allow_filter = false
+header_menu = false
+on_change = "structure_changed"
+page = 1
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+items = ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+items = ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"]
+allow_sort = false
+
+[[control]]
+kind = "label"
+id = "s_sql_label"
+text = "The SQL it runs"
+bounds = [284, 466, 300, 20]
+bold = true
+anchor = "left bottom"
+page = 1
+
+[[control]]
+kind = "textarea"
+id = "s_sql"
+bounds = [284, 490, 716, 70]
+anchor = "left bottom right"
+read_only = true
+font_family = "Consolas"
 page = 1
 
 [[control]]
@@ -683,21 +793,22 @@ on_change = "db_page_changed"
 
 [[control]]
 kind = "button"
-id = "open_db_table"
-text = "Open Table"
+id = "db_new_table"
+text = "New Table..."
 bounds = [284, 72, 110, 25]
+class = "primary"
 anchor = "left top"
-on_click = "open_db_table_clicked"
+on_click = "new_table"
 page = 0
 page_of = "db_tabs"
 
 [[control]]
-kind = "button"
-id = "db_new_table"
-text = "New Table..."
-bounds = [400, 72, 110, 25]
-anchor = "left top"
-on_click = "new_table"
+kind = "label"
+id = "db_tables_hint"
+text = "Double-click a table to open it; right-click for more."
+bounds = [404, 75, 596, 20]
+class = "muted"
+anchor = "left top right"
 page = 0
 page_of = "db_tabs"
 
@@ -712,8 +823,12 @@ allow_delete_rows = false
 header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
 read_only = true
+context_menu = "db_table_menu"
 page = 0
 page_of = "db_tabs"
+
+[control.events]
+double_click = "open_db_table_clicked"
 
 [[control]]
 kind = "textarea"
@@ -1147,5 +1262,9 @@ allow_delete_rows = false
 header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
 read_only = true
+page_size = 25
 page = 1
 page_of = "field_tabs"
+
+[control.events]
+page_changed = "values_page_changed"
