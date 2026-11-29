@@ -24,7 +24,7 @@
 //!   database is.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -33,8 +33,8 @@ use std::rc::{Rc, Weak};
 use crate::error::{corrupt, Error, Result};
 use crate::storage::{Lock, Storage};
 
-/// Pages read at once when reading goes forward page by page.
-const READ_AHEAD: u32 = 16;
+/// Pages read at once when reading goes forward page by page (256 KB with 4 KB pages).
+const READ_AHEAD: u32 = 64;
 
 /// The fewest pages a transaction keeps before it spills (SQLite's cache has at least 10).
 const MIN_SPILL: usize = 10;
@@ -192,9 +192,12 @@ pub(crate) fn lock_page(page_size: usize) -> u32 {
 }
 
 struct Cache {
-    pages: HashMap<u32, Rc<[u8]>, BuildHasherDefault<PageHasher>>,
-    /// The order pages came in; the oldest goes first when the cache is full.
-    order: VecDeque<u32>,
+    /// Page number -> index in `slots`.
+    map: HashMap<u32, usize, BuildHasherDefault<PageHasher>>,
+    /// Clock ring: `(pgno, page_bytes, referenced)`. `pgno == 0` marks a freed slot.
+    slots: Vec<(u32, Option<Rc<[u8]>>, Cell<bool>)>,
+    free_slots: Vec<usize>,
+    hand: usize,
     capacity: usize,
     /// Where an in-order read would go next: a miss there reads ahead.
     next_in_order: u32,
@@ -203,29 +206,128 @@ struct Cache {
 }
 
 impl Cache {
-    /// A buffer for a new page: the oldest page's, if the cache is full and nobody holds that
-    /// page any more.
+    fn new() -> Cache {
+        Cache { map: HashMap::default(), slots: Vec::new(), free_slots: Vec::new(), hand: 0, capacity: 0, next_in_order: 0, scratch: Vec::new() }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    #[inline]
+    fn contains_key(&self, n: &u32) -> bool {
+        self.map.contains_key(n)
+    }
+
+    /// Looks up page `n` and marks it recently used (even under a shared borrow).
+    #[inline]
+    fn get(&self, n: u32) -> Option<&Rc<[u8]>> {
+        let &idx = self.map.get(&n)?;
+        let slot = &self.slots[idx];
+        slot.2.set(true);
+        slot.1.as_ref()
+    }
+
+    fn remove(&mut self, n: &u32) -> Option<Rc<[u8]>> {
+        let idx = self.map.remove(n)?;
+        let slot = &mut self.slots[idx];
+        slot.0 = 0;
+        slot.2.set(false);
+        let old = slot.1.take();
+        self.free_slots.push(idx);
+        old
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.slots.clear();
+        self.free_slots.clear();
+        self.hand = 0;
+        self.next_in_order = 0;
+    }
+
+    fn retain_pages(&mut self, mut keep: impl FnMut(u32) -> bool) {
+        for idx in 0..self.slots.len() {
+            let pg = self.slots[idx].0;
+            if pg != 0 && !keep(pg) {
+                self.map.remove(&pg);
+                self.slots[idx].0 = 0;
+                self.slots[idx].1 = None;
+                self.slots[idx].2.set(false);
+                self.free_slots.push(idx);
+            }
+        }
+    }
+
+    /// Evicts one unreferenced page using Clock (second-chance) sweep, returning its buffer.
+    fn evict_one(&mut self) -> Option<Rc<[u8]>> {
+        let nslots = self.slots.len();
+        if nslots == 0 || self.map.is_empty() {
+            return None;
+        }
+        if self.hand >= nslots {
+            self.hand = 0;
+        }
+        for _ in 0..=nslots * 2 {
+            let idx = self.hand;
+            self.hand += 1;
+            if self.hand >= nslots {
+                self.hand = 0;
+            }
+            let pg = self.slots[idx].0;
+            if pg == 0 {
+                continue;
+            }
+            if self.slots[idx].2.get() {
+                self.slots[idx].2.set(false);
+                continue;
+            }
+            self.map.remove(&pg);
+            self.slots[idx].0 = 0;
+            let buf = self.slots[idx].1.take();
+            self.free_slots.push(idx);
+            return buf;
+        }
+        None
+    }
+
+    /// A buffer for a new page: an evicted unreferenced page's buffer, if the cache is full and
+    /// nobody else holds it.
     fn make_room(&mut self, page_size: usize) -> Option<Rc<[u8]>> {
-        while self.pages.len() >= self.capacity {
-            let old = self.order.pop_front()?;
-            if let Some(mut buf) = self.pages.remove(&old) {
-                if Rc::get_mut(&mut buf).is_some() && buf.len() == page_size {
-                    return Some(buf);
-                }
+        while self.map.len() >= self.capacity {
+            let mut b = self.evict_one()?;
+            if Rc::get_mut(&mut b).is_some() && b.len() == page_size {
+                return Some(b);
             }
         }
         None
     }
 
-    /// Keeps a page, the oldest going if the cache is full.
+    /// Keeps a page, evicting via Clock if the cache is full.
     fn insert(&mut self, n: u32, p: Rc<[u8]>) {
-        while self.pages.len() >= self.capacity {
-            let Some(old) = self.order.pop_front() else { break };
-            self.pages.remove(&old);
+        if let Some(&idx) = self.map.get(&n) {
+            self.slots[idx].1 = Some(p);
+            self.slots[idx].2.set(true);
+            return;
         }
-        if self.pages.insert(n, p).is_none() {
-            self.order.push_back(n);
+        while self.map.len() >= self.capacity {
+            if self.evict_one().is_none() {
+                break;
+            }
         }
+        let idx = match self.free_slots.pop() {
+            Some(idx) => {
+                self.slots[idx] = (n, Some(p), Cell::new(true));
+                idx
+            }
+            None => {
+                let idx = self.slots.len();
+                self.slots.push((n, Some(p), Cell::new(true)));
+                idx
+            }
+        };
+        self.map.insert(n, idx);
     }
 }
 
@@ -236,7 +338,7 @@ impl Pager {
             page_size,
             page_count: Cell::new(page_count),
             orig_count: Cell::new(page_count),
-            cache: RefCell::new(Cache { pages: HashMap::default(), order: VecDeque::new(), capacity: 0, next_in_order: 0, scratch: Vec::new() }),
+            cache: RefCell::new(Cache::new()),
             dirty: RefCell::new(HashMap::default()),
             undo: RefCell::new(None),
             snaps: RefCell::new(Vec::new()),
@@ -267,7 +369,15 @@ impl Pager {
     /// The cache holds `pages` pages (at least 32, so reading ahead works), and a transaction
     /// spills when it has changed more than `pages` (at least 10).
     pub(crate) fn set_cache_pages(&self, pages: usize) {
-        self.cache.borrow_mut().capacity = pages.max(READ_AHEAD as usize * 2);
+        {
+            let mut c = self.cache.borrow_mut();
+            c.capacity = pages.max(32);
+            while c.len() > c.capacity {
+                if c.evict_one().is_none() {
+                    break;
+                }
+            }
+        }
         self.spill.borrow_mut().limit = pages.max(MIN_SPILL);
         self.sync_spill_at();
     }
@@ -310,8 +420,7 @@ impl Pager {
     pub(crate) fn set_page_count(&self, n: u32) {
         self.reshaped();
         let mut c = self.cache.borrow_mut();
-        c.pages.retain(|&p, _| p <= n);
-        c.order.retain(|&p| p <= n);
+        c.retain_pages(|p| p <= n);
         self.dirty.borrow_mut().retain(|&p, _| p <= n);
         self.page_count.set(n);
     }
@@ -418,11 +527,11 @@ impl Pager {
         {
             let mut c = self.cache.borrow_mut();
             if self.spill.borrow().spilled {
-                c.pages.remove(&n);
+                c.remove(&n);
             } else {
                 let dlen = self.dirty.borrow().len();
-                if c.pages.len() + dlen >= c.capacity {
-                    c.pages.remove(&n);
+                if c.len() + dlen >= c.capacity {
+                    c.remove(&n);
                 }
             }
         }
@@ -619,10 +728,7 @@ impl Pager {
     pub(crate) fn reset(&self, count: u32) {
         self.reshaped();
         debug_assert!(self.dirty.borrow().is_empty());
-        let mut c = self.cache.borrow_mut();
-        c.pages.clear();
-        c.order.clear();
-        c.next_in_order = 0;
+        self.cache.borrow_mut().clear();
         self.page_count.set(count);
         self.orig_count.set(count);
     }
@@ -651,7 +757,7 @@ impl Pager {
     /// disk reads or allocations when the file is unencrypted and unspilled.
     pub(crate) fn original_page(&self, n: u32) -> Result<Rc<[u8]>> {
         if self.codec.is_none() && !self.spill.borrow().spilled && !self.is_wal() {
-            if let Some(p) = self.cache.borrow().pages.get(&n) {
+            if let Some(p) = self.cache.borrow().get(n) {
                 return Ok(p.clone());
             }
         }
@@ -676,11 +782,8 @@ impl Pager {
         let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
         for (n, p) in dirty {
-            if let Some(slot) = c.pages.get_mut(&n) {
-                *slot = p;
-            } else if c.pages.len() < c.capacity {
-                c.pages.insert(n, p);
-                c.order.push_back(n);
+            if c.contains_key(&n) || c.len() < c.capacity {
+                c.insert(n, p);
             }
         }
         drop(c);
@@ -698,15 +801,13 @@ impl Pager {
         }
         let mut c = self.cache.borrow_mut();
         if self.spill.borrow().spilled {
-            c.pages.clear();
-            c.order.clear();
-            c.next_in_order = 0;
+            c.clear();
             if let Some(w) = self.wal.borrow_mut().as_mut() {
                 w.discard_pending();
             }
         } else {
             let orig = self.orig_count.get();
-            c.pages.retain(|&n, _| n <= orig);
+            c.retain_pages(|n| n <= orig);
         }
         drop(c);
         self.page_count.set(self.orig_count.get());
@@ -759,14 +860,13 @@ impl Pager {
         let mut c = self.cache.borrow_mut();
         if spilled {
             for n in dirty.keys().chain(s.dirty.keys()) {
-                c.pages.remove(n);
+                c.remove(n);
             }
-            c.order.retain(|n| !dirty.contains_key(n) && !s.dirty.contains_key(n));
         }
         *dirty = s.dirty.clone();
         for (n, p) in back {
             if spilled {
-                c.pages.remove(&n);
+                c.remove(&n);
             }
             dirty.insert(n, p);
         }
@@ -797,7 +897,7 @@ impl Pager {
         let mut c = self.cache.borrow_mut();
         for (n, before) in back {
             if spilled {
-                c.pages.remove(&n);
+                c.remove(&n);
             }
             match before {
                 Some(p) => {
@@ -859,7 +959,7 @@ impl Pager {
                 }
                 drop(d);
                 let c = self.cache.borrow();
-                if let Some(p) = c.pages.get(&n) {
+                if let Some(p) = c.get(n) {
                     return Ok(Some(f(p)));
                 }
             }
@@ -928,23 +1028,56 @@ impl Pager {
         let ps = self.page_size;
         let orig = self.orig_count.get();
         let mut s = self.spill.borrow_mut();
-        let mut originals = Vec::new();
+        let reuse_cache = !s.spilled && self.codec.is_none() && !self.is_wal();
+        let mut originals: Vec<(u32, Rc<[u8]>)> = Vec::new();
         for (n, _) in pages {
             if *n <= orig && !s.journal.as_ref().is_some_and(|j| j.has(*n)) {
-                originals.push((*n, self.original(*n)?));
+                let orig_rc = if reuse_cache {
+                    match self.cache.borrow().get(*n) {
+                        Some(p) => p.clone(),
+                        None => Rc::from(self.original(*n)?),
+                    }
+                } else {
+                    Rc::from(self.original(*n)?)
+                };
+                originals.push((*n, orig_rc));
             }
         }
         match s.journal.as_mut() {
             Some(j) => j.append(&originals)?,
             None => {
-                drop(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?);
-                let f = crate::storage::FileStorage::open_read_write(path)?;
+                let f = crate::storage::FileStorage::create_truncated(path)?;
                 s.journal = Some(crate::file::journal::Writer::create(f, ps, orig, &originals)?);
             }
         }
         drop(s);
-        for (n, data) in pages {
-            self.storage.write_at(u64::from(n - 1) * ps as u64, &self.to_disk(*n, data)?)?;
+        if self.codec.is_some() {
+            for (n, data) in pages {
+                self.storage.write_at(u64::from(*n - 1) * ps as u64, &self.to_disk(*n, data)?)?;
+            }
+        } else {
+            let max_batch_pages = (4 * 1024 * 1024 / ps).max(1);
+            let mut run_buf: Vec<u8> = Vec::new();
+            let mut idx = 0;
+            while idx < pages.len() {
+                let start_pg = pages[idx].0;
+                let mut end = idx + 1;
+                while end < pages.len() && (end - idx) < max_batch_pages && pages[end].0 == start_pg + (end - idx) as u32 {
+                    end += 1;
+                }
+                let off = u64::from(start_pg - 1) * ps as u64;
+                if end == idx + 1 {
+                    self.storage.write_at(off, &pages[idx].1)?;
+                } else {
+                    run_buf.clear();
+                    run_buf.reserve((end - idx) * ps);
+                    for (_, data) in &pages[idx..end] {
+                        run_buf.extend_from_slice(data);
+                    }
+                    crate::storage::write_run(&*self.storage, off, &run_buf, ps)?;
+                }
+                idx = end;
+            }
         }
         Ok(())
     }
@@ -993,7 +1126,7 @@ impl Pager {
     /// Page `n` as the file (or the WAL) holds it, through the cache.
     fn clean_page(&self, n: u32) -> Result<Rc<[u8]>> {
         let mut c = self.cache.borrow_mut();
-        if let Some(p) = c.pages.get(&n) {
+        if let Some(p) = c.get(n) {
             return Ok(p.clone());
         }
         let wal = self.wal.borrow();
@@ -1011,8 +1144,7 @@ impl Pager {
                     }
                     None => w.read_page(at, Rc::get_mut(&mut buf).expect("unique"))?,
                 }
-                c.pages.insert(n, buf.clone());
-                c.order.push_back(n);
+                c.insert(n, buf.clone());
                 c.next_in_order = 0;
                 return Ok(buf);
             }
@@ -1021,9 +1153,10 @@ impl Pager {
         // How many pages to read: more when reading goes forward in order, up to a page that is
         // already here.
         let mut count = 1;
+        let max_ahead = READ_AHEAD.min((c.capacity / 2).max(1) as u32);
         if n == c.next_in_order {
             let dirty = self.dirty.borrow();
-            while count < READ_AHEAD && n + count <= self.orig_count.get() && !c.pages.contains_key(&(n + count)) && !dirty.contains_key(&(n + count)) && !in_wal(n + count) {
+            while count < max_ahead && n + count <= self.orig_count.get() && !c.contains_key(&(n + count)) && !dirty.contains_key(&(n + count)) && !in_wal(n + count) {
                 count += 1;
             }
         }
@@ -1063,8 +1196,7 @@ impl Pager {
                 }
                 None => buf.copy_from_slice(bytes),
             }
-            c.pages.insert(n + k, page.clone());
-            c.order.push_back(n + k);
+            c.insert(n + k, page.clone());
             if k == 0 {
                 first = Some(page);
             }

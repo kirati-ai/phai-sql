@@ -74,13 +74,33 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    /// Starts the journal at `file` (emptied) with these originals, flushed.
-    pub(crate) fn create(file: crate::storage::FileStorage, page_size: usize, orig_pages: u32, originals: &[(u32, Vec<u8>)]) -> Result<Writer> {
-        write(&file, page_size, orig_pages, originals)?;
-        let mut head = [0u8; 16];
-        file.read_at(0, &mut head)?;
-        let init = u32::from_be_bytes([head[12], head[13], head[14], head[15]]);
-        let mut w = Writer { file, page_size, init, records: originals.len() as u32, end: SECTOR as u64, at: std::collections::HashMap::new() };
+    /// Starts the journal at `file` (emptied) with these originals, flushed. Uses `-1`
+    /// (`u32::MAX`) for the header's record count as SQLite does for a journal grown across
+    /// spills (fileformat2.html §3.3), so each `append` needs only one flush (playback stops at
+    /// the file's end or any torn record's checksum).
+    pub(crate) fn create<B: AsRef<[u8]>>(file: crate::storage::FileStorage, page_size: usize, orig_pages: u32, originals: &[(u32, B)]) -> Result<Writer> {
+        let init: u32 = {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
+            t ^ 0x5348_4149
+        };
+        let mut out = vec![0u8; SECTOR];
+        out[..8].copy_from_slice(&MAGIC);
+        out[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        out[12..16].copy_from_slice(&init.to_be_bytes());
+        out[16..20].copy_from_slice(&orig_pages.to_be_bytes());
+        out[20..24].copy_from_slice(&(SECTOR as u32).to_be_bytes());
+        out[24..28].copy_from_slice(&(page_size as u32).to_be_bytes());
+        out.reserve(originals.len() * (page_size + 8));
+        for (n, data) in originals {
+            let b = data.as_ref();
+            out.extend_from_slice(&n.to_be_bytes());
+            out.extend_from_slice(b);
+            out.extend_from_slice(&checksum(init, b).to_be_bytes());
+        }
+        file.set_len(0)?;
+        file.write_at(0, &out)?;
+        file.sync()?;
+        let mut w = Writer { file, page_size, init, records: originals.len() as u32, end: SECTOR as u64, at: std::collections::HashMap::with_capacity(originals.len()) };
         for (n, _) in originals {
             w.at.insert(*n, w.end + 4);
             w.end += page_size as u64 + 8;
@@ -92,7 +112,7 @@ impl Writer {
         self.at.contains_key(&n)
     }
 
-    /// Adds originals of pages not journaled yet, flushed, then counted in the header, flushed.
+    /// Adds originals of pages not journaled yet and flushes once (header record count is `-1`).
     pub(crate) fn append<B: AsRef<[u8]>>(&mut self, originals: &[(u32, B)]) -> Result<()> {
         let originals: Vec<&(u32, B)> = originals.iter().filter(|(n, _)| !self.at.contains_key(n)).collect();
         if originals.is_empty() {
@@ -108,8 +128,6 @@ impl Writer {
         self.file.write_at(self.end, &out)?;
         self.file.sync()?;
         let records = self.records + originals.len() as u32;
-        self.file.write_at(8, &records.to_be_bytes())?;
-        self.file.sync()?;
         for (n, _) in &originals {
             self.at.insert(*n, self.end + 4);
             self.end += self.page_size as u64 + 8;

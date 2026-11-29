@@ -232,6 +232,10 @@ pub struct Database {
     /// What writing needs to know about each table, worked out once (cleared when the schema
     /// changes).
     pub(crate) memo: RefCell<std::collections::HashMap<String, Rc<dyn std::any::Any>>>,
+    /// Compiled single-statement DML plans (INSERT / UPDATE / DELETE), keyed by SQL text with the
+    /// schema cookie; `last_dml` caches the most recent statement for O(1) loop execution.
+    pub(crate) dml_plans: RefCell<std::collections::HashMap<String, (u32, Rc<dyn std::any::Any>)>>,
+    pub(crate) last_dml: RefCell<Option<(String, u32, Rc<dyn std::any::Any>)>>,
     /// `PRAGMA foreign_keys`: off by default, as in SQLite.
     pub(crate) fk_on: Cell<bool>,
     /// How many triggers are running (RAISE() is only for them).
@@ -813,6 +817,8 @@ impl Database {
             parsed: RefCell::new(std::collections::HashMap::new()),
             plans: RefCell::new(std::collections::HashMap::new()),
             memo: RefCell::new(std::collections::HashMap::new()),
+            dml_plans: RefCell::new(std::collections::HashMap::new()),
+            last_dml: RefCell::new(None),
             fk_on: Cell::new(false),
             in_trigger: Cell::new(0),
             fk_statement: Cell::new(0),
@@ -871,9 +877,21 @@ impl Database {
         if temp { self.temp_db().schema() } else { self.schema() }
     }
 
-    /// Compiled SELECTs forgotten (the temporary database's schema changed).
+    /// Compiled SELECTs and DML plans forgotten (the temporary database's schema changed).
     pub(crate) fn clear_plans(&self) {
         self.plans.borrow_mut().clear();
+        self.dml_plans.borrow_mut().clear();
+        *self.last_dml.borrow_mut() = None;
+    }
+
+    #[inline]
+    pub(crate) fn schema_cookie(&self) -> u32 {
+        self.header.borrow().schema_cookie
+    }
+
+    #[inline]
+    pub(crate) fn audit_active(&self) -> bool {
+        self.audit.borrow().is_some()
     }
 
     /// The statement's undo record, kept for both databases.
@@ -1085,6 +1103,8 @@ impl Database {
             *self.schema.borrow_mut() = Rc::new(load_schema(&self.pager, &h)?);
             self.memo.borrow_mut().clear();
             self.plans.borrow_mut().clear();
+            self.dml_plans.borrow_mut().clear();
+            *self.last_dml.borrow_mut() = None;
         }
         self.stale.set(false);
         Ok(())
@@ -1092,7 +1112,15 @@ impl Database {
 
     /// Takes RESERVED before a statement changes anything: one writer at a time, readers still
     /// welcome.
+    #[inline]
     pub(crate) fn begin_write(&self) -> Result<()> {
+        if self.pager.is_wal() {
+            if self.pager.wal_writing() {
+                return Ok(());
+            }
+        } else if self.held.get() >= Lock::Reserved && self.pager.has_changes() {
+            return Ok(());
+        }
         let r = self.take_write_lock();
         if r.is_ok() {
             self.pager.set_spill_to(self.spill_target());
@@ -1752,6 +1780,8 @@ impl Database {
         *self.schema.borrow_mut() = Rc::new(s);
         self.memo.borrow_mut().clear();
         self.plans.borrow_mut().clear();
+        self.dml_plans.borrow_mut().clear();
+        *self.last_dml.borrow_mut() = None;
         Ok(())
     }
 
