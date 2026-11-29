@@ -17,8 +17,13 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
     (dir, db)
 }
 
+/// One program at a time: fifteen starting at once on a busy computer wait on each other past a
+/// scenario's patience.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The program run on `db` with `args`; it must end 0 (the scenario got through).
 fn run(dir: &Path, db: &Path, args: &[&str]) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let out = Command::new(env!("CARGO_BIN_EXE_phai-dbstudio")).arg(db).args(args).env("PHAI_DBSTUDIO_SETTINGS", dir).output().unwrap();
     assert!(out.status.success(), "{:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
 }
@@ -100,6 +105,155 @@ fn key_slots_are_set_up_and_a_person_added() {
     // SQLite can't read it without the key; decrypted with it, SQLite finds it sound.
     assert!(rusqlite::Connection::open(&db).unwrap().query_row("SELECT count(*) FROM customer", [], |r| r.get::<_, i64>(0)).is_err());
     phai_sql::Database::decrypt_file(&db, &key).unwrap();
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The program run on `db` with `args` and `PHAI_FILE_ANSWERS` (the files its dialogs choose);
+/// it must end 0.
+fn run_answering(dir: &Path, db: &Path, args: &[&str], files: &[&Path]) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let answers = files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("|");
+    let out = Command::new(env!("CARGO_BIN_EXE_phai-dbstudio")).arg(db).args(args).env("PHAI_DBSTUDIO_SETTINGS", dir).env("PHAI_FILE_ANSWERS", answers).output().unwrap();
+    assert!(out.status.success(), "{:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
+}
+
+fn columns(db: &Path, table: &str) -> Vec<String> {
+    let c = rusqlite::Connection::open(db).unwrap();
+    let v = c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')")).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    v
+}
+
+fn tables(db: &Path) -> Vec<String> {
+    let c = rusqlite::Connection::open(db).unwrap();
+    let v = c.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    v
+}
+
+fn count(db: &Path, sql: &str) -> i64 {
+    rusqlite::Connection::open(db).unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// Drop Column: No leaves it; Yes drops it, the other columns' values kept.
+#[test]
+fn a_fields_drop_column_asks_then_drops() {
+    let (dir, db) = scratch("field-drop");
+    run(&dir, &db, &["--select", "customer.phone", "--selftest", "field_drop"]);
+    assert_eq!(columns(&db, "customer"), ["id", "name"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM customer WHERE name IN ('a', 'b', 'Narin')"), 3);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A default given on the Change tab: the table made anew (asked first - No, then Yes), its rows
+/// kept, the new default in force.
+#[test]
+fn a_fields_change_tab_gives_a_default() {
+    let (dir, db) = scratch("field-default");
+    run(&dir, &db, &["--select", "customer.phone", "--selftest", "field_default"]);
+    assert_eq!(columns(&db, "customer"), ["id", "name", "phone"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM customer"), 3);
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute("INSERT INTO customer (name) VALUES ('d')", []).unwrap();
+    let phone: String = c.query_row("SELECT phone FROM customer WHERE name = 'd'", [], |r| r.get(0)).unwrap();
+    assert_eq!(phone, "-");
+    drop(c);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Values tab: each value of the column and how many rows hold it.
+#[test]
+fn a_fields_values_tab_counts_them() {
+    let (dir, db) = scratch("field-values");
+    run(&dir, &db, &["--select", "customer.phone", "--selftest", "field_values"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The right side follows what the explorer has chosen: a table, a field, the database, a view.
+#[test]
+fn the_right_side_follows_the_explorer() {
+    let (dir, db) = scratch("sidebar");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE VIEW lucky AS SELECT name AS who FROM customer WHERE phone IS NOT NULL").unwrap();
+    run(&dir, &db, &["--selftest", "sidebar"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Search: a value alone, then a number, then IS NULL.
+#[test]
+fn search_finds_rows() {
+    let (dir, db) = scratch("search");
+    run(&dir, &db, &["--select", "customer", "--tab", "3", "--selftest", "search"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Insert: a row typed into the form and Go.
+#[test]
+fn insert_adds_a_row() {
+    let (dir, db) = scratch("insert");
+    run(&dir, &db, &["--select", "customer", "--tab", "4", "--selftest", "insert"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM customer WHERE name = 'Ploy' AND phone = '099'"), 1);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Browse's paging: the buttons under the table, and the rows a page.
+#[test]
+fn browse_pages_through_a_table() {
+    let (dir, db) = scratch("paging");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE sale (id INTEGER PRIMARY KEY, qty INTEGER); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60) INSERT INTO sale SELECT i, i * 2 FROM n;").unwrap();
+    run(&dir, &db, &["--select", "sale", "--selftest", "paging"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Operations: copy with rows, rename, check, empty (No, then Yes), delete.
+#[test]
+fn operations_copy_rename_empty_and_delete() {
+    let (dir, db) = scratch("operations");
+    run(&dir, &db, &["--select", "customer", "--tab", "7", "--selftest", "operations"]);
+    assert_eq!(tables(&db), ["customer2"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM customer2"), 3);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Export (CSV, SQL) and Import (a CSV, a SQL file) on a table's tabs.
+#[test]
+fn a_table_exported_and_imported() {
+    let (dir, db) = scratch("export-import");
+    let (csv, sql, csv_in, sql_in) = (dir.join("out.csv"), dir.join("out.sql"), dir.join("new.csv"), dir.join("in.sql"));
+    std::fs::write(&csv_in, "name,phone\nPloy,09\nDao,\n").unwrap();
+    std::fs::write(&sql_in, "CREATE TABLE extra (x INTEGER); INSERT INTO extra VALUES (7);").unwrap();
+    run_answering(&dir, &db, &["--select", "customer", "--tab", "5", "--selftest", "export_import"], &[&csv, &sql, &csv_in, &sql_in]);
+    let out = std::fs::read_to_string(&csv).unwrap();
+    // A BOM first, so Excel reads Thai as UTF-8.
+    assert!(out.trim_start_matches(char::from_u32(0xFEFF).unwrap()).starts_with("id,name,phone"), "{out}");
+    assert!(out.contains("Narin"), "{out}");
+    let dump = std::fs::read_to_string(&sql).unwrap();
+    assert!(dump.contains("CREATE TABLE") && dump.contains("Narin"), "{dump}");
+    assert_eq!(count(&db, "SELECT count(*) FROM customer"), 5);
+    assert_eq!(count(&db, "SELECT count(*) FROM customer WHERE name = 'Dao' AND phone IS NULL"), 1);
+    assert_eq!(count(&db, "SELECT x FROM extra"), 7);
+    // The SQL exported makes the table again, in a new file.
+    let again = dir.join("again.db");
+    rusqlite::Connection::open(&again).unwrap().execute_batch(&dump).unwrap();
+    assert_eq!(count(&again, "SELECT count(*) FROM customer"), 3);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A database's tabs: SQL, Structure, Export, Import, Check, and Encryption both ways.
+#[test]
+fn a_databases_tabs_and_its_encryption() {
+    let (dir, db) = scratch("database");
+    let (all, sql_in) = (dir.join("all.sql"), dir.join("in.sql"));
+    std::fs::write(&sql_in, "CREATE TABLE extra (x INTEGER); INSERT INTO extra VALUES (7);").unwrap();
+    run_answering(&dir, &db, &["--select", ".", "--selftest", "database"], &[&all, &sql_in]);
+    let dump = std::fs::read_to_string(&all).unwrap();
+    assert!(dump.contains("note") && dump.contains("customer"), "{dump}");
+    // Plain again after Remove Encryption, everything in it.
+    assert_eq!(tables(&db), ["customer", "extra", "note"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM customer"), 3);
     assert_eq!(sqlite_says(&db), "ok");
     let _ = std::fs::remove_dir_all(dir);
 }

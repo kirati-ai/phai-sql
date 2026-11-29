@@ -3329,7 +3329,27 @@ Only phpMyAdmin's layout and features were followed; its code (GPL) was not read
   type, default, nulls, primary key, auto number; the SQL it would run shown as it is typed;
   Save - asked first when the table must be made anew; Drop Column, asked first) and **Values**
   (its values, the most frequent first, up to 1000). A view's field is shown greyed.
-- Search has a line saying what it does (an operator and a value a column; rows matching all).
+- Search: a value typed alone is enough - a text column finds rows containing it (LIKE %...%), a
+  number column rows equal to it (=), the operator filled in for it; a line above says so.
+
+### Every tab tested through the real window (phai-dbstudio/tests/windows.rs, 15 tests)
+
+The owner: test everything, without being told. Each test starts the program on a scratch file,
+drives it by messages (no mouse, no keyboard, nothing taking the foreground), answers its
+questions Yes or No as a person does, and then SQLite checks the file (integrity_check):
+the field's Change (rename; a default, which makes the table anew - No, then Yes), Drop Column
+(No, then Yes), Values; the explorer clicked - table, field, field, database, view, table - and
+the right side following each; Search (a value alone, a number, IS NULL, Clear); Insert; paging
+(next / last / previous / first greyed where they should be, 50 rows a page); Operations (copy
+with rows, rename, check, empty No then Yes, delete); Export CSV and SQL (the SQL makes the table
+again in a new file), Import a CSV and a SQL file; the database's SQL, Structure, Export, Import,
+Check, and Encryption (keys not the same refused; encrypted - the key opens it, nothing else
+does; Remove Encryption No, then Yes). What Phai Studio got for it (phai-studio 23c2f9f): in
+quiet mode a message box is never activated, and file dialogs take their answers from
+PHAI_FILE_ANSWERS. The tests run one program at a time; the crates under phai-dbstudio build
+optimised even in a debug build (PBKDF2's 256,000 rounds took minutes unoptimised).
+Not driven by a window test: a server connection's Users tab (accounts.rs tests it against
+phai-dbserver), the Table Designer's every field, the right-click menu.
 - The icon: 16-48 px drawn on their own (simplified, sharpened), the .ico holds 15 sizes, and
   phai-ui picks the one for the window's DPI (phai-studio e45178c), so the taskbar's is sharp.
 - **A view chosen**: the same tabs; Insert, Import, rename, copy and empty greyed with why; its

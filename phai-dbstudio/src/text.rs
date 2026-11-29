@@ -285,7 +285,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Field {0}: Change Structure to change it", "ฟิลด์ {0}: กด แก้โครงสร้าง เพื่อแก้ไข"),
     ("New Table", "ตารางใหม่"),
     ("SQL Query", "คำสั่ง SQL"),
-    ("Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown.", "คลิกช่องตัวดำเนินการของคอลัมน์แล้วเลือก พิมพ์ค่า แล้วกด ค้นหา: จะแสดงแถวที่ตรงกับทุกคอลัมน์ที่ให้ไว้"),
+    ("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL.", "พิมพ์ค่าข้างคอลัมน์ แล้วกด ค้นหา: ข้อความ หาแถวที่มีคำนั้น ตัวเลข หาแถวที่เท่ากัน ช่องตัวดำเนินการมี > < BETWEEN IS NULL ให้เลือก"),
     ("Change", "แก้ไข"),
     ("Values", "ค่าในคอลัมน์"),
     ("None", "ไม่มี"),

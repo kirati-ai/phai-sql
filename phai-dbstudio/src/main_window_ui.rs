@@ -83,7 +83,7 @@ pub const TEXTS: &[&str] = &[
     "On update",
     "Go",
     "Result",
-    "Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown.",
+    "Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL.",
     "Column",
     "Operator",
     "Value",
@@ -1021,7 +1021,7 @@ impl MainWindowUi {
         phai_ui::props::header_back_color(sql_results, "#fbeeee");
         win::show(sql_results, false);
         layout.add(sql_results, Item { bounds: Rect::new(284, 250, 716, 310), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
-        let search_intro = win::label(hwnd, t("Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown."), CONTROL_SEARCH_INTRO, font);
+        let search_intro = win::label(hwnd, t("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."), CONTROL_SEARCH_INTRO, font);
         win::set_css(search_intro, "muted", "search_intro");
         win::show(search_intro, false);
         layout.add(search_intro, Item { bounds: Rect::new(284, 74, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
@@ -1730,7 +1730,7 @@ impl MainWindowUi {
         win::set_text(self.fkeys_label, t("Foreign keys"));
         win::set_text(self.run_sql, t("Go"));
         win::set_text(self.sql_result, t(""));
-        win::set_text(self.search_intro, t("Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown."));
+        win::set_text(self.search_intro, t("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."));
         win::set_text(self.run_search, t("Search"));
         win::set_text(self.clear_search, t("Clear"));
         win::set_text(self.search_result, t(""));

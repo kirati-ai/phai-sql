@@ -17,6 +17,13 @@ pub struct Condition<'a> {
 
 /// The SELECT of `table` with the conditions given, at most `limit` rows, and its parameters.
 /// An operator left empty means the column takes no part; one not in the list is an error.
+/// The operator a value typed without one gets: a number column's equals it, any other column's
+/// contains it - so typing a value is enough.
+pub fn default_operator(ty: &str) -> &'static str {
+    let t = ty.to_ascii_uppercase();
+    if ["INT", "REAL", "FLOA", "DOUB", "NUM", "DEC", "SERIAL", "BIT"].iter().any(|x| t.contains(x)) { "=" } else { "LIKE %...%" }
+}
+
 pub fn sql(c: &Connection, db: &str, table: &str, conditions: &[Condition], limit: usize) -> Result<(String, Vec<Option<String>>), String> {
     let mut params: Vec<Option<String>> = Vec::new();
     let mark = |v: &str, params: &mut Vec<Option<String>>| {
@@ -69,6 +76,14 @@ mod tests {
 
     fn cond<'a>(column: &'a str, operator: &'a str, value: &'a str) -> Condition<'a> {
         Condition { column, operator, value }
+    }
+
+    #[test]
+    fn a_value_alone_gets_an_operator() {
+        assert_eq!(default_operator("INTEGER"), "=");
+        assert_eq!(default_operator("decimal(10,2)"), "=");
+        assert_eq!(default_operator("TEXT"), "LIKE %...%");
+        assert_eq!(default_operator("varchar(40)"), "LIKE %...%");
     }
 
     #[test]

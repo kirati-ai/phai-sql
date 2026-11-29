@@ -1189,11 +1189,20 @@ impl MainWindowEvents for MainWindow {
         }
     }
 
-    fn search_form_changed(&mut self, _ui: &MainWindowUi) {}
+    /// A value typed beside a column with no operator: the operator it means put in, so the row
+    /// counts (see search::default_operator).
+    fn search_form_changed(&mut self, ui: &MainWindowUi) {
+        for (r, row) in ui.search_form.rows().iter().enumerate() {
+            if row[2].trim().is_empty() && !row[3].trim().is_empty() {
+                ui.search_form.set_cell(r, 2, crate::search::default_operator(&row[1]));
+            }
+        }
+    }
 
     /// Search: the rows that match every condition given, at most 1000.
     fn run_search_clicked(&mut self, ui: &MainWindowUi) {
         let Some(s) = self.need_table(ui.search_result) else { return };
+        self.search_form_changed(ui);
         let rows = ui.search_form.rows();
         let conds: Vec<crate::search::Condition> = rows.iter().map(|r| crate::search::Condition { column: &r[0], operator: &r[2], value: &r[3] }).collect();
         let c = &self.connections[s.i];

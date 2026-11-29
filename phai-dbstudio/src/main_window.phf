@@ -390,7 +390,7 @@ page = 2
 [[control]]
 kind = "label"
 id = "search_intro"
-text = "Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown."
+text = "Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."
 bounds = [284, 74, 716, 20]
 anchor = "left top right"
 class = "muted"

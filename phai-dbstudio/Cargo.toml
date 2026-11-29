@@ -41,3 +41,9 @@ opt-level = "s"
 lto = "thin"
 panic = "abort"
 strip = true
+
+# The engine and the crates under it built optimised even in a debug build: SQLCipher 4's key
+# derivation (PBKDF2, 256,000 rounds) took minutes unoptimised, and a window test waiting on it
+# timed out. Phai Database Studio's own code stays a debug build.
+[profile.dev.package."*"]
+opt-level = 2
