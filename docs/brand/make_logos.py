@@ -194,6 +194,54 @@ def sql_mark_png(px):
     return im.resize((px, px), Image.LANCZOS)
 
 
+def studio_icon_small(px):
+    """The program's icon for 16-48 pixels: the same tile and bamboo cylinder, simpler - two bold
+    joints, a larger leaf, no stem; the table only from 30 pixels - drawn on a grid of `px`
+    (8 times over, then scaled down), so its edges fall on whole pixels."""
+    k = 8
+    s = k * px / 32  # drawn on a 32-unit square
+    im = Image.new("RGBA", (k * px, k * px), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0.5 * s, 0.5 * s, 31.5 * s, 31.5 * s), radius=7 * s, fill=RED)
+    cx, top, bottom, rx, ry = 14, 12, 26, 9, 3
+    d.rectangle(((cx - rx) * s, top * s, (cx + rx) * s, bottom * s), fill=WHITE)
+    d.ellipse(((cx - rx) * s, (bottom - ry) * s, (cx + rx) * s, (bottom + ry) * s), fill=WHITE)
+    for y in (top + 4.7, top + 9.4):
+        d.arc(((cx - rx) * s, (y - ry) * s, (cx + rx) * s, (y + ry) * s), 0, 180, fill="#e58f99", width=max(1, round(1.4 * s)))
+    d.ellipse(((cx - rx) * s, (top - ry) * s, (cx + rx) * s, (top + ry) * s), fill="#fde3e6")
+    draw_leaf(d, s, 15.5, 9.5, 12, -40, 4.2, "#9fe36f")
+    if px >= 30:
+        gx, gy, gw, gh = 19.5, 18.5, 10.5, 8.5
+        d.rounded_rectangle((gx * s, gy * s, (gx + gw) * s, (gy + gh) * s), radius=1.5 * s, fill=WHITE, outline=RED_DARK, width=round(1.1 * s))
+        d.rectangle((gx * s, gy * s, (gx + gw) * s, (gy + 2.8) * s), fill=RED_DARK)
+        d.line(((gx + gw / 2) * s, (gy + 2.8) * s, (gx + gw / 2) * s, (gy + gh) * s), fill=RED_DARK, width=round(0.9 * s))
+        d.line((gx * s, (gy + 5.6) * s, (gx + gw) * s, (gy + 5.6) * s), fill=RED_DARK, width=round(0.9 * s))
+    small = im.resize((px, px), Image.LANCZOS)
+    # A touch of sharpening: a scaled-down edge otherwise goes soft at 16 to 24 pixels.
+    from PIL import ImageFilter
+    return small.filter(ImageFilter.UnsharpMask(radius=0.6, percent=60, threshold=0))
+
+
+def write_ico(path, images):
+    """A .ico of `images`, each its own size, as PNG inside (Windows Vista and later read it),
+    so no size is scaled from another."""
+    import io
+    import struct
+    blobs = []
+    for im in images:
+        b = io.BytesIO()
+        im.save(b, format="PNG")
+        blobs.append((im.size[0], b.getvalue()))
+    head = struct.pack("<HHH", 0, 1, len(blobs))
+    offset = 6 + 16 * len(blobs)
+    entries = b""
+    for n, data in blobs:
+        entries += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(data), offset)
+        offset += len(data)
+    with open(path, "wb") as f:
+        f.write(head + entries + b"".join(d for _, d in blobs))
+
+
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -208,8 +256,13 @@ if __name__ == "__main__":
     write(os.path.join(brand, "phai-dbstudio-logo.svg"), studio_logo_svg())
     sql_mark_png(256).save(os.path.join(brand, "phai-sql-mark.png"))
     studio_icon_png(256).save(os.path.join(brand, "phai-dbstudio-icon.png"))
-    # The program's icon, every size Windows asks for.
-    big = studio_icon_png(256)
+    # The program's icon: every size Windows asks for at 100% to 250% (16 ... 256), each drawn at
+    # its own size - the small ones simpler and bolder, so they stay sharp on the taskbar.
+    sizes = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256]
+    images = [studio_icon_small(n) if n <= 48 else studio_icon_png(n) for n in sizes]
+    for n, im in zip(sizes, images):
+        if n in (16, 24, 32, 48):
+            im.save(os.path.join(brand, f"phai-dbstudio-icon-{n}.png"))
     ico = os.path.join(ROOT, "phai-dbstudio", "phai-dbstudio.ico")
-    big.save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    write_ico(ico, images)
     print("written")

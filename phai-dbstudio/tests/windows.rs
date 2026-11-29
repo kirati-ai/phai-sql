@@ -64,6 +64,21 @@ fn the_query_window_runs_what_is_typed() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A field chosen in the explorer: its Change tab renames it, and Save keeps the rows.
+#[test]
+fn a_fields_change_tab_renames_it() {
+    let (dir, db) = scratch("field");
+    run(&dir, &db, &["--select", "customer.phone", "--selftest", "field"]);
+    let c = rusqlite::Connection::open(&db).unwrap();
+    let cols: Vec<String> = c.prepare("SELECT name FROM pragma_table_info('customer')").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(cols, ["id", "name", "mobile"]);
+    let phones: Vec<Option<String>> = c.prepare("SELECT mobile FROM customer ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(phones, [Some("1".to_string()), Some("2".to_string()), None]);
+    drop(c);
+    assert_eq!(sqlite_says(&db), "ok");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Key Slots: a plain file put under key slots by its first person, the recovery key kept, a
 /// second person added - then each password, and the recovery key, open the file; nothing else
 /// does.

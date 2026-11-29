@@ -126,3 +126,9 @@ tree:selected { background: var(--accent-tint); color: var(--accent-pressed); }
 label.pane-title { background: #fbeeee; color: var(--text); font-weight: bold; }
 label.pane-info  { background: #fbeeee; color: var(--muted); }
 tree             { background: #fffbfb; }
+
+/* Phai Database Studio: the paging buttons in Browse, red - pale when there is no page that way. */
+button.pager          { background: var(--accent); border-color: var(--accent); color: #ffffff; border-radius: 6px; font-weight: bold; }
+button.pager:hover    { background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff; }
+button.pager:pressed  { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #ffffff; }
+button.pager:disabled { background: #f6d2d6; border-color: #f6d2d6; color: #ffffff; }

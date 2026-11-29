@@ -38,6 +38,7 @@ use phai_ui::prelude::*;
 
 /// The tabs, in the form's order.
 const BROWSE: usize = 0;
+#[allow(dead_code)]
 const STRUCTURE: usize = 1;
 const SQL_TAB: usize = 2;
 
@@ -86,6 +87,8 @@ pub struct MainWindow {
     nodes: Vec<(isize, Item)>,
     /// The table on the right; `None` when a database (or nothing) is chosen.
     shown: Option<Shown>,
+    /// The field the Change tab shows, by name (a field chosen in the explorer).
+    field: Option<String>,
     /// The accounts the Users tab lists (a server's), in its order.
     accounts: Vec<crate::accounts::Account>,
     /// The key slots the Users tab lists (a file's), by name.
@@ -257,20 +260,12 @@ impl MainWindow {
     /// The right pane for what the explorer has chosen: a table's tabs, or a database's tables.
     fn show_chosen(&mut self, ui: &MainWindowUi) {
         let chosen = self.chosen(ui);
-        // A field chosen, as phpMyAdmin's tree opens a column: its table's Structure, its row
-        // chosen there (the table read only when it is another).
+        // A field chosen, as phpMyAdmin's tree opens a column: the column's own tabs - its change
+        // form, and the values it holds.
         if let Some(Item::Field(i, db, table, view)) = chosen.clone() {
-            if !self.shown.as_ref().is_some_and(|s| s.i == i && s.db == db && s.table == table) {
-                self.clear_details(ui);
-                self.show_table(ui, i, db, table, view);
-            }
-            let field = ui.explorer.selected_text().unwrap_or_default();
-            let name = field.split("  ").next().unwrap_or("").to_string();
-            if let Some(row) = self.shown.as_ref().and_then(|s| s.def.columns.iter().position(|c| c.name == name)) {
-                ui.detail_tabs.select_tab(STRUCTURE);
-                ui.fields.select_row(row);
-                ui.status.set_part_text(0, &tf("Field {0}: Change Structure to change it", &[&name]));
-            }
+            let text = ui.explorer.selected_text().unwrap_or_default();
+            let name = text.split("  ").next().unwrap_or("").to_string();
+            self.show_field(ui, i, db, table, view, &name);
             return;
         }
         self.clear_details(ui);
@@ -327,6 +322,7 @@ impl MainWindow {
         self.show_users(ui, i);
         self.show_encryption(ui, i);
         ui.show_tabs_detail_tabs(false);
+        ui.show_tabs_field_tabs(false);
         ui.show_tabs_db_tabs(true);
     }
 
@@ -439,7 +435,9 @@ impl MainWindow {
         let kind = if view { t("view") } else { t("table") };
         ui.details_title.set_text(&format!("{table}  ({kind})"));
         ui.show_tabs_db_tabs(false);
+        ui.show_tabs_field_tabs(false);
         ui.show_tabs_detail_tabs(true);
+        self.field = None;
         // Structure.
         let yes = |b: bool| if b { t("Yes") } else { t("No") }.to_string();
         let fields: Vec<Vec<String>> = def
@@ -502,6 +500,75 @@ impl MainWindow {
         self.shown = Some(Shown { i, db, table, view, def });
         self.page = 0;
         self.show_page(ui);
+    }
+
+    /// A field's tabs: its table read when it is another one, then the field's change form filled
+    /// and its values counted.
+    fn show_field(&mut self, ui: &MainWindowUi, i: usize, db: String, table: String, view: bool, name: &str) {
+        if !self.shown.as_ref().is_some_and(|s| s.i == i && s.db == db && s.table == table) {
+            self.clear_details(ui);
+            self.show_table(ui, i, db.clone(), table.clone(), view);
+        }
+        let Some(s) = self.shown.clone() else { return };
+        let Some(col) = s.def.columns.iter().find(|c| c.name == name).cloned() else { return };
+        self.field = Some(name.to_string());
+        let c = &self.connections[i];
+        ui.details_title.set_text(&format!("{table}.{name}  ({})", t("field")));
+        // The form, as the column is now.
+        ui.fc_name.set_text(&col.name);
+        ui.fc_type.items_clear();
+        let mut types: Vec<String> = phai_data::schema::types_for(c.kind).iter().map(|x| x.to_string()).collect();
+        if !types.iter().any(|x| x.eq_ignore_ascii_case(&col.ty)) {
+            types.insert(0, col.ty.clone());
+        }
+        for x in &types {
+            ui.fc_type.items_add(x);
+        }
+        ui.fc_type.set_selected_index(types.iter().position(|x| x.eq_ignore_ascii_case(&col.ty)));
+        ui.fc_default.set_text(&col.default);
+        ui.fc_null.set_checked(col.nullable);
+        ui.fc_pk.set_checked(col.pk);
+        ui.fc_auto.set_checked(col.auto);
+        for w in [ui.fc_name.hwnd(), ui.fc_type.hwnd(), ui.fc_default.hwnd(), ui.fc_null.hwnd(), ui.fc_pk.hwnd(), ui.fc_auto.hwnd(), ui.fc_drop.hwnd()] {
+            win_enable(w, !view);
+        }
+        ui.fc_result.set_text(if view { t("A view's fields come from its query: change it on the view's SQL tab") } else { "" });
+        // Its values, the most frequent first.
+        let q = c.q(name);
+        let sql = format!("SELECT {q}, count(*) FROM {} GROUP BY {q} ORDER BY count(*) DESC LIMIT 1000", c.table_ref(&s.db, &s.table));
+        match c.query(Some(&s.db), &sql) {
+            Ok(g) => ui.fc_values.fill(&g.rows),
+            Err(e) => ui.fc_result.set_text(&e),
+        }
+        ui.show_tabs_detail_tabs(false);
+        ui.show_tabs_db_tabs(false);
+        ui.show_tabs_field_tabs(true);
+        self.field_form_changed(ui);
+    }
+
+    /// The table's design as the Change form says the field should be.
+    fn field_design(&self, ui: &MainWindowUi) -> Option<(Shown, TableDef)> {
+        let s = self.shown.clone()?;
+        let name = self.field.clone()?;
+        let mut d = s.def.clone();
+        let col = d.columns.iter_mut().find(|c| c.name == name)?;
+        col.name = ui.fc_name.text().trim().to_string();
+        col.ty = ui.fc_type.selected_item().unwrap_or_else(|| col.ty.clone());
+        col.default = ui.fc_default.text().trim().to_string();
+        col.nullable = ui.fc_null.checked();
+        col.pk = ui.fc_pk.checked();
+        col.auto = ui.fc_auto.checked();
+        Some((s, d))
+    }
+
+    /// The explorer read again and field `name` of `table` chosen.
+    fn select_field(&mut self, ui: &MainWindowUi, i: usize, db: &str, table: &str, name: &str) {
+        self.shown = None;
+        self.fill(ui, Some(&Item::Table(i, db.to_string(), table.to_string(), false)));
+        let node = self.nodes.iter().find(|(h, it)| matches!(it, Item::Field(ci, cdb, ct, _) if *ci == i && cdb == db && ct == table) && ui.explorer.node_text(Node(*h)).split("  ").next() == Some(name)).map(|(h, _)| Node(*h));
+        if let Some(n) = node {
+            ui.explorer.select(n);
+        }
     }
 
     fn last_page(&self) -> usize {
@@ -922,6 +989,66 @@ impl MainWindowEvents for MainWindow {
 
     fn db_page_changed(&mut self, _ui: &MainWindowUi) {}
 
+    fn field_page_changed(&mut self, _ui: &MainWindowUi) {}
+
+    /// The Change form edited: the SQL it would run, shown under it.
+    fn field_form_changed(&mut self, ui: &MainWindowUi) {
+        let Some((s, d)) = self.field_design(ui) else { return };
+        let c = &self.connections[s.i];
+        let script = if d.columns.iter().any(|x| x.name.is_empty()) { Vec::new() } else { c.design_script(&s.db, Some(&s.def), &d) };
+        let text = if script.is_empty() { format!("-- {}", t("No changes")) } else { script.iter().map(|x| format!("{x};")).collect::<Vec<_>>().join("\n\n") };
+        ui.fc_sql.set_text(&text.replace('\n', "\r\n"));
+        ui.fc_save.set_enabled(!script.is_empty() && !s.view);
+    }
+
+    /// Save: the column changed - ALTER TABLE where the database can, the table made anew (its
+    /// rows kept) where a file's can't.
+    fn field_save_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((s, d)) = self.field_design(ui) else { return };
+        let c = self.connections[s.i].clone();
+        let script = c.design_script(&s.db, Some(&s.def), &d);
+        if script.is_empty() {
+            return;
+        }
+        if script.iter().any(|x| x.starts_with("CREATE TABLE \"_phai_new_")) && !ui.confirm(t("This change makes the table anew and copies its rows into it. Save?")) {
+            return;
+        }
+        let new_name = ui.fc_name.text().trim().to_string();
+        match c.query(Some(&s.db), &(script.join(";\n") + ";")) {
+            Ok(_) => {
+                self.select_field(ui, s.i, &s.db, &s.table, &new_name);
+                ui.fc_result.set_text(&tf("Saved {0}", &[&new_name]));
+            }
+            Err(e) => ui.fc_result.set_text(&tf("Not saved: {0}", &[&e])),
+        }
+    }
+
+    /// Drop Column: the column gone, with its rows' values and the indexes on it.
+    fn field_drop_clicked(&mut self, ui: &MainWindowUi) {
+        let (Some(s), Some(name)) = (self.shown.clone(), self.field.clone()) else { return };
+        if s.def.columns.len() < 2 {
+            ui.fc_result.set_text(t("A table keeps at least one column"));
+            return;
+        }
+        if !ui.confirm(&tf("Drop the column {0} and every value in it? This cannot be undone.", &[&name])) {
+            return;
+        }
+        let c = self.connections[s.i].clone();
+        let mut d = s.def.clone();
+        d.columns.retain(|x| x.name != name);
+        d.indexes.retain(|ix| !ix.columns.iter().any(|x| x == &name));
+        d.fkeys.retain(|f| !f.columns.iter().any(|x| x == &name));
+        let script = c.design_script(&s.db, Some(&s.def), &d);
+        match c.query(Some(&s.db), &(script.join(";\n") + ";")) {
+            Ok(_) => {
+                self.shown = None;
+                self.fill(ui, Some(&Item::Table(s.i, s.db.clone(), s.table.clone(), s.view)));
+                ui.status.set_part_text(0, &tf("Dropped {0}", &[&name]));
+            }
+            Err(e) => ui.fc_result.set_text(&tf("Not done: {0}", &[&e])),
+        }
+    }
+
     /// Add User: a server account (UserDialog) - or, for a file, a person's key slot.
     fn add_user_clicked(&mut self, ui: &MainWindowUi) {
         let Some((i, db)) = self.place(ui) else { return };
@@ -1334,4 +1461,9 @@ impl MainWindowEvents for MainWindow {
             Err(e) => ui.operations_result.set_text(&tf("Error: {0}", &[&e])),
         }
     }
+}
+
+/// A control greyed or not, whatever its kind.
+fn win_enable(h: windows::Win32::Foundation::HWND, on: bool) {
+    phai_ui::win::enable(h, on);
 }

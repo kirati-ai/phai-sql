@@ -10,6 +10,7 @@
 //! - `designer` (`--new-table`): a table named, a column added and named, Save, Close.
 //! - `rows` (`--rows customer`): a cell changed and Save; a row added, filled, Save; Close.
 //! - `query` (`--query ...`): the result read; new SQL typed and Query > Run; the result read.
+//! - `field` (`--select customer.phone`): the field's Change tab - renamed to mobile, Save.
 //! - `keys` (`--keys`): Set Up Key Slots, a person typed, the recovery key kept (written to the
 //!   `--selftest-out` file), the slots listed; a second person added; Close.
 
@@ -34,6 +35,7 @@ pub fn start() {
             "rows" => rows(),
             "query" => query(),
             "keys" => keys(out.as_deref()),
+            "field" => field(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -237,4 +239,17 @@ fn keys(out: Option<&str>) -> Result<(), String> {
     wait_until("three slots listed", || (phai_ui::ctl::ListView(slots).items_count() == 3).then_some(()))?;
     click(w, "close")?;
     gone("Key Slots")
+}
+
+fn field() -> Result<(), String> {
+    let w = window("Phai Database Studio")?;
+    wait_until("the field's form", || ctl(w, "fc_name").ok().map(win::text_of).filter(|s| s == "phone"))?;
+    type_into(w, "fc_name", "mobile")?;
+    let sql = ctl(w, "fc_sql")?;
+    wait_until("the SQL to rename it", || Some(win::text_of(sql)).filter(|s| s.contains("mobile")))?;
+    click(w, "fc_save")?;
+    let result = ctl(w, "fc_result")?;
+    wait_until("Saved mobile", || Some(win::text_of(result)).filter(|s| s.contains("mobile"))).map_err(|e| format!("{e} (it says \"{}\")", win::text_of(result)))?;
+    wait_until("the form on the renamed field", || ctl(w, "fc_name").ok().map(win::text_of).filter(|s| s == "mobile"))?;
+    Ok(())
 }

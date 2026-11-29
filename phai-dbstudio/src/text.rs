@@ -285,6 +285,19 @@ pub static THAI: &[(&str, &str)] = &[
     ("Field {0}: Change Structure to change it", "ฟิลด์ {0}: กด แก้โครงสร้าง เพื่อแก้ไข"),
     ("New Table", "ตารางใหม่"),
     ("SQL Query", "คำสั่ง SQL"),
+    ("Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown.", "คลิกช่องตัวดำเนินการของคอลัมน์แล้วเลือก พิมพ์ค่า แล้วกด ค้นหา: จะแสดงแถวที่ตรงกับทุกคอลัมน์ที่ให้ไว้"),
+    ("Change", "แก้ไข"),
+    ("Values", "ค่าในคอลัมน์"),
+    ("None", "ไม่มี"),
+    ("Allow nulls (NULL)", "ว่างได้ (NULL)"),
+    ("Auto number (AUTO_INCREMENT)", "เลขอัตโนมัติ (AUTO_INCREMENT)"),
+    ("Drop Column...", "ลบคอลัมน์..."),
+    ("The SQL it runs", "SQL ที่จะรัน"),
+    ("field", "ฟิลด์"),
+    ("A view's fields come from its query: change it on the view's SQL tab", "ฟิลด์ของวิวมาจากคิวรีของมัน: แก้ได้ที่แท็บ SQL ของวิว"),
+    ("A table keeps at least one column", "ตารางต้องมีอย่างน้อยหนึ่งคอลัมน์"),
+    ("Drop the column {0} and every value in it? This cannot be undone.", "ลบคอลัมน์ {0} และทุกค่าในคอลัมน์นี้? ย้อนกลับไม่ได้"),
+    ("Dropped {0}", "ลบ {0} แล้ว"),
 ];
 
 /// Names, the same in Thai.

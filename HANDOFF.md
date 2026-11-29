@@ -3318,15 +3318,20 @@ Only phpMyAdmin's layout and features were followed; its code (GPL) was not read
   the primary key's). Right-click: Browse, Edit Rows, New Query, Design / New / Delete Table, Run
   SQL File, Export as SQL, Key Slots, Refresh, Remove Connection (the node under the pointer is
   chosen first).
-- **A table chosen** - tabs as phpMyAdmin's: Browse (a paging bar on top: first / previous /
-  rows a-b of n, page p of q / next / last, rows per page 25-1000, a filter on the page),
+- **A table chosen** - tabs as phpMyAdmin's: Browse (a filter on the page on top; under the table, red paging buttons first / previous /
+  rows a-b of n, page p of q / next / last, and rows per page 25-1000),
   Structure (fields, indexes, foreign keys, Change Structure), SQL (starts
   `SELECT * FROM t WHERE 1`), Search (an operator and a value a column, every value a parameter),
   Insert (a value a column, Null ticks, "then insert another"), Export (SQL or CSV), Import (a CSV
   in one transaction, or a SQL file), Operations (rename, copy with or without rows, check,
   optimize, empty, delete).
-- **A field chosen**: its table's Structure, its row chosen (phpMyAdmin opens a column's change
-  form; here Change Structure is one click away).
+- **A field chosen** - the column's own tabs, as phpMyAdmin opens a column: **Change** (name,
+  type, default, nulls, primary key, auto number; the SQL it would run shown as it is typed;
+  Save - asked first when the table must be made anew; Drop Column, asked first) and **Values**
+  (its values, the most frequent first, up to 1000). A view's field is shown greyed.
+- Search has a line saying what it does (an operator and a value a column; rows matching all).
+- The icon: 16-48 px drawn on their own (simplified, sharpened), the .ico holds 15 sizes, and
+  phai-ui picks the one for the window's DPI (phai-studio e45178c), so the taskbar's is sharp.
 - **A view chosen**: the same tabs; Insert, Import, rename, copy and empty greyed with why; its
   SQL tab holds `DROP VIEW ...; CREATE VIEW ...` to change it (MySQL: CREATE OR REPLACE).
 - **A database chosen** - the database's own tabs, in the same place: Structure (its tables:

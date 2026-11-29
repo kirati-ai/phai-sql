@@ -189,72 +189,9 @@ tabs = ["Browse", "Structure", "SQL", "Search", "Insert", "Export", "Import", "O
 on_change = "detail_page_changed"
 
 [[control]]
-kind = "button"
-id = "first_page"
-text = "«"
-bounds = [284, 72, 34, 25]
-anchor = "left top"
-tooltip = "First page"
-on_click = "first_page_clicked"
-page = 0
-
-[[control]]
-kind = "button"
-id = "prev_page"
-text = "‹"
-bounds = [322, 72, 34, 25]
-anchor = "left top"
-tooltip = "Previous page"
-on_click = "prev_page_clicked"
-page = 0
-
-[[control]]
-kind = "label"
-id = "page_info"
-bounds = [364, 75, 250, 20]
-anchor = "left top"
-page = 0
-
-[[control]]
-kind = "button"
-id = "next_page"
-text = "›"
-bounds = [618, 72, 34, 25]
-anchor = "left top"
-tooltip = "Next page"
-on_click = "next_page_clicked"
-page = 0
-
-[[control]]
-kind = "button"
-id = "last_page"
-text = "»"
-bounds = [656, 72, 34, 25]
-anchor = "left top"
-tooltip = "Last page"
-on_click = "last_page_clicked"
-page = 0
-
-[[control]]
-kind = "label"
-id = "page_size_label"
-text = "Rows per page"
-bounds = [704, 75, 100, 20]
-class = "muted"
-page = 0
-
-[[control]]
-kind = "combo"
-id = "page_size"
-bounds = [808, 72, 64, 23]
-items = ["25", "50", "100", "250", "500", "1000"]
-on_change = "page_size_changed"
-page = 0
-
-[[control]]
 kind = "edit"
 id = "filter"
-bounds = [882, 72, 118, 23]
+bounds = [284, 72, 716, 23]
 anchor = "left top right"
 placeholder = "Filter rows on this page"
 on_change = "filter_changed"
@@ -264,7 +201,7 @@ page = 0
 kind = "grid"
 id = "browse"
 columns = [["", 100]]
-bounds = [284, 104, 716, 456]
+bounds = [284, 102, 716, 422]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false
@@ -272,6 +209,76 @@ header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
 read_only = true
 context_menu = "browse_menu"
+page = 0
+
+[[control]]
+kind = "button"
+id = "first_page"
+text = "«"
+bounds = [284, 530, 34, 25]
+anchor = "left bottom"
+tooltip = "First page"
+on_click = "first_page_clicked"
+class = "pager"
+page = 0
+
+[[control]]
+kind = "button"
+id = "prev_page"
+text = "‹"
+bounds = [322, 530, 34, 25]
+anchor = "left bottom"
+tooltip = "Previous page"
+on_click = "prev_page_clicked"
+class = "pager"
+page = 0
+
+[[control]]
+kind = "label"
+id = "page_info"
+bounds = [364, 533, 250, 20]
+anchor = "left bottom"
+page = 0
+
+[[control]]
+kind = "button"
+id = "next_page"
+text = "›"
+bounds = [618, 530, 34, 25]
+anchor = "left bottom"
+tooltip = "Next page"
+on_click = "next_page_clicked"
+class = "pager"
+page = 0
+
+[[control]]
+kind = "button"
+id = "last_page"
+text = "»"
+bounds = [656, 530, 34, 25]
+anchor = "left bottom"
+tooltip = "Last page"
+on_click = "last_page_clicked"
+class = "pager"
+page = 0
+
+[[control]]
+kind = "label"
+id = "page_size_label"
+text = "Rows per page"
+bounds = [820, 533, 106, 20]
+class = "muted"
+anchor = "right bottom"
+text_align = "right"
+page = 0
+
+[[control]]
+kind = "combo"
+id = "page_size"
+bounds = [932, 530, 68, 23]
+items = ["25", "50", "100", "250", "500", "1000"]
+anchor = "right bottom"
+on_change = "page_size_changed"
 page = 0
 
 [[control]]
@@ -381,10 +388,19 @@ read_only = true
 page = 2
 
 [[control]]
+kind = "label"
+id = "search_intro"
+text = "Click a column's Operator and choose one, type its Value, then Search: the rows that match every column given are shown."
+bounds = [284, 74, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 3
+
+[[control]]
 kind = "grid"
 id = "search_form"
 columns = [["Column", 180], ["Type", 120], ["Operator", 130], ["Value", 260]]
-bounds = [284, 72, 716, 200]
+bounds = [284, 98, 716, 180]
 anchor = "left top right"
 allow_add_rows = false
 allow_delete_rows = false
@@ -399,7 +415,7 @@ page = 3
 kind = "button"
 id = "run_search"
 text = "Search"
-bounds = [284, 278, 75, 25]
+bounds = [284, 284, 75, 25]
 class = "primary"
 anchor = "left top"
 on_click = "run_search_clicked"
@@ -409,7 +425,7 @@ page = 3
 kind = "button"
 id = "clear_search"
 text = "Clear"
-bounds = [364, 278, 75, 25]
+bounds = [364, 284, 75, 25]
 anchor = "left top"
 on_click = "clear_search_clicked"
 page = 3
@@ -417,7 +433,7 @@ page = 3
 [[control]]
 kind = "label"
 id = "search_result"
-bounds = [448, 281, 552, 20]
+bounds = [448, 287, 552, 20]
 anchor = "left top right"
 class = "muted"
 page = 3
@@ -426,7 +442,7 @@ page = 3
 kind = "grid"
 id = "search_results"
 columns = [["", 100]]
-bounds = [284, 310, 716, 250]
+bounds = [284, 316, 716, 244]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false
@@ -985,3 +1001,151 @@ anchor = "left top right"
 class = "muted"
 page = 6
 page_of = "db_tabs"
+
+[[control]]
+kind = "tabs"
+id = "field_tabs"
+bounds = [284, 36, 716, 30]
+anchor = "left top right"
+tabs = ["Change", "Values"]
+visible = false
+on_change = "field_page_changed"
+
+[[control]]
+kind = "label"
+id = "fc_name_label"
+text = "Name"
+bounds = [296, 84, 130, 20]
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "edit"
+id = "fc_name"
+bounds = [434, 82, 300, 23]
+on_change = "field_form_changed"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "label"
+id = "fc_type_label"
+text = "Type"
+bounds = [296, 116, 130, 20]
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "combo"
+id = "fc_type"
+bounds = [434, 114, 300, 23]
+on_change = "field_form_changed"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "label"
+id = "fc_default_label"
+text = "Default"
+bounds = [296, 148, 130, 20]
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "edit"
+id = "fc_default"
+bounds = [434, 146, 300, 23]
+placeholder = "None"
+on_change = "field_form_changed"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "checkbox"
+id = "fc_null"
+text = "Allow nulls (NULL)"
+bounds = [434, 178, 300, 23]
+on_click = "field_form_changed"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "checkbox"
+id = "fc_pk"
+text = "Primary key"
+bounds = [434, 204, 300, 23]
+on_click = "field_form_changed"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "checkbox"
+id = "fc_auto"
+text = "Auto number (AUTO_INCREMENT)"
+bounds = [434, 230, 300, 23]
+on_click = "field_form_changed"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "button"
+id = "fc_save"
+text = "Save"
+bounds = [434, 266, 90, 25]
+class = "primary"
+anchor = "left top"
+on_click = "field_save_clicked"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "button"
+id = "fc_drop"
+text = "Drop Column..."
+bounds = [530, 266, 120, 25]
+anchor = "left top"
+on_click = "field_drop_clicked"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "label"
+id = "fc_result"
+bounds = [658, 269, 342, 20]
+anchor = "left top right"
+class = "muted"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "label"
+id = "fc_sql_label"
+text = "The SQL it runs"
+bounds = [296, 306, 300, 20]
+bold = true
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "textarea"
+id = "fc_sql"
+bounds = [284, 330, 716, 230]
+anchor = "all"
+read_only = true
+font_family = "Consolas"
+page = 0
+page_of = "field_tabs"
+
+[[control]]
+kind = "grid"
+id = "fc_values"
+columns = [["Value", 360], ["Rows", 100]]
+bounds = [284, 72, 716, 488]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+page = 1
+page_of = "field_tabs"
