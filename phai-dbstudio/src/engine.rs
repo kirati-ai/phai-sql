@@ -28,7 +28,7 @@ fn text(v: &Value) -> Option<String> {
     match v {
         Value::Null => None,
         Value::Integer(i) => Some(i.to_string()),
-        Value::Real(f) => Some(f.to_string()),
+        Value::Real(f) => Some(phai_sql::real_to_text(*f)),
         Value::Text(s) => Some(s.clone()),
         Value::Blob(b) => Some(format!("0x{}", b.iter().map(|x| format!("{x:02X}")).collect::<String>())),
     }

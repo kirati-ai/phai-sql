@@ -6,6 +6,10 @@
 use crate::connect_dialog::ConnectDialog;
 use crate::connect_dialog_ui::ConnectDialogUi;
 use crate::main_window_ui::{MainWindowEvents, MainWindowUi};
+use crate::query_window::QueryWindow;
+use crate::query_window_ui::{QueryWindowEvents, QueryWindowUi};
+use crate::table_data::TableData;
+use crate::table_data_ui::TableDataUi;
 use crate::table_designer::TableDesigner;
 use crate::table_designer_ui::TableDesignerUi;
 use phai_data::{Connection, Kind};
@@ -117,6 +121,22 @@ impl MainWindow {
         Some((i, db))
     }
 
+    /// A Query window on connection `i`'s `db`, `sql` in it; a window of its own, so several can
+    /// be open beside this one.
+    fn query(&mut self, ui: &MainWindowUi, i: usize, db: &str, sql: &str) {
+        QueryWindowUi::show(ui.hwnd, QueryWindow::new(self.connections[i].clone(), db, sql));
+    }
+
+    /// The rows of `table` in a window of its own.
+    fn rows(&mut self, ui: &MainWindowUi, i: usize, db: &str, table: &str, view: bool) {
+        match TableData::new(self.connections[i].clone(), db, table, view) {
+            Ok(d) => {
+                TableDataUi::show(ui.hwnd, d);
+            }
+            Err(e) => ui.alert(&e),
+        }
+    }
+
     /// The Table Designer for `table` (`None`: a new one) in connection `i`'s `db`, until it is
     /// closed; the explorer read again when something was saved.
     fn design(&mut self, ui: &MainWindowUi, i: usize, db: &str, table: Option<&str>) {
@@ -146,7 +166,7 @@ impl MainWindowEvents for MainWindow {
         while i < args.len() {
             let a = &args[i];
             i += 1;
-            if ["--select", "--design", "--page"].contains(&a.as_str()) {
+            if ["--select", "--design", "--page", "--query", "--rows"].contains(&a.as_str()) {
                 i += 1; // its value
             } else if !a.starts_with("--") {
                 if std::path::Path::new(a).is_file() {
@@ -165,6 +185,19 @@ impl MainWindowEvents for MainWindow {
             if let Some(n) = self.nodes.iter().find(|(_, it)| matches!(it, Item::Table(_, _, name, _) if name == want)).map(|(h, _)| Node(*h)) {
                 ui.explorer.select(n);
                 self.explorer_selected(ui);
+            }
+        }
+        // `--query <sql>`: a Query window with it, run at once - for a picture of it.
+        if let Some(sql) = args.iter().position(|a| a == "--query").and_then(|i| args.get(i + 1)).cloned() {
+            if !self.connections.is_empty() {
+                let w = QueryWindowUi::show(ui.hwnd, QueryWindow::new(self.connections[0].clone(), "main", &sql));
+                QueryWindowUi::begin_invoke(phai_ui::invoke::Invoker::new(w), |me: &mut QueryWindow, ui| me.run(ui));
+            }
+        }
+        // `--rows <table>`: its rows, for a picture of them.
+        if let Some(table) = args.iter().position(|a| a == "--rows").and_then(|i| args.get(i + 1)).cloned() {
+            if !self.connections.is_empty() {
+                self.rows(ui, 0, "main", &table, false);
             }
         }
         // `--design <table>` / `--new-table`: the Table Designer once the window is up, for a
@@ -212,6 +245,31 @@ impl MainWindowEvents for MainWindow {
             Some(Item::Table(_, _, _, true)) => ui.alert(t("A view is not designed here: it is a query")),
             _ => ui.alert(t("Choose a table first")),
         }
+    }
+
+    fn new_query(&mut self, ui: &MainWindowUi) {
+        match self.place(ui) {
+            Some((i, db)) => self.query(ui, i, &db, ""),
+            None => ui.alert(t("Choose a connection or a database first")),
+        }
+    }
+
+    fn edit_rows(&mut self, ui: &MainWindowUi) {
+        let Some(Item::Table(i, db, name, view)) = self.chosen(ui) else {
+            ui.alert(t("Choose a table first"));
+            return;
+        };
+        self.rows(ui, i, &db, &name, view);
+    }
+
+    fn select_rows(&mut self, ui: &MainWindowUi) {
+        let Some(Item::Table(i, db, name, _)) = self.chosen(ui) else {
+            ui.alert(t("Choose a table first"));
+            return;
+        };
+        let c = &self.connections[i];
+        let sql = format!("SELECT * FROM {} LIMIT 1000", c.table_ref(&db, &name));
+        self.query(ui, i, &db, &sql);
     }
 
     fn drop_table(&mut self, ui: &MainWindowUi) {

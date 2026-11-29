@@ -82,10 +82,46 @@ pub static THAI: &[(&str, &str)] = &[
     ("No such file: {0}", "ไม่มีไฟล์: {0}"),
     ("No such file yet: OK makes a new, empty one", "ยังไม่มีไฟล์นี้: กด OK จะสร้างไฟล์ใหม่ที่ว่างเปล่า"),
     ("{0} is not there. Make a new, empty database file?", "ไม่มี {0} สร้างไฟล์ฐานข้อมูลใหม่ที่ว่างเปล่าไหม?"),
+    ("New Query", "Query ใหม่"),
+    ("Edit Rows", "แก้แถว"),
+    ("Select Top 1000 Rows", "ดู 1000 แถวแรก"),
+    ("Result", "ผลลัพธ์"),
+    ("Running...", "กำลังรัน..."),
+    ("Error", "ข้อผิดพลาด"),
+    ("Cancelled", "ยกเลิกแล้ว"),
+    ("Saved", "บันทึกแล้ว"),
+    ("{0} row(s) changed", "เปลี่ยน {0} แถว"),
+    ("The first {0} rows (more came)", "{0} แถวแรก (ยังมีอีก)"),
+    ("{0} row(s)", "{0} แถว"),
+    ("Error: {0}", "ข้อผิดพลาด: {0}"),
+    ("Run", "รัน"),
+    ("Open SQL File...", "เปิดไฟล์ SQL..."),
+    ("Save SQL File...", "บันทึกไฟล์ SQL..."),
+    ("Export Results to CSV...", "ส่งออกผลลัพธ์เป็น CSV..."),
+    ("Run (F5)", "รัน (F5)"),
+    ("A view: read only", "วิว: อ่านได้อย่างเดียว"),
+    ("No primary key: rows can only be added", "ไม่มีคีย์หลัก: เพิ่มแถวได้อย่างเดียว"),
+    ("Read the rows again? What was changed and not saved is lost.", "อ่านแถวใหม่ไหม? ที่แก้แล้วยังไม่บันทึกจะหายไป"),
+    ("Deleted from the grid: Save writes it to the table", "ลบออกจากตารางบนจอแล้ว กดบันทึกจึงจะลบในตารางจริง"),
+    ("Save the changes to the rows?", "บันทึกแถวที่แก้ไหม?"),
+    ("The first {0} rows", "{0} แถวแรก"),
+    ("Saved: {0} change(s)", "บันทึกแล้ว: {0} รายการ"),
+    ("{0} is not a column of the table", "{0} ไม่ใช่คอลัมน์ของตารางนี้"),
+    ("{0} row(s) added from the CSV: Save writes them", "เพิ่ม {0} แถวจาก CSV แล้ว กดบันทึกเพื่อเขียนลงตาราง"),
+    ("Rows", "แถว"),
+    ("Reload", "อ่านใหม่"),
+    ("Add Row", "เพิ่มแถว"),
+    ("Delete Row", "ลบแถว"),
+    ("Import CSV...", "นำเข้า CSV..."),
+    ("Export CSV...", "ส่งออก CSV..."),
+    ("&Rows", "&แถว"),
+    ("Save (Ctrl+S)", "บันทึก (Ctrl+S)"),
+    ("Reload (F5)", "อ่านใหม่ (F5)"),
+    ("Column", "คอลัมน์"),
 ];
 
 /// Names, the same in Thai.
-pub static KEEP: &[&str] = &["Phai Database Studio", "MySQL / MariaDB", "PostgreSQL", "SQL"];
+pub static KEEP: &[&str] = &["Phai Database Studio", "MySQL / MariaDB", "PostgreSQL", "SQL", "Query", "&Query"];
 
 /// Thai when started with `--thai`, else English.
 pub fn load() {

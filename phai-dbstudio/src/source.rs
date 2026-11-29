@@ -119,4 +119,40 @@ pub(crate) mod tests {
         assert_eq!(sqlite_says(&path), "ok");
         let _ = std::fs::remove_file(&path);
     }
+
+    /// Edit Rows' save on a phai-sql file: a cell changed, a row added, one deleted - one
+    /// transaction - then someone else's change to the same row stops the next save. A table
+    /// without a primary key is found by its rowid.
+    #[test]
+    fn rows_edited_and_saved_with_phai_sql() {
+        let path = scratch("rows");
+        let c = file(&path, None);
+        c.query(None, "CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT, price REAL); INSERT INTO p (name, price) VALUES ('ปากกา', 10), ('สมุด', 25), ('ยางลบ', 5); CREATE TABLE loose (a TEXT, b INTEGER); INSERT INTO loose VALUES ('x', 1), ('y', 2)").unwrap();
+        let b = phai_data::Binding::new(c.clone(), "main", "p", &["id", "name", "price"], &["id"]);
+        let rows = b.load().unwrap();
+        assert_eq!(rows.len(), 3);
+        // As the grid gives them: each row's place in what was read (0 for a new one).
+        let mut edited: Vec<(usize, Vec<String>)> = rows.iter().cloned().enumerate().map(|(i, r)| (i + 1, r)).collect();
+        edited[0].1[2] = "12.5".into();
+        edited.remove(2);
+        edited.push((0, vec![String::new(), "ไม้บรรทัด".into(), "8".into()]));
+        assert_eq!(b.save(&edited).unwrap(), 3);
+        assert_eq!(c.query(None, "SELECT id, name, price FROM p ORDER BY id").unwrap().rows, vec![vec!["1", "ปากกา", "12.5"], vec!["2", "สมุด", "25.0"], vec!["4", "ไม้บรรทัด", "8.0"]].into_iter().map(|r| r.into_iter().map(String::from).collect::<Vec<_>>()).collect::<Vec<_>>());
+        // Someone else changes row 2 after this person read it: their save of it is refused.
+        let mine = b.load().unwrap();
+        c.query(None, "UPDATE p SET price = 30 WHERE id = 2").unwrap();
+        let mut edited: Vec<(usize, Vec<String>)> = mine.iter().cloned().enumerate().map(|(i, r)| (i + 1, r)).collect();
+        edited[1].1[2] = "26".into();
+        let e = b.save(&edited).unwrap_err();
+        assert!(e.starts_with(phai_data::SAVE_CONFLICT), "{e}");
+        // No primary key: the rowid, as the window binds it.
+        let l = phai_data::Binding::new(c.clone(), "main", "loose", &["rowid", "a", "b"], &["rowid"]);
+        let rows = l.load().unwrap();
+        let mut edited: Vec<(usize, Vec<String>)> = rows.iter().cloned().enumerate().map(|(i, r)| (i + 1, r)).collect();
+        edited[1].1[1] = "z".into();
+        assert_eq!(l.save(&edited).unwrap(), 1);
+        assert_eq!(c.query(None, "SELECT a FROM loose ORDER BY rowid").unwrap().rows, vec![vec!["x".to_string()], vec!["z".to_string()]]);
+        assert_eq!(sqlite_says(&path), "ok");
+        let _ = std::fs::remove_file(&path);
+    }
 }

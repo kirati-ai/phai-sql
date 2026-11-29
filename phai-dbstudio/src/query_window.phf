@@ -1,0 +1,76 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "QueryWindow"
+title = "Query"
+size = [900, 600]
+min_size = [480, 320]
+theme = "../theme.css"
+start = "center"
+
+[[menu]]
+label = "&Query"
+items = [
+  { id = "run", label = "Run", key = "F5" },
+  { separator = true },
+  { id = "open_sql", label = "Open SQL File...", key = "Ctrl+O" },
+  { id = "save_sql", label = "Save SQL File...", key = "Ctrl+S" },
+  { separator = true },
+  { id = "export_csv", label = "Export Results to CSV..." },
+  { separator = true },
+  { id = "close_window", label = "Close", key = "Ctrl+W" },
+]
+
+[[toolbar]]
+id = "run"
+label = "Run (F5)"
+glyph = "PLAY"
+
+[[toolbar]]
+id = "open_sql"
+label = "Open SQL File..."
+glyph = "OPEN"
+
+[[toolbar]]
+id = "save_sql"
+label = "Save SQL File..."
+glyph = "SAVE"
+
+[[toolbar]]
+id = "export_csv"
+label = "Export Results to CSV..."
+glyph = "DOWNLOAD"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "Ready"
+bounds = [0, 0, 0, 26]
+dock = "bottom"
+parts = [160]
+
+[[control]]
+kind = "split"
+id = "halves"
+bounds = [0, 0, 900, 540]
+dock = "fill"
+orientation = "horizontal"
+splitter_distance = 220
+
+[[control]]
+kind = "textarea"
+id = "sql"
+bounds = [0, 0, 900, 218]
+anchor = "all"
+font_family = "Consolas"
+
+[[control]]
+kind = "grid"
+id = "results"
+columns = [["Result", 200]]
+bounds = [0, 224, 900, 316]
+anchor = "all"
+read_only = true
+allow_add_rows = false
+allow_delete_rows = false

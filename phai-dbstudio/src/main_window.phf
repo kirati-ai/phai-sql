@@ -15,6 +15,8 @@ items = [
   { id = "add_connection", label = "Add Connection...", key = "Ctrl+N" },
   { id = "remove_connection", label = "Remove Connection" },
   { separator = true },
+  { id = "new_query", label = "New Query", key = "Ctrl+Q" },
+  { separator = true },
   { id = "exit", label = "Exit" },
 ]
 
@@ -23,6 +25,8 @@ label = "&Table"
 items = [
   { id = "new_table", label = "New Table...", key = "Ctrl+T" },
   { id = "design_table", label = "Design Table...", key = "Ctrl+D" },
+  { id = "edit_rows", label = "Edit Rows", key = "Ctrl+E" },
+  { id = "select_rows", label = "Select Top 1000 Rows" },
   { separator = true },
   { id = "drop_table", label = "Delete Table..." },
 ]
@@ -39,6 +43,11 @@ label = "Add Connection..."
 glyph = "LINK"
 
 [[toolbar]]
+id = "new_query"
+label = "New Query"
+glyph = "CODE"
+
+[[toolbar]]
 id = "new_table"
 label = "New Table..."
 glyph = "NEW"
@@ -47,6 +56,11 @@ glyph = "NEW"
 id = "design_table"
 label = "Design Table..."
 glyph = "LAY_GRID"
+
+[[toolbar]]
+id = "edit_rows"
+label = "Edit Rows"
+glyph = "LIST"
 
 [[toolbar]]
 id = "refresh"

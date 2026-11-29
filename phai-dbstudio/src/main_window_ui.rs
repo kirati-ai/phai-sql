@@ -19,10 +19,13 @@ pub const TEXTS: &[&str] = &[
     "&File",
     "Add Connection...",
     "Remove Connection",
+    "New Query",
     "Exit",
     "&Table",
     "New Table...",
     "Design Table...",
+    "Edit Rows",
+    "Select Top 1000 Rows",
     "Delete Table...",
     "&View",
     "Refresh",
@@ -36,12 +39,15 @@ pub const TEXTS: &[&str] = &[
 
 const ID_ADD_CONNECTION: i32 = 1000;
 const ID_REMOVE_CONNECTION: i32 = 1001;
-const ID_EXIT: i32 = 1002;
-const ID_NEW_TABLE: i32 = 1003;
-const ID_DESIGN_TABLE: i32 = 1004;
-const ID_DROP_TABLE: i32 = 1005;
-const ID_REFRESH: i32 = 1006;
-const ID_EXPLORER_SELECTED: i32 = 1007;
+const ID_NEW_QUERY: i32 = 1002;
+const ID_EXIT: i32 = 1003;
+const ID_NEW_TABLE: i32 = 1004;
+const ID_DESIGN_TABLE: i32 = 1005;
+const ID_EDIT_ROWS: i32 = 1006;
+const ID_SELECT_ROWS: i32 = 1007;
+const ID_DROP_TABLE: i32 = 1008;
+const ID_REFRESH: i32 = 1009;
+const ID_EXPLORER_SELECTED: i32 = 1010;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER: i32 = 2001;
@@ -70,9 +76,12 @@ pub trait MainWindowEvents {
     fn loaded(&mut self, ui: &MainWindowUi) {}
     fn add_connection(&mut self, ui: &MainWindowUi) {}
     fn remove_connection(&mut self, ui: &MainWindowUi) {}
+    fn new_query(&mut self, ui: &MainWindowUi) {}
     fn exit(&mut self, ui: &MainWindowUi) {}
     fn new_table(&mut self, ui: &MainWindowUi) {}
     fn design_table(&mut self, ui: &MainWindowUi) {}
+    fn edit_rows(&mut self, ui: &MainWindowUi) {}
+    fn select_rows(&mut self, ui: &MainWindowUi) {}
     fn drop_table(&mut self, ui: &MainWindowUi) {}
     fn refresh(&mut self, ui: &MainWindowUi) {}
     fn explorer_selected(&mut self, ui: &MainWindowUi) {}
@@ -187,6 +196,9 @@ impl MainWindowUi {
             let s = wide(t("Remove Connection"));
             let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_REMOVE_CONNECTION as usize, PCWSTR(s.as_ptr()));
             let _ = wm::AppendMenuW(m1, wm::MF_SEPARATOR, 0, None);
+            let s = wide(&format!("{}{}", t("New Query"), "\tCtrl+Q"));
+            let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_NEW_QUERY as usize, PCWSTR(s.as_ptr()));
+            let _ = wm::AppendMenuW(m1, wm::MF_SEPARATOR, 0, None);
             let s = wide(t("Exit"));
             let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_EXIT as usize, PCWSTR(s.as_ptr()));
             let s = wide(t("&File"));
@@ -196,6 +208,10 @@ impl MainWindowUi {
             let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_NEW_TABLE as usize, PCWSTR(s.as_ptr()));
             let s = wide(&format!("{}{}", t("Design Table..."), "\tCtrl+D"));
             let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_DESIGN_TABLE as usize, PCWSTR(s.as_ptr()));
+            let s = wide(&format!("{}{}", t("Edit Rows"), "\tCtrl+E"));
+            let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_EDIT_ROWS as usize, PCWSTR(s.as_ptr()));
+            let s = wide(t("Select Top 1000 Rows"));
+            let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_SELECT_ROWS as usize, PCWSTR(s.as_ptr()));
             let _ = wm::AppendMenuW(m2, wm::MF_SEPARATOR, 0, None);
             let s = wide(t("Delete Table..."));
             let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_DROP_TABLE as usize, PCWSTR(s.as_ptr()));
@@ -213,8 +229,10 @@ impl MainWindowUi {
     fn toolbar_items() -> Vec<(i32, &'static str, u16)> {
         vec![
             (ID_ADD_CONNECTION, t("Add Connection..."), phai_ui::icon::glyph::LINK),
+            (ID_NEW_QUERY, t("New Query"), phai_ui::icon::glyph::CODE),
             (ID_NEW_TABLE, t("New Table..."), phai_ui::icon::glyph::NEW),
             (ID_DESIGN_TABLE, t("Design Table..."), phai_ui::icon::glyph::LAY_GRID),
+            (ID_EDIT_ROWS, t("Edit Rows"), phai_ui::icon::glyph::LIST),
             (ID_REFRESH, t("Refresh"), phai_ui::icon::glyph::REFRESH),
         ]
     }
@@ -258,7 +276,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "drop_table" => ID_DROP_TABLE, "refresh" => ID_REFRESH, _ => 0 }
+        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "new_query" => ID_NEW_QUERY, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "drop_table" => ID_DROP_TABLE, "refresh" => ID_REFRESH, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -447,9 +465,12 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
             match id {
                 ID_ADD_CONNECTION => events.add_connection(ui),
                 ID_REMOVE_CONNECTION => events.remove_connection(ui),
+                ID_NEW_QUERY => events.new_query(ui),
                 ID_EXIT => events.exit(ui),
                 ID_NEW_TABLE => events.new_table(ui),
                 ID_DESIGN_TABLE => events.design_table(ui),
+                ID_EDIT_ROWS => events.edit_rows(ui),
+                ID_SELECT_ROWS => events.select_rows(ui),
                 ID_DROP_TABLE => events.drop_table(ui),
                 ID_REFRESH => events.refresh(ui),
                 _ => {}

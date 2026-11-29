@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod csv;
 mod engine;
 mod main_window;
 mod main_window_ui;
@@ -21,6 +22,18 @@ mod connect_dialog_ui;
 mod table_designer;
 #[allow(dead_code)]
 mod table_designer_ui;
+// QueryWindow: show it from another window with QueryWindowUi::show(ui.hwnd, query_window::QueryWindow::default())
+// (or QueryWindowUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod query_window;
+#[allow(dead_code)]
+mod query_window_ui;
+// TableData: show it from another window with TableDataUi::show(ui.hwnd, table_data::TableData::default())
+// (or TableDataUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod table_data;
+#[allow(dead_code)]
+mod table_data_ui;
 
 fn main() {
     text::load();
