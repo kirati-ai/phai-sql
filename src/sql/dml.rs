@@ -1360,21 +1360,30 @@ impl<'d> W<'d> {
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
         let toks = tokenize(&t.sql)?;
         let open = toks.iter().position(|x| x.k == K::Op && x.text == "(").ok_or_else(|| sql_err("the table's CREATE TABLE has no column list"))?;
+        // Where SQLite puts the new column (sqlite3EndTable's addColOffset): at the comma before
+        // the table's constraints, or at the closing parenthesis when it has none - the text
+        // around it kept as it was, so the file's schema reads as SQLite would have written it.
         let mut depth = 0;
-        let mut close = None;
-        for x in &toks[open..] {
+        let mut at = None;
+        for (i, x) in toks.iter().enumerate().skip(open) {
             if x.k == K::Op && x.text == "(" {
                 depth += 1;
             } else if x.k == K::Op && x.text == ")" {
                 depth -= 1;
                 if depth == 0 {
-                    close = Some(x.start);
+                    at = Some(x.start);
+                    break;
+                }
+            } else if depth == 1 && x.k == K::Op && x.text == "," {
+                let next = toks.get(i + 1).filter(|n| n.k == K::Word).map(|n| n.text.to_ascii_uppercase());
+                if matches!(next.as_deref(), Some("CONSTRAINT" | "PRIMARY" | "UNIQUE" | "CHECK" | "FOREIGN")) {
+                    at = Some(x.start);
                     break;
                 }
             }
         }
-        let close = close.ok_or_else(|| sql_err("the table's column list is not closed"))?;
-        let new_sql = format!("{}, {}{}", t.sql[..close].trim_end(), column, &t.sql[close..]);
+        let at = at.ok_or_else(|| sql_err("the table's column list is not closed"))?;
+        let new_sql = format!("{}, {}{}", &t.sql[..at], column, &t.sql[at..]);
         let nt = schema::table(t.name.clone(), t.root, new_sql.clone());
         let Some(c) = nt.columns.last().filter(|_| nt.columns.len() == t.columns.len() + 1) else {
             return Err(sql_err(format!("near \"{column}\": syntax error")));

@@ -84,3 +84,35 @@ fn drop_a_column() {
     p.same_by_sqlite(SCHEMA);
     p.finish();
 }
+
+/// ADD COLUMN writes the new column where SQLite does: before the table's constraints (after
+/// them is a syntax error SQLite then finds in the file's schema), and the text around it kept as
+/// it was, new lines and all. Found by Phai Database Studio's Table Designer.
+#[test]
+fn add_a_column_before_the_table_constraints() {
+    let p = Pair::new("alter-add-constraints");
+    p.run("CREATE TABLE c(id INTEGER PRIMARY KEY)");
+    p.run("CREATE TABLE \"o\" (
+    \"id\" INTEGER PRIMARY KEY AUTOINCREMENT,
+    \"cid\" INTEGER,
+    CONSTRAINT \"fk\" FOREIGN KEY (\"cid\") REFERENCES \"c\" (\"id\") ON DELETE CASCADE
+)");
+    p.run("CREATE TABLE u(a, b , UNIQUE (a), CHECK (b > 0))");
+    p.run("CREATE TABLE k(a,b,PRIMARY KEY(a,b))");
+    p.run("CREATE TABLE plain (
+  x TEXT
+)");
+    p.run("CREATE TABLE \"ไทย\" (\"ชื่อ\" TEXT, unique (\"ชื่อ\"))");
+    p.run("INSERT INTO c VALUES (1); INSERT INTO o (cid) VALUES (1); INSERT INTO u VALUES (1, 2)");
+    p.run("ALTER TABLE o ADD COLUMN paid INTEGER");
+    p.run("ALTER TABLE u ADD COLUMN \"constraint x\" TEXT DEFAULT 'y'");
+    p.run("ALTER TABLE k ADD COLUMN c");
+    p.run("ALTER TABLE plain ADD COLUMN y INTEGER DEFAULT 0;");
+    p.run("ALTER TABLE \"ไทย\" ADD COLUMN \"ราคา\" REAL");
+    p.same_by_sqlite(SCHEMA);
+    p.same("SELECT * FROM o");
+    p.same("SELECT * FROM u");
+    p.run("ALTER TABLE o ADD COLUMN again TEXT");
+    p.same_by_sqlite(SCHEMA);
+    p.finish();
+}

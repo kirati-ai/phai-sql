@@ -54,6 +54,27 @@ pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
     }
 }
 
+/// Each statement's own text in `sql`, in order, as `sqlite3_prepare`'s tail walks a script: split
+/// at the `;` that end statements, not at those in a string or a trigger's `BEGIN ... END`. The
+/// whole script is parsed first, so a syntax error anywhere fails it all.
+pub fn statement_texts(sql: &str) -> Result<Vec<&str>> {
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    let mut out = Vec::new();
+    loop {
+        while p.eat_op(";") {}
+        if p.peek().k == K::End {
+            return Ok(out);
+        }
+        let start = p.peek().start;
+        p.statement()?;
+        let end = if p.pos > 0 { p.toks[p.pos - 1].end } else { start };
+        out.push(&sql[start..end]);
+        if !p.is_op(";") && p.peek().k != K::End {
+            return Err(p.syntax());
+        }
+    }
+}
+
 struct Parser<'a> {
     /// The last core's named windows (WINDOW w AS ...), for its SELECT's ORDER BY.
     windows: Vec<(String, WindowSpec)>,
@@ -1594,6 +1615,18 @@ fn number(text: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A script split as sqlite3_prepare's tail walks it: not at a `;` in a string, a comment or a
+    /// trigger's body.
+    #[test]
+    fn a_script_is_split_into_its_statements() {
+        let sql = "CREATE TABLE t (a); -- one; two
+INSERT INTO t VALUES (';');;
+CREATE TRIGGER r AFTER INSERT ON t BEGIN DELETE FROM t; SELECT 1; END ;  SELECT a FROM t";
+        assert_eq!(statement_texts(sql).unwrap(), ["CREATE TABLE t (a)", "INSERT INTO t VALUES (';')", "CREATE TRIGGER r AFTER INSERT ON t BEGIN DELETE FROM t; SELECT 1; END", "SELECT a FROM t"]);
+        assert!(statement_texts("  ; ;").unwrap().is_empty());
+        assert!(statement_texts("SELECT 1; SELEC 2").is_err());
+    }
 
     #[test]
     fn parses_what_programs_write() {

@@ -38,3 +38,16 @@ pub use schema::{affinity_of, Affinity, Column, FkAction, ForeignKey, Generated,
 pub use storage::FileStorage;
 pub use storage::{Lock, MemoryStorage, Storage};
 pub use value::Value;
+
+/// Each statement of a script, its own text, in order: split at the `;` that end statements, not
+/// at those in a string, a comment or a trigger's `BEGIN ... END`. For a program that runs a
+/// script a statement at a time (each with its own result), as `sqlite3_prepare`'s tail does.
+/// A syntax error anywhere in the script is the error, and nothing is split.
+///
+/// ```
+/// let s = phai_sql::split_statements("CREATE TABLE t (a); SELECT ';' FROM t;").unwrap();
+/// assert_eq!(s, ["CREATE TABLE t (a)", "SELECT ';' FROM t"]);
+/// ```
+pub fn split_statements(sql: &str) -> Result<Vec<&str>> {
+    sql::parser::statement_texts(sql)
+}
