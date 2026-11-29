@@ -1,0 +1,35 @@
+[package]
+name = "phai-dbstudio"
+version = "0.1.0"
+edition = "2021"
+
+# Made with Phai Studio (New Project), and every window designed in it: the .phf files in src/ are
+# the design, the _ui.rs beside each is what Studio writes from it (`phai-studio --gen src`).
+description = "Phai Database Studio: design and look into phai-sql files and MySQL / PostgreSQL servers"
+license = "MIT"
+
+# A workspace of its own: phai-sql's engine builds and tests without Windows' UI crates.
+[workspace]
+
+[dependencies]
+phai-ui = { path = "D:/Project.NET/phai-studio/crates/phai-ui" }
+# Servers (MySQL / MariaDB, PostgreSQL) as Phai Studio's Server Explorer talks to them.
+phai-data = { path = "D:/Project.NET/phai-studio/crates/phai-data" }
+# Files: phai-sql itself, this repository's engine.
+phai-sql = { path = ".." }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Thin LTO: a release built in half the time and rebuilt in a quarter of it, for 7% more size
+# (measured: 66 s and 8 s for 523 KB with lto = true and codegen-units = 1; 30 s and 2 s for 563 KB).
+[profile.release]
+opt-level = "s"
+lto = "thin"
+panic = "abort"
+strip = true

@@ -1,0 +1,21 @@
+//! Phai Database Studio: phai-sql's database designer, made with Phai Studio. Each window is a form:
+//! `<name>.phf` its design, `<name>_ui.rs` what Phai Studio writes from it (`phai-studio --gen src`),
+//! `<name>.rs` what its controls do. Where the data is: source.rs.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod main_window;
+mod main_window_ui;
+mod source;
+mod text;
+// ConnectDialog: show it from another window with ConnectDialogUi::show(ui.hwnd, connect_dialog::ConnectDialog::default())
+// (or ConnectDialogUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod connect_dialog;
+#[allow(dead_code)]
+mod connect_dialog_ui;
+
+fn main() {
+    text::load();
+    main_window_ui::MainWindowUi::run(main_window::MainWindow::default());
+}

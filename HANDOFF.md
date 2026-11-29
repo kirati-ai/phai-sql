@@ -3122,3 +3122,57 @@ pushed. docs/blueprint.md's "Where each stage stands" has the same picture as a 
 - The owner's rules still hold: commit locally, push only when asked; ask before downloading;
   never read MySQL / MariaDB code; RustCrypto only; integrity_check on every file written; the
   soak after wal.rs, pager.rs or the B-tree writer.
+
+## 2026-11-29, night: Phai Database Studio (`phai-dbstudio/`), made with Phai Studio
+
+The owner's word: take the database designer out of Phai Studio (`D:\Project.NET\phai-studio`) into a
+project of its own inside phai-sql, named `phai-dbstudio` ("Phai Database Studio" on screen), and
+**design every window of it in Phai Studio**. What Studio can't do is fixed in Studio, not worked
+around here: one project, two projects made better.
+
+### What was done
+
+- `phai-dbstudio/` made by Studio's own New Project (`phai-studio --new-project`), a workspace of its
+  own (`[workspace]` in its Cargo.toml) so the engine builds and tests without Windows' UI crates.
+- Its libraries by path, not copied: `phai-ui` and `phai-data` from `D:\Project.NET\phai-studio\crates`
+  (both MIT, as phai-sql), so a fix there is a fix here; `phai-sql = { path = ".." }`.
+- Two windows, each a `.phf` form with its `_ui.rs` written by Studio (`phai-studio --gen src`):
+  - **MainWindow**: the Server Explorer down the left (each connection; a server's databases; the
+    tables and views), the chosen table's columns on the right (name, type, null, key, default);
+    File > Add Connection / Remove Connection, View > Refresh. A file named on the command line
+    opens at once.
+  - **ConnectDialog** (Add Connection): a tab for a phai-sql file (Browse, Encrypted + password) and a
+    tab for a server (MySQL / MariaDB or PostgreSQL, host, port, user, password, database); Test
+    connection; OK keeps it only when the fields are filled in.
+- `src/source.rs`: files are opened with **phai-sql itself** (encrypted ones with `Key::Password`);
+  servers go through phai-data, as Studio's Server Explorer talks to them. Each call opens and closes.
+- Thai for every word (`src/text.rs`; the template's test catches a missing one).
+
+### What Phai Studio got from it (phai-studio commits f441522, b38d967; not pushed)
+
+- `phai-studio --gen [--check] <form.phf | folder>`: a form's code without a window (and `--check`
+  for CI: ends with 1 when a `_ui.rs` is not what its form makes).
+- The theme a debug build watches was `src/../theme.css` after saving a form; `theme.css` now.
+- A folder named `phai-dbstudio` gave package `phai_dbstudio`; `-` is kept now.
+- The build.rs Studio writes into every project had two clippy warnings; gone.
+
+### Not done yet
+
+- Connections aren't remembered between runs (phai-data has `to_lines` / DPAPI `protect`).
+- phai-data still opens SQLite files with rusqlite (C SQLite). phai-dbstudio doesn't use that path
+  (its files go through phai-sql), but Studio's own Server Explorer does. A hook in phai-data for
+  the file engine would let both use phai-sql; not started.
+- The Table Designer (phai-data's `schema.rs`: CREATE / ALTER from a design), the query window, the
+  rows of a table, key slots and `COLLATE THAI` in the UI: the next forms, each designed in Studio.
+- Clicking a table was not checked by picture (PHAI_SHOT can't click); the column list is covered by
+  `source.rs`'s tests.
+
+### Tests
+
+- `cd phai-dbstudio; cargo test`: source.rs (tables, views, columns, defaults of a file; an encrypted
+  file refuses a wrong or missing password) and the Thai check. `cargo clippy --all-targets` clean.
+- `phai-studio --gen --check phai-dbstudio/src` says both forms are up to date.
+- Pictures (`PHAI_SHOT`): the main window with a file open; ConnectDialog open in Studio's designer.
+- phai-studio: `cargo test --workspace` passes; its drag-and-drop test
+  (`words_dragged_from_one_control_drop_on_another`) failed once with 1004 and passed on rerun.
+- The engine was not changed: no soak, no full suite needed.

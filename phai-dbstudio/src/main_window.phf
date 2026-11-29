@@ -1,0 +1,56 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "MainWindow"
+title = "Phai Database Studio"
+size = [760, 480]
+min_size = [480, 320]
+theme = "../theme.css"
+maximized = true
+
+[[menu]]
+label = "&File"
+items = [
+  { id = "add_connection", label = "Add Connection...", key = "Ctrl+N" },
+  { id = "remove_connection", label = "Remove Connection" },
+  { separator = true },
+  { id = "exit", label = "Exit" },
+]
+
+[[menu]]
+label = "&View"
+items = [
+  { id = "refresh", label = "Refresh", key = "F5" },
+]
+
+[[toolbar]]
+id = "add_connection"
+label = "Add Connection..."
+glyph = "NEW"
+
+[[toolbar]]
+id = "refresh"
+label = "Refresh"
+glyph = "REFRESH"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "Ready"
+bounds = [0, 0, 0, 26]
+dock = "bottom"
+
+[[control]]
+kind = "tree"
+id = "explorer"
+bounds = [0, 0, 260, 0]
+dock = "left"
+on_select = "explorer_selected"
+
+[[control]]
+kind = "list"
+id = "details"
+columns = [["Name", 180], ["Type", 120], ["Null", 60], ["Key", 60], ["Default", 160]]
+bounds = [0, 0, 0, 0]
+dock = "fill"

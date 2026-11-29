@@ -59,6 +59,10 @@ item, and commit.
 - **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
   `--only sqlite|ours` so each side's peak memory is its own). docs/facts.md has the commands.
 
+- **Phai Database Studio** (`phai-dbstudio/`, its own workspace): `cargo test` there. Every window
+  is a `.phf` form designed in Phai Studio; after changing one, `phai-studio --gen src` writes its
+  `_ui.rs`. What Studio can't do is fixed in `D:\Project.NET\phai-studio`, not worked around here.
+
 ## Editing tips that saved time
 
 - Some source files use CRLF line endings, and `src/sql/func.rs` holds NUL characters. For

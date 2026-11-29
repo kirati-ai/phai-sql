@@ -1,0 +1,181 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "ConnectDialog"
+title = "Add Connection"
+size = [420, 290]
+theme = "../theme.css"
+start = "center"
+border = "fixed_dialog"
+accept_button = "ok"
+cancel_button = "cancel"
+maximize_box = false
+minimize_box = false
+
+[[control]]
+kind = "tabs"
+id = "kind_tabs"
+bounds = [12, 12, 396, 30]
+tabs = ["phai-sql file", "Server"]
+on_change = "kind_changed"
+
+[[control]]
+kind = "label"
+id = "file_label"
+text = "File"
+bounds = [24, 58, 80, 23]
+page = 0
+
+[[control]]
+kind = "edit"
+id = "file"
+bounds = [110, 56, 210, 23]
+page = 0
+on_change = "fields_changed"
+
+[[control]]
+kind = "button"
+id = "browse"
+text = "Browse..."
+bounds = [326, 55, 70, 25]
+page = 0
+on_click = "browse_clicked"
+
+[[control]]
+kind = "checkbox"
+id = "encrypted"
+text = "Encrypted"
+bounds = [110, 88, 200, 23]
+page = 0
+on_click = "encrypted_clicked"
+
+[[control]]
+kind = "label"
+id = "key_label"
+text = "Password"
+bounds = [24, 120, 80, 23]
+page = 0
+
+[[control]]
+kind = "edit"
+id = "key"
+bounds = [110, 118, 286, 23]
+enabled = false
+password = true
+page = 0
+
+[[control]]
+kind = "label"
+id = "server_kind_label"
+text = "Kind"
+bounds = [24, 58, 80, 23]
+page = 1
+
+[[control]]
+kind = "combo"
+id = "server_kind"
+bounds = [110, 56, 286, 23]
+items = ["MySQL / MariaDB", "PostgreSQL"]
+page = 1
+on_change = "server_kind_changed"
+
+[[control]]
+kind = "label"
+id = "host_label"
+text = "Host"
+bounds = [24, 90, 80, 23]
+page = 1
+
+[[control]]
+kind = "edit"
+id = "host"
+text = "127.0.0.1"
+bounds = [110, 88, 196, 23]
+page = 1
+on_change = "fields_changed"
+
+[[control]]
+kind = "label"
+id = "port_label"
+text = "Port"
+bounds = [314, 90, 30, 23]
+page = 1
+
+[[control]]
+kind = "number"
+id = "port"
+bounds = [346, 88, 50, 23]
+min = 1
+max = 65535
+value = 3306
+page = 1
+
+[[control]]
+kind = "label"
+id = "user_label"
+text = "User"
+bounds = [24, 122, 80, 23]
+page = 1
+
+[[control]]
+kind = "edit"
+id = "user"
+text = "root"
+bounds = [110, 120, 286, 23]
+page = 1
+
+[[control]]
+kind = "label"
+id = "password_label"
+text = "Password"
+bounds = [24, 154, 80, 23]
+page = 1
+
+[[control]]
+kind = "edit"
+id = "password"
+bounds = [110, 152, 286, 23]
+password = true
+page = 1
+
+[[control]]
+kind = "label"
+id = "database_label"
+text = "Database"
+bounds = [24, 186, 80, 23]
+page = 1
+
+[[control]]
+kind = "edit"
+id = "database"
+bounds = [110, 184, 286, 23]
+page = 1
+
+[[control]]
+kind = "label"
+id = "result"
+bounds = [12, 220, 396, 23]
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "test"
+text = "Test connection"
+bounds = [12, 252, 110, 25]
+on_click = "test_clicked"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [252, 252, 75, 25]
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [333, 252, 75, 25]
+dialog_result = "cancel"
