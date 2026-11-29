@@ -1825,19 +1825,17 @@ impl Database {
             // Pages a spill already journaled are in the journal (and the file holds them as
             // they will be): only the others' originals go in.
             let fresh = |n: u32| !spilled.as_ref().is_some_and(|j| j.has(n));
-            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig && fresh(*n)).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
+            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig && fresh(*n)).map(|(n, _)| Ok((*n, self.pager.original_page(*n)?))).collect::<Result<Vec<_>>>()?;
             // A file that shrinks (VACUUM): the pages cut off go into the journal too, or a power
             // cut after the cut couldn't put them back.
             let lock = crate::file::pager::lock_page(ps);
             for n in (self.pager.page_count() + 1..=orig).filter(|&n| n != lock && fresh(n)) {
-                originals.push((n, self.pager.original(n)?));
+                originals.push((n, self.pager.original_page(n)?));
             }
             match spilled {
                 Some(mut j) => j.append(&originals)?,
                 None => {
-                    let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
-                    drop(j);
-                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                    let jf = retry_io(|| crate::storage::FileStorage::create_truncated(jpath))?;
                     journal::write(&jf, ps, orig, &originals)?;
                     drop(jf);
                 }

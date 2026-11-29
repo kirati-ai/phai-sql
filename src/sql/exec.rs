@@ -256,6 +256,7 @@ pub(crate) struct SelPlan {
     limit: Option<CE>,
     offset: Option<CE>,
     correlated: bool,
+    check_vm: RefCell<Option<FlatCheckVm>>,
 }
 
 impl SelPlan {
@@ -528,7 +529,7 @@ impl<'d> Compiler<'d> {
             None => None,
         };
         correlated |= empty.outer_used.get();
-        Ok(Rc::new(SelPlan { cores, names, affs, colls, sort, sort_cols, limit, offset, correlated }))
+        Ok(Rc::new(SelPlan { cores, names, affs, colls, sort, sort_cols, limit, offset, correlated, check_vm: RefCell::new(None) }))
     }
 
     /// A recursive CTE: its initial part (the parts before the first that reads the CTE) and
@@ -3170,6 +3171,7 @@ fn flip_op(op: BinOp) -> BinOp {
 
 /// A value read in place, written into a row's slot. Text and blobs reuse the slot's buffer when
 /// it already holds one, so a scan doesn't allocate a new String for every row.
+#[inline(always)]
 fn put_raw(slot: &mut Value, v: record::Raw, enc: crate::file::header::TextEncoding) {
     use record::Raw;
     match v {
@@ -3420,6 +3422,687 @@ fn has_sub(e: &CE) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FlatOp {
+    IsNull { dst: u16, src: u16, not: bool },
+    HasType { dst: u16, src: u16, tag: u8, eq: bool },
+    Typeof { dst: u16, src: u16 },
+    CharLen { dst: u16, src: u16 },
+    AsciiCase { dst: u16, src: u16, upper: bool },
+    Pos { dst: u16, src: u16 },
+    Neg { dst: u16, src: u16 },
+    Not { dst: u16, src: u16 },
+    BitNot { dst: u16, src: u16 },
+    Arith { dst: u16, op: BinOp, a: u16, b: u16 },
+    Bit { dst: u16, op: BinOp, a: u16, b: u16 },
+    Concat { dst: u16, a: u16, b: u16 },
+    Cmp { dst: u16, op: BinOp, a: u16, b: u16, cmp: Cmp },
+    Is { dst: u16, a: u16, b: u16, not: bool, cmp: Cmp },
+    Between { dst: u16, x: u16, lo: u16, hi: u16, not: bool, c1: Cmp, c2: Cmp },
+    JumpIfFalseExact { src: u16, dst: u16, target: u16 },
+    JumpIfTrueExact { src: u16, dst: u16, target: u16 },
+    And3 { dst: u16, a: u16, b: u16 },
+    Or3 { dst: u16, a: u16, b: u16 },
+    Fallback { dst: u16, ce_idx: u16 },
+}
+
+struct FlatProg {
+    ops: Vec<FlatOp>,
+    outs: Vec<u16>,
+    ces: Vec<CE>,
+}
+
+struct FlatCheckVm {
+    prog: FlatProg,
+    slots: Vec<Value>,
+    used_params: Vec<usize>,
+}
+
+fn copy_slot_val(dst: &mut Value, src: &Value) {
+    match (dst, src) {
+        (Value::Text(d), Value::Text(s)) => {
+            d.clear();
+            d.push_str(s);
+        }
+        (Value::Blob(d), Value::Blob(s)) => {
+            d.clear();
+            d.extend_from_slice(s);
+        }
+        (d, s) => *d = s.clone(),
+    }
+}
+
+fn type_tag_of_str(s: &str) -> u8 {
+    match s {
+        "null" => 0,
+        "integer" => 1,
+        "real" => 2,
+        "text" => 3,
+        "blob" => 4,
+        _ => 255,
+    }
+}
+
+fn val_type_tag(v: &Value) -> u8 {
+    match v {
+        Value::Null => 0,
+        Value::Integer(_) => 1,
+        Value::Real(_) => 2,
+        Value::Text(_) => 3,
+        Value::Blob(_) => 4,
+    }
+}
+
+fn scan_flat_meta(e: &CE, max_param: &mut Option<usize>, lits: &mut Vec<Value>) -> bool {
+    match e {
+        CE::Lit(v) => {
+            lits.push(v.clone());
+            true
+        }
+        CE::Param(n) => {
+            *max_param = Some(max_param.map_or(*n, |m| m.max(*n)));
+            true
+        }
+        CE::Col { depth: 0, .. } => true,
+        CE::Col { .. } | CE::Agg(_) | CE::InSub(..) | CE::Exists(..) | CE::Scalar(..) | CE::Raise(..) => false,
+        CE::Unary(_, a) => scan_flat_meta(a, max_param, lits),
+        CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => scan_flat_meta(a, max_param, lits) && scan_flat_meta(b, max_param, lits),
+        CE::Between(a, b, c, ..) => scan_flat_meta(a, max_param, lits) && scan_flat_meta(b, max_param, lits) && scan_flat_meta(c, max_param, lits),
+        CE::Func(name, args) => {
+            let _ = name;
+            args.iter().all(|a| scan_flat_meta(a, max_param, lits))
+        }
+        CE::Cast(a, _) => scan_flat_meta(a, max_param, lits),
+        CE::InList(a, list, _) => scan_flat_meta(a, max_param, lits) && list.iter().all(|(x, _)| scan_flat_meta(x, max_param, lits)),
+        CE::Like { e, pat, esc, .. } => scan_flat_meta(e, max_param, lits) && scan_flat_meta(pat, max_param, lits) && esc.as_deref().is_none_or(|x| scan_flat_meta(x, max_param, lits)),
+        CE::Case { base, whens, otherwise } => base.as_deref().is_none_or(|b| scan_flat_meta(b, max_param, lits)) && whens.iter().all(|(a, b, _)| scan_flat_meta(a, max_param, lits) && scan_flat_meta(b, max_param, lits)) && otherwise.as_deref().is_none_or(|o| scan_flat_meta(o, max_param, lits)),
+    }
+}
+
+struct FlatCompiler {
+    param_base: u16,
+    lit_cur: u16,
+    next_temp: u16,
+    ops: Vec<FlatOp>,
+    ces: Vec<CE>,
+}
+
+impl FlatCompiler {
+    fn alloc_temp(&mut self) -> u16 {
+        let r = self.next_temp;
+        self.next_temp += 1;
+        r
+    }
+
+    fn fallback(&mut self, e: &CE) -> u16 {
+        // Advance `lit_cur` past any literals inside `e` so subsequent sibling expressions stay aligned.
+        fn count_lits(e: &CE) -> u16 {
+            match e {
+                CE::Lit(_) => 1,
+                CE::Unary(_, a) | CE::Cast(a, _) => count_lits(a),
+                CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => count_lits(a) + count_lits(b),
+                CE::Between(a, b, c, ..) => count_lits(a) + count_lits(b) + count_lits(c),
+                CE::Func(_, args) => args.iter().map(count_lits).sum(),
+                CE::InList(a, list, _) => count_lits(a) + list.iter().map(|(x, _)| count_lits(x)).sum::<u16>(),
+                CE::Like { e, pat, esc, .. } => count_lits(e) + count_lits(pat) + esc.as_deref().map_or(0, count_lits),
+                CE::Case { base, whens, otherwise } => base.as_deref().map_or(0, count_lits) + whens.iter().map(|(a, b, _)| count_lits(a) + count_lits(b)).sum::<u16>() + otherwise.as_deref().map_or(0, count_lits),
+                _ => 0,
+            }
+        }
+        self.lit_cur += count_lits(e);
+        let ce_idx = self.ces.len() as u16;
+        self.ces.push(e.clone());
+        let dst = self.alloc_temp();
+        self.ops.push(FlatOp::Fallback { dst, ce_idx });
+        dst
+    }
+
+    fn emit(&mut self, e: &CE) -> u16 {
+        match e {
+            CE::Lit(_) => {
+                let s = self.lit_cur;
+                self.lit_cur += 1;
+                s
+            }
+            CE::Param(n) => self.param_base + (*n as u16),
+            CE::Col { depth: 0, idx } => *idx as u16,
+            CE::Unary(op, a) => {
+                let src = self.emit(a);
+                let dst = self.alloc_temp();
+                self.ops.push(match op {
+                    UnOp::Pos => FlatOp::Pos { dst, src },
+                    UnOp::Neg => FlatOp::Neg { dst, src },
+                    UnOp::Not => FlatOp::Not { dst, src },
+                    UnOp::BitNot => FlatOp::BitNot { dst, src },
+                });
+                dst
+            }
+            CE::Is(a, b, not, cmp) => {
+                if matches!(&**b, CE::Lit(Value::Null)) {
+                    let src = self.emit(a);
+                    self.lit_cur += 1;
+                    let dst = self.alloc_temp();
+                    self.ops.push(FlatOp::IsNull { dst, src, not: *not });
+                    return dst;
+                }
+                let ra = self.emit(a);
+                let rb = self.emit(b);
+                let dst = self.alloc_temp();
+                self.ops.push(FlatOp::Is { dst, a: ra, b: rb, not: *not, cmp: *cmp });
+                dst
+            }
+            CE::Between(x, lo, hi, not, c1, c2) => {
+                let rx = self.emit(x);
+                let rlo = self.emit(lo);
+                let rhi = self.emit(hi);
+                let dst = self.alloc_temp();
+                self.ops.push(FlatOp::Between { dst, x: rx, lo: rlo, hi: rhi, not: *not, c1: *c1, c2: *c2 });
+                dst
+            }
+            CE::Bin(BinOp::And, a, b, _) => {
+                let ra = self.emit(a);
+                let dst = self.alloc_temp();
+                let jmp_idx = self.ops.len();
+                self.ops.push(FlatOp::JumpIfFalseExact { src: ra, dst, target: 0 });
+                let rb = self.emit(b);
+                self.ops.push(FlatOp::And3 { dst, a: ra, b: rb });
+                let end = self.ops.len() as u16;
+                if let FlatOp::JumpIfFalseExact { target, .. } = &mut self.ops[jmp_idx] {
+                    *target = end;
+                }
+                dst
+            }
+            CE::Bin(BinOp::Or, a, b, _) => {
+                let ra = self.emit(a);
+                let dst = self.alloc_temp();
+                let jmp_idx = self.ops.len();
+                self.ops.push(FlatOp::JumpIfTrueExact { src: ra, dst, target: 0 });
+                let rb = self.emit(b);
+                self.ops.push(FlatOp::Or3 { dst, a: ra, b: rb });
+                let end = self.ops.len() as u16;
+                if let FlatOp::JumpIfTrueExact { target, .. } = &mut self.ops[jmp_idx] {
+                    *target = end;
+                }
+                dst
+            }
+            CE::Bin(op @ (BinOp::Eq | BinOp::Ne), a, b, cmp) if cmp.l.is_none() && cmp.r.is_none() && cmp.coll == Coll::Binary => {
+                if let (CE::Func(fn_name, args), CE::Lit(Value::Text(s))) = (&**a, &**b) {
+                    if fn_name == "typeof" && args.len() == 1 {
+                        let src = self.emit(&args[0]);
+                        self.lit_cur += 1;
+                        let dst = self.alloc_temp();
+                        self.ops.push(FlatOp::HasType { dst, src, tag: type_tag_of_str(s), eq: *op == BinOp::Eq });
+                        return dst;
+                    }
+                }
+                if let (CE::Lit(Value::Text(s)), CE::Func(fn_name, args)) = (&**a, &**b) {
+                    if fn_name == "typeof" && args.len() == 1 {
+                        self.lit_cur += 1;
+                        let src = self.emit(&args[0]);
+                        let dst = self.alloc_temp();
+                        self.ops.push(FlatOp::HasType { dst, src, tag: type_tag_of_str(s), eq: *op == BinOp::Eq });
+                        return dst;
+                    }
+                }
+                let ra = self.emit(a);
+                let rb = self.emit(b);
+                let dst = self.alloc_temp();
+                self.ops.push(FlatOp::Cmp { dst, op: *op, a: ra, b: rb, cmp: *cmp });
+                dst
+            }
+            CE::Bin(op, a, b, cmp) => {
+                let ra = self.emit(a);
+                let rb = self.emit(b);
+                let dst = self.alloc_temp();
+                let inst = match op {
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => FlatOp::Cmp { dst, op: *op, a: ra, b: rb, cmp: *cmp },
+                    BinOp::Concat => FlatOp::Concat { dst, a: ra, b: rb },
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::Shl | BinOp::Shr => FlatOp::Bit { dst, op: *op, a: ra, b: rb },
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => FlatOp::Arith { dst, op: *op, a: ra, b: rb },
+                    BinOp::And | BinOp::Or => unreachable!(),
+                };
+                self.ops.push(inst);
+                dst
+            }
+            CE::Func(name, args) if args.len() == 1 => match name.as_str() {
+                "typeof" => {
+                    let src = self.emit(&args[0]);
+                    let dst = self.alloc_temp();
+                    self.ops.push(FlatOp::Typeof { dst, src });
+                    dst
+                }
+                "length" | "char_length" | "character_length" => {
+                    let src = self.emit(&args[0]);
+                    let dst = self.alloc_temp();
+                    self.ops.push(FlatOp::CharLen { dst, src });
+                    dst
+                }
+                "lower" | "lcase" => {
+                    let src = self.emit(&args[0]);
+                    let dst = self.alloc_temp();
+                    self.ops.push(FlatOp::AsciiCase { dst, src, upper: false });
+                    dst
+                }
+                "upper" | "ucase" => {
+                    let src = self.emit(&args[0]);
+                    let dst = self.alloc_temp();
+                    self.ops.push(FlatOp::AsciiCase { dst, src, upper: true });
+                    dst
+                }
+                "likely" | "unlikely" => self.emit(&args[0]),
+                _ => self.fallback(e),
+            },
+            _ => self.fallback(e),
+        }
+    }
+}
+
+fn build_flat_progs(row_width: usize, groups: &[&[CE]]) -> Option<(Vec<FlatProg>, Vec<Value>, usize)> {
+    let mut max_param: Option<usize> = None;
+    let mut lits: Vec<Value> = Vec::new();
+    for g in groups {
+        for e in *g {
+            if !scan_flat_meta(e, &mut max_param, &mut lits) {
+                return None;
+            }
+        }
+    }
+    let nparams = max_param.map_or(0, |m| m + 1);
+    let param_base = row_width;
+    let lit_base = param_base + nparams;
+    let temp_base = lit_base + lits.len();
+    if temp_base > 30000 {
+        return None;
+    }
+    let mut comp = FlatCompiler { param_base: param_base as u16, lit_cur: lit_base as u16, next_temp: temp_base as u16, ops: Vec::new(), ces: Vec::new() };
+    let mut progs = Vec::with_capacity(groups.len());
+    for g in groups {
+        comp.ops.clear();
+        comp.ces.clear();
+        let mut outs = Vec::with_capacity(g.len());
+        for e in *g {
+            outs.push(comp.emit(e));
+        }
+        progs.push(FlatProg { ops: std::mem::take(&mut comp.ops), outs, ces: std::mem::take(&mut comp.ces) });
+    }
+    if comp.next_temp > 60000 {
+        return None;
+    }
+    let mut slots = vec![Value::Null; comp.next_temp as usize];
+    for (i, v) in lits.into_iter().enumerate() {
+        slots[lit_base + i] = v;
+    }
+    Some((progs, slots, nparams))
+}
+
+#[inline]
+fn run_flat_prog(db: &Database, prog: &FlatProg, slots: &mut [Value], row_width: usize, params: &[Value]) -> Result<()> {
+    let ops = &prog.ops;
+    let mut pc = 0usize;
+    while pc < ops.len() {
+        match ops[pc] {
+            FlatOp::IsNull { dst, src, not } => {
+                let b = matches!(slots[src as usize], Value::Null) != not;
+                slots[dst as usize] = Value::Integer(b as i64);
+            }
+            FlatOp::HasType { dst, src, tag, eq } => {
+                let b = (val_type_tag(&slots[src as usize]) == tag) == eq;
+                slots[dst as usize] = Value::Integer(b as i64);
+            }
+            FlatOp::Typeof { dst, src } => {
+                let s = match slots[src as usize] {
+                    Value::Null => "null",
+                    Value::Integer(_) => "integer",
+                    Value::Real(_) => "real",
+                    Value::Text(_) => "text",
+                    Value::Blob(_) => "blob",
+                };
+                if let Value::Text(t) = &mut slots[dst as usize] {
+                    t.clear();
+                    t.push_str(s);
+                } else {
+                    slots[dst as usize] = Value::Text(s.to_owned());
+                }
+            }
+            FlatOp::CharLen { dst, src } => {
+                let v = match &slots[src as usize] {
+                    Value::Null => Value::Null,
+                    Value::Text(s) => {
+                        let bytes = s.as_bytes();
+                        let len = match memchr_nul(bytes) {
+                            None if s.is_ascii() => bytes.len(),
+                            end => {
+                                let slice = match end {
+                                    Some(k) => &bytes[..k],
+                                    None => bytes,
+                                };
+                                slice.iter().filter(|&&b| (b & 0xc0) != 0x80).count()
+                            }
+                        };
+                        Value::Integer(len as i64)
+                    }
+                    Value::Blob(b) => Value::Integer(b.len() as i64),
+                    other => func::call("length", std::slice::from_ref(other))?,
+                };
+                slots[dst as usize] = v;
+            }
+            FlatOp::AsciiCase { dst, src, upper } => {
+                let d = dst as usize;
+                let s_idx = src as usize;
+                if matches!(slots[s_idx], Value::Null) {
+                    slots[d] = Value::Null;
+                } else if d > s_idx {
+                    let (head, tail) = slots.split_at_mut(d);
+                    match &head[s_idx] {
+                        Value::Text(s) => {
+                            if let Value::Text(out) = &mut tail[0] {
+                                out.clear();
+                                out.push_str(s);
+                                if upper { out.make_ascii_uppercase(); } else { out.make_ascii_lowercase(); }
+                            } else {
+                                tail[0] = Value::Text(if upper { s.to_ascii_uppercase() } else { s.to_ascii_lowercase() });
+                            }
+                        }
+                        other => {
+                            tail[0] = func::call(if upper { "upper" } else { "lower" }, std::slice::from_ref(other))?;
+                        }
+                    }
+                }
+            }
+            FlatOp::Pos { dst, src } => {
+                let (d, s) = (dst as usize, src as usize);
+                if d > s {
+                    let (head, tail) = slots.split_at_mut(d);
+                    copy_slot_val(&mut tail[0], &head[s]);
+                }
+            }
+            FlatOp::Neg { dst, src } => {
+                slots[dst as usize] = match &slots[src as usize] {
+                    Value::Integer(i) => i.checked_neg().map_or(Value::Real(-(*i as f64)), Value::Integer),
+                    Value::Real(r) => Value::Real(-*r),
+                    Value::Null => Value::Null,
+                    other => match numeric(other) {
+                        Value::Integer(i) => i.checked_neg().map_or(Value::Real(-(i as f64)), Value::Integer),
+                        Value::Real(r) => Value::Real(-r),
+                        _ => Value::Null,
+                    },
+                };
+            }
+            FlatOp::Not { dst, src } => {
+                slots[dst as usize] = match truth(&slots[src as usize]) {
+                    None => Value::Null,
+                    Some(b) => Value::Integer(!b as i64),
+                };
+            }
+            FlatOp::BitNot { dst, src } => {
+                slots[dst as usize] = to_int(&slots[src as usize]).map_or(Value::Null, |i| Value::Integer(!i));
+            }
+            FlatOp::Arith { dst, op, a, b } => {
+                let v = match (&slots[a as usize], &slots[b as usize]) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Integer(x), Value::Integer(y)) if op == BinOp::Rem => {
+                        if *y == 0 { Value::Null } else { Value::Integer(x.wrapping_rem(*y)) }
+                    }
+                    (Value::Integer(x), Value::Integer(y)) => arith(op, Value::Integer(*x), Value::Integer(*y)),
+                    (Value::Real(x), Value::Real(y)) if op != BinOp::Rem => {
+                        if op == BinOp::Div && *y == 0.0 {
+                            Value::Null
+                        } else {
+                            let r = match op {
+                                BinOp::Add => *x + *y,
+                                BinOp::Sub => *x - *y,
+                                BinOp::Mul => *x * *y,
+                                _ => *x / *y,
+                            };
+                            if r.is_nan() { Value::Null } else { Value::Real(r) }
+                        }
+                    }
+                    (Value::Integer(x), Value::Real(y)) if op != BinOp::Rem => {
+                        let xf = *x as f64;
+                        if op == BinOp::Div && *y == 0.0 {
+                            Value::Null
+                        } else {
+                            let r = match op {
+                                BinOp::Add => xf + *y,
+                                BinOp::Sub => xf - *y,
+                                BinOp::Mul => xf * *y,
+                                _ => xf / *y,
+                            };
+                            if r.is_nan() { Value::Null } else { Value::Real(r) }
+                        }
+                    }
+                    (Value::Real(x), Value::Integer(y)) if op != BinOp::Rem => {
+                        let yf = *y as f64;
+                        if op == BinOp::Div && yf == 0.0 {
+                            Value::Null
+                        } else {
+                            let r = match op {
+                                BinOp::Add => *x + yf,
+                                BinOp::Sub => *x - yf,
+                                BinOp::Mul => *x * yf,
+                                _ => *x / yf,
+                            };
+                            if r.is_nan() { Value::Null } else { Value::Real(r) }
+                        }
+                    }
+                    (x, y) => {
+                        if op == BinOp::Rem {
+                            match (numeric(x), numeric(y)) {
+                                (Value::Integer(i), Value::Integer(j)) => arith(op, Value::Integer(i), Value::Integer(j)),
+                                _ => match (to_int(x).unwrap_or(0), to_int(y).unwrap_or(0)) {
+                                    (_, 0) => Value::Null,
+                                    (i, j) => Value::Real(i.checked_rem(j).unwrap_or(0) as f64),
+                                },
+                            }
+                        } else {
+                            arith(op, numeric(x), numeric(y))
+                        }
+                    }
+                };
+                slots[dst as usize] = v;
+            }
+            FlatOp::Bit { dst, op, a, b } => {
+                let v = if matches!(slots[a as usize], Value::Null) || matches!(slots[b as usize], Value::Null) {
+                    Value::Null
+                } else {
+                    let (i, j) = (to_int(&slots[a as usize]).unwrap_or(0), to_int(&slots[b as usize]).unwrap_or(0));
+                    Value::Integer(match op {
+                        BinOp::BitAnd => i & j,
+                        BinOp::BitOr => i | j,
+                        _ => {
+                            let (left, n) = if (op == BinOp::Shl) == (j >= 0) { (true, j.unsigned_abs()) } else { (false, j.unsigned_abs()) };
+                            if n >= 64 {
+                                if left || i >= 0 { 0 } else { -1 }
+                            } else if left {
+                                i << n
+                            } else {
+                                i >> n
+                            }
+                        }
+                    })
+                };
+                slots[dst as usize] = v;
+            }
+            FlatOp::Concat { dst, a, b } => {
+                let (d, ia, ib) = (dst as usize, a as usize, b as usize);
+                if matches!(slots[ia], Value::Null) || matches!(slots[ib], Value::Null) {
+                    slots[d] = Value::Null;
+                } else if d > ia.max(ib) {
+                    let (head, tail) = slots.split_at_mut(d);
+                    let push_val = |out: &mut String, v: &Value| match v {
+                        Value::Text(s) => out.push_str(s),
+                        Value::Integer(i) => {
+                            use std::fmt::Write;
+                            let _ = write!(out, "{i}");
+                        }
+                        other => {
+                            if let Some(t) = to_text(other) {
+                                out.push_str(&t);
+                            }
+                        }
+                    };
+                    if let Value::Text(out) = &mut tail[0] {
+                        out.clear();
+                        push_val(out, &head[ia]);
+                        push_val(out, &head[ib]);
+                    } else {
+                        let mut out = String::with_capacity(32);
+                        push_val(&mut out, &head[ia]);
+                        push_val(&mut out, &head[ib]);
+                        tail[0] = Value::Text(out);
+                    }
+                }
+            }
+            FlatOp::Cmp { dst, op, a, b, cmp } => {
+                let x = &slots[a as usize];
+                let y = &slots[b as usize];
+                let res = if matches!(x, Value::Null) || matches!(y, Value::Null) {
+                    None
+                } else if cmp.l.is_none() && cmp.r.is_none() {
+                    let o = match (x, y) {
+                        (Value::Integer(xi), Value::Integer(yi)) => xi.cmp(yi),
+                        (Value::Real(xr), Value::Real(yr)) => xr.partial_cmp(yr).unwrap_or(Ordering::Equal),
+                        (Value::Integer(xi), Value::Real(yr)) => super::convert::int_real(*xi, *yr),
+                        (Value::Real(xr), Value::Integer(yi)) => super::convert::int_real(*yi, *xr).reverse(),
+                        (Value::Text(xs), Value::Text(ys)) if cmp.coll == Coll::Binary => xs.as_bytes().cmp(ys.as_bytes()),
+                        _ => compare(x, y, cmp.coll),
+                    };
+                    Some(match op {
+                        BinOp::Eq => o == Ordering::Equal,
+                        BinOp::Ne => o != Ordering::Equal,
+                        BinOp::Lt => o == Ordering::Less,
+                        BinOp::Le => o != Ordering::Greater,
+                        BinOp::Gt => o == Ordering::Greater,
+                        _ => o != Ordering::Less,
+                    })
+                } else {
+                    cmp_op(op, &conv_cow(Cow::Borrowed(x), cmp.l), &conv_cow(Cow::Borrowed(y), cmp.r), cmp.coll)
+                };
+                slots[dst as usize] = res.map_or(Value::Null, |b| Value::Integer(b as i64));
+            }
+            FlatOp::Is { dst, a, b, not, cmp } => {
+                let x = conv_cow(Cow::Borrowed(&slots[a as usize]), cmp.l);
+                let y = conv_cow(Cow::Borrowed(&slots[b as usize]), cmp.r);
+                let same = match (&*x, &*y) {
+                    (Value::Null, Value::Null) => true,
+                    (Value::Null, _) | (_, Value::Null) => false,
+                    (a_v, b_v) => compare(a_v, b_v, cmp.coll) == Ordering::Equal,
+                };
+                slots[dst as usize] = Value::Integer((same != not) as i64);
+            }
+            FlatOp::Between { dst, x, lo, hi, not, c1, c2 } => {
+                let vx = &slots[x as usize];
+                let vlo = &slots[lo as usize];
+                let vhi = &slots[hi as usize];
+                let r = if c1.l.is_none() && c1.r.is_none() && c2.l.is_none() && c2.r.is_none() {
+                    if let (Value::Integer(xi), Value::Integer(li), Value::Integer(hi_i)) = (vx, vlo, vhi) {
+                        Some(*xi >= *li && *xi <= *hi_i)
+                    } else {
+                        and3(cmp_op(BinOp::Ge, vx, vlo, c1.coll), cmp_op(BinOp::Le, vx, vhi, c2.coll))
+                    }
+                } else {
+                    let ge = cmp_op(BinOp::Ge, &conv_cow(Cow::Borrowed(vx), c1.l), &conv_cow(Cow::Borrowed(vlo), c1.r), c1.coll);
+                    let le = cmp_op(BinOp::Le, &conv_cow(Cow::Borrowed(vx), c2.l), &conv_cow(Cow::Borrowed(vhi), c2.r), c2.coll);
+                    and3(ge, le)
+                };
+                let r = if not { r.map(|b| !b) } else { r };
+                slots[dst as usize] = r.map_or(Value::Null, |b| Value::Integer(b as i64));
+            }
+            FlatOp::JumpIfFalseExact { src, dst, target } => {
+                if truth(&slots[src as usize]) == Some(false) {
+                    slots[dst as usize] = Value::Integer(0);
+                    pc = target as usize;
+                    continue;
+                }
+            }
+            FlatOp::JumpIfTrueExact { src, dst, target } => {
+                if truth(&slots[src as usize]) == Some(true) {
+                    slots[dst as usize] = Value::Integer(1);
+                    pc = target as usize;
+                    continue;
+                }
+            }
+            FlatOp::And3 { dst, a, b } => {
+                slots[dst as usize] = and3(truth(&slots[a as usize]), truth(&slots[b as usize])).map_or(Value::Null, |v| Value::Integer(v as i64));
+            }
+            FlatOp::Or3 { dst, a, b } => {
+                let (ta, tb) = (truth(&slots[a as usize]), truth(&slots[b as usize]));
+                let r = match (ta, tb) {
+                    (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                };
+                slots[dst as usize] = r.map_or(Value::Null, |v| Value::Integer(v as i64));
+            }
+            FlatOp::Fallback { dst, ce_idx } => {
+                let v = {
+                    let env = Env { row: &slots[..row_width], aggs: &[], outer: None, params };
+                    Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) }.eval(&prog.ces[ce_idx as usize], &env)?
+                };
+                slots[dst as usize] = v;
+            }
+        }
+        pc += 1;
+    }
+    Ok(())
+}
+
+#[inline]
+fn memchr_nul(b: &[u8]) -> Option<usize> {
+    b.iter().position(|&c| c == 0)
+}
+
+fn collect_params(e: &CE, used: &mut Vec<usize>) {
+    match e {
+        CE::Param(n) => {
+            if !used.contains(n) {
+                used.push(*n);
+            }
+        }
+        CE::Unary(_, a) | CE::Cast(a, _) => collect_params(a, used),
+        CE::Bin(_, a, b, _) | CE::Is(a, b, ..) => {
+            collect_params(a, used);
+            collect_params(b, used);
+        }
+        CE::Between(a, b, c, ..) => {
+            collect_params(a, used);
+            collect_params(b, used);
+            collect_params(c, used);
+        }
+        CE::Func(_, args) => {
+            for a in args {
+                collect_params(a, used);
+            }
+        }
+        CE::InList(a, list, _) => {
+            collect_params(a, used);
+            for (x, _) in list {
+                collect_params(x, used);
+            }
+        }
+        CE::Like { e, pat, esc, .. } => {
+            collect_params(e, used);
+            collect_params(pat, used);
+            if let Some(x) = esc {
+                collect_params(x, used);
+            }
+        }
+        CE::Case { base, whens, otherwise } => {
+            if let Some(b) = base {
+                collect_params(b, used);
+            }
+            for (a, b, _) in whens {
+                collect_params(a, used);
+                collect_params(b, used);
+            }
+            if let Some(o) = otherwise {
+                collect_params(o, used);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Evaluates a compiled CHECK plan against `params` without allocating result vectors or cloning
 /// column names. Returns `Ok(Some(index))` for the first CHECK expression whose truth is `false`.
 pub(crate) fn eval_checks(db: &Database, plan: &SelPlan, params: &[Value]) -> Result<Option<usize>> {
@@ -3427,6 +4110,35 @@ pub(crate) fn eval_checks(db: &Database, plan: &SelPlan, params: &[Value]) -> Re
         let c = &plan.cores[0].1;
         if c.levels.is_empty() && c.values.is_none() && !c.is_agg && !c.distinct && c.pre.is_empty() {
             let sub = c.result.iter().any(has_sub);
+            if !sub {
+                if let Ok(mut guard) = plan.check_vm.try_borrow_mut() {
+                    if guard.is_none() {
+                        if let Some((mut progs, slots, _)) = build_flat_progs(0, &[&c.result]) {
+                            let mut used_params = Vec::new();
+                            for e in &c.result {
+                                collect_params(e, &mut used_params);
+                            }
+                            used_params.sort_unstable();
+                            *guard = Some(FlatCheckVm { prog: progs.pop().expect("one"), slots, used_params });
+                        }
+                    }
+                    if let Some(vm) = guard.as_mut() {
+                        for &p in &vm.used_params {
+                            match params.get(p) {
+                                Some(v) => copy_slot_val(&mut vm.slots[p], v),
+                                None => vm.slots[p] = Value::Null,
+                            }
+                        }
+                        run_flat_prog(db, &vm.prog, &mut vm.slots, 0, params)?;
+                        for (k, &out) in vm.prog.outs.iter().enumerate() {
+                            if truth(&vm.slots[out as usize]) == Some(false) {
+                                return Ok(Some(k));
+                            }
+                        }
+                        return Ok(None);
+                    }
+                }
+            }
             let runner = if sub {
                 Runner::new(db)
             } else {
@@ -3460,12 +4172,23 @@ pub(crate) enum DirectKind {
     ExactRowid,
 }
 
+#[derive(Clone, Copy)]
+enum FastRowidPred {
+    None,
+    ModEq { div: i64, rem: i64, eq: bool },
+}
+
 /// Evaluates an UPDATE's WHERE and SET expressions directly on a table's B-tree rows in one pass
-/// (no intermediate `RowList`), reusing a single row buffer across all rows.
+/// (no intermediate `RowList`), reusing a single flat register file across all rows.
 pub(crate) struct DirectEval<'d> {
     runner: Runner<'d>,
     plan: Rc<SelPlan>,
-    row: Vec<Value>,
+    slots: Vec<Value>,
+    row_width: usize,
+    nparams: usize,
+    filter_prog: FlatProg,
+    set_prog: FlatProg,
+    rowid_pred: FastRowidPred,
     filter_cols: Vec<(usize, bool)>,
     any_filter_col: bool,
     has_filters: bool,
@@ -3475,7 +4198,7 @@ pub(crate) struct DirectEval<'d> {
 }
 
 impl<'d> DirectEval<'d> {
-    pub(crate) fn try_new(db: &'d Database, plan: Rc<SelPlan>, extra_read: &[bool]) -> Option<(DirectKind, DirectEval<'d>)> {
+    pub(crate) fn try_new(db: &'d Database, plan: Rc<SelPlan>, extra_read: &[bool], params: &[Value]) -> Option<(DirectKind, DirectEval<'d>)> {
         if plan.cores.len() != 1 || !plan.sort.is_empty() || plan.limit.is_some() || plan.offset.is_some() {
             return None;
         }
@@ -3520,22 +4243,46 @@ impl<'d> DirectEval<'d> {
         if s_all {
             return None;
         }
+        let (mut progs, mut slots, nparams) = build_flat_progs(c.width, &[&lv.filters, &c.result[1..]])?;
+        for k in 0..nparams {
+            if let Some(v) = params.get(k) {
+                slots[c.width + k] = v.clone();
+            }
+        }
+        let set_prog = progs.pop().expect("set");
+        let filter_prog = progs.pop().expect("filter");
         let rest_cols: Vec<(usize, bool)> = (0..ncols)
             .filter(|&col| t.rowid_alias != Some(col) && !filter_mask[col] && (s_read[1 + col] || extra_read.get(col).copied().unwrap_or(false)))
             .map(|c| (c, t.columns[c].affinity == Affinity::Real))
             .collect();
+        let row_width = c.width;
+        let rowid_pred = if lv.filters.len() == 1 && !any_filter_col {
+            let is_rid = |e: &CE| matches!(e, CE::Col { depth: 0, idx } if *idx == 0 || t.rowid_alias.is_some_and(|a| *idx == 1 + a));
+            match &lv.filters[0] {
+                CE::Bin(op @ (BinOp::Eq | BinOp::Ne), lhs, rhs, cmp) if cmp.l.is_none() && cmp.r.is_none() => match (&**lhs, &**rhs) {
+                    (CE::Bin(BinOp::Rem, rl, rr, _), CE::Lit(Value::Integer(rem))) if is_rid(rl) => match &**rr {
+                        CE::Lit(Value::Integer(div)) if *div != 0 => FastRowidPred::ModEq { div: *div, rem: *rem, eq: *op == BinOp::Eq },
+                        _ => FastRowidPred::None,
+                    },
+                    _ => FastRowidPred::None,
+                },
+                _ => FastRowidPred::None,
+            }
+        } else {
+            FastRowidPred::None
+        };
         let enc = db.cached_header().text_encoding;
         let runner = Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) };
-        let row = vec![Value::Null; c.width];
-        Some((kind, DirectEval { runner, plan, row, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
+        Some((kind, DirectEval { runner, plan, slots, row_width, nparams, filter_prog, set_prog, rowid_pred, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
     }
 
     pub(crate) fn pre_ok(&self, params: &[Value]) -> Result<bool> {
+        let _ = self.nparams;
         let c = &self.plan.cores[0].1;
         if c.pre.is_empty() {
             return Ok(true);
         }
-        let env = Env { row: &self.row, aggs: &[], outer: None, params };
+        let env = Env { row: &self.slots[..self.row_width], aggs: &[], outer: None, params };
         for p in &c.pre {
             if truth(&self.runner.eval(p, &env)?) != Some(true) {
                 return Ok(false);
@@ -3547,7 +4294,7 @@ impl<'d> DirectEval<'d> {
     pub(crate) fn exact_rowid(&self, params: &[Value]) -> Result<Option<i64>> {
         let lv = &self.plan.cores[0].1.levels[0];
         let Access::Rowid { eq: Some(k), .. } = &lv.access else { return Ok(None) };
-        let env = Env { row: &self.row, aggs: &[], outer: None, params };
+        let env = Env { row: &self.slots[..self.row_width], aggs: &[], outer: None, params };
         Ok(rowid_key(self.runner.eval(k, &env)?))
     }
 
@@ -3557,15 +4304,18 @@ impl<'d> DirectEval<'d> {
         self.has_filters && !self.any_filter_col
     }
 
+    #[inline(always)]
     pub(crate) fn passes_rowid(&mut self, rowid: i64, rowid_alias: Option<usize>, params: &[Value]) -> Result<bool> {
-        self.row[0] = Value::Integer(rowid);
-        if let Some(a) = rowid_alias {
-            self.row[1 + a] = Value::Integer(rowid);
+        if let FastRowidPred::ModEq { div, rem, eq } = self.rowid_pred {
+            return Ok((rowid.wrapping_rem(div) == rem) == eq);
         }
-        let lv = &self.plan.cores[0].1.levels[0];
-        let env = Env { row: &self.row, aggs: &[], outer: None, params };
-        for w in &lv.filters {
-            if truth(&self.runner.eval(w, &env)?) != Some(true) {
+        self.slots[0] = Value::Integer(rowid);
+        if let Some(a) = rowid_alias {
+            self.slots[1 + a] = Value::Integer(rowid);
+        }
+        run_flat_prog(self.runner.db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+        for &out in &self.filter_prog.outs {
+            if truth(&self.slots[out as usize]) != Some(true) {
                 return Ok(false);
             }
         }
@@ -3573,36 +4323,35 @@ impl<'d> DirectEval<'d> {
     }
 
     /// Parses `payload` into `fields`, checks WHERE (if not already checked by `passes_rowid`),
-    /// decodes needed columns into `self.row[1..]`, and evaluates SET expressions into `new_vals`.
+    /// decodes needed columns into `self.slots[1..]`, and evaluates SET expressions in place in
+    /// `self.slots` (zero heap allocations for text concatenations and scalar ops).
     #[inline]
-    pub(crate) fn eval_row(&mut self, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, new_vals: &mut [Value], params: &[Value]) -> Result<bool> {
+    pub(crate) fn eval_row(&mut self, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
         let ncols = t.columns.len();
-        self.row[0] = Value::Integer(rowid);
+        self.slots[0] = Value::Integer(rowid);
         if let Some(a) = t.rowid_alias {
-            self.row[1 + a] = Value::Integer(rowid);
+            self.slots[1 + a] = Value::Integer(rowid);
         }
         let enc = self.enc;
         record::parse_fields(payload, fields)?;
         let short = fields.len() < ncols;
-        let c = &self.plan.cores[0].1;
-        let lv = &c.levels[0];
         if !rowid_checked && self.has_filters {
             for &(idx, is_real) in &self.filter_cols {
                 if idx < fields.len() {
                     let (st, s, e) = fields[idx];
-                    put_raw(&mut self.row[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                    put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
                 } else {
-                    self.row[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                    self.slots[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
                 }
                 if is_real {
-                    if let Value::Integer(x) = self.row[1 + idx] {
-                        self.row[1 + idx] = Value::Real(x as f64);
+                    if let Value::Integer(x) = self.slots[1 + idx] {
+                        self.slots[1 + idx] = Value::Real(x as f64);
                     }
                 }
             }
-            let env = Env { row: &self.row, aggs: &[], outer: None, params };
-            for w in &lv.filters {
-                if truth(&self.runner.eval(w, &env)?) != Some(true) {
+            run_flat_prog(self.runner.db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+            for &out in &self.filter_prog.outs {
+                if truth(&self.slots[out as usize]) != Some(true) {
                     return Ok(false);
                 }
             }
@@ -3610,10 +4359,10 @@ impl<'d> DirectEval<'d> {
         if !short {
             for &(idx, is_real) in &self.rest_cols {
                 let (st, s, e) = fields[idx];
-                put_raw(&mut self.row[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
                 if is_real {
-                    if let Value::Integer(x) = self.row[1 + idx] {
-                        self.row[1 + idx] = Value::Real(x as f64);
+                    if let Value::Integer(x) = self.slots[1 + idx] {
+                        self.slots[1 + idx] = Value::Real(x as f64);
                     }
                 }
             }
@@ -3622,27 +4371,116 @@ impl<'d> DirectEval<'d> {
                 if !self.filter_mask[idx] && t.rowid_alias != Some(idx) {
                     if idx < fields.len() {
                         let (st, s, e) = fields[idx];
-                        put_raw(&mut self.row[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                        put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
                     } else {
-                        self.row[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                        self.slots[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
                     }
                     if t.columns[idx].affinity == Affinity::Real {
-                        if let Value::Integer(x) = self.row[1 + idx] {
-                            self.row[1 + idx] = Value::Real(x as f64);
+                        if let Value::Integer(x) = self.slots[1 + idx] {
+                            self.slots[1 + idx] = Value::Real(x as f64);
                         }
                     }
                 }
             }
         }
-        let env = Env { row: &self.row, aggs: &[], outer: None, params };
-        for (j, e) in c.result[1..].iter().enumerate() {
-            new_vals[j] = self.runner.eval(e, &env)?;
-        }
+        run_flat_prog(self.runner.db, &self.set_prog, &mut self.slots, self.row_width, params)?;
         Ok(true)
     }
 
-    pub(crate) fn cols_mut(&mut self, ncols: usize) -> &mut [Value] {
-        &mut self.row[1..1 + ncols]
+    /// Copies the evaluated SET values into `self.slots[1..1+ncols]` (with column affinities) while
+    /// preserving `old_targets` and keeping every `String`/`Vec` capacity alive across rows.
+    #[inline]
+    pub(crate) fn apply_sets(&mut self, ncols: usize, targets: &[usize], t: &Table, old_targets: &mut [Value]) -> &mut [Value] {
+        for (j, &ci) in targets.iter().enumerate() {
+            copy_slot_val(&mut old_targets[j], &self.slots[1 + ci]);
+        }
+        // First handle any SET expression whose output slot aliases a column slot (`SET a = b, b = a`),
+        // then copy temp/lit/param slots into `1 + ci` reusing `String` capacities!
+        let base_after_cols = 1 + ncols;
+        let has_col_src = self.set_prog.outs.iter().any(|&s| (s as usize) < base_after_cols);
+        if has_col_src {
+            // Copy from `old_targets` when `out == 1 + targets[k]`, else from `slots[out]`.
+            for (j, &ci) in targets.iter().enumerate() {
+                let out = self.set_prog.outs[j] as usize;
+                let aff = t.columns[ci].affinity;
+                if out < base_after_cols {
+                    if let Some(prev_j) = targets[..j].iter().position(|&prev_ci| 1 + prev_ci == out) {
+                        copy_slot_aff(&mut self.slots[1 + ci], &old_targets[prev_j], aff);
+                    } else if out != 1 + ci {
+                        let (lo, hi) = if 1 + ci < out {
+                            let (h, tl) = self.slots.split_at_mut(out);
+                            (&mut h[1 + ci], &tl[0])
+                        } else {
+                            let (h, tl) = self.slots.split_at_mut(1 + ci);
+                            (&mut tl[0], &h[out])
+                        };
+                        copy_slot_aff(lo, hi, aff);
+                    } else {
+                        in_place_aff(&mut self.slots[1 + ci], aff);
+                    }
+                } else {
+                    let (head, tail) = self.slots.split_at_mut(out);
+                    copy_slot_aff(&mut head[1 + ci], &tail[0], aff);
+                }
+            }
+        } else {
+            for (j, &ci) in targets.iter().enumerate() {
+                let out = self.set_prog.outs[j] as usize;
+                let (head, tail) = self.slots.split_at_mut(out);
+                copy_slot_aff(&mut head[1 + ci], &tail[0], t.columns[ci].affinity);
+            }
+        }
+        &mut self.slots[1..1 + ncols]
+    }
+}
+
+#[inline]
+fn in_place_aff(dst: &mut Value, aff: Affinity) {
+    let needs = matches!(
+        (aff, &*dst),
+        (Affinity::Text, Value::Integer(_) | Value::Real(_))
+            | (Affinity::Integer | Affinity::Numeric, Value::Text(_) | Value::Real(_))
+            | (Affinity::Real, Value::Text(_) | Value::Integer(_))
+    );
+    if needs {
+        *dst = apply_affinity(std::mem::replace(dst, Value::Null), aff);
+    }
+}
+
+#[inline]
+fn copy_slot_aff(dst: &mut Value, src: &Value, aff: Affinity) {
+    match (aff, src) {
+        (Affinity::Text | Affinity::Blob, Value::Text(s)) => {
+            if let Value::Text(d) = dst {
+                d.clear();
+                d.push_str(s);
+            } else {
+                *dst = Value::Text(s.clone());
+            }
+        }
+        (Affinity::Blob, Value::Blob(b)) => {
+            if let Value::Blob(d) = dst {
+                d.clear();
+                d.extend_from_slice(b);
+            } else {
+                *dst = Value::Blob(b.clone());
+            }
+        }
+        (_, Value::Null) => *dst = Value::Null,
+        (Affinity::Integer | Affinity::Numeric | Affinity::Blob, Value::Integer(i)) => *dst = Value::Integer(*i),
+        (Affinity::Real, Value::Integer(i)) => *dst = Value::Real(*i as f64),
+        (Affinity::Real | Affinity::Blob, Value::Real(r)) => *dst = Value::Real(*r),
+        (Affinity::Integer | Affinity::Numeric, Value::Real(r)) => *dst = apply_affinity(Value::Real(*r), aff),
+        (Affinity::Text, Value::Integer(i)) => {
+            if let Value::Text(d) = dst {
+                d.clear();
+                use std::fmt::Write;
+                let _ = write!(d, "{i}");
+            } else {
+                *dst = Value::Text(i.to_string());
+            }
+        }
+        _ => *dst = apply_affinity(src.clone(), aff),
     }
 }
 

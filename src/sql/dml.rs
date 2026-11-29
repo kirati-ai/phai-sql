@@ -530,10 +530,11 @@ fn cmp_entries(a: &[u8], b: &[u8], colls: &[Coll], descs: &[bool], enc: TextEnco
 }
 
 /// A cell's record against an entry parsed once (SQLite's UnpackedRecord), in index order.
+#[inline]
 fn cmp_unpacked(a: &[u8], probe: &[record::Raw], colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
     // The usual first field, text compared byte by byte (UTF-8, BINARY, ascending), read straight
     // from the cell when its header size and first serial type are one byte each: most
-    // comparisons on the way down an index end here. A tie, or any other shape, goes the long way.
+    // comparisons on the way down an index end here.
     if let (Some(record::Raw::Text(p)), TextEncoding::Utf8, Some(Coll::Binary), Some(false)) = (probe.first(), enc, colls.first(), descs.first()) {
         if let [hs, t, ..] = *a {
             let (hs, t) = (usize::from(hs), usize::from(t));
@@ -543,6 +544,55 @@ fn cmp_unpacked(a: &[u8], probe: &[record::Raw], colls: &[Coll], descs: &[bool],
                     let o = x.cmp(p);
                     if o != Ordering::Equal {
                         return Ok(o);
+                    }
+                    // Direct tie-breaker for standard `(text_col, rowid)` 2-field index entries!
+                    if hs == 3 && probe.len() == 2 && !descs.get(1).copied().unwrap_or(false) {
+                        if let Some(record::Raw::Int(r2)) = probe.get(1) {
+                            let t2 = a[2];
+                            let r_len = match t2 {
+                                8 | 9 => Some(0usize),
+                                1 => Some(1),
+                                2 => Some(2),
+                                3 => Some(3),
+                                4 => Some(4),
+                                5 => Some(6),
+                                6 => Some(8),
+                                _ => None,
+                            };
+                            if let Some(rl) = r_len {
+                                if let Some(rb) = a.get(3 + len..3 + len + rl) {
+                                    if let record::Raw::Int(r1) = record::raw_value(u64::from(t2), rb) {
+                                        return Ok(r1.cmp(r2));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if let (Some(record::Raw::Int(p)), Some(false)) = (probe.first(), descs.first()) {
+        if let [hs, t, ..] = *a {
+            let hs = usize::from(hs);
+            if hs < 0x80 && hs >= 2 {
+                let ilen = match t {
+                    8 | 9 => Some(0usize),
+                    1 => Some(1),
+                    2 => Some(2),
+                    3 => Some(3),
+                    4 => Some(4),
+                    5 => Some(6),
+                    6 => Some(8),
+                    _ => None,
+                };
+                if let Some(il) = ilen {
+                    if let Some(ib) = a.get(hs..hs + il) {
+                        if let record::Raw::Int(x) = record::raw_value(u64::from(t), ib) {
+                            let o = x.cmp(p);
+                            if o != Ordering::Equal {
+                                return Ok(o);
+                            }
+                        }
                     }
                 }
             }
@@ -1567,40 +1617,60 @@ impl<'d> W<'d> {
         record::encode_fields(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
     }
 
+    fn insert_ix_cell(&self, ix: &Ix, cell: &[u8], at: usize) -> Result<()> {
+        let e = &cell[at..];
+        let enc = self.enc;
+        let ep = e.as_ptr();
+        if ix.cols.len() + 1 <= 8 && ix.computed.is_none() {
+            let mut pbuf = [record::Raw::Null; 8];
+            let mut pn = 0;
+            for item in record::RawIter::new(e)? {
+                pbuf[pn] = item?;
+                pn += 1;
+            }
+            let probe = &pbuf[..pn];
+            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+            return self.tree(ix.root, true).insert_entry_encoded(Some(cell), e, &cmp);
+        }
+        let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+        self.tree(ix.root, true).insert_entry_encoded(Some(cell), e, &cmp)
+    }
+
+    fn delete_ix_entry(&self, ix: &Ix, e: &[u8]) -> Result<()> {
+        let enc = self.enc;
+        let ep = e.as_ptr();
+        if ix.cols.len() + 1 <= 8 && ix.computed.is_none() {
+            let mut pbuf = [record::Raw::Null; 8];
+            let mut pn = 0;
+            for item in record::RawIter::new(e)? {
+                pbuf[pn] = item?;
+                pn += 1;
+            }
+            let probe = &pbuf[..pn];
+            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+            self.tree(ix.root, true).delete_entry(e, &cmp)?;
+            return Ok(());
+        }
+        let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+        self.tree(ix.root, true).delete_entry(e, &cmp)?;
+        Ok(())
+    }
+
     fn add_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
         if ix.computed.is_none() {
             let r = Value::Integer(rowid);
             let k = ix.cols.len();
             let mut cell = self.ix_buf.borrow_mut();
             let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
-            let e = &cell[at..];
-            let enc = self.enc;
-            let ep = e.as_ptr();
-            if k + 1 <= 8 {
-                let mut pbuf = [record::Raw::Null; 8];
-                let mut pn = 0;
-                for item in record::RawIter::new(e)? {
-                    pbuf[pn] = item?;
-                    pn += 1;
-                }
-                let probe = &pbuf[..pn];
-                let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-                return self.tree(ix.root, true).insert_entry_encoded(Some(&cell), e, &cmp);
-            }
-            let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
-            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-            return self.tree(ix.root, true).insert_entry_encoded(Some(&cell), e, &cmp);
+            return self.insert_ix_cell(ix, &cell, at);
         }
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
         let r = Value::Integer(rowid);
         let k = key.len();
         let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false));
-        let e = &cell[at..];
-        let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
-        let enc = self.enc;
-        let ep = e.as_ptr();
-        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-        self.tree(ix.root, true).insert_entry_encoded(Some(&cell), e, &cmp)
+        self.insert_ix_cell(ix, &cell, at)
     }
 
     fn remove_entry(&self, ix: &Ix, vals: &[Value], rowid: i64) -> Result<()> {
@@ -1609,34 +1679,11 @@ impl<'d> W<'d> {
             let k = ix.cols.len();
             let mut cell = self.ix_buf.borrow_mut();
             let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
-            let e = &cell[at..];
-            let enc = self.enc;
-            let ep = e.as_ptr();
-            if k + 1 <= 8 {
-                let mut pbuf = [record::Raw::Null; 8];
-                let mut pn = 0;
-                for item in record::RawIter::new(e)? {
-                    pbuf[pn] = item?;
-                    pn += 1;
-                }
-                let probe = &pbuf[..pn];
-                let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-                self.tree(ix.root, true).delete_entry(e, &cmp)?;
-                return Ok(());
-            }
-            let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
-            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-            self.tree(ix.root, true).delete_entry(e, &cmp)?;
-            return Ok(());
+            return self.delete_ix_entry(ix, &cell[at..]);
         }
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
         let e = self.entry(&key, ix, rowid);
-        let probe: Vec<record::Raw> = record::RawIter::new(&e)?.collect::<Result<_>>()?;
-        let enc = self.enc;
-        let ep = e.as_ptr();
-        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-        self.tree(ix.root, true).delete_entry(&e, &cmp)?;
-        Ok(())
+        self.delete_ix_entry(ix, &e)
     }
 
     /// Rows of a unique index whose key equals `key` (a NULL in it never conflicts).
@@ -2112,7 +2159,7 @@ impl<'d> W<'d> {
             Some(super::exec::compile_select(self.db, sel)?)
         };
         let tree = self.tree(t.root, false);
-        let real_col = |i: usize| t.columns[i].affinity == Affinity::Real;
+        let real_cols: Vec<bool> = t.columns.iter().map(|c| c.affinity == Affinity::Real).collect();
         let mut in_order = targets.to_vec();
         in_order.sort_unstable();
         in_order.dedup();
@@ -2229,11 +2276,10 @@ impl<'d> W<'d> {
         // One-pass direct update on the table B-tree when safe (not OR FAIL, no subqueries, and
         // scanning the table by rowid or looking up a single rowid).
         if conflict != Conflict::Fail {
-            if let Some((dkind, mut direct)) = super::exec::DirectEval::try_new(self.db, sel_plan.clone(), &plan.read) {
+            if let Some((dkind, mut direct)) = super::exec::DirectEval::try_new(self.db, sel_plan.clone(), &plan.read, params) {
                 if !direct.pre_ok(params)? {
                     return Ok(0);
                 }
-                let mut new_vals: Vec<Value> = vec![Value::Null; targets.len()];
                 let mut old_targets: Vec<Value> = vec![Value::Null; targets.len()];
                 let mut saved_new: Vec<Value> = vec![Value::Null; targets.len()];
                 match dkind {
@@ -2257,17 +2303,11 @@ impl<'d> W<'d> {
                             buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
                             &buf
                         };
-                        if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, &mut new_vals, params)? {
+                        if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, params)? {
                             return Ok(0);
                         }
                         let short = fields.len() < ncols;
-                        let cols = direct.cols_mut(ncols);
-                        for (j, &ci) in targets.iter().enumerate() {
-                            copy_val(&mut old_targets[j], &cols[ci]);
-                        }
-                        for (j, &ci) in targets.iter().enumerate() {
-                            cols[ci] = apply_affinity(std::mem::replace(&mut new_vals[j], Value::Null), t.columns[ci].affinity);
-                        }
+                        let cols = direct.apply_sets(ncols, targets, t, &mut old_targets);
                         if !check_constraints(cols)? || !check_uniques(cols, rowid)? {
                             return Ok(0);
                         }
@@ -2282,15 +2322,15 @@ impl<'d> W<'d> {
                             cellbuf = c;
                             (false, a)
                         } else {
-                            match record::splice_parsed(payload, &kinds, &|k| &cols[k], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf) {
+                            match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
                                 record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name))),
                                 record::Spliced::Unchanged => (true, 0),
                                 record::Spliced::Made(a) => (false, a),
                             }
                         };
                         drop(page);
-                        if !made_unchanged || !plan.changed.is_empty() {
-                            if !plan.changed.is_empty() {
+                        if !made_unchanged || (!plan.changed.is_empty() && !same) {
+                            if !plan.changed.is_empty() && !same {
                                 for (j, &ci) in targets.iter().enumerate() {
                                     copy_val(&mut saved_new[j], &cols[ci]);
                                 }
@@ -2301,7 +2341,7 @@ impl<'d> W<'d> {
                                     self.remove_entry(&info.ixs[x], cols, rowid)?;
                                 }
                                 for (j, &ci) in targets.iter().enumerate() {
-                                    cols[ci] = std::mem::replace(&mut saved_new[j], Value::Null);
+                                    copy_val(&mut cols[ci], &saved_new[j]);
                                 }
                             }
                             if !made_unchanged {
@@ -2316,8 +2356,10 @@ impl<'d> W<'d> {
                                     tree.split_replace_row(&path, leaf_pg, idx, final_cell.to_vec())?;
                                 }
                             }
-                            for &x in &plan.changed {
-                                self.add_entry(&info.ixs[x], cols, rowid)?;
+                            if !plan.changed.is_empty() && !same {
+                                for &x in &plan.changed {
+                                    self.add_entry(&info.ixs[x], cols, rowid)?;
+                                }
                             }
                         }
                         if self.depth.get() == 0 {
@@ -2330,16 +2372,37 @@ impl<'d> W<'d> {
                         crate::counters::add(&crate::counters::FULL_SCANS, 1);
                         crate::counters::add(&crate::counters::FIRST_SCANS, 1);
                         let rowid_only = direct.filter_rowid_only();
+                        let can_batch_leaf = !plan.changed.iter().any(|&x| info.ixs[x].unique);
                         let (mut path, mut leaf_pg) = tree.first_leaf()?;
                         let mut start_i = 0usize;
                         let mut n = 0usize;
                         let mut scanned = 0u64;
-                        let mut patches: Vec<(usize, usize, usize)> = Vec::new();
+                        let mut patches: Vec<(usize, usize, usize, usize)> = Vec::new();
                         let mut patch_bytes: Vec<u8> = Vec::new();
-                        let flush_patches = |pg: u32, patches: &mut Vec<(usize, usize, usize)>, bytes: &mut Vec<u8>| -> Result<()> {
+                        let mut leaf_arena: Vec<u8> = Vec::new();
+                        let mut leaf_spans: Vec<(u32, u16)> = Vec::new();
+                        let mut bal_spans: Vec<(u8, u32, u16)> = Vec::new();
+                        let mut bal_sizes: Vec<usize> = Vec::new();
+                        let mut ix_bytes: Vec<u8> = Vec::new();
+                        let mut ix_ops: Vec<(usize, bool, u32, u32, u32)> = Vec::new();
+                        let mut scratch_ix: Vec<u8> = Vec::new();
+                        let flush_ix_ops = |ops: &mut Vec<(usize, bool, u32, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
+                            for &(x, is_add, cs, es, ce) in ops.iter() {
+                                let ix = &info.ixs[x];
+                                if is_add {
+                                    self.insert_ix_cell(ix, &bytes[cs as usize..ce as usize], (es - cs) as usize)?;
+                                } else {
+                                    self.delete_ix_entry(ix, &bytes[es as usize..ce as usize])?;
+                                }
+                            }
+                            ops.clear();
+                            bytes.clear();
+                            Ok(())
+                        };
+                        let flush_patches = |pg: u32, patches: &mut Vec<(usize, usize, usize, usize)>, bytes: &mut Vec<u8>| -> Result<()> {
                             if !patches.is_empty() {
                                 tree.pager.modify(pg, |b| {
-                                    for &(off, s, e) in patches.iter() {
+                                    for &(_, off, s, e) in patches.iter() {
                                         b[off..off + (e - s)].copy_from_slice(&bytes[s..e]);
                                     }
                                 })?;
@@ -2352,11 +2415,21 @@ impl<'d> W<'d> {
                             let mut page_opt = Some(tree.pager.page(leaf_pg)?);
                             let (hdr, cn, hsize) = Tree::table_leaf_head(page_opt.as_ref().expect("open"), leaf_pg)?;
                             let mut i = start_i;
+                            let mut rebuilding = false;
+                            let mut leaf_used = 0usize;
+                            let mut last_rowid = 0i64;
                             while i < cn {
                                 scanned += 1;
                                 let page: &[u8] = page_opt.as_ref().expect("open");
                                 let (cell_off, cell_len, rowid, pay_start, pay_len, ovfl) = tree.table_leaf_cell(page, hdr, hsize, i)?;
+                                last_rowid = rowid;
                                 if rowid_only && !direct.passes_rowid(rowid, t.rowid_alias, params)? {
+                                    if rebuilding {
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
+                                        leaf_spans.push((s, cell_len as u16));
+                                        leaf_used += cell_len.max(4) + 2;
+                                    }
                                     i += 1;
                                     continue;
                                 }
@@ -2367,25 +2440,36 @@ impl<'d> W<'d> {
                                     buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
                                     &buf
                                 };
-                                if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, &mut new_vals, params)? {
+                                if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, params)? {
+                                    if rebuilding {
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
+                                        leaf_spans.push((s, cell_len as u16));
+                                        leaf_used += cell_len.max(4) + 2;
+                                    }
                                     i += 1;
                                     continue;
                                 }
                                 let short = fields.len() < ncols;
-                                let cols = direct.cols_mut(ncols);
-                                for (j, &ci) in targets.iter().enumerate() {
-                                    copy_val(&mut old_targets[j], &cols[ci]);
-                                }
-                                for (j, &ci) in targets.iter().enumerate() {
-                                    cols[ci] = apply_affinity(std::mem::replace(&mut new_vals[j], Value::Null), t.columns[ci].affinity);
-                                }
+                                let cols = direct.apply_sets(ncols, targets, t, &mut old_targets);
                                 if !check_constraints(cols)? || !check_uniques(cols, rowid)? {
+                                    if rebuilding {
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
+                                        leaf_spans.push((s, cell_len as u16));
+                                        leaf_used += cell_len.max(4) + 2;
+                                    }
                                     i += 1;
                                     continue;
                                 }
                                 let mut same = true;
                                 for j in 0..targets.len() {
-                                    if cols[targets[j]] != old_targets[j] {
+                                    let eq = match (&cols[targets[j]], &old_targets[j]) {
+                                        (Value::Integer(a), Value::Integer(b)) => a == b,
+                                        (Value::Real(a), Value::Real(b)) => a == b,
+                                        (a, b) => a == b,
+                                    };
+                                    if !eq {
                                         same = false;
                                         break;
                                     }
@@ -2400,7 +2484,7 @@ impl<'d> W<'d> {
                                     cellbuf = c;
                                     (false, a)
                                 } else {
-                                    match record::splice_parsed(payload, &kinds, &|k| &cols[k], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf) {
+                                    match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
                                         record::Spliced::Short => {
                                             crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
                                             return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name)));
@@ -2410,6 +2494,12 @@ impl<'d> W<'d> {
                                     }
                                 };
                                 if unchanged && (plan.changed.is_empty() || same) {
+                                    if rebuilding {
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
+                                        leaf_spans.push((s, cell_len as u16));
+                                        leaf_used += cell_len.max(4) + 2;
+                                    }
                                     n += 1;
                                     if self.depth.get() == 0 {
                                         let (seen, ch) = self.db.update_rows.get();
@@ -2418,11 +2508,79 @@ impl<'d> W<'d> {
                                     i += 1;
                                     continue;
                                 }
-                                // Same-size local cell with no index changes: batch into one `modify` for the whole leaf!
-                                if !unchanged && plan.changed.is_empty() && ovfl == 0 && cellbuf.len() - at <= self.usable - 35 && cellbuf.len() == cell_len {
-                                    let ps = patch_bytes.len();
-                                    patch_bytes.extend_from_slice(&cellbuf);
-                                    patches.push((cell_off, ps, patch_bytes.len()));
+                                let local_ok = ovfl == 0 && cellbuf.len() - at <= self.usable - 35;
+                                if can_batch_leaf && local_ok {
+                                    if !plan.changed.is_empty() && !same {
+                                        let r_val = Value::Integer(rowid);
+                                        for (j, &ci) in targets.iter().enumerate() {
+                                            copy_val(&mut saved_new[j], &cols[ci]);
+                                        }
+                                        for (j, &ci) in targets.iter().enumerate().rev() {
+                                            copy_val(&mut cols[ci], &old_targets[j]);
+                                        }
+                                        for &x in &plan.changed {
+                                            let ix = &info.ixs[x];
+                                            let k = ix.cols.len();
+                                            let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                                            let cs = ix_bytes.len() as u32;
+                                            ix_bytes.extend_from_slice(&scratch_ix);
+                                            ix_ops.push((x, false, cs, cs + ea as u32, ix_bytes.len() as u32));
+                                        }
+                                        for (j, &ci) in targets.iter().enumerate() {
+                                            copy_val(&mut cols[ci], &saved_new[j]);
+                                        }
+                                        for &x in &plan.changed {
+                                            let ix = &info.ixs[x];
+                                            let k = ix.cols.len();
+                                            let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                                            let cs = ix_bytes.len() as u32;
+                                            ix_bytes.extend_from_slice(&scratch_ix);
+                                            ix_ops.push((x, true, cs, cs + ea as u32, ix_bytes.len() as u32));
+                                        }
+                                    }
+                                    let chosen: &[u8] = if unchanged { &page[cell_off..cell_off + cell_len] } else { &cellbuf };
+                                    if rebuilding {
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(chosen);
+                                        leaf_spans.push((s, chosen.len() as u16));
+                                        leaf_used += chosen.len().max(4) + 2;
+                                    } else if unchanged {
+                                        // Nothing changed in the table cell itself.
+                                    } else if chosen.len() == cell_len {
+                                        let ps = patch_bytes.len();
+                                        patch_bytes.extend_from_slice(chosen);
+                                        patches.push((i, cell_off, ps, patch_bytes.len()));
+                                    } else {
+                                        // Switch this leaf to whole-leaf arena rebuild!
+                                        leaf_arena.clear();
+                                        leaf_spans.clear();
+                                        leaf_used = 0;
+                                        let mut pc = 0usize;
+                                        for k in 0..i {
+                                            if pc < patches.len() && patches[pc].0 == k {
+                                                let (_, _, ps, pe) = patches[pc];
+                                                pc += 1;
+                                                let l = pe - ps;
+                                                let s = leaf_arena.len() as u32;
+                                                leaf_arena.extend_from_slice(&patch_bytes[ps..pe]);
+                                                leaf_spans.push((s, l as u16));
+                                                leaf_used += l.max(4) + 2;
+                                            } else {
+                                                let (co, cl, ..) = tree.table_leaf_cell(page, hdr, hsize, k)?;
+                                                let s = leaf_arena.len() as u32;
+                                                leaf_arena.extend_from_slice(&page[co..co + cl]);
+                                                leaf_spans.push((s, cl as u16));
+                                                leaf_used += cl.max(4) + 2;
+                                            }
+                                        }
+                                        patches.clear();
+                                        patch_bytes.clear();
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(chosen);
+                                        leaf_spans.push((s, chosen.len() as u16));
+                                        leaf_used += chosen.len().max(4) + 2;
+                                        rebuilding = true;
+                                    }
                                     n += 1;
                                     if self.depth.get() == 0 {
                                         let (seen, ch) = self.db.update_rows.get();
@@ -2431,10 +2589,34 @@ impl<'d> W<'d> {
                                     i += 1;
                                     continue;
                                 }
-                                // Cell changed size, overflows, or updates secondary indexes: flush pending patches first.
-                                page_opt = None;
-                                flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
-                                if !plan.changed.is_empty() {
+                                // Rare fallback: overflowing >4KB cell or UNIQUE index on table.
+                                if rebuilding {
+                                    for k in i..cn {
+                                        let (co, cl, ..) = tree.table_leaf_cell(page, hdr, hsize, k)?;
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[co..co + cl]);
+                                        leaf_spans.push((s, cl as u16));
+                                        leaf_used += cl.max(4) + 2;
+                                    }
+                                    page_opt = None;
+                                    if leaf_used <= tree.leaf_room(leaf_pg) {
+                                        tree.write_table_leaf_spans(leaf_pg, &leaf_arena, &leaf_spans)?;
+                                    } else {
+                                        tree.balance_table_leaf_spans(&path, leaf_pg, &leaf_arena, &leaf_spans, &mut bal_spans, &mut bal_sizes)?;
+                                    }
+                                    leaf_arena.clear();
+                                    leaf_spans.clear();
+                                    flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                    let (np, nl, ni, _) = tree.locate_rowid(rowid)?;
+                                    path = np;
+                                    leaf_pg = nl;
+                                    i = ni;
+                                } else {
+                                    page_opt = None;
+                                    flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
+                                    flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                }
+                                if !plan.changed.is_empty() && !same {
                                     for (j, &ci) in targets.iter().enumerate() {
                                         copy_val(&mut saved_new[j], &cols[ci]);
                                     }
@@ -2445,10 +2627,11 @@ impl<'d> W<'d> {
                                         self.remove_entry(&info.ixs[x], cols, rowid)?;
                                     }
                                     for (j, &ci) in targets.iter().enumerate() {
-                                        cols[ci] = std::mem::replace(&mut saved_new[j], Value::Null);
+                                        copy_val(&mut cols[ci], &saved_new[j]);
                                     }
                                 }
-                                let mut reshaped = false;
+                                let mut reshaped = rebuilding;
+                                rebuilding = false;
                                 if !unchanged {
                                     let over;
                                     let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
@@ -2462,8 +2645,10 @@ impl<'d> W<'d> {
                                         reshaped = true;
                                     }
                                 }
-                                for &x in &plan.changed {
-                                    self.add_entry(&info.ixs[x], cols, rowid)?;
+                                if !plan.changed.is_empty() && !same {
+                                    for &x in &plan.changed {
+                                        self.add_entry(&info.ixs[x], cols, rowid)?;
+                                    }
                                 }
                                 n += 1;
                                 if self.depth.get() == 0 {
@@ -2488,7 +2673,30 @@ impl<'d> W<'d> {
                                 page_opt = Some(tree.pager.page(leaf_pg)?);
                             }
                             drop(page_opt);
-                            flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
+                            if rebuilding {
+                                let overflowed = leaf_used > tree.leaf_room(leaf_pg);
+                                if !overflowed {
+                                    tree.write_table_leaf_spans(leaf_pg, &leaf_arena, &leaf_spans)?;
+                                } else {
+                                    tree.balance_table_leaf_spans(&path, leaf_pg, &leaf_arena, &leaf_spans, &mut bal_spans, &mut bal_sizes)?;
+                                }
+                                leaf_arena.clear();
+                                leaf_spans.clear();
+                                flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                if overflowed {
+                                    if last_rowid == i64::MAX {
+                                        break;
+                                    }
+                                    let (np, nl, ni, _) = tree.locate_rowid(last_rowid + 1)?;
+                                    path = np;
+                                    leaf_pg = nl;
+                                    start_i = ni;
+                                    continue 'leaves;
+                                }
+                            } else {
+                                flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
+                                flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                            }
                             match tree.next_leaf(&mut path)? {
                                 Some(next_pg) => {
                                     leaf_pg = next_pg;
@@ -2564,7 +2772,7 @@ impl<'d> W<'d> {
                 continue;
             }
             record::parse_fields(&buf, &mut fields)?;
-            match record::splice_parsed(&buf, &kinds, &|i| &vals[i], &fix, self.enc, self.small_ints, rowid, &real_col, &mut fields, &mut cellbuf) {
+            match record::splice_parsed(&buf, &kinds, &vals, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
                 record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields while being updated", t.name))),
                 record::Spliced::Unchanged => {}
                 record::Spliced::Made(at) => tree.update_row_encoded(rowid, &cellbuf, at, &self.row_hint)?,

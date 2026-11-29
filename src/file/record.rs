@@ -246,8 +246,9 @@ pub(crate) fn parse_fields(old: &[u8], fields: &mut Vec<(u64, usize, usize)>) ->
 }
 
 /// `splice_cell` when `fields` already holds `old`'s parsed `(serial_type, body_start, body_end)`.
+#[inline]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize) -> &'v Value, fix: &dyn Fn(usize, Raw) -> Option<Value>, enc: TextEncoding, small_ints: bool, rowid: i64, real_col: &dyn Fn(usize) -> bool, fields: &mut [(u64, usize, usize)], out: &mut Vec<u8>) -> Spliced {
+pub(crate) fn splice_parsed(old: &[u8], kinds: &[Splice], cols: &[Value], fix: impl Fn(usize, Raw) -> Option<Value>, enc: TextEncoding, small_ints: bool, rowid: i64, real_cols: &[bool], fields: &mut [(u64, usize, usize)], out: &mut Vec<u8>) -> Spliced {
     let n = kinds.len();
     if fields.len() < n {
         return Spliced::Short;
@@ -267,10 +268,21 @@ pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize
             Value::Blob(b) => (12 + 2 * b.len() as u64, b.len()),
         }
     };
-    // A whole-number REAL in a REAL column is kept as the integer, as encode_cell keeps it.
+    // Cache `real_as_int` for `Set` REAL columns once per row (up to 16 columns on stack).
+    let mut set_int_cache = [None::<i64>; 16];
+    for (i, kind) in kinds.iter().enumerate().take(n.min(16)) {
+        if *kind == Splice::Set && real_cols.get(i).copied().unwrap_or(false) {
+            if let Value::Real(r) = cols[i] {
+                set_int_cache[i] = real_as_int(r);
+            }
+        }
+    }
     let stored = |i: usize, v: &Value| -> Option<Value> {
+        if i < 16 {
+            return set_int_cache[i].map(Value::Integer);
+        }
         match v {
-            Value::Real(r) if real_col(i) => real_as_int(*r).map(Value::Integer),
+            Value::Real(r) if real_cols.get(i).copied().unwrap_or(false) => real_as_int(*r).map(Value::Integer),
             _ => None,
         }
     };
@@ -284,20 +296,22 @@ pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize
                 let (t, s, e) = fields[i];
                 let raw = raw_value(t, &old[s..e]);
                 if let Some(v) = fix(i, raw) {
-                    let v = stored(i, &v).unwrap_or(v);
+                    let v = match &v {
+                        Value::Real(rv) if real_cols.get(i).copied().unwrap_or(false) => real_as_int(*rv).map_or(v, Value::Integer),
+                        _ => v,
+                    };
                     fixed.push((i, v));
                 }
             }
         }
     }
-    // Fast path: no column's affinity changed its stored form, the record has exactly `n` fields,
-    // and every `Set` column keeps the exact same serial type (so header and offsets stay identical).
+    // Fast path: no column's affinity changed its stored form and the record has `n` fields.
     if fixed.is_empty() && fields.len() == n {
         let mut same_types = true;
         let mut all_same_bytes = true;
         for (i, kind) in kinds.iter().enumerate() {
             if *kind == Splice::Set {
-                let v = set(i);
+                let v = &cols[i];
                 let sv = stored(i, v);
                 let vr = sv.as_ref().unwrap_or(v);
                 let (nt, _) = serial(vr);
@@ -340,7 +354,7 @@ pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize
                         continue;
                     }
                     let dst = &mut out[start + s..start + e];
-                    let v = set(i);
+                    let v = &cols[i];
                     let sv = stored(i, v);
                     match sv.as_ref().unwrap_or(v) {
                         Value::Null => {}
@@ -355,11 +369,96 @@ pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize
             }
             return Spliced::Made(start);
         }
+        // Resized fast path (`n <= 16`, common table width): single pass over header & contiguous
+        // untouched body slices without `Cow` or `varint::push` per small serial type.
+        if n <= 16 {
+            let mut types = 0usize;
+            let mut bodies = 0usize;
+            for i in 0..n {
+                let (t, b) = if kinds[i] == Splice::Set {
+                    if let Some(iv) = set_int_cache[i] {
+                        if small_ints && (iv == 0 || iv == 1) { (8 + iv as u64, 0) } else { int_type(iv) }
+                    } else {
+                        serial(&cols[i])
+                    }
+                } else {
+                    (fields[i].0, fields[i].2 - fields[i].1)
+                };
+                fields[i].0 = t;
+                types += if t < 0x80 { 1 } else { varint::len(t) };
+                bodies += b;
+            }
+            let hsize = if types + 1 < 0x80 {
+                types + 1
+            } else {
+                let mut hs = types + 1;
+                while varint::len(hs as u64) + types != hs {
+                    hs = varint::len(hs as u64) + types;
+                }
+                hs
+            };
+            let rec_len = hsize + bodies;
+            out.clear();
+            out.reserve(rec_len + 18);
+            varint::push(out, rec_len as u64);
+            varint::push(out, rowid as u64);
+            let start = out.len();
+            if hsize < 0x80 {
+                out.push(hsize as u8);
+            } else {
+                varint::push(out, hsize as u64);
+            }
+            for field in fields.iter().take(n) {
+                let t = field.0;
+                if t < 0x80 {
+                    out.push(t as u8);
+                } else {
+                    varint::push(out, t);
+                }
+            }
+            let mut i = 0;
+            while i < n {
+                if kinds[i] != Splice::Set {
+                    let s0 = fields[i].1;
+                    let mut e0 = fields[i].2;
+                    i += 1;
+                    while i < n && kinds[i] != Splice::Set {
+                        e0 = fields[i].2;
+                        i += 1;
+                    }
+                    if s0 < e0 {
+                        out.extend_from_slice(&old[s0..e0]);
+                    }
+                } else {
+                    if let Some(iv) = set_int_cache[i] {
+                        if !(small_ints && (iv == 0 || iv == 1)) {
+                            let (_, k) = int_type(iv);
+                            out.extend_from_slice(&iv.to_be_bytes()[8 - k..]);
+                        }
+                    } else {
+                        match &cols[i] {
+                            Value::Null => {}
+                            Value::Integer(0 | 1) if small_ints => {}
+                            Value::Integer(x) => {
+                                let (_, k) = int_type(*x);
+                                out.extend_from_slice(&x.to_be_bytes()[8 - k..]);
+                            }
+                            Value::Real(r) => out.extend_from_slice(&r.to_bits().to_be_bytes()),
+                            Value::Text(s) if enc == TextEncoding::Utf8 => out.extend_from_slice(s.as_bytes()),
+                            Value::Text(s) => out.extend_from_slice(&text_bytes(s, enc)),
+                            Value::Blob(b) => out.extend_from_slice(b),
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            return Spliced::Made(start);
+        }
     }
     let value_of = |i: usize| -> Option<std::borrow::Cow<'_, Value>> {
         match kinds[i] {
             Splice::Set => {
-                let v = set(i);
+                let v = &cols[i];
                 Some(match stored(i, v) {
                     Some(x) => std::borrow::Cow::Owned(x),
                     None => std::borrow::Cow::Borrowed(v),
@@ -432,6 +531,7 @@ pub(crate) fn splice_parsed<'v>(old: &[u8], kinds: &[Splice], set: &dyn Fn(usize
     Spliced::Made(start)
 }
 
+#[inline(always)]
 pub(crate) fn raw_value(t: u64, b: &[u8]) -> Raw<'_> {
     match t {
         0 => Raw::Null,

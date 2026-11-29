@@ -212,6 +212,11 @@ impl FileStorage {
     pub fn create_new(path: &std::path::Path) -> io::Result<FileStorage> {
         Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
     }
+
+    /// Creates or truncates a file for reading and writing in a single open.
+    pub(crate) fn create_truncated(path: &std::path::Path) -> io::Result<FileStorage> {
+        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+    }
 }
 
 #[cfg(any(windows, unix))]

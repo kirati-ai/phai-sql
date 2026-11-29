@@ -178,6 +178,12 @@ pub(crate) struct Pager {
     /// another snapshot read. A change made inside a page (`modify`) doesn't count. While it
     /// stays the same, a leaf page remembered for a row still holds that row (`write::Hint`).
     shape: Cell<u64>,
+    /// Recycled `Rc<[u8]>` page buffers from rolled-back or evicted pages, avoiding repeated OS
+    /// `VirtualAlloc` / heap page zeroing across transactions.
+    free_bufs: RefCell<Vec<Rc<[u8]>>>,
+    /// Cached spill threshold (`usize::MAX` when `SpillTo::Off`) so `page()` avoids borrowing
+    /// `spill` on every page lookup.
+    spill_at: Cell<usize>,
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -242,9 +248,20 @@ impl Pager {
             codec: None,
             ptrmap: Cell::new(0),
             shape: Cell::new(0),
+            free_bufs: RefCell::new(Vec::new()),
+            spill_at: Cell::new(usize::MAX),
         };
         pager.set_cache_pages(capacity);
         pager
+    }
+
+    fn sync_spill_at(&self) {
+        let s = self.spill.borrow();
+        if matches!(s.to, SpillTo::Off) {
+            self.spill_at.set(usize::MAX);
+        } else {
+            self.spill_at.set(s.limit.max(s.next_try));
+        }
     }
 
     /// The cache holds `pages` pages (at least 32, so reading ahead works), and a transaction
@@ -252,6 +269,7 @@ impl Pager {
     pub(crate) fn set_cache_pages(&self, pages: usize) {
         self.cache.borrow_mut().capacity = pages.max(READ_AHEAD as usize * 2);
         self.spill.borrow_mut().limit = pages.max(MIN_SPILL);
+        self.sync_spill_at();
     }
 
     pub(crate) fn set_deadline(&self, d: Option<std::time::Instant>) {
@@ -264,6 +282,8 @@ impl Pager {
         if !s.spilled {
             s.to = to;
         }
+        drop(s);
+        self.sync_spill_at();
     }
 
     /// The rollback journal a spill started, for the commit to go on with or a rollback to play
@@ -329,8 +349,26 @@ impl Pager {
         self.store_rc(n, data);
     }
 
+    pub(crate) fn take_buf(&self) -> Rc<[u8]> {
+        while let Some(mut b) = self.free_bufs.borrow_mut().pop() {
+            if b.len() == self.page_size && Rc::get_mut(&mut b).is_some() {
+                return b;
+            }
+        }
+        std::iter::repeat_n(0u8, self.page_size).collect()
+    }
+
+    fn recycle_buf(&self, mut p: Rc<[u8]>) {
+        if p.len() == self.page_size && Rc::get_mut(&mut p).is_some() {
+            let mut fb = self.free_bufs.borrow_mut();
+            if fb.len() < 512 {
+                fb.push(p);
+            }
+        }
+    }
+
     /// `put` from a slice: reuses `n`'s existing dirty buffer in place when nobody else holds it
-    /// (and `undo` already saved its original), avoiding a new page allocation during `balance`.
+    /// (and `undo` already saved its original), or recycles a pooled buffer.
     pub(crate) fn put_slice(&self, n: u32, data: &[u8]) {
         debug_assert_eq!(data.len(), self.page_size);
         self.reshaped();
@@ -345,7 +383,29 @@ impl Pager {
                 }
             }
         }
-        self.store_rc(n, Rc::from(data));
+        let mut rc = self.take_buf();
+        Rc::get_mut(&mut rc).expect("unique").copy_from_slice(data);
+        self.store_rc(n, rc);
+    }
+
+    /// Writes page `n` directly via `fill(&mut [u8])`, reusing `n`'s uniquely owned dirty buffer or
+    /// a pooled buffer with zero intermediate stack copy.
+    pub(crate) fn put_with(&self, n: u32, fill: impl FnOnce(&mut [u8])) {
+        self.reshaped();
+        {
+            let undo = self.undo.borrow();
+            let saved = undo.as_ref().is_none_or(|(pages, _)| pages.contains_key(&n));
+            if saved {
+                let mut dirty = self.dirty.borrow_mut();
+                if let Some(buf) = dirty.get_mut(&n).and_then(Rc::get_mut) {
+                    fill(buf);
+                    return;
+                }
+            }
+        }
+        let mut rc = self.take_buf();
+        fill(Rc::get_mut(&mut rc).expect("unique"));
+        self.store_rc(n, rc);
     }
 
     /// `put` without counting a change of shape: the page's own content, changed in place.
@@ -367,11 +427,21 @@ impl Pager {
             }
         }
         let before = self.dirty.borrow_mut().insert(n, data);
+        let mut recycle = None;
         if let Some((pages, _)) = self.undo.borrow_mut().as_mut() {
-            pages.entry(n).or_insert(match before {
-                Some(p) => Before::Mem(p),
-                None => Before::Clean,
-            });
+            if pages.contains_key(&n) {
+                recycle = before;
+            } else {
+                pages.insert(n, match before {
+                    Some(p) => Before::Mem(p),
+                    None => Before::Clean,
+                });
+            }
+        } else {
+            recycle = before;
+        }
+        if let Some(old) = recycle {
+            self.recycle_buf(old);
         }
     }
 
@@ -390,9 +460,14 @@ impl Pager {
                 }
             }
         }
-        let mut v = self.page(n)?.to_vec();
-        f(&mut v);
-        self.store(n, v);
+        {
+            let mut rc = self.take_buf();
+            let src = self.page(n)?;
+            Rc::get_mut(&mut rc).expect("unique").copy_from_slice(&src);
+            drop(src);
+            f(Rc::get_mut(&mut rc).expect("unique"));
+            self.store_rc(n, rc);
+        }
         Ok(())
     }
 
@@ -402,11 +477,11 @@ impl Pager {
         let mut n = self.page_count.get() + 1;
         // The lock page, and an auto-vacuum file's pointer-map pages, aren't for content.
         while n == lock_page(self.page_size) || self.auto_vacuum().is_some_and(|u| crate::file::autovac::is_ptrmap(n, u, self.page_size)) {
-            self.put(n, vec![0; self.page_size]);
+            self.put_with(n, |b| b.fill(0));
             n += 1;
         }
         self.page_count.set(n);
-        self.put(n, vec![0; self.page_size]);
+        self.put_with(n, |b| b.fill(0));
         n
     }
 
@@ -557,6 +632,17 @@ impl Pager {
         Ok(buf)
     }
 
+    /// `original(n)` as shared bytes, reusing the clean pre-transaction page in `cache` without
+    /// disk reads or allocations when the file is unencrypted and unspilled.
+    pub(crate) fn original_page(&self, n: u32) -> Result<Rc<[u8]>> {
+        if self.codec.is_none() && !self.spill.borrow().spilled && !self.is_wal() {
+            if let Some(p) = self.cache.borrow().pages.get(&n) {
+                return Ok(p.clone());
+            }
+        }
+        Ok(Rc::from(self.original(n)?))
+    }
+
     /// The transaction's spill state is over: no journal, no sub-journal, nothing spilled.
     fn end_spill(&self) {
         let mut s = self.spill.borrow_mut();
@@ -564,6 +650,8 @@ impl Pager {
         s.spilled = false;
         s.sub = None;
         s.next_try = 0;
+        drop(s);
+        self.sync_spill_at();
         self.snaps.borrow_mut().clear();
     }
 
@@ -589,7 +677,10 @@ impl Pager {
     /// hold them, so it is emptied (the caller has put the file back, or the WAL forgets them).
     pub(crate) fn rolled_back(&self) {
         self.reshaped();
-        let _dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+        let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+        for (_, p) in dirty {
+            self.recycle_buf(p);
+        }
         let mut c = self.cache.borrow_mut();
         if self.spill.borrow().spilled {
             c.pages.clear();
@@ -707,6 +798,7 @@ impl Pager {
     }
 
     /// Page `n`, counting from 1.
+    #[inline]
     pub(crate) fn page(&self, n: u32) -> Result<Rc<[u8]>> {
         if let Some(d) = self.deadline.get() {
             let t = self.ticks.get().wrapping_add(1);
@@ -719,13 +811,45 @@ impl Pager {
         if n == 0 || n > count {
             return Err(corrupt(format!("page {n} is outside the file's {count} pages")));
         }
-        // Checked on every page asked for, changed or not: a transaction that only appends
-        // touches no page outside the ones it changed.
+        {
+            let d = self.dirty.borrow();
+            if d.len() <= self.spill_at.get() {
+                if let Some(p) = d.get(&n) {
+                    return Ok(p.clone());
+                }
+                drop(d);
+                return self.clean_page(n);
+            }
+        }
         self.maybe_spill()?;
         if let Some(p) = self.dirty.borrow().get(&n) {
             return Ok(p.clone());
         }
         self.clean_page(n)
+    }
+
+    /// Borrows page `n` in place without cloning its `Rc` when it is already resident in `dirty`
+    /// or `cache` (no spill pending). `f` must not touch `Pager`.
+    #[inline]
+    pub(crate) fn with_resident_page<R>(&self, n: u32, f: impl FnOnce(&[u8]) -> R) -> Result<Option<R>> {
+        if self.deadline.get().is_none() {
+            let count = self.page_count.get();
+            if n == 0 || n > count {
+                return Err(corrupt(format!("page {n} is outside the file's {count} pages")));
+            }
+            let d = self.dirty.borrow();
+            if d.len() <= self.spill_at.get() {
+                if let Some(p) = d.get(&n) {
+                    return Ok(Some(f(p)));
+                }
+                drop(d);
+                let c = self.cache.borrow();
+                if let Some(p) = c.pages.get(&n) {
+                    return Ok(Some(f(p)));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Spills the transaction's pages when there are more than the cache holds.
@@ -736,11 +860,13 @@ impl Pager {
             (s.limit, s.next_try, matches!(s.to, SpillTo::Off))
         };
         if off || n <= limit.max(next) || self.spilling.get() {
+            self.sync_spill_at();
             return Ok(());
         }
         self.spilling.set(true);
         let r = self.spill_now();
         self.spilling.set(false);
+        self.sync_spill_at();
         r
     }
 
