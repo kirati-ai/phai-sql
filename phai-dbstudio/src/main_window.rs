@@ -194,7 +194,7 @@ impl MainWindowEvents for MainWindow {
         while i < args.len() {
             let a = &args[i];
             i += 1;
-            if ["--select", "--design", "--page", "--query", "--rows"].contains(&a.as_str()) {
+            if ["--select", "--design", "--page", "--query", "--rows", "--selftest", "--selftest-out"].contains(&a.as_str()) {
                 i += 1; // its value
             } else if !a.starts_with("--") {
                 if std::path::Path::new(a).is_file() {

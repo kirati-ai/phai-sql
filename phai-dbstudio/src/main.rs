@@ -10,6 +10,7 @@ mod engine;
 mod main_window;
 mod main_window_ui;
 mod saved;
+mod selftest;
 mod slots;
 mod source;
 mod text;
@@ -59,5 +60,6 @@ mod recovery_key_dialog_ui;
 fn main() {
     text::load();
     engine::install();
+    selftest::start();
     main_window_ui::MainWindowUi::run(main_window::MainWindow::default());
 }
