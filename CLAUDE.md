@@ -59,7 +59,8 @@ item, and commit.
 - **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
   `--only sqlite|ours` so each side's peak memory is its own). docs/facts.md has the commands.
 
-- **Phai Database Studio** (`phai-dbstudio/`, its own workspace): `cargo test` there. Every window
+- **Phai Database Studio** (`phai-dbstudio/`, its own workspace): `cargo test` there (unit tests,
+  and tests/windows.rs, which drives the real windows quietly through `--selftest`). Every window
   is a `.phf` form designed in Phai Studio; after changing one, `phai-studio --gen src` writes its
   `_ui.rs`. What Studio can't do is fixed in `D:\Project.NET\phai-studio`, not worked around here.
 

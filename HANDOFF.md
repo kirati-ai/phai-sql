@@ -3229,3 +3229,73 @@ The owner: "the Table Designer, designed in full, and buffered - no form may fli
 - phai-studio: `cargo test --workspace` passes; clippy's 6 warnings are the ones phai-ui had before.
 - Pictures: each tab of the Table Designer on `orders` (columns, foreign key read from the file,
   SQL), a new table, the explorer with a table chosen.
+
+## 2026-11-29, night: Phai Database Studio finished (the owner's list)
+
+The owner: "finish phai-dbstudio's list, don't ask, decide and write it in HANDOFF". Every window
+is a form designed in Phai Studio (`phai-studio --gen --check phai-dbstudio/src` says all 8 are up
+to date); what Studio couldn't do was fixed in Studio.
+
+### The list, done (a commit each)
+
+1. **Query window** (5644a5e): F5 runs; .sql open / save; results to CSV; a split container (SQL
+   above, result below, columns made per query); rows / changed / time in the status bar.
+2. **Edit Rows** (5644a5e): cells, new rows, deleted rows, Save in one transaction by the primary
+   key (phai-data's Binding: someone else's change to the same rows stops it); CSV in and out.
+3. **Remembered connections** (2ff9202): `%APPDATA%\Phai Database Studio\connections.txt`,
+   passwords and file keys kept by Windows' DPAPI.
+4. **Key slots** (6eb7b7f): set up (from plain or one password), add a person, add the Windows
+   user, remove, re-key; the recovery key shown once (RecoveryKeyDialog).
+5. **Export / import** (ab61af7): Export as SQL (sqlite3 .dump's form, values through quote()),
+   Run SQL File; with the CSV and .sql of items 1 and 2.
+6. **Real-window tests** (4562f38): `--selftest <scenario>` drives the windows by messages;
+   tests/windows.rs runs designer, rows, query and keys and checks the files.
+
+### Decisions made without asking (the owner said so)
+
+- **Edit Rows shows at most 1000 rows** (phai-data's MAX_ROWS), as SSMS's "Edit Top 200 Rows";
+  the status bar says when there were more. Paging is not done.
+- **A file's table without a primary key** is edited by its rowid (a hidden column); a server's
+  can only take new rows (no key to find a row by). A view is read only.
+- **Values are shown as SQLite shows them**: REAL as `25.0` (`phai_sql::real_to_text`), NULL as
+  `NULL`. Typing `NULL` in a cell stores NULL (phai-data's rule).
+- **Remembered: every connection added in the dialog, password included** (DPAPI, this Windows
+  user only). Files named on the command line are that run's only.
+- **A key slot file opens with a person's password, or with the Windows user when the password is
+  empty.** The file key an unlocked slot gives is kept in memory for the run (Argon2id costs about
+  half a second a try) and forgotten when the slots change.
+- **A password in a slot needs at least 8 characters** (PersonDialog). The recovery key's OK is
+  greyed until "I have kept it" is ticked, and the dialog has no close box.
+- **Removing a person doesn't re-key** by itself: the window says to re-key afterwards (KeySlots'
+  own rule: someone who kept the file key could still open it).
+- **Opening a file never makes it by surprise**: a file on the command line must exist; Add
+  Connection asks before making a new, empty one; Test connection makes nothing.
+- **Export as SQL writes the whole database in one transaction**; a server's dump uses its own
+  CREATE TABLE and quoting, and skips views (a view's text is the server's own).
+- **The real-window tests run with `cargo test`** in phai-dbstudio: windows appear briefly but take
+  neither the foreground nor the keyboard (phai-ui's PHAI_QUIET).
+
+### What Phai Studio got (phai-studio a075c1a, b535456, 455f641, b38d967, f441522; not pushed)
+
+`--gen`; tab pages without flicker; a tab chosen in Loaded shows its page; Grid set_columns,
+rows_remove_at, rows_swap, select_row; every glyph named; files through an engine a program
+chooses (phai-data); quiet mode, control_by_id, menu_command; the status bar's text readable.
+Studio's own HANDOFF.md (kept out of its git) has the same list in Thai.
+
+### What phai-sql got
+
+The ADD COLUMN fix (6588b86); `split_statements`; `real_to_text`.
+
+### Not done (beyond the list)
+
+- Studio's own Server Explorer still opens files with rusqlite (it could set phai-sql as phai-data
+  does here, but Studio would then depend on phai-sql's repository).
+- Paging past 1000 rows; a view's design; triggers in the designer; MySQL / PostgreSQL were not
+  tried against real servers from phai-dbstudio (phai-data's own tests cover its SQL).
+- Running Selection only (F5 runs the whole SQL), as SSMS does when text is selected.
+
+### Tests
+
+`cd phai-dbstudio; cargo test`: 14 unit tests (designs, rows and conflicts, key slots from plain
+and from a password, dump made again by phai-sql and by SQLite, CSV, remembered connections, Thai)
+and 4 real-window tests. phai-studio `cargo test --workspace` passes, clippy as before.
