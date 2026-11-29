@@ -3176,3 +3176,56 @@ around here: one project, two projects made better.
 - phai-studio: `cargo test --workspace` passes; its drag-and-drop test
   (`words_dragged_from_one_control_drop_on_another`) failed once with 1004 and passed on rerun.
 - The engine was not changed: no soak, no full suite needed.
+
+## 2026-11-29, night: the Table Designer in Phai Database Studio
+
+The owner: "the Table Designer, designed in full, and buffered - no form may flicker".
+
+### What was done
+
+- **TableDesigner** (`phai-dbstudio/src/table_designer.phf`, designed in Phai Studio): table name;
+  tabs Columns (name, data type from a drop-down in the database's own words, allow nulls, primary
+  key, auto number, default; Add, Remove, Move up, Move down), Indexes (name, columns, unique),
+  Foreign keys (name, columns, the table it references from a drop-down, its columns, on delete /
+  on update from a drop-down), SQL (the script the design makes, read only, Consolas); Save and
+  Close; the status bar says what is wrong or how many statements will run, and Save is greyed
+  until there is something to run. A rebuild (a change SQLite can't ALTER) asks first.
+- MainWindow: a Table menu (New Table Ctrl+T, Design Table Ctrl+D, Delete Table), toolbar buttons;
+  after a save the explorer is read again with the same node chosen.
+- **Files go through phai-sql everywhere now**: phai-data got a file-engine hook
+  (`sqlite::set_file_engine`), and `phai-dbstudio/src/engine.rs` puts phai-sql there. So
+  phai-data's `table_def` and `design_script` (the same code Studio's own designer uses) read and
+  write phai-sql files; `source.rs` is now only `file()` and `label()`.
+- **No flicker**: phai-ui already double-buffers list, tree and grid and lays out with
+  DeferWindowPos; what flickered was a tab's page, shown and hidden control by control. Studio's
+  generated `show_page` now runs inside `win::without_flicker` (drawing stopped, drawn once). The
+  explorer and the column list are filled with drawing stopped (suspend / resume layout).
+- Command line, for pictures and tests: `phai-dbstudio file.phdb [--select t] [--design t | --new-table] [--page n]`.
+  A file named there must exist (it used to be made, empty); Add Connection asks before making a
+  new file, and Test connection makes nothing.
+
+### What it found, fixed
+
+- **phai-sql** (6588b86): ADD COLUMN on a table with table constraints wrote the column after them:
+  SQLite then called the schema malformed and would not open the file. Now placed as SQLite
+  places it, text kept byte for byte; a Pair test. Also `phai_sql::split_statements`.
+- **Phai Studio** (455f641): the flicker above; a tab chosen in Loaded didn't show its page;
+  25 glyphs missing from `glyph::NAMES`; the grid had no way to remove, move or choose a row.
+
+### Not done yet
+
+- Clicking Save in the window was not driven by a test (PHAI_SHOT can't click); its path is the
+  tested one (`design_script`, then the statements in one session), checked in source.rs's tests
+  with SQLite's integrity_check after each change.
+- Remembered connections; the query window; the rows of a table; key slots in the UI.
+- A view's design (it is a query) and triggers are not shown in the designer.
+
+### Tests
+
+- phai-dbstudio `cargo test`: 6 (a design made, changed by a rebuild, then by RENAME / ADD COLUMN,
+  on a phai-sql file, SQLite's integrity_check after each; an encrypted file; Save's refusals; the
+  Thai check). Clippy clean.
+- phai-sql: the whole suite and sqllogictest 622/622, 0 wrong, after the engine change.
+- phai-studio: `cargo test --workspace` passes; clippy's 6 warnings are the ones phai-ui had before.
+- Pictures: each tab of the Table Designer on `orders` (columns, foreign key read from the file,
+  SQL), a new table, the explorer with a table chosen.

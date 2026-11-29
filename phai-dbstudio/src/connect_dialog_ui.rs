@@ -226,6 +226,7 @@ impl ConnectDialogUi {
             let ui = Self::build(hwnd);
             let mut host = Box::new(Host { ui, events, main });
             host.events.loaded(&host.ui);
+            host.ui.show_page(host.ui.kind_tabs.selected_index());
             win::set_state(hwnd, host);
             win::theme_frame(hwnd);
             let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
@@ -540,25 +541,28 @@ impl ConnectDialogUi {
     }
 
     /// Shows the controls of the chosen tab's page and hides the others.
+    /// Drawn once when all have changed, so the page does not flicker.
     fn show_page(&self, page: usize) {
-        win::show(self.file_label, page == 0);
-        win::show(self.file, page == 0);
-        win::show(self.browse, page == 0);
-        win::show(self.encrypted, page == 0);
-        win::show(self.key_label, page == 0);
-        win::show(self.key, page == 0);
-        win::show(self.server_kind_label, page == 1);
-        win::show(self.server_kind, page == 1);
-        win::show(self.host_label, page == 1);
-        win::show(self.host, page == 1);
-        win::show(self.port_label, page == 1);
-        win::show(self.port, page == 1);
-        win::show(self.user_label, page == 1);
-        win::show(self.user, page == 1);
-        win::show(self.password_label, page == 1);
-        win::show(self.password, page == 1);
-        win::show(self.database_label, page == 1);
-        win::show(self.database, page == 1);
+        win::without_flicker(self.hwnd, || {
+            win::show(self.file_label, page == 0);
+            win::show(self.file, page == 0);
+            win::show(self.browse, page == 0);
+            win::show(self.encrypted, page == 0);
+            win::show(self.key_label, page == 0);
+            win::show(self.key, page == 0);
+            win::show(self.server_kind_label, page == 1);
+            win::show(self.server_kind, page == 1);
+            win::show(self.host_label, page == 1);
+            win::show(self.host, page == 1);
+            win::show(self.port_label, page == 1);
+            win::show(self.port, page == 1);
+            win::show(self.user_label, page == 1);
+            win::show(self.user, page == 1);
+            win::show(self.password_label, page == 1);
+            win::show(self.password, page == 1);
+            win::show(self.database_label, page == 1);
+            win::show(self.database, page == 1);
+        });
     }
 }
 

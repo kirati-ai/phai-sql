@@ -26,6 +26,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+# The referee: SQLite itself checks every file phai-dbstudio writes (PRAGMA integrity_check).
+rusqlite = { version = "0.32", features = ["bundled"] }
+
 # Thin LTO: a release built in half the time and rebuilt in a quarter of it, for 7% more size
 # (measured: 66 s and 8 s for 523 KB with lto = true and codegen-units = 1; 30 s and 2 s for 563 KB).
 [profile.release]

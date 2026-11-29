@@ -1,0 +1,248 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "TableDesigner"
+title = "Table Designer"
+size = [860, 560]
+min_size = [640, 420]
+theme = "../theme.css"
+start = "center"
+cancel_button = "close"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "Ready"
+bounds = [0, 0, 0, 26]
+dock = "bottom"
+
+[[control]]
+kind = "label"
+id = "name_label"
+text = "Table name"
+bounds = [12, 14, 80, 23]
+
+[[control]]
+kind = "edit"
+id = "table_name"
+bounds = [96, 12, 260, 23]
+on_change = "design_changed"
+
+[[control]]
+kind = "label"
+id = "where_label"
+bounds = [372, 14, 476, 23]
+anchor = "left top right"
+class = "muted"
+
+[[control]]
+kind = "tabs"
+id = "pages"
+bounds = [12, 46, 836, 30]
+anchor = "left top right"
+tabs = ["Columns", "Indexes", "Foreign keys", "SQL"]
+on_change = "page_changed"
+
+[[control]]
+kind = "grid"
+id = "columns"
+columns = [["Name", 170], ["Data type", 150], ["Allow nulls", 80], ["Primary key", 80], ["Auto number", 90], ["Default", 150]]
+bounds = [12, 80, 728, 400]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+allow_filter = false
+header_menu = false
+page = 0
+on_change = "design_changed"
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control]]
+kind = "button"
+id = "add_column"
+text = "Add"
+bounds = [752, 80, 96, 25]
+anchor = "top right"
+page = 0
+on_click = "add_column_clicked"
+
+[[control]]
+kind = "button"
+id = "remove_column"
+text = "Remove"
+bounds = [752, 110, 96, 25]
+anchor = "top right"
+page = 0
+on_click = "remove_column_clicked"
+
+[[control]]
+kind = "button"
+id = "column_up"
+text = "Move up"
+bounds = [752, 150, 96, 25]
+anchor = "top right"
+page = 0
+on_click = "column_up_clicked"
+
+[[control]]
+kind = "button"
+id = "column_down"
+text = "Move down"
+bounds = [752, 180, 96, 25]
+anchor = "top right"
+page = 0
+on_click = "column_down_clicked"
+
+[[control]]
+kind = "grid"
+id = "indexes"
+columns = [["Name", 200], ["Columns", 380], ["Unique", 80]]
+bounds = [12, 80, 728, 400]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+allow_filter = false
+header_menu = false
+page = 1
+on_change = "design_changed"
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "check"
+align = "center"
+allow_sort = false
+
+[[control]]
+kind = "button"
+id = "add_index"
+text = "Add"
+bounds = [752, 80, 96, 25]
+anchor = "top right"
+page = 1
+on_click = "add_index_clicked"
+
+[[control]]
+kind = "button"
+id = "remove_index"
+text = "Remove"
+bounds = [752, 110, 96, 25]
+anchor = "top right"
+page = 1
+on_click = "remove_index_clicked"
+
+[[control]]
+kind = "grid"
+id = "fkeys"
+columns = [["Name", 130], ["Columns", 120], ["References table", 140], ["Referenced columns", 130], ["On delete", 95], ["On update", 95]]
+bounds = [12, 80, 728, 400]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+allow_filter = false
+header_menu = false
+page = 2
+on_change = "design_changed"
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+allow_sort = false
+
+[[control.column_props]]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+items = ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"]
+allow_sort = false
+
+[[control.column_props]]
+editor = "combo"
+items = ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL", "SET DEFAULT"]
+allow_sort = false
+
+[[control]]
+kind = "button"
+id = "add_fkey"
+text = "Add"
+bounds = [752, 80, 96, 25]
+anchor = "top right"
+page = 2
+on_click = "add_fkey_clicked"
+
+[[control]]
+kind = "button"
+id = "remove_fkey"
+text = "Remove"
+bounds = [752, 110, 96, 25]
+anchor = "top right"
+page = 2
+on_click = "remove_fkey_clicked"
+
+[[control]]
+kind = "textarea"
+id = "script"
+bounds = [12, 80, 836, 400]
+anchor = "all"
+read_only = true
+font_family = "Consolas"
+page = 3
+
+[[control]]
+kind = "label"
+id = "hint"
+bounds = [12, 496, 640, 23]
+anchor = "left right bottom"
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "save"
+text = "Save"
+bounds = [672, 492, 85, 25]
+anchor = "right bottom"
+class = "primary"
+on_click = "save_clicked"
+
+[[control]]
+kind = "button"
+id = "close"
+text = "Close"
+bounds = [763, 492, 85, 25]
+anchor = "right bottom"
+on_click = "close_clicked"

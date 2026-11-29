@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod engine;
 mod main_window;
 mod main_window_ui;
 mod source;
@@ -14,8 +15,15 @@ mod text;
 mod connect_dialog;
 #[allow(dead_code)]
 mod connect_dialog_ui;
+// TableDesigner: show it from another window with TableDesignerUi::show(ui.hwnd, table_designer::TableDesigner::default())
+// (or TableDesignerUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod table_designer;
+#[allow(dead_code)]
+mod table_designer_ui;
 
 fn main() {
     text::load();
+    engine::install();
     main_window_ui::MainWindowUi::run(main_window::MainWindow::default());
 }

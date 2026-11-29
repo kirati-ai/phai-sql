@@ -19,6 +19,15 @@ items = [
 ]
 
 [[menu]]
+label = "&Table"
+items = [
+  { id = "new_table", label = "New Table...", key = "Ctrl+T" },
+  { id = "design_table", label = "Design Table...", key = "Ctrl+D" },
+  { separator = true },
+  { id = "drop_table", label = "Delete Table..." },
+]
+
+[[menu]]
 label = "&View"
 items = [
   { id = "refresh", label = "Refresh", key = "F5" },
@@ -27,7 +36,17 @@ items = [
 [[toolbar]]
 id = "add_connection"
 label = "Add Connection..."
+glyph = "LINK"
+
+[[toolbar]]
+id = "new_table"
+label = "New Table..."
 glyph = "NEW"
+
+[[toolbar]]
+id = "design_table"
+label = "Design Table..."
+glyph = "LAY_GRID"
 
 [[toolbar]]
 id = "refresh"

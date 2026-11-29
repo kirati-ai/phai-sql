@@ -20,6 +20,10 @@ pub const TEXTS: &[&str] = &[
     "Add Connection...",
     "Remove Connection",
     "Exit",
+    "&Table",
+    "New Table...",
+    "Design Table...",
+    "Delete Table...",
     "&View",
     "Refresh",
     "Ready",
@@ -33,8 +37,11 @@ pub const TEXTS: &[&str] = &[
 const ID_ADD_CONNECTION: i32 = 1000;
 const ID_REMOVE_CONNECTION: i32 = 1001;
 const ID_EXIT: i32 = 1002;
-const ID_REFRESH: i32 = 1003;
-const ID_EXPLORER_SELECTED: i32 = 1004;
+const ID_NEW_TABLE: i32 = 1003;
+const ID_DESIGN_TABLE: i32 = 1004;
+const ID_DROP_TABLE: i32 = 1005;
+const ID_REFRESH: i32 = 1006;
+const ID_EXPLORER_SELECTED: i32 = 1007;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER: i32 = 2001;
@@ -64,6 +71,9 @@ pub trait MainWindowEvents {
     fn add_connection(&mut self, ui: &MainWindowUi) {}
     fn remove_connection(&mut self, ui: &MainWindowUi) {}
     fn exit(&mut self, ui: &MainWindowUi) {}
+    fn new_table(&mut self, ui: &MainWindowUi) {}
+    fn design_table(&mut self, ui: &MainWindowUi) {}
+    fn drop_table(&mut self, ui: &MainWindowUi) {}
     fn refresh(&mut self, ui: &MainWindowUi) {}
     fn explorer_selected(&mut self, ui: &MainWindowUi) {}
 }
@@ -182,17 +192,29 @@ impl MainWindowUi {
             let s = wide(t("&File"));
             let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m1.0 as usize, PCWSTR(s.as_ptr()));
             let m2 = wm::CreatePopupMenu().unwrap_or_default();
-            let s = wide(&format!("{}{}", t("Refresh"), "\tF5"));
-            let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_REFRESH as usize, PCWSTR(s.as_ptr()));
-            let s = wide(t("&View"));
+            let s = wide(&format!("{}{}", t("New Table..."), "\tCtrl+T"));
+            let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_NEW_TABLE as usize, PCWSTR(s.as_ptr()));
+            let s = wide(&format!("{}{}", t("Design Table..."), "\tCtrl+D"));
+            let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_DESIGN_TABLE as usize, PCWSTR(s.as_ptr()));
+            let _ = wm::AppendMenuW(m2, wm::MF_SEPARATOR, 0, None);
+            let s = wide(t("Delete Table..."));
+            let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_DROP_TABLE as usize, PCWSTR(s.as_ptr()));
+            let s = wide(t("&Table"));
             let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m2.0 as usize, PCWSTR(s.as_ptr()));
+            let m3 = wm::CreatePopupMenu().unwrap_or_default();
+            let s = wide(&format!("{}{}", t("Refresh"), "\tF5"));
+            let _ = wm::AppendMenuW(m3, wm::MF_STRING, ID_REFRESH as usize, PCWSTR(s.as_ptr()));
+            let s = wide(t("&View"));
+            let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m3.0 as usize, PCWSTR(s.as_ptr()));
             bar
         }
     }
 
     fn toolbar_items() -> Vec<(i32, &'static str, u16)> {
         vec![
-            (ID_ADD_CONNECTION, t("Add Connection..."), phai_ui::icon::glyph::NEW),
+            (ID_ADD_CONNECTION, t("Add Connection..."), phai_ui::icon::glyph::LINK),
+            (ID_NEW_TABLE, t("New Table..."), phai_ui::icon::glyph::NEW),
+            (ID_DESIGN_TABLE, t("Design Table..."), phai_ui::icon::glyph::LAY_GRID),
             (ID_REFRESH, t("Refresh"), phai_ui::icon::glyph::REFRESH),
         ]
     }
@@ -236,7 +258,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "exit" => ID_EXIT, "refresh" => ID_REFRESH, _ => 0 }
+        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "drop_table" => ID_DROP_TABLE, "refresh" => ID_REFRESH, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -426,6 +448,9 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_ADD_CONNECTION => events.add_connection(ui),
                 ID_REMOVE_CONNECTION => events.remove_connection(ui),
                 ID_EXIT => events.exit(ui),
+                ID_NEW_TABLE => events.new_table(ui),
+                ID_DESIGN_TABLE => events.design_table(ui),
+                ID_DROP_TABLE => events.drop_table(ui),
                 ID_REFRESH => events.refresh(ui),
                 _ => {}
             }

@@ -794,6 +794,7 @@ dependencies = [
  "phai-data",
  "phai-sql",
  "phai-ui",
+ "rusqlite",
  "windows",
 ]
 

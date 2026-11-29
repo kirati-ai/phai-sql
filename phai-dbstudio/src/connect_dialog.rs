@@ -4,7 +4,7 @@
 //! writes from connect_dialog.phf.
 
 use crate::connect_dialog_ui::{ConnectDialogEvents, ConnectDialogUi};
-use crate::source::Source;
+use phai_data::Connection;
 use phai_ui::form::{close_with, DialogResult};
 use phai_ui::prelude::*;
 
@@ -17,12 +17,12 @@ const KINDS: [phai_data::Kind; 2] = [phai_data::Kind::MySql, phai_data::Kind::Po
 #[derive(Default)]
 pub struct ConnectDialog {
     /// What OK kept; read after the dialog closes (`show_dialog_for`).
-    pub chosen: Option<Source>,
+    pub chosen: Option<Connection>,
 }
 
 impl ConnectDialog {
     /// What the fields say, or why they are not enough.
-    fn source(&self, ui: &ConnectDialogUi) -> Result<Source, String> {
+    fn connection(&self, ui: &ConnectDialogUi) -> Result<Connection, String> {
         if ui.kind_tabs.selected_index() == FILE {
             let path = ui.file.text();
             if path.trim().is_empty() {
@@ -32,14 +32,14 @@ impl ConnectDialog {
             if password.as_deref() == Some("") {
                 return Err(t("An encrypted file needs its password").to_string());
             }
-            return Ok(Source::File { path: path.trim().into(), password });
+            return Ok(crate::source::file(path.trim(), password.as_deref()));
         }
         let host = ui.host.text();
         if host.trim().is_empty() {
             return Err(t("Type the server's host").to_string());
         }
         let kind = KINDS[ui.server_kind.selected_index().unwrap_or(0).min(KINDS.len() - 1)];
-        Ok(Source::Server(phai_data::Connection {
+        Ok(Connection {
             kind,
             host: host.trim().into(),
             port: ui.port.value().clamp(1, 65535) as u16,
@@ -47,11 +47,16 @@ impl ConnectDialog {
             password: ui.password.text(),
             database: ui.database.text(),
             ..Default::default()
-        }))
+        })
     }
 
     fn say(&self, ui: &ConnectDialogUi, text: &str) {
         ui.result.set_text(text);
+    }
+
+    /// The file chosen is not there yet (opening it would make it).
+    fn new_file(ui: &ConnectDialogUi) -> bool {
+        ui.kind_tabs.selected_index() == FILE && !ui.file.text().trim().is_empty() && !std::path::Path::new(ui.file.text().trim()).exists()
     }
 }
 
@@ -88,7 +93,12 @@ impl ConnectDialogEvents for ConnectDialog {
     }
 
     fn test_clicked(&mut self, ui: &ConnectDialogUi) {
-        let answer = self.source(ui).and_then(|s| s.test());
+        // Testing makes nothing: a file not there is said so, and OK makes it.
+        if Self::new_file(ui) {
+            self.say(ui, t("No such file yet: OK makes a new, empty one"));
+            return;
+        }
+        let answer = self.connection(ui).and_then(|s| s.test());
         match answer {
             Ok(what) => self.say(ui, &tf("Connected: {0}", &[&what])),
             Err(e) => self.say(ui, &e),
@@ -96,7 +106,10 @@ impl ConnectDialogEvents for ConnectDialog {
     }
 
     fn ok_clicked(&mut self, ui: &ConnectDialogUi) {
-        match self.source(ui) {
+        if Self::new_file(ui) && !ui.confirm(&tf("{0} is not there. Make a new, empty database file?", &[&ui.file.text().trim()])) {
+            return;
+        }
+        match self.connection(ui) {
             Ok(s) => {
                 self.chosen = Some(s);
                 close_with(ui.hwnd, DialogResult::Ok);

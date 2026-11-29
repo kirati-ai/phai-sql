@@ -1,147 +1,122 @@
-//! Where the data is: a phai-sql file (a SQLite 3 file, encrypted as SQLCipher 4 when it has a
-//! password), opened with phai-sql itself; or a MySQL / MariaDB or PostgreSQL server, through
-//! phai-data, as Phai Studio's Server Explorer talks to one. Each call opens what it needs and
-//! closes it again - nothing is held open behind the person's back.
+//! Where the data is: a [`phai_data::Connection`] - a MySQL / MariaDB or PostgreSQL server, or a
+//! file (`Kind::Sqlite`, the path in `host`, its password when it is encrypted). Files are opened
+//! by phai-sql itself (engine.rs puts it in phai-data's place), so the explorer, the Table
+//! Designer's CREATE and ALTER and everything after read and write them with phai-sql.
 
-use std::path::PathBuf;
+use phai_data::{Connection, Kind};
 
-use phai_sql::{Database, Key, Value};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// A file; `password` when it is encrypted.
-    File { path: PathBuf, password: Option<String> },
-    Server(phai_data::Connection),
+/// A connection to the file at `path`; `password` when it is encrypted.
+pub fn file(path: &str, password: Option<&str>) -> Connection {
+    Connection { kind: Kind::Sqlite, host: path.to_string(), password: password.unwrap_or_default().to_string(), ..Default::default() }
 }
 
-/// A column of a table, as the explorer lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ColumnInfo {
-    pub name: String,
-    pub ty: String,
-    pub nullable: bool,
-    /// `PRI` for the primary key's columns; empty otherwise.
-    pub key: String,
-    /// The default's SQL; empty for none (servers don't say).
-    pub default: String,
-}
-
-fn text(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        Value::Integer(i) => i.to_string(),
-        Value::Real(f) => f.to_string(),
-        Value::Text(s) => s.clone(),
-        Value::Blob(b) => format!("x'{}'", b.iter().map(|x| format!("{x:02x}")).collect::<String>()),
+/// How the explorer names a connection: the file's name (a lock when it is encrypted), or
+/// `user@host:port (MySQL)`.
+pub fn label(c: &Connection) -> String {
+    if c.kind != Kind::Sqlite {
+        return format!("{} ({})", c.label(), c.kind.name());
     }
-}
-
-impl Source {
-    /// How the explorer names it: the file's name, or `user@host:port (MySQL)`.
-    pub fn label(&self) -> String {
-        match self {
-            Source::File { path, password } => {
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string());
-                if password.is_some() {
-                    format!("{name} \u{1F512}")
-                } else {
-                    name
-                }
-            }
-            Source::Server(c) => format!("{} ({})", c.label(), c.kind.name()),
-        }
-    }
-
-    fn open(&self) -> Result<Database, String> {
-        let Source::File { path, password } = self else { unreachable!("a server has no file") };
-        let db = match password {
-            Some(p) => Database::open_encrypted(path, &Key::Password(p.clone())),
-            None => Database::open(path),
-        };
-        db.map_err(|e| e.to_string())
-    }
-
-    /// Connects and says what answered: `phai-sql, 3 tables`, or the server's version.
-    pub fn test(&self) -> Result<String, String> {
-        match self {
-            Source::File { .. } => {
-                let db = self.open()?;
-                let n = db.tables().iter().filter(|t| !t.name.starts_with("sqlite_")).count();
-                Ok(format!("phai-sql, {n} table(s)"))
-            }
-            Source::Server(c) => c.test().map(|v| format!("{} {v}", c.kind.name())),
-        }
-    }
-
-    /// The databases in it: a file is one, `main`.
-    pub fn databases(&self) -> Result<Vec<String>, String> {
-        match self {
-            Source::File { .. } => Ok(vec!["main".into()]),
-            Source::Server(c) => c.databases(),
-        }
-    }
-
-    /// The tables and views of `database`: name, and whether it is a view.
-    pub fn tables(&self, database: &str) -> Result<Vec<(String, bool)>, String> {
-        match self {
-            Source::File { .. } => {
-                let db = self.open()?;
-                let r = db.query("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name", &[]).map_err(|e| e.to_string())?;
-                Ok(r.rows.iter().map(|row| (text(&row[0]), text(&row[1]) == "view")).collect())
-            }
-            Source::Server(c) => c.tables(database),
-        }
-    }
-
-    /// A table's columns.
-    pub fn columns(&self, database: &str, table: &str) -> Result<Vec<ColumnInfo>, String> {
-        match self {
-            Source::File { .. } => {
-                let db = self.open()?;
-                let r = db.query("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(?1)", &[Value::Text(table.into())]).map_err(|e| e.to_string())?;
-                Ok(r.rows.iter().map(|row| ColumnInfo { name: text(&row[0]), ty: text(&row[1]), nullable: text(&row[2]) == "0", default: text(&row[3]), key: if text(&row[4]) != "0" { "PRI".into() } else { String::new() } }).collect())
-            }
-            Source::Server(c) => Ok(c.columns(database, table)?.into_iter().map(|c| ColumnInfo { name: c.name, ty: c.ty, nullable: c.nullable, key: c.key, default: String::new() }).collect()),
-        }
+    let p = std::path::Path::new(&c.host);
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| c.host.clone());
+    if c.password.is_empty() {
+        name
+    } else {
+        format!("{name} \u{1F512}")
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use phai_data::schema::{ColDef, FkDef, IndexDef, TableDef};
 
-    fn file(name: &str) -> PathBuf {
+    /// A new file's path in the temp folder, gone if it was there.
+    pub fn scratch(name: &str) -> String {
+        crate::engine::install();
         let p = std::env::temp_dir().join(format!("phai-dbstudio-{name}-{}.phdb", std::process::id()));
         let _ = std::fs::remove_file(&p);
-        p
+        p.to_string_lossy().to_string()
+    }
+
+    /// What SQLite itself says of the file: `ok`, or what is wrong.
+    pub fn sqlite_says(path: &str) -> String {
+        let c = rusqlite::Connection::open(path).unwrap();
+        c.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap()
+    }
+
+    fn col(name: &str, ty: &str, pk: bool, auto: bool) -> ColDef {
+        ColDef { name: name.into(), ty: ty.into(), nullable: !pk, pk, auto, was: None, ..Default::default() }
     }
 
     #[test]
     fn a_file_lists_its_tables_and_columns() {
-        let path = file("plain");
-        let db = Database::create(&path).unwrap();
-        db.execute("CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT DEFAULT '-'); CREATE VIEW names AS SELECT name FROM customer", &[]).unwrap();
-        drop(db);
-        let s = Source::File { path: path.clone(), password: None };
-        assert_eq!(s.test().unwrap(), "phai-sql, 1 table(s)");
-        assert_eq!(s.tables("main").unwrap(), vec![("customer".to_string(), false), ("names".to_string(), true)]);
-        let cols = s.columns("main", "customer").unwrap();
-        assert_eq!(cols.len(), 3);
-        assert_eq!((cols[0].name.as_str(), cols[0].key.as_str()), ("id", "PRI"));
-        assert!(!cols[1].nullable && cols[2].nullable);
-        assert_eq!(cols[2].default, "'-'");
+        let path = scratch("plain");
+        let c = file(&path, None);
+        c.query(None, "CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT DEFAULT '-'); CREATE VIEW names AS SELECT name FROM customer").unwrap();
+        assert_eq!(c.test().unwrap(), "phai-sql, 1 table(s)");
+        assert_eq!(c.tables("main").unwrap(), vec![("customer".to_string(), false), ("names".to_string(), true)]);
+        let d = c.table_def("main", "customer").unwrap();
+        assert_eq!(d.columns.len(), 3);
+        assert!(d.columns[0].pk);
+        assert!(!d.columns[1].nullable && d.columns[2].nullable);
+        assert_eq!(d.columns[2].default, "'-'");
+        assert_eq!(sqlite_says(&path), "ok");
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn an_encrypted_file_needs_its_password() {
-        let path = file("locked");
-        let db = Database::create_encrypted(&path, &Key::Password("secret".into())).unwrap();
-        db.execute("CREATE TABLE t (a)", &[]).unwrap();
-        drop(db);
-        assert!(Source::File { path: path.clone(), password: Some("wrong".into()) }.test().is_err());
-        assert!(Source::File { path: path.clone(), password: None }.test().is_err());
-        assert_eq!(Source::File { path: path.clone(), password: Some("secret".into()) }.test().unwrap(), "phai-sql, 1 table(s)");
+        let path = scratch("locked");
+        file(&path, Some("secret")).query(None, "CREATE TABLE t (a)").unwrap();
+        assert!(file(&path, Some("wrong")).test().is_err());
+        assert!(file(&path, None).test().is_err());
+        assert_eq!(file(&path, Some("secret")).test().unwrap(), "phai-sql, 1 table(s)");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The Table Designer's work end to end on a phai-sql file: two tables made from designs, a
+    /// foreign key and an index between them, then a change SQLite can't ALTER - the table made
+    /// anew with its rows kept - and SQLite finds the file sound after each.
+    #[test]
+    fn designs_made_and_changed_with_phai_sql() {
+        let path = scratch("design");
+        let c = file(&path, None);
+        let mut cust = TableDef { name: "customers".into(), ..Default::default() };
+        cust.columns = vec![col("id", "INTEGER", true, true), col("name", "TEXT", false, false)];
+        c.query(None, &c.design_script("main", None, &cust).join(";\n")).unwrap();
+        let mut ord = TableDef { name: "orders".into(), ..Default::default() };
+        ord.columns = vec![col("id", "INTEGER", true, true), col("customer_id", "INTEGER", false, false), col("total", "REAL", false, false)];
+        ord.indexes = vec![IndexDef { name: "ix_orders_customer".into(), columns: vec!["customer_id".into()], unique: false }];
+        ord.fkeys = vec![FkDef { name: "fk".into(), columns: vec!["customer_id".into()], ref_table: "customers".into(), ref_columns: vec!["id".into()], on_delete: "CASCADE".into(), on_update: "NO ACTION".into() }];
+        c.query(None, &c.design_script("main", None, &ord).join(";\n")).unwrap();
+        c.query(None, "INSERT INTO customers (name) VALUES ('ไผ่'); INSERT INTO orders (customer_id, total) VALUES (1, 99.5);").unwrap();
+        assert_eq!(sqlite_says(&path), "ok");
+        let now = c.table_def("main", "orders").unwrap();
+        assert_eq!(now.columns.len(), 3);
+        assert!(now.columns[0].pk && now.columns[0].auto);
+        assert_eq!(now.indexes, ord.indexes);
+        assert_eq!(now.fkeys[0].ref_table, "customers");
+        assert_eq!(now.fkeys[0].on_delete, "CASCADE");
+        // A type changed and a column added NOT NULL with a default: made anew.
+        let mut new = now.clone();
+        new.columns[2].ty = "NUMERIC".into();
+        new.columns.push(ColDef { name: "note".into(), ty: "TEXT".into(), nullable: false, default: "''".into(), ..Default::default() });
+        let script = c.design_script("main", Some(&now), &new);
+        assert!(script.iter().any(|s| s.starts_with("CREATE TABLE \"_phai_new_orders\"")), "{script:?}");
+        c.query(None, &script.join(";\n")).unwrap();
+        let after = c.table_def("main", "orders").unwrap();
+        assert_eq!(after.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "customer_id", "total", "note"]);
+        assert_eq!(after.columns[2].ty, "NUMERIC");
+        assert_eq!(after.indexes.len(), 1, "the index made again");
+        assert_eq!(c.query(None, "SELECT customer_id, total, note FROM orders").unwrap().rows, vec![vec!["1".to_string(), "99.5".to_string(), String::new()]], "the rows kept");
+        // A column renamed and one added: ALTER TABLE, no copy.
+        let mut renamed = after.clone();
+        renamed.columns[3].name = "remark".into();
+        renamed.columns.push(ColDef { name: "paid".into(), ty: "INTEGER".into(), nullable: true, ..Default::default() });
+        let script = c.design_script("main", Some(&after), &renamed);
+        assert_eq!(script, ["ALTER TABLE \"orders\" RENAME COLUMN \"note\" TO \"remark\"", "ALTER TABLE \"orders\" ADD COLUMN \"paid\" INTEGER"]);
+        c.query(None, &script.join(";\n")).unwrap();
+        assert_eq!(sqlite_says(&path), "ok");
         let _ = std::fs::remove_file(&path);
     }
 }
