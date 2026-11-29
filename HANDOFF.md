@@ -3299,3 +3299,80 @@ The ADD COLUMN fix (6588b86); `split_statements`; `real_to_text`.
 `cd phai-dbstudio; cargo test`: 14 unit tests (designs, rows and conflicts, key slots from plain
 and from a password, dump made again by phai-sql and by SQLite, CSV, remembered connections, Thai)
 and 4 real-window tests. phai-studio `cargo test --workspace` passes, clippy as before.
+
+## 2026-11-29, night: Phai Database Studio as phpMyAdmin lays it out; users and hosts; encryption; red
+
+The owner, while trying it: "all white", then: lines and colour, right-click menus, tabs on the
+right, Browse first then Fields, paging, copy phpMyAdmin's layout and make it beautiful, the
+sidebar must move, a database chosen changes the right side as phpMyAdmin does, users (from this
+computer or from outside) and GRANT as MySQL, a key to encrypt a phai-sql file, toolbar words,
+real database icons with tables and fields under them, a field chosen as phpMyAdmin opens one,
+views, logos for Phai Database Studio and phai-sql (approved), then red: hot, small, fast.
+Only phpMyAdmin's layout and features were followed; its code (GPL) was not read.
+
+### The main window now (phai-dbstudio/src/main_window.phf)
+
+- **Explorer** (left, a split container: drag the bar; never narrower than 150; its width
+  remembered in settings.txt): a database cylinder for a file or a database, a monitor for a
+  server, a grid for a table, a magnifier for a view, and each table's fields under it (a key for
+  the primary key's). Right-click: Browse, Edit Rows, New Query, Design / New / Delete Table, Run
+  SQL File, Export as SQL, Key Slots, Refresh, Remove Connection (the node under the pointer is
+  chosen first).
+- **A table chosen** - tabs as phpMyAdmin's: Browse (a paging bar on top: first / previous /
+  rows a-b of n, page p of q / next / last, rows per page 25-1000, a filter on the page),
+  Structure (fields, indexes, foreign keys, Change Structure), SQL (starts
+  `SELECT * FROM t WHERE 1`), Search (an operator and a value a column, every value a parameter),
+  Insert (a value a column, Null ticks, "then insert another"), Export (SQL or CSV), Import (a CSV
+  in one transaction, or a SQL file), Operations (rename, copy with or without rows, check,
+  optimize, empty, delete).
+- **A field chosen**: its table's Structure, its row chosen (phpMyAdmin opens a column's change
+  form; here Change Structure is one click away).
+- **A view chosen**: the same tabs; Insert, Import, rename, copy and empty greyed with why; its
+  SQL tab holds `DROP VIEW ...; CREATE VIEW ...` to change it (MySQL: CREATE OR REPLACE).
+- **A database chosen** - the database's own tabs, in the same place: Structure (its tables:
+  rows, fields, indexes; Open Table, New Table), SQL, Export, Import, **Users** (a server's
+  accounts: who, from this computer or anywhere, rights; Add / Edit / Remove through UserDialog -
+  or, for a file, its key-slot people), **Encryption** (a file: its state; a new key typed twice
+  encrypts it or changes its key; Remove Encryption; Key Slots), Operations.
+- Toolbar with words under the icons; the program's icon; a red theme (accent #d42a3c).
+
+### Decisions made without asking
+
+- Users and GRANT go through MySQL's own statements (src/accounts.rs), so the tab works on MySQL /
+  MariaDB and on phai-dbserver alike; the rights offered are phai-sql's model (everything, or
+  SELECT on the tables ticked). PostgreSQL: a note to use SQL (CREATE ROLE).
+- A file has no accounts: its Users tab lists who has a key slot.
+- Encryption keys need 8 characters; a file with key slots changes its key in Key Slots (Re-key);
+  removing the encryption of a key-slot file removes its `-keys` file too (asked first).
+- The leaf in the red logos stays green (it is the bamboo's). The logos' tagline says only what is
+  measured: small, light on memory, fast - not "faster than SQLite" (its writes take ~1.4x).
+
+### phai-dbserver: a user from this computer only, or from anywhere (an engine change)
+
+`CREATE USER 'u'@'localhost'` makes a user who may log in from this computer only (127.0.0.1,
+::1); `'u'@'%'` from anywhere - as MySQL's accounts. One host a user here: `'u'@'%'` beside
+`'u'@'localhost'` is refused (1235); naming the other host finds no such account (1396, 1141,
+1133), as MySQL answers. Kept in `_users.phdb`'s new `host` column (an older file reads `%`).
+mysql.user and tables_priv show the host; SHOW GRANTS FOR 'u'@'h' checks it. A local-only user
+logging in from another computer gets 1045 with the client's address, after the same wait as a
+wrong password. Tests: tests/server.rs (the mysql command), auth.rs `may_connect`, and
+phai-dbstudio's accounts.rs end to end through phai-data against an in-process phai-dbserver.
+
+### What Phai Studio got (phai-studio d01c3cd and the commits before it; not pushed)
+
+`page_of` (two tab sets on one form, `show_tabs_<id>`), `toolbar_text = "below"`, tree icons and
+`select_at` on a right-click, labels taking a CSS background, `win::visible_flag`, Grid
+`set_columns`, the quiet mode / `control_by_id` / `menu_command` / the status bar's text for tests,
+glyphs DATABASE TABLE KEY FIELD, the Thai scanner reading `\u{...}` in a literal.
+
+### Brand
+
+docs/brand/make_logos.py draws both logos (SVG, PNG) and phai-dbstudio.ico, in red; approved by
+the owner on 2026-11-29. The website (phai-sql.monrak.net) is not changed yet.
+
+### Not done
+
+- A server connection's Users and Encryption tabs were tested by code (accounts.rs against
+  phai-dbserver), not by picture with a saved server connection.
+- MySQL or PostgreSQL servers other than phai-dbserver were not tried from phai-dbstudio.
+- The website's colours and logo.

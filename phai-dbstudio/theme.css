@@ -35,17 +35,17 @@
    ==================================================================================== */
 
 :root {
-  --accent: #12855f;              /* Phai green: only where the pointer is or what is chosen */
-  --accent-hover: #107352;
-  --accent-pressed: #0e5c41;
-  --accent-tint: #e7f3ef;         /* the light green behind a hovered or chosen thing */
-  --accent-tint-pressed: #d0e7df;
+  --accent: #d42a3c;              /* Phai Database Studio red: hot, small, fast - where the pointer is or what is chosen */
+  --accent-hover: #b71f31;
+  --accent-pressed: #8f1626;
+  --accent-tint: #fcebed;         /* the light red behind a hovered or chosen thing */
+  --accent-tint-pressed: #f8d3d8;
   --surface: #ffffff;             /* windows are white and flat */
   --raised: #ffffff;              /* boxes and buttons: what is typed in or pressed */
   --text: #1b1b1b;
   --muted: #5f5f5f;               /* secondary words: group titles, the status bar */
   --border: #d4d4d4;
-  --rule: #e5e5e5;                /* thin lines that divide */
+  --rule: #ecd6d8;                /* thin lines that divide - a little darker in Phai Database Studio */
   --disabled-bg: #f5f5f5;
   --disabled-border: #e5e5e5;
   --disabled-text: #a0a0a0;
@@ -73,7 +73,7 @@ button:disabled { background: var(--disabled-bg); border-color: var(--disabled-b
 /* The one button that answers a window: class = "primary". */
 button.primary          { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 button.primary:hover    { background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff; }
-button.primary:pressed  { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #e1f0e8; }
+button.primary:pressed  { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #fde3e6; }
 button.primary:disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); }
 
 /* Check boxes and radios: background and border are the box's, color the words', accent-color the tick. */
@@ -121,3 +121,8 @@ statusbar     { background: var(--surface); color: var(--muted); border-color: v
 tree          { background: var(--surface); color: var(--text); icon-color: var(--icon); }
 tree:hover    { background: #f3f3f3; }
 tree:selected { background: var(--accent-tint); color: var(--accent-pressed); }
+
+/* Phai Database Studio: a strip over each pane, its title on it. */
+label.pane-title { background: #fbeeee; color: var(--text); font-weight: bold; }
+label.pane-info  { background: #fbeeee; color: var(--muted); }
+tree             { background: #fffbfb; }

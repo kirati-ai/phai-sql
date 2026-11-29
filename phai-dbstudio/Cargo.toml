@@ -9,6 +9,10 @@ description = "Phai Database Studio: design and look into phai-sql files and MyS
 license = "MIT"
 
 # A workspace of its own: phai-sql's engine builds and tests without Windows' UI crates.
+[package.metadata.phai]
+# The program's icon (docs/brand/make_logos.py draws it), as Explorer and the taskbar show it.
+icon = "phai-dbstudio.ico"
+
 [workspace]
 
 [dependencies]

@@ -170,6 +170,7 @@ impl KeySlotsWindowUi {
             host.events.loaded(&host.ui);
             win::set_state(hwnd, host);
             win::theme_frame(hwnd);
+            phai_ui::form::set_icon(hwnd, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/phai-dbstudio.ico")));
             let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
             let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
             let mut r = RECT { left: 0, top: 0, right: win::px(hwnd, 640), bottom: win::px(hwnd, 420) };

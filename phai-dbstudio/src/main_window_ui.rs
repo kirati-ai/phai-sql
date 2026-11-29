@@ -32,12 +32,101 @@ pub const TEXTS: &[&str] = &[
     "Delete Table...",
     "&View",
     "Refresh",
+    "Connect",
+    "SQL Query",
+    "New Table",
+    "Design",
     "Ready",
+    "Browse",
+    "Open in a Query",
+    "Export This Page to CSV...",
+    "Explorer",
+    "Choose a table on the left",
+    "Structure",
+    "SQL",
+    "Search",
+    "Insert",
+    "Export",
+    "Import",
+    "Operations",
+    "«",
+    "First page",
+    "‹",
+    "Previous page",
+    "›",
+    "Next page",
+    "»",
+    "Last page",
+    "Rows per page",
+    "25",
+    "50",
+    "100",
+    "250",
+    "500",
+    "1000",
+    "Filter rows on this page",
+    "Change Structure...",
+    "#",
     "Name",
     "Type",
     "Null",
     "Key",
     "Default",
+    "Extra",
+    "Indexes",
+    "Columns",
+    "Unique",
+    "Foreign keys",
+    "References",
+    "Their columns",
+    "On delete",
+    "On update",
+    "Go",
+    "Result",
+    "Column",
+    "Operator",
+    "Value",
+    "Clear",
+    "Then insert another row",
+    "Export the table - or, with a database chosen, the whole database.",
+    "SQL (makes it again: CREATE and INSERT)",
+    "CSV (the rows, for Excel)",
+    "A CSV whose first line names the columns goes into this table; a SQL file runs on the database.",
+    "Import a CSV...",
+    "Run a SQL File...",
+    "Rename table to",
+    "Rename",
+    "Copy table to",
+    "With its rows",
+    "Copy",
+    "Maintenance",
+    "Check",
+    "PRAGMA integrity_check",
+    "Optimize",
+    "VACUUM: the file written again, without its free pages",
+    "Empty the Table...",
+    "Delete the Table...",
+    "Users",
+    "Encryption",
+    "Open Table",
+    "Table",
+    "Kind",
+    "Rows",
+    "Fields",
+    "The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers.",
+    "A SQL file run on the database - one Export as SQL wrote, or another.",
+    "Add User...",
+    "Edit...",
+    "Remove...",
+    "User",
+    "Connects from",
+    "Rights",
+    "AES-256 as SQLCipher 4 encrypts: the file opens in SQLCipher with the same key. Without the key, nobody reads it - keep it safe.",
+    "New key",
+    "New key again",
+    "Encrypt",
+    "Remove Encryption...",
+    "A key for each person, a recovery key",
 ];
 
 const ID_ADD_CONNECTION: i32 = 1000;
@@ -53,11 +142,134 @@ const ID_EDIT_ROWS: i32 = 1009;
 const ID_SELECT_ROWS: i32 = 1010;
 const ID_DROP_TABLE: i32 = 1011;
 const ID_REFRESH: i32 = 1012;
-const ID_EXPLORER_SELECTED: i32 = 1013;
+const ID_BROWSE_TABLE: i32 = 1013;
+const ID_EXPORT_PAGE_CSV: i32 = 1014;
+const ID_PANES_MOVED: i32 = 1015;
+const ID_EXPLORER_SELECTED: i32 = 1016;
+const ID_DETAIL_PAGE_CHANGED: i32 = 1017;
+const ID_FIRST_PAGE_CLICKED: i32 = 1018;
+const ID_PREV_PAGE_CLICKED: i32 = 1019;
+const ID_NEXT_PAGE_CLICKED: i32 = 1020;
+const ID_LAST_PAGE_CLICKED: i32 = 1021;
+const ID_PAGE_SIZE_CHANGED: i32 = 1022;
+const ID_FILTER_CHANGED: i32 = 1023;
+const ID_RUN_SQL_CLICKED: i32 = 1024;
+const ID_SEARCH_FORM_CHANGED: i32 = 1025;
+const ID_RUN_SEARCH_CLICKED: i32 = 1026;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1027;
+const ID_INSERT_ROW_CLICKED: i32 = 1028;
+const ID_EXPORT_CLICKED: i32 = 1029;
+const ID_IMPORT_CSV_CLICKED: i32 = 1030;
+const ID_RENAME_CLICKED: i32 = 1031;
+const ID_COPY_CLICKED: i32 = 1032;
+const ID_CHECK_CLICKED: i32 = 1033;
+const ID_VACUUM_CLICKED: i32 = 1034;
+const ID_EMPTY_CLICKED: i32 = 1035;
+const ID_DB_PAGE_CHANGED: i32 = 1036;
+const ID_OPEN_DB_TABLE_CLICKED: i32 = 1037;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1038;
+const ID_ADD_USER_CLICKED: i32 = 1039;
+const ID_EDIT_USER_CLICKED: i32 = 1040;
+const ID_DROP_USER_CLICKED: i32 = 1041;
+const ID_ENCRYPT_CLICKED: i32 = 1042;
+const ID_DECRYPT_CLICKED: i32 = 1043;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
-const CONTROL_EXPLORER: i32 = 2001;
-const CONTROL_DETAILS: i32 = 2002;
+const CONTROL_EXPLORER_MENU: i32 = 2001;
+const CONTROL_BROWSE_MENU: i32 = 2002;
+const CONTROL_PANES: i32 = 2003;
+const CONTROL_EXPLORER_HEAD: i32 = 2004;
+const CONTROL_EXPLORER_TITLE: i32 = 2005;
+const CONTROL_EXPLORER_LINE: i32 = 2006;
+const CONTROL_EXPLORER: i32 = 2007;
+const CONTROL_DETAILS_HEAD: i32 = 2008;
+const CONTROL_DETAILS_TITLE: i32 = 2009;
+const CONTROL_DETAILS_INFO: i32 = 2010;
+const CONTROL_DETAILS_LINE: i32 = 2011;
+const CONTROL_DETAIL_TABS: i32 = 2012;
+const CONTROL_FIRST_PAGE: i32 = 2013;
+const CONTROL_PREV_PAGE: i32 = 2014;
+const CONTROL_PAGE_INFO: i32 = 2015;
+const CONTROL_NEXT_PAGE: i32 = 2016;
+const CONTROL_LAST_PAGE: i32 = 2017;
+const CONTROL_PAGE_SIZE_LABEL: i32 = 2018;
+const CONTROL_PAGE_SIZE: i32 = 2019;
+const CONTROL_FILTER: i32 = 2020;
+const CONTROL_BROWSE: i32 = 2021;
+const CONTROL_CHANGE_STRUCTURE: i32 = 2022;
+const CONTROL_FIELDS: i32 = 2023;
+const CONTROL_INDEXES_LABEL: i32 = 2024;
+const CONTROL_INDEXES: i32 = 2025;
+const CONTROL_FKEYS_LABEL: i32 = 2026;
+const CONTROL_FKEYS: i32 = 2027;
+const CONTROL_SQL: i32 = 2028;
+const CONTROL_RUN_SQL: i32 = 2029;
+const CONTROL_SQL_RESULT: i32 = 2030;
+const CONTROL_SQL_RESULTS: i32 = 2031;
+const CONTROL_SEARCH_FORM: i32 = 2032;
+const CONTROL_RUN_SEARCH: i32 = 2033;
+const CONTROL_CLEAR_SEARCH: i32 = 2034;
+const CONTROL_SEARCH_RESULT: i32 = 2035;
+const CONTROL_SEARCH_RESULTS: i32 = 2036;
+const CONTROL_INSERT_FORM: i32 = 2037;
+const CONTROL_INSERT_ROW: i32 = 2038;
+const CONTROL_INSERT_AGAIN: i32 = 2039;
+const CONTROL_INSERT_RESULT: i32 = 2040;
+const CONTROL_EXPORT_INTRO: i32 = 2041;
+const CONTROL_EXPORT_AS_SQL: i32 = 2042;
+const CONTROL_EXPORT_AS_CSV: i32 = 2043;
+const CONTROL_EXPORT_GO: i32 = 2044;
+const CONTROL_EXPORT_RESULT: i32 = 2045;
+const CONTROL_IMPORT_INTRO: i32 = 2046;
+const CONTROL_IMPORT_CSV: i32 = 2047;
+const CONTROL_IMPORT_SQL: i32 = 2048;
+const CONTROL_IMPORT_RESULT: i32 = 2049;
+const CONTROL_RENAME_LABEL: i32 = 2050;
+const CONTROL_RENAME_TO: i32 = 2051;
+const CONTROL_RENAME_GO: i32 = 2052;
+const CONTROL_COPY_LABEL: i32 = 2053;
+const CONTROL_COPY_TO: i32 = 2054;
+const CONTROL_COPY_ROWS: i32 = 2055;
+const CONTROL_COPY_GO: i32 = 2056;
+const CONTROL_MAINTENANCE_LABEL: i32 = 2057;
+const CONTROL_CHECK_DB: i32 = 2058;
+const CONTROL_VACUUM_DB: i32 = 2059;
+const CONTROL_EMPTY_TABLE: i32 = 2060;
+const CONTROL_DROP_TABLE_BUTTON: i32 = 2061;
+const CONTROL_OPERATIONS_RESULT: i32 = 2062;
+const CONTROL_DB_TABS: i32 = 2063;
+const CONTROL_OPEN_DB_TABLE: i32 = 2064;
+const CONTROL_DB_NEW_TABLE: i32 = 2065;
+const CONTROL_DB_TABLES: i32 = 2066;
+const CONTROL_DB_SQL: i32 = 2067;
+const CONTROL_DB_RUN_SQL: i32 = 2068;
+const CONTROL_DB_SQL_RESULT: i32 = 2069;
+const CONTROL_DB_SQL_RESULTS: i32 = 2070;
+const CONTROL_DB_EXPORT_INTRO: i32 = 2071;
+const CONTROL_DB_EXPORT: i32 = 2072;
+const CONTROL_DB_EXPORT_RESULT: i32 = 2073;
+const CONTROL_DB_IMPORT_INTRO: i32 = 2074;
+const CONTROL_DB_IMPORT: i32 = 2075;
+const CONTROL_DB_IMPORT_RESULT: i32 = 2076;
+const CONTROL_USERS_NOTE: i32 = 2077;
+const CONTROL_ADD_USER: i32 = 2078;
+const CONTROL_EDIT_USER: i32 = 2079;
+const CONTROL_DROP_USER: i32 = 2080;
+const CONTROL_USERS: i32 = 2081;
+const CONTROL_ENC_STATE: i32 = 2082;
+const CONTROL_ENC_NOTE: i32 = 2083;
+const CONTROL_ENC_KEY_LABEL: i32 = 2084;
+const CONTROL_ENC_KEY: i32 = 2085;
+const CONTROL_ENC_AGAIN_LABEL: i32 = 2086;
+const CONTROL_ENC_AGAIN: i32 = 2087;
+const CONTROL_ENC_GO: i32 = 2088;
+const CONTROL_ENC_REMOVE: i32 = 2089;
+const CONTROL_ENC_SLOTS: i32 = 2090;
+const CONTROL_ENC_RESULT: i32 = 2091;
+const CONTROL_DB_CHECK: i32 = 2092;
+const CONTROL_DB_VACUUM: i32 = 2093;
+const CONTROL_DB_KEYS: i32 = 2094;
+const CONTROL_DB_OPERATIONS_RESULT: i32 = 2095;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct MainWindowUi {
@@ -67,12 +279,291 @@ pub struct MainWindowUi {
     /// The StatusBar `status` on this window: `ui.status.` lists what it can do.
     /// ไทย: StatusBar ชื่อ status บนหน้าต่างนี้ - พิมพ์ ui.status. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub status: phai_ui::ctl::StatusBar,
+    /// The ContextMenu `explorer_menu` on this window: `ui.explorer_menu.` lists what it can do.
+    /// ไทย: ContextMenu ชื่อ explorer_menu บนหน้าต่างนี้ - พิมพ์ ui.explorer_menu. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub explorer_menu: phai_ui::ctl::ContextMenu,
+    /// The ContextMenu `browse_menu` on this window: `ui.browse_menu.` lists what it can do.
+    /// ไทย: ContextMenu ชื่อ browse_menu บนหน้าต่างนี้ - พิมพ์ ui.browse_menu. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub browse_menu: phai_ui::ctl::ContextMenu,
+    /// The SplitContainer `panes` on this window: `ui.panes.` lists what it can do.
+    /// ไทย: SplitContainer ชื่อ panes บนหน้าต่างนี้ - พิมพ์ ui.panes. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub panes: phai_ui::ctl::SplitContainer,
+    /// The Panel `explorer_head` on this window: `ui.explorer_head.` lists what it can do.
+    /// ไทย: Panel ชื่อ explorer_head บนหน้าต่างนี้ - พิมพ์ ui.explorer_head. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub explorer_head: phai_ui::ctl::Panel,
+    /// The Label `explorer_title` on this window: `ui.explorer_title.` lists what it can do.
+    /// ไทย: Label ชื่อ explorer_title บนหน้าต่างนี้ - พิมพ์ ui.explorer_title. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub explorer_title: phai_ui::ctl::Label,
+    /// The Panel `explorer_line` on this window: `ui.explorer_line.` lists what it can do.
+    /// ไทย: Panel ชื่อ explorer_line บนหน้าต่างนี้ - พิมพ์ ui.explorer_line. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub explorer_line: phai_ui::ctl::Panel,
     /// The TreeView `explorer` on this window: `ui.explorer.` lists what it can do.
     /// ไทย: TreeView ชื่อ explorer บนหน้าต่างนี้ - พิมพ์ ui.explorer. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub explorer: phai_ui::ctl::TreeView,
-    /// The ListView `details` on this window: `ui.details.` lists what it can do.
-    /// ไทย: ListView ชื่อ details บนหน้าต่างนี้ - พิมพ์ ui.details. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
-    pub details: phai_ui::ctl::ListView,
+    /// The Panel `details_head` on this window: `ui.details_head.` lists what it can do.
+    /// ไทย: Panel ชื่อ details_head บนหน้าต่างนี้ - พิมพ์ ui.details_head. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub details_head: phai_ui::ctl::Panel,
+    /// The Label `details_title` on this window: `ui.details_title.` lists what it can do.
+    /// ไทย: Label ชื่อ details_title บนหน้าต่างนี้ - พิมพ์ ui.details_title. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub details_title: phai_ui::ctl::Label,
+    /// The Label `details_info` on this window: `ui.details_info.` lists what it can do.
+    /// ไทย: Label ชื่อ details_info บนหน้าต่างนี้ - พิมพ์ ui.details_info. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub details_info: phai_ui::ctl::Label,
+    /// The Panel `details_line` on this window: `ui.details_line.` lists what it can do.
+    /// ไทย: Panel ชื่อ details_line บนหน้าต่างนี้ - พิมพ์ ui.details_line. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub details_line: phai_ui::ctl::Panel,
+    /// The TabControl `detail_tabs` on this window: `ui.detail_tabs.` lists what it can do.
+    /// ไทย: TabControl ชื่อ detail_tabs บนหน้าต่างนี้ - พิมพ์ ui.detail_tabs. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub detail_tabs: phai_ui::ctl::TabControl,
+    /// The Button `first_page` on this window: `ui.first_page.` lists what it can do.
+    /// ไทย: Button ชื่อ first_page บนหน้าต่างนี้ - พิมพ์ ui.first_page. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub first_page: phai_ui::ctl::Button,
+    /// The Button `prev_page` on this window: `ui.prev_page.` lists what it can do.
+    /// ไทย: Button ชื่อ prev_page บนหน้าต่างนี้ - พิมพ์ ui.prev_page. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub prev_page: phai_ui::ctl::Button,
+    /// The Label `page_info` on this window: `ui.page_info.` lists what it can do.
+    /// ไทย: Label ชื่อ page_info บนหน้าต่างนี้ - พิมพ์ ui.page_info. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub page_info: phai_ui::ctl::Label,
+    /// The Button `next_page` on this window: `ui.next_page.` lists what it can do.
+    /// ไทย: Button ชื่อ next_page บนหน้าต่างนี้ - พิมพ์ ui.next_page. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub next_page: phai_ui::ctl::Button,
+    /// The Button `last_page` on this window: `ui.last_page.` lists what it can do.
+    /// ไทย: Button ชื่อ last_page บนหน้าต่างนี้ - พิมพ์ ui.last_page. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub last_page: phai_ui::ctl::Button,
+    /// The Label `page_size_label` on this window: `ui.page_size_label.` lists what it can do.
+    /// ไทย: Label ชื่อ page_size_label บนหน้าต่างนี้ - พิมพ์ ui.page_size_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub page_size_label: phai_ui::ctl::Label,
+    /// The ComboBox `page_size` on this window: `ui.page_size.` lists what it can do.
+    /// ไทย: ComboBox ชื่อ page_size บนหน้าต่างนี้ - พิมพ์ ui.page_size. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub page_size: phai_ui::ctl::ComboBox,
+    /// The TextBox `filter` on this window: `ui.filter.` lists what it can do.
+    /// ไทย: TextBox ชื่อ filter บนหน้าต่างนี้ - พิมพ์ ui.filter. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub filter: phai_ui::ctl::TextBox,
+    /// The Grid `browse` on this window: `ui.browse.` lists what it can do.
+    /// ไทย: Grid ชื่อ browse บนหน้าต่างนี้ - พิมพ์ ui.browse. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub browse: phai_ui::ctl::Grid,
+    /// The Button `change_structure` on this window: `ui.change_structure.` lists what it can do.
+    /// ไทย: Button ชื่อ change_structure บนหน้าต่างนี้ - พิมพ์ ui.change_structure. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub change_structure: phai_ui::ctl::Button,
+    /// The Grid `fields` on this window: `ui.fields.` lists what it can do.
+    /// ไทย: Grid ชื่อ fields บนหน้าต่างนี้ - พิมพ์ ui.fields. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub fields: phai_ui::ctl::Grid,
+    /// The Label `indexes_label` on this window: `ui.indexes_label.` lists what it can do.
+    /// ไทย: Label ชื่อ indexes_label บนหน้าต่างนี้ - พิมพ์ ui.indexes_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub indexes_label: phai_ui::ctl::Label,
+    /// The Grid `indexes` on this window: `ui.indexes.` lists what it can do.
+    /// ไทย: Grid ชื่อ indexes บนหน้าต่างนี้ - พิมพ์ ui.indexes. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub indexes: phai_ui::ctl::Grid,
+    /// The Label `fkeys_label` on this window: `ui.fkeys_label.` lists what it can do.
+    /// ไทย: Label ชื่อ fkeys_label บนหน้าต่างนี้ - พิมพ์ ui.fkeys_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub fkeys_label: phai_ui::ctl::Label,
+    /// The Grid `fkeys` on this window: `ui.fkeys.` lists what it can do.
+    /// ไทย: Grid ชื่อ fkeys บนหน้าต่างนี้ - พิมพ์ ui.fkeys. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub fkeys: phai_ui::ctl::Grid,
+    /// The TextBox `sql` on this window: `ui.sql.` lists what it can do.
+    /// ไทย: TextBox ชื่อ sql บนหน้าต่างนี้ - พิมพ์ ui.sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql: phai_ui::ctl::TextBox,
+    /// The Button `run_sql` on this window: `ui.run_sql.` lists what it can do.
+    /// ไทย: Button ชื่อ run_sql บนหน้าต่างนี้ - พิมพ์ ui.run_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub run_sql: phai_ui::ctl::Button,
+    /// The Label `sql_result` on this window: `ui.sql_result.` lists what it can do.
+    /// ไทย: Label ชื่อ sql_result บนหน้าต่างนี้ - พิมพ์ ui.sql_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_result: phai_ui::ctl::Label,
+    /// The Grid `sql_results` on this window: `ui.sql_results.` lists what it can do.
+    /// ไทย: Grid ชื่อ sql_results บนหน้าต่างนี้ - พิมพ์ ui.sql_results. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_results: phai_ui::ctl::Grid,
+    /// The Grid `search_form` on this window: `ui.search_form.` lists what it can do.
+    /// ไทย: Grid ชื่อ search_form บนหน้าต่างนี้ - พิมพ์ ui.search_form. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub search_form: phai_ui::ctl::Grid,
+    /// The Button `run_search` on this window: `ui.run_search.` lists what it can do.
+    /// ไทย: Button ชื่อ run_search บนหน้าต่างนี้ - พิมพ์ ui.run_search. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub run_search: phai_ui::ctl::Button,
+    /// The Button `clear_search` on this window: `ui.clear_search.` lists what it can do.
+    /// ไทย: Button ชื่อ clear_search บนหน้าต่างนี้ - พิมพ์ ui.clear_search. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub clear_search: phai_ui::ctl::Button,
+    /// The Label `search_result` on this window: `ui.search_result.` lists what it can do.
+    /// ไทย: Label ชื่อ search_result บนหน้าต่างนี้ - พิมพ์ ui.search_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub search_result: phai_ui::ctl::Label,
+    /// The Grid `search_results` on this window: `ui.search_results.` lists what it can do.
+    /// ไทย: Grid ชื่อ search_results บนหน้าต่างนี้ - พิมพ์ ui.search_results. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub search_results: phai_ui::ctl::Grid,
+    /// The Grid `insert_form` on this window: `ui.insert_form.` lists what it can do.
+    /// ไทย: Grid ชื่อ insert_form บนหน้าต่างนี้ - พิมพ์ ui.insert_form. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub insert_form: phai_ui::ctl::Grid,
+    /// The Button `insert_row` on this window: `ui.insert_row.` lists what it can do.
+    /// ไทย: Button ชื่อ insert_row บนหน้าต่างนี้ - พิมพ์ ui.insert_row. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub insert_row: phai_ui::ctl::Button,
+    /// The CheckBox `insert_again` on this window: `ui.insert_again.` lists what it can do.
+    /// ไทย: CheckBox ชื่อ insert_again บนหน้าต่างนี้ - พิมพ์ ui.insert_again. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub insert_again: phai_ui::ctl::CheckBox,
+    /// The Label `insert_result` on this window: `ui.insert_result.` lists what it can do.
+    /// ไทย: Label ชื่อ insert_result บนหน้าต่างนี้ - พิมพ์ ui.insert_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub insert_result: phai_ui::ctl::Label,
+    /// The Label `export_intro` on this window: `ui.export_intro.` lists what it can do.
+    /// ไทย: Label ชื่อ export_intro บนหน้าต่างนี้ - พิมพ์ ui.export_intro. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub export_intro: phai_ui::ctl::Label,
+    /// The RadioButton `export_as_sql` on this window: `ui.export_as_sql.` lists what it can do.
+    /// ไทย: RadioButton ชื่อ export_as_sql บนหน้าต่างนี้ - พิมพ์ ui.export_as_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub export_as_sql: phai_ui::ctl::RadioButton,
+    /// The RadioButton `export_as_csv` on this window: `ui.export_as_csv.` lists what it can do.
+    /// ไทย: RadioButton ชื่อ export_as_csv บนหน้าต่างนี้ - พิมพ์ ui.export_as_csv. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub export_as_csv: phai_ui::ctl::RadioButton,
+    /// The Button `export_go` on this window: `ui.export_go.` lists what it can do.
+    /// ไทย: Button ชื่อ export_go บนหน้าต่างนี้ - พิมพ์ ui.export_go. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub export_go: phai_ui::ctl::Button,
+    /// The Label `export_result` on this window: `ui.export_result.` lists what it can do.
+    /// ไทย: Label ชื่อ export_result บนหน้าต่างนี้ - พิมพ์ ui.export_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub export_result: phai_ui::ctl::Label,
+    /// The Label `import_intro` on this window: `ui.import_intro.` lists what it can do.
+    /// ไทย: Label ชื่อ import_intro บนหน้าต่างนี้ - พิมพ์ ui.import_intro. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub import_intro: phai_ui::ctl::Label,
+    /// The Button `import_csv` on this window: `ui.import_csv.` lists what it can do.
+    /// ไทย: Button ชื่อ import_csv บนหน้าต่างนี้ - พิมพ์ ui.import_csv. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub import_csv: phai_ui::ctl::Button,
+    /// The Button `import_sql` on this window: `ui.import_sql.` lists what it can do.
+    /// ไทย: Button ชื่อ import_sql บนหน้าต่างนี้ - พิมพ์ ui.import_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub import_sql: phai_ui::ctl::Button,
+    /// The Label `import_result` on this window: `ui.import_result.` lists what it can do.
+    /// ไทย: Label ชื่อ import_result บนหน้าต่างนี้ - พิมพ์ ui.import_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub import_result: phai_ui::ctl::Label,
+    /// The Label `rename_label` on this window: `ui.rename_label.` lists what it can do.
+    /// ไทย: Label ชื่อ rename_label บนหน้าต่างนี้ - พิมพ์ ui.rename_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub rename_label: phai_ui::ctl::Label,
+    /// The TextBox `rename_to` on this window: `ui.rename_to.` lists what it can do.
+    /// ไทย: TextBox ชื่อ rename_to บนหน้าต่างนี้ - พิมพ์ ui.rename_to. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub rename_to: phai_ui::ctl::TextBox,
+    /// The Button `rename_go` on this window: `ui.rename_go.` lists what it can do.
+    /// ไทย: Button ชื่อ rename_go บนหน้าต่างนี้ - พิมพ์ ui.rename_go. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub rename_go: phai_ui::ctl::Button,
+    /// The Label `copy_label` on this window: `ui.copy_label.` lists what it can do.
+    /// ไทย: Label ชื่อ copy_label บนหน้าต่างนี้ - พิมพ์ ui.copy_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub copy_label: phai_ui::ctl::Label,
+    /// The TextBox `copy_to` on this window: `ui.copy_to.` lists what it can do.
+    /// ไทย: TextBox ชื่อ copy_to บนหน้าต่างนี้ - พิมพ์ ui.copy_to. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub copy_to: phai_ui::ctl::TextBox,
+    /// The CheckBox `copy_rows` on this window: `ui.copy_rows.` lists what it can do.
+    /// ไทย: CheckBox ชื่อ copy_rows บนหน้าต่างนี้ - พิมพ์ ui.copy_rows. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub copy_rows: phai_ui::ctl::CheckBox,
+    /// The Button `copy_go` on this window: `ui.copy_go.` lists what it can do.
+    /// ไทย: Button ชื่อ copy_go บนหน้าต่างนี้ - พิมพ์ ui.copy_go. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub copy_go: phai_ui::ctl::Button,
+    /// The Label `maintenance_label` on this window: `ui.maintenance_label.` lists what it can do.
+    /// ไทย: Label ชื่อ maintenance_label บนหน้าต่างนี้ - พิมพ์ ui.maintenance_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub maintenance_label: phai_ui::ctl::Label,
+    /// The Button `check_db` on this window: `ui.check_db.` lists what it can do.
+    /// ไทย: Button ชื่อ check_db บนหน้าต่างนี้ - พิมพ์ ui.check_db. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub check_db: phai_ui::ctl::Button,
+    /// The Button `vacuum_db` on this window: `ui.vacuum_db.` lists what it can do.
+    /// ไทย: Button ชื่อ vacuum_db บนหน้าต่างนี้ - พิมพ์ ui.vacuum_db. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub vacuum_db: phai_ui::ctl::Button,
+    /// The Button `empty_table` on this window: `ui.empty_table.` lists what it can do.
+    /// ไทย: Button ชื่อ empty_table บนหน้าต่างนี้ - พิมพ์ ui.empty_table. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub empty_table: phai_ui::ctl::Button,
+    /// The Button `drop_table_button` on this window: `ui.drop_table_button.` lists what it can do.
+    /// ไทย: Button ชื่อ drop_table_button บนหน้าต่างนี้ - พิมพ์ ui.drop_table_button. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub drop_table_button: phai_ui::ctl::Button,
+    /// The Label `operations_result` on this window: `ui.operations_result.` lists what it can do.
+    /// ไทย: Label ชื่อ operations_result บนหน้าต่างนี้ - พิมพ์ ui.operations_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub operations_result: phai_ui::ctl::Label,
+    /// The TabControl `db_tabs` on this window: `ui.db_tabs.` lists what it can do.
+    /// ไทย: TabControl ชื่อ db_tabs บนหน้าต่างนี้ - พิมพ์ ui.db_tabs. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_tabs: phai_ui::ctl::TabControl,
+    /// The Button `open_db_table` on this window: `ui.open_db_table.` lists what it can do.
+    /// ไทย: Button ชื่อ open_db_table บนหน้าต่างนี้ - พิมพ์ ui.open_db_table. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub open_db_table: phai_ui::ctl::Button,
+    /// The Button `db_new_table` on this window: `ui.db_new_table.` lists what it can do.
+    /// ไทย: Button ชื่อ db_new_table บนหน้าต่างนี้ - พิมพ์ ui.db_new_table. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_new_table: phai_ui::ctl::Button,
+    /// The Grid `db_tables` on this window: `ui.db_tables.` lists what it can do.
+    /// ไทย: Grid ชื่อ db_tables บนหน้าต่างนี้ - พิมพ์ ui.db_tables. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_tables: phai_ui::ctl::Grid,
+    /// The TextBox `db_sql` on this window: `ui.db_sql.` lists what it can do.
+    /// ไทย: TextBox ชื่อ db_sql บนหน้าต่างนี้ - พิมพ์ ui.db_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql: phai_ui::ctl::TextBox,
+    /// The Button `db_run_sql` on this window: `ui.db_run_sql.` lists what it can do.
+    /// ไทย: Button ชื่อ db_run_sql บนหน้าต่างนี้ - พิมพ์ ui.db_run_sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_run_sql: phai_ui::ctl::Button,
+    /// The Label `db_sql_result` on this window: `ui.db_sql_result.` lists what it can do.
+    /// ไทย: Label ชื่อ db_sql_result บนหน้าต่างนี้ - พิมพ์ ui.db_sql_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_result: phai_ui::ctl::Label,
+    /// The Grid `db_sql_results` on this window: `ui.db_sql_results.` lists what it can do.
+    /// ไทย: Grid ชื่อ db_sql_results บนหน้าต่างนี้ - พิมพ์ ui.db_sql_results. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_results: phai_ui::ctl::Grid,
+    /// The Label `db_export_intro` on this window: `ui.db_export_intro.` lists what it can do.
+    /// ไทย: Label ชื่อ db_export_intro บนหน้าต่างนี้ - พิมพ์ ui.db_export_intro. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_export_intro: phai_ui::ctl::Label,
+    /// The Button `db_export` on this window: `ui.db_export.` lists what it can do.
+    /// ไทย: Button ชื่อ db_export บนหน้าต่างนี้ - พิมพ์ ui.db_export. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_export: phai_ui::ctl::Button,
+    /// The Label `db_export_result` on this window: `ui.db_export_result.` lists what it can do.
+    /// ไทย: Label ชื่อ db_export_result บนหน้าต่างนี้ - พิมพ์ ui.db_export_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_export_result: phai_ui::ctl::Label,
+    /// The Label `db_import_intro` on this window: `ui.db_import_intro.` lists what it can do.
+    /// ไทย: Label ชื่อ db_import_intro บนหน้าต่างนี้ - พิมพ์ ui.db_import_intro. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_import_intro: phai_ui::ctl::Label,
+    /// The Button `db_import` on this window: `ui.db_import.` lists what it can do.
+    /// ไทย: Button ชื่อ db_import บนหน้าต่างนี้ - พิมพ์ ui.db_import. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_import: phai_ui::ctl::Button,
+    /// The Label `db_import_result` on this window: `ui.db_import_result.` lists what it can do.
+    /// ไทย: Label ชื่อ db_import_result บนหน้าต่างนี้ - พิมพ์ ui.db_import_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_import_result: phai_ui::ctl::Label,
+    /// The Label `users_note` on this window: `ui.users_note.` lists what it can do.
+    /// ไทย: Label ชื่อ users_note บนหน้าต่างนี้ - พิมพ์ ui.users_note. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub users_note: phai_ui::ctl::Label,
+    /// The Button `add_user` on this window: `ui.add_user.` lists what it can do.
+    /// ไทย: Button ชื่อ add_user บนหน้าต่างนี้ - พิมพ์ ui.add_user. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub add_user: phai_ui::ctl::Button,
+    /// The Button `edit_user` on this window: `ui.edit_user.` lists what it can do.
+    /// ไทย: Button ชื่อ edit_user บนหน้าต่างนี้ - พิมพ์ ui.edit_user. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub edit_user: phai_ui::ctl::Button,
+    /// The Button `drop_user` on this window: `ui.drop_user.` lists what it can do.
+    /// ไทย: Button ชื่อ drop_user บนหน้าต่างนี้ - พิมพ์ ui.drop_user. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub drop_user: phai_ui::ctl::Button,
+    /// The Grid `users` on this window: `ui.users.` lists what it can do.
+    /// ไทย: Grid ชื่อ users บนหน้าต่างนี้ - พิมพ์ ui.users. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub users: phai_ui::ctl::Grid,
+    /// The Label `enc_state` on this window: `ui.enc_state.` lists what it can do.
+    /// ไทย: Label ชื่อ enc_state บนหน้าต่างนี้ - พิมพ์ ui.enc_state. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_state: phai_ui::ctl::Label,
+    /// The Label `enc_note` on this window: `ui.enc_note.` lists what it can do.
+    /// ไทย: Label ชื่อ enc_note บนหน้าต่างนี้ - พิมพ์ ui.enc_note. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_note: phai_ui::ctl::Label,
+    /// The Label `enc_key_label` on this window: `ui.enc_key_label.` lists what it can do.
+    /// ไทย: Label ชื่อ enc_key_label บนหน้าต่างนี้ - พิมพ์ ui.enc_key_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_key_label: phai_ui::ctl::Label,
+    /// The TextBox `enc_key` on this window: `ui.enc_key.` lists what it can do.
+    /// ไทย: TextBox ชื่อ enc_key บนหน้าต่างนี้ - พิมพ์ ui.enc_key. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_key: phai_ui::ctl::TextBox,
+    /// The Label `enc_again_label` on this window: `ui.enc_again_label.` lists what it can do.
+    /// ไทย: Label ชื่อ enc_again_label บนหน้าต่างนี้ - พิมพ์ ui.enc_again_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_again_label: phai_ui::ctl::Label,
+    /// The TextBox `enc_again` on this window: `ui.enc_again.` lists what it can do.
+    /// ไทย: TextBox ชื่อ enc_again บนหน้าต่างนี้ - พิมพ์ ui.enc_again. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_again: phai_ui::ctl::TextBox,
+    /// The Button `enc_go` on this window: `ui.enc_go.` lists what it can do.
+    /// ไทย: Button ชื่อ enc_go บนหน้าต่างนี้ - พิมพ์ ui.enc_go. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_go: phai_ui::ctl::Button,
+    /// The Button `enc_remove` on this window: `ui.enc_remove.` lists what it can do.
+    /// ไทย: Button ชื่อ enc_remove บนหน้าต่างนี้ - พิมพ์ ui.enc_remove. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_remove: phai_ui::ctl::Button,
+    /// The Button `enc_slots` on this window: `ui.enc_slots.` lists what it can do.
+    /// ไทย: Button ชื่อ enc_slots บนหน้าต่างนี้ - พิมพ์ ui.enc_slots. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_slots: phai_ui::ctl::Button,
+    /// The Label `enc_result` on this window: `ui.enc_result.` lists what it can do.
+    /// ไทย: Label ชื่อ enc_result บนหน้าต่างนี้ - พิมพ์ ui.enc_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub enc_result: phai_ui::ctl::Label,
+    /// The Button `db_check` on this window: `ui.db_check.` lists what it can do.
+    /// ไทย: Button ชื่อ db_check บนหน้าต่างนี้ - พิมพ์ ui.db_check. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_check: phai_ui::ctl::Button,
+    /// The Button `db_vacuum` on this window: `ui.db_vacuum.` lists what it can do.
+    /// ไทย: Button ชื่อ db_vacuum บนหน้าต่างนี้ - พิมพ์ ui.db_vacuum. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_vacuum: phai_ui::ctl::Button,
+    /// The Button `db_keys` on this window: `ui.db_keys.` lists what it can do.
+    /// ไทย: Button ชื่อ db_keys บนหน้าต่างนี้ - พิมพ์ ui.db_keys. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_keys: phai_ui::ctl::Button,
+    /// The Label `db_operations_result` on this window: `ui.db_operations_result.` lists what it can do.
+    /// ไทย: Label ชื่อ db_operations_result บนหน้าต่างนี้ - พิมพ์ ui.db_operations_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_operations_result: phai_ui::ctl::Label,
     layout: Layout,
 }
 
@@ -93,7 +584,37 @@ pub trait MainWindowEvents {
     fn select_rows(&mut self, ui: &MainWindowUi) {}
     fn drop_table(&mut self, ui: &MainWindowUi) {}
     fn refresh(&mut self, ui: &MainWindowUi) {}
+    fn browse_table(&mut self, ui: &MainWindowUi) {}
+    fn export_page_csv(&mut self, ui: &MainWindowUi) {}
+    fn panes_moved(&mut self, ui: &MainWindowUi) {}
     fn explorer_selected(&mut self, ui: &MainWindowUi) {}
+    fn detail_page_changed(&mut self, ui: &MainWindowUi) {}
+    fn first_page_clicked(&mut self, ui: &MainWindowUi) {}
+    fn prev_page_clicked(&mut self, ui: &MainWindowUi) {}
+    fn next_page_clicked(&mut self, ui: &MainWindowUi) {}
+    fn last_page_clicked(&mut self, ui: &MainWindowUi) {}
+    fn page_size_changed(&mut self, ui: &MainWindowUi) {}
+    fn filter_changed(&mut self, ui: &MainWindowUi) {}
+    fn run_sql_clicked(&mut self, ui: &MainWindowUi) {}
+    fn search_form_changed(&mut self, ui: &MainWindowUi) {}
+    fn run_search_clicked(&mut self, ui: &MainWindowUi) {}
+    fn clear_search_clicked(&mut self, ui: &MainWindowUi) {}
+    fn insert_row_clicked(&mut self, ui: &MainWindowUi) {}
+    fn export_clicked(&mut self, ui: &MainWindowUi) {}
+    fn import_csv_clicked(&mut self, ui: &MainWindowUi) {}
+    fn rename_clicked(&mut self, ui: &MainWindowUi) {}
+    fn copy_clicked(&mut self, ui: &MainWindowUi) {}
+    fn check_clicked(&mut self, ui: &MainWindowUi) {}
+    fn vacuum_clicked(&mut self, ui: &MainWindowUi) {}
+    fn empty_clicked(&mut self, ui: &MainWindowUi) {}
+    fn db_page_changed(&mut self, ui: &MainWindowUi) {}
+    fn open_db_table_clicked(&mut self, ui: &MainWindowUi) {}
+    fn db_run_sql_clicked(&mut self, ui: &MainWindowUi) {}
+    fn add_user_clicked(&mut self, ui: &MainWindowUi) {}
+    fn edit_user_clicked(&mut self, ui: &MainWindowUi) {}
+    fn drop_user_clicked(&mut self, ui: &MainWindowUi) {}
+    fn encrypt_clicked(&mut self, ui: &MainWindowUi) {}
+    fn decrypt_clicked(&mut self, ui: &MainWindowUi) {}
 }
 
 struct Host<E> {
@@ -167,11 +688,16 @@ impl MainWindowUi {
             let ui = Self::build(hwnd);
             let mut host = Box::new(Host { ui, events, main });
             host.events.loaded(&host.ui);
+            let shown = win::visible_flag(host.ui.detail_tabs.hwnd());
+            host.ui.show_page(if shown { host.ui.detail_tabs.selected_index() } else { usize::MAX });
+            let shown = win::visible_flag(host.ui.db_tabs.hwnd());
+            host.ui.show_page_db_tabs(if shown { host.ui.db_tabs.selected_index() } else { usize::MAX });
             win::set_state(hwnd, host);
             win::theme_frame(hwnd);
+            phai_ui::form::set_icon(hwnd, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/phai-dbstudio.ico")));
             let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
             let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
-            let mut r = RECT { left: 0, top: 0, right: win::px(hwnd, 760), bottom: win::px(hwnd, 480) };
+            let mut r = RECT { left: 0, top: 0, right: win::px(hwnd, 1000), bottom: win::px(hwnd, 620) };
             let _ = windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut r, wm::WINDOW_STYLE(style), true, wm::WINDOW_EX_STYLE(ex), win::dpi(hwnd) as u32);
             let _ = wm::SetWindowPos(hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top, wm::SWP_NOMOVE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
             if mdi_frame.is_some() {
@@ -243,11 +769,11 @@ impl MainWindowUi {
 
     fn toolbar_items() -> Vec<(i32, &'static str, u16)> {
         vec![
-            (ID_ADD_CONNECTION, t("Add Connection..."), phai_ui::icon::glyph::LINK),
-            (ID_NEW_QUERY, t("New Query"), phai_ui::icon::glyph::CODE),
-            (ID_NEW_TABLE, t("New Table..."), phai_ui::icon::glyph::NEW),
-            (ID_DESIGN_TABLE, t("Design Table..."), phai_ui::icon::glyph::LAY_GRID),
-            (ID_EDIT_ROWS, t("Edit Rows"), phai_ui::icon::glyph::LIST),
+            (ID_ADD_CONNECTION, t("Connect"), phai_ui::icon::glyph::LINK),
+            (ID_NEW_QUERY, t("SQL Query"), phai_ui::icon::glyph::CODE),
+            (ID_NEW_TABLE, t("New Table"), phai_ui::icon::glyph::NEW),
+            (ID_DESIGN_TABLE, t("Design"), phai_ui::icon::glyph::TABLE),
+            (ID_EDIT_ROWS, t("Edit Rows"), phai_ui::icon::glyph::RENAME),
             (ID_REFRESH, t("Refresh"), phai_ui::icon::glyph::REFRESH),
         ]
     }
@@ -256,26 +782,550 @@ impl MainWindowUi {
         let font = win::font(hwnd, 0, false);
         let dpi = win::dpi(hwnd);
         #[allow(unused_mut)]
-        let mut layout = Layout::new((760, 480));
+        let mut layout = Layout::new((1000, 620));
         let toolbar = win::toolbar(hwnd, ID_TOOLBAR, &Self::toolbar_items());
-        layout.add(toolbar, Item { bounds: Rect::new(0, 0, 0, win::TOOLBAR_HEIGHT), dock: Dock::Top, anchor: Anchor::default() });
+        win::toolbar_text_below(toolbar);
+        layout.add(toolbar, Item { bounds: Rect::new(0, 0, 0, win::TOOLBAR_HEIGHT_TEXT), dock: Dock::Top, anchor: Anchor::default() });
         let status = controls::status_bar(hwnd, CONTROL_STATUS, font);
         win::set_css(status, "", "status");
+        controls::status_parts(status, &[260]);
         controls::status_text(status, 0, t("Ready"));
         layout.add(status, Item { bounds: Rect::new(0, 0, 0, unscale(controls::status_height(status), dpi)), dock: Dock::Bottom, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let explorer_menu = hwnd;
+        let browse_menu = hwnd;
+        let panes = phai_ui::split::split(hwnd, CONTROL_PANES, true, 280);
+        win::set_css(panes, "", "panes");
+        layout.add(panes, Item { bounds: Rect::new(0, 0, 1000, 560), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let explorer_head = win::panel(hwnd, CONTROL_EXPLORER_HEAD, false);
+        win::set_css(explorer_head, "", "explorer_head");
+        let _ = win::set_own_style(explorer_head, "background: #fbeeee");
+        layout.add(explorer_head, Item { bounds: Rect::new(0, 0, 276, 32), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let explorer_title = win::label(hwnd, t("Explorer"), CONTROL_EXPLORER_TITLE, font);
+        win::set_css(explorer_title, "pane-title", "explorer_title");
+        layout.add(explorer_title, Item { bounds: Rect::new(10, 7, 256, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let explorer_line = win::panel(hwnd, CONTROL_EXPLORER_LINE, false);
+        win::set_css(explorer_line, "", "explorer_line");
+        let _ = win::set_own_style(explorer_line, "background: #efc7cb");
+        layout.add(explorer_line, Item { bounds: Rect::new(0, 32, 276, 1), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let explorer = { let h = win::tree(hwnd, CONTROL_EXPLORER, font); win::tree_items(h, &[]); h };
         win::set_css(explorer, "", "explorer");
-        layout.add(explorer, Item { bounds: Rect::new(0, 0, 260, 0), dock: Dock::Left, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let details = win::list(hwnd, CONTROL_DETAILS, font, &[(t("Name"), 180), (t("Type"), 120), (t("Null"), 60), (t("Key"), 60), (t("Default"), 160)]);
-        win::set_css(details, "", "details");
-        layout.add(details, Item { bounds: Rect::new(0, 0, 0, 0), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        phai_ui::props::icons(explorer, "DATABASE #d42a3c, MONITOR #d42a3c, DATABASE #d42a3c, TABLE #b4445a, SEARCH #8a5cb8, FIELD #8a7474, KEY #e08a00");
+        layout.add(explorer, Item { bounds: Rect::new(0, 33, 276, 527), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let details_head = win::panel(hwnd, CONTROL_DETAILS_HEAD, false);
+        win::set_css(details_head, "", "details_head");
+        let _ = win::set_own_style(details_head, "background: #fbeeee");
+        layout.add(details_head, Item { bounds: Rect::new(284, 0, 716, 32), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let details_title = win::label(hwnd, t("Choose a table on the left"), CONTROL_DETAILS_TITLE, font);
+        win::set_css(details_title, "pane-title", "details_title");
+        layout.add(details_title, Item { bounds: Rect::new(294, 7, 400, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let details_info = win::label(hwnd, t(""), CONTROL_DETAILS_INFO, font);
+        win::set_css(details_info, "pane-info", "details_info");
+        phai_ui::props::text_align(details_info, "right");
+        layout.add(details_info, Item { bounds: Rect::new(700, 7, 290, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let details_line = win::panel(hwnd, CONTROL_DETAILS_LINE, false);
+        win::set_css(details_line, "", "details_line");
+        let _ = win::set_own_style(details_line, "background: #efc7cb");
+        layout.add(details_line, Item { bounds: Rect::new(284, 32, 716, 1), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let detail_tabs = controls::tabs(hwnd, CONTROL_DETAIL_TABS, font, &[t("Browse"), t("Structure"), t("SQL"), t("Search"), t("Insert"), t("Export"), t("Import"), t("Operations")]);
+        win::set_css(detail_tabs, "", "detail_tabs");
+        layout.add(detail_tabs, Item { bounds: Rect::new(284, 36, 716, 30), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let first_page = win::button(hwnd, t("«"), CONTROL_FIRST_PAGE, font, false);
+        win::set_css(first_page, "", "first_page");
+        phai_ui::props::tooltip(first_page, t("First page"));
+        layout.add(first_page, Item { bounds: Rect::new(284, 72, 34, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let prev_page = win::button(hwnd, t("‹"), CONTROL_PREV_PAGE, font, false);
+        win::set_css(prev_page, "", "prev_page");
+        phai_ui::props::tooltip(prev_page, t("Previous page"));
+        layout.add(prev_page, Item { bounds: Rect::new(322, 72, 34, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let page_info = win::label(hwnd, t(""), CONTROL_PAGE_INFO, font);
+        win::set_css(page_info, "", "page_info");
+        layout.add(page_info, Item { bounds: Rect::new(364, 75, 250, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let next_page = win::button(hwnd, t("›"), CONTROL_NEXT_PAGE, font, false);
+        win::set_css(next_page, "", "next_page");
+        phai_ui::props::tooltip(next_page, t("Next page"));
+        layout.add(next_page, Item { bounds: Rect::new(618, 72, 34, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let last_page = win::button(hwnd, t("»"), CONTROL_LAST_PAGE, font, false);
+        win::set_css(last_page, "", "last_page");
+        phai_ui::props::tooltip(last_page, t("Last page"));
+        layout.add(last_page, Item { bounds: Rect::new(656, 72, 34, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let page_size_label = win::label(hwnd, t("Rows per page"), CONTROL_PAGE_SIZE_LABEL, font);
+        win::set_css(page_size_label, "muted", "page_size_label");
+        layout.add(page_size_label, Item { bounds: Rect::new(704, 75, 100, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let page_size = win::combo_with(hwnd, CONTROL_PAGE_SIZE, font, &[t("25"), t("50"), t("100"), t("250"), t("500"), t("1000")], false);
+        win::set_css(page_size, "", "page_size");
+        layout.add(page_size, Item { bounds: Rect::new(808, 72, 64, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let filter = win::edit(hwnd, "", CONTROL_FILTER, font, false);
+        win::set_css(filter, "", "filter");
+        phai_ui::props::placeholder(filter, t("Filter rows on this page"));
+        layout.add(filter, Item { bounds: Rect::new(882, 72, 118, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let browse = phai_ui::grid::grid(hwnd, CONTROL_BROWSE, font, &[(t(""), 100)]);
+        win::set_css(browse, "", "browse");
+        phai_ui::props::read_only(browse, true);
+        phai_ui::props::allow_add_rows(browse, false);
+        phai_ui::props::allow_delete_rows(browse, false);
+        phai_ui::props::alternate_row_color(browse, "#fdf6f6");
+        phai_ui::props::header_back_color(browse, "#fbeeee");
+        layout.add(browse, Item { bounds: Rect::new(284, 104, 716, 456), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let change_structure = win::button(hwnd, t("Change Structure..."), CONTROL_CHANGE_STRUCTURE, font, false);
+        win::set_css(change_structure, "", "change_structure");
+        win::show(change_structure, false);
+        layout.add(change_structure, Item { bounds: Rect::new(284, 72, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let fields = phai_ui::grid::grid(hwnd, CONTROL_FIELDS, font, &[(t("#"), 40), (t("Name"), 180), (t("Type"), 130), (t("Null"), 60), (t("Key"), 80), (t("Default"), 160), (t("Extra"), 130)]);
+        win::set_css(fields, "", "fields");
+        phai_ui::props::read_only(fields, true);
+        phai_ui::props::allow_add_rows(fields, false);
+        phai_ui::props::allow_delete_rows(fields, false);
+        phai_ui::props::alternate_row_color(fields, "#fdf6f6");
+        phai_ui::props::header_back_color(fields, "#fbeeee");
+        phai_ui::props::allow_filter(fields, false);
+        win::show(fields, false);
+        layout.add(fields, Item { bounds: Rect::new(284, 102, 716, 230), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let indexes_label = win::label(hwnd, t("Indexes"), CONTROL_INDEXES_LABEL, font);
+        win::set_css(indexes_label, "", "indexes_label");
+        let _ = win::set_own_style(indexes_label, "font-weight: bold");
+        win::show(indexes_label, false);
+        layout.add(indexes_label, Item { bounds: Rect::new(284, 340, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let indexes = phai_ui::grid::grid(hwnd, CONTROL_INDEXES, font, &[(t("Name"), 220), (t("Columns"), 300), (t("Unique"), 90)]);
+        win::set_css(indexes, "", "indexes");
+        phai_ui::props::read_only(indexes, true);
+        phai_ui::props::allow_add_rows(indexes, false);
+        phai_ui::props::allow_delete_rows(indexes, false);
+        phai_ui::props::alternate_row_color(indexes, "#fdf6f6");
+        phai_ui::props::header_back_color(indexes, "#fbeeee");
+        phai_ui::props::allow_filter(indexes, false);
+        win::show(indexes, false);
+        layout.add(indexes, Item { bounds: Rect::new(284, 362, 716, 90), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let fkeys_label = win::label(hwnd, t("Foreign keys"), CONTROL_FKEYS_LABEL, font);
+        win::set_css(fkeys_label, "", "fkeys_label");
+        let _ = win::set_own_style(fkeys_label, "font-weight: bold");
+        win::show(fkeys_label, false);
+        layout.add(fkeys_label, Item { bounds: Rect::new(284, 460, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let fkeys = phai_ui::grid::grid(hwnd, CONTROL_FKEYS, font, &[(t("Name"), 130), (t("Columns"), 130), (t("References"), 130), (t("Their columns"), 130), (t("On delete"), 90), (t("On update"), 90)]);
+        win::set_css(fkeys, "", "fkeys");
+        phai_ui::props::read_only(fkeys, true);
+        phai_ui::props::allow_add_rows(fkeys, false);
+        phai_ui::props::allow_delete_rows(fkeys, false);
+        phai_ui::props::alternate_row_color(fkeys, "#fdf6f6");
+        phai_ui::props::header_back_color(fkeys, "#fbeeee");
+        phai_ui::props::allow_filter(fkeys, false);
+        win::show(fkeys, false);
+        layout.add(fkeys, Item { bounds: Rect::new(284, 482, 716, 78), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let sql = win::textarea_with(hwnd, "", CONTROL_SQL, font, true, "vertical");
+        win::set_css(sql, "", "sql");
+        let _ = win::set_own_style(sql, "font-family: Consolas");
+        win::show(sql, false);
+        layout.add(sql, Item { bounds: Rect::new(284, 72, 716, 140), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let run_sql = win::button(hwnd, t("Go"), CONTROL_RUN_SQL, font, false);
+        win::set_css(run_sql, "primary", "run_sql");
+        win::show(run_sql, false);
+        layout.add(run_sql, Item { bounds: Rect::new(284, 218, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let sql_result = win::label(hwnd, t(""), CONTROL_SQL_RESULT, font);
+        win::set_css(sql_result, "muted", "sql_result");
+        win::show(sql_result, false);
+        layout.add(sql_result, Item { bounds: Rect::new(368, 221, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let sql_results = phai_ui::grid::grid(hwnd, CONTROL_SQL_RESULTS, font, &[(t("Result"), 200)]);
+        win::set_css(sql_results, "", "sql_results");
+        phai_ui::props::read_only(sql_results, true);
+        phai_ui::props::allow_add_rows(sql_results, false);
+        phai_ui::props::allow_delete_rows(sql_results, false);
+        phai_ui::props::alternate_row_color(sql_results, "#fdf6f6");
+        phai_ui::props::header_back_color(sql_results, "#fbeeee");
+        win::show(sql_results, false);
+        layout.add(sql_results, Item { bounds: Rect::new(284, 250, 716, 310), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let search_form = phai_ui::grid::grid(hwnd, CONTROL_SEARCH_FORM, font, &[(t("Column"), 180), (t("Type"), 120), (t("Operator"), 130), (t("Value"), 260)]);
+        win::set_css(search_form, "", "search_form");
+        phai_ui::props::allow_add_rows(search_form, false);
+        phai_ui::props::allow_delete_rows(search_form, false);
+        phai_ui::props::editor_show_mode(search_form, "click");
+        phai_ui::props::alternate_row_color(search_form, "#fdf6f6");
+        phai_ui::props::header_back_color(search_form, "#fbeeee");
+        phai_ui::props::allow_filter(search_form, false);
+        win::show(search_form, false);
+        layout.add(search_form, Item { bounds: Rect::new(284, 72, 716, 200), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let run_search = win::button(hwnd, t("Search"), CONTROL_RUN_SEARCH, font, false);
+        win::set_css(run_search, "primary", "run_search");
+        win::show(run_search, false);
+        layout.add(run_search, Item { bounds: Rect::new(284, 278, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let clear_search = win::button(hwnd, t("Clear"), CONTROL_CLEAR_SEARCH, font, false);
+        win::set_css(clear_search, "", "clear_search");
+        win::show(clear_search, false);
+        layout.add(clear_search, Item { bounds: Rect::new(364, 278, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let search_result = win::label(hwnd, t(""), CONTROL_SEARCH_RESULT, font);
+        win::set_css(search_result, "muted", "search_result");
+        win::show(search_result, false);
+        layout.add(search_result, Item { bounds: Rect::new(448, 281, 552, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let search_results = phai_ui::grid::grid(hwnd, CONTROL_SEARCH_RESULTS, font, &[(t(""), 100)]);
+        win::set_css(search_results, "", "search_results");
+        phai_ui::props::read_only(search_results, true);
+        phai_ui::props::allow_add_rows(search_results, false);
+        phai_ui::props::allow_delete_rows(search_results, false);
+        phai_ui::props::alternate_row_color(search_results, "#fdf6f6");
+        phai_ui::props::header_back_color(search_results, "#fbeeee");
+        win::show(search_results, false);
+        layout.add(search_results, Item { bounds: Rect::new(284, 310, 716, 250), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let insert_form = phai_ui::grid::grid(hwnd, CONTROL_INSERT_FORM, font, &[(t("Column"), 180), (t("Type"), 120), (t("Null"), 60), (t("Value"), 330)]);
+        win::set_css(insert_form, "", "insert_form");
+        phai_ui::props::allow_add_rows(insert_form, false);
+        phai_ui::props::allow_delete_rows(insert_form, false);
+        phai_ui::props::editor_show_mode(insert_form, "click");
+        phai_ui::props::alternate_row_color(insert_form, "#fdf6f6");
+        phai_ui::props::header_back_color(insert_form, "#fbeeee");
+        phai_ui::props::allow_filter(insert_form, false);
+        win::show(insert_form, false);
+        layout.add(insert_form, Item { bounds: Rect::new(284, 72, 716, 300), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let insert_row = win::button(hwnd, t("Go"), CONTROL_INSERT_ROW, font, false);
+        win::set_css(insert_row, "primary", "insert_row");
+        win::show(insert_row, false);
+        layout.add(insert_row, Item { bounds: Rect::new(284, 378, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let insert_again = win::checkbox(hwnd, t("Then insert another row"), CONTROL_INSERT_AGAIN, font, false);
+        win::set_css(insert_again, "", "insert_again");
+        win::show(insert_again, false);
+        layout.add(insert_again, Item { bounds: Rect::new(368, 380, 220, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let insert_result = win::label(hwnd, t(""), CONTROL_INSERT_RESULT, font);
+        win::set_css(insert_result, "muted", "insert_result");
+        win::show(insert_result, false);
+        layout.add(insert_result, Item { bounds: Rect::new(594, 381, 406, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let export_intro = win::label(hwnd, t("Export the table - or, with a database chosen, the whole database."), CONTROL_EXPORT_INTRO, font);
+        win::set_css(export_intro, "", "export_intro");
+        win::show(export_intro, false);
+        layout.add(export_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let export_as_sql = win::radio(hwnd, t("SQL (makes it again: CREATE and INSERT)"), CONTROL_EXPORT_AS_SQL, font, 1, true);
+        win::set_css(export_as_sql, "", "export_as_sql");
+        win::show(export_as_sql, false);
+        layout.add(export_as_sql, Item { bounds: Rect::new(284, 108, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let export_as_csv = win::radio(hwnd, t("CSV (the rows, for Excel)"), CONTROL_EXPORT_AS_CSV, font, 1, false);
+        win::set_css(export_as_csv, "", "export_as_csv");
+        win::show(export_as_csv, false);
+        layout.add(export_as_csv, Item { bounds: Rect::new(284, 134, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let export_go = win::button(hwnd, t("Export"), CONTROL_EXPORT_GO, font, false);
+        win::set_css(export_go, "primary", "export_go");
+        win::show(export_go, false);
+        layout.add(export_go, Item { bounds: Rect::new(284, 172, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let export_result = win::label(hwnd, t(""), CONTROL_EXPORT_RESULT, font);
+        win::set_css(export_result, "muted", "export_result");
+        win::show(export_result, false);
+        layout.add(export_result, Item { bounds: Rect::new(368, 175, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let import_intro = win::label(hwnd, t("A CSV whose first line names the columns goes into this table; a SQL file runs on the database."), CONTROL_IMPORT_INTRO, font);
+        win::set_css(import_intro, "", "import_intro");
+        win::show(import_intro, false);
+        layout.add(import_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let import_csv = win::button(hwnd, t("Import a CSV..."), CONTROL_IMPORT_CSV, font, false);
+        win::set_css(import_csv, "", "import_csv");
+        win::show(import_csv, false);
+        layout.add(import_csv, Item { bounds: Rect::new(284, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let import_sql = win::button(hwnd, t("Run a SQL File..."), CONTROL_IMPORT_SQL, font, false);
+        win::set_css(import_sql, "", "import_sql");
+        win::show(import_sql, false);
+        layout.add(import_sql, Item { bounds: Rect::new(440, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let import_result = win::label(hwnd, t(""), CONTROL_IMPORT_RESULT, font);
+        win::set_css(import_result, "muted", "import_result");
+        win::show(import_result, false);
+        layout.add(import_result, Item { bounds: Rect::new(284, 144, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let rename_label = win::label(hwnd, t("Rename table to"), CONTROL_RENAME_LABEL, font);
+        win::set_css(rename_label, "", "rename_label");
+        win::show(rename_label, false);
+        layout.add(rename_label, Item { bounds: Rect::new(284, 78, 160, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let rename_to = win::edit(hwnd, "", CONTROL_RENAME_TO, font, false);
+        win::set_css(rename_to, "", "rename_to");
+        win::show(rename_to, false);
+        layout.add(rename_to, Item { bounds: Rect::new(452, 76, 240, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let rename_go = win::button(hwnd, t("Rename"), CONTROL_RENAME_GO, font, false);
+        win::set_css(rename_go, "", "rename_go");
+        win::show(rename_go, false);
+        layout.add(rename_go, Item { bounds: Rect::new(698, 75, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let copy_label = win::label(hwnd, t("Copy table to"), CONTROL_COPY_LABEL, font);
+        win::set_css(copy_label, "", "copy_label");
+        win::show(copy_label, false);
+        layout.add(copy_label, Item { bounds: Rect::new(284, 112, 160, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let copy_to = win::edit(hwnd, "", CONTROL_COPY_TO, font, false);
+        win::set_css(copy_to, "", "copy_to");
+        win::show(copy_to, false);
+        layout.add(copy_to, Item { bounds: Rect::new(452, 110, 240, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let copy_rows = win::checkbox(hwnd, t("With its rows"), CONTROL_COPY_ROWS, font, true);
+        win::set_css(copy_rows, "", "copy_rows");
+        win::show(copy_rows, false);
+        layout.add(copy_rows, Item { bounds: Rect::new(698, 110, 140, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let copy_go = win::button(hwnd, t("Copy"), CONTROL_COPY_GO, font, false);
+        win::set_css(copy_go, "", "copy_go");
+        win::show(copy_go, false);
+        layout.add(copy_go, Item { bounds: Rect::new(844, 109, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let maintenance_label = win::label(hwnd, t("Maintenance"), CONTROL_MAINTENANCE_LABEL, font);
+        win::set_css(maintenance_label, "", "maintenance_label");
+        let _ = win::set_own_style(maintenance_label, "font-weight: bold");
+        win::show(maintenance_label, false);
+        layout.add(maintenance_label, Item { bounds: Rect::new(284, 154, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let check_db = win::button(hwnd, t("Check"), CONTROL_CHECK_DB, font, false);
+        win::set_css(check_db, "", "check_db");
+        phai_ui::props::tooltip(check_db, t("PRAGMA integrity_check"));
+        win::show(check_db, false);
+        layout.add(check_db, Item { bounds: Rect::new(284, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let vacuum_db = win::button(hwnd, t("Optimize"), CONTROL_VACUUM_DB, font, false);
+        win::set_css(vacuum_db, "", "vacuum_db");
+        phai_ui::props::tooltip(vacuum_db, t("VACUUM: the file written again, without its free pages"));
+        win::show(vacuum_db, false);
+        layout.add(vacuum_db, Item { bounds: Rect::new(420, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let empty_table = win::button(hwnd, t("Empty the Table..."), CONTROL_EMPTY_TABLE, font, false);
+        win::set_css(empty_table, "", "empty_table");
+        win::show(empty_table, false);
+        layout.add(empty_table, Item { bounds: Rect::new(556, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let drop_table_button = win::button(hwnd, t("Delete the Table..."), CONTROL_DROP_TABLE_BUTTON, font, false);
+        win::set_css(drop_table_button, "", "drop_table_button");
+        win::show(drop_table_button, false);
+        layout.add(drop_table_button, Item { bounds: Rect::new(692, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let operations_result = win::label(hwnd, t(""), CONTROL_OPERATIONS_RESULT, font);
+        win::set_css(operations_result, "muted", "operations_result");
+        win::show(operations_result, false);
+        layout.add(operations_result, Item { bounds: Rect::new(284, 214, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_tabs = controls::tabs(hwnd, CONTROL_DB_TABS, font, &[t("Structure"), t("SQL"), t("Export"), t("Import"), t("Users"), t("Encryption"), t("Operations")]);
+        win::set_css(db_tabs, "", "db_tabs");
+        win::show(db_tabs, false);
+        layout.add(db_tabs, Item { bounds: Rect::new(284, 36, 716, 30), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let open_db_table = win::button(hwnd, t("Open Table"), CONTROL_OPEN_DB_TABLE, font, false);
+        win::set_css(open_db_table, "", "open_db_table");
+        layout.add(open_db_table, Item { bounds: Rect::new(284, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_new_table = win::button(hwnd, t("New Table..."), CONTROL_DB_NEW_TABLE, font, false);
+        win::set_css(db_new_table, "", "db_new_table");
+        layout.add(db_new_table, Item { bounds: Rect::new(400, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_tables = phai_ui::grid::grid(hwnd, CONTROL_DB_TABLES, font, &[(t("Table"), 220), (t("Kind"), 80), (t("Rows"), 100), (t("Fields"), 70), (t("Indexes"), 70)]);
+        win::set_css(db_tables, "", "db_tables");
+        phai_ui::props::read_only(db_tables, true);
+        phai_ui::props::allow_add_rows(db_tables, false);
+        phai_ui::props::allow_delete_rows(db_tables, false);
+        phai_ui::props::alternate_row_color(db_tables, "#fdf6f6");
+        phai_ui::props::header_back_color(db_tables, "#fbeeee");
+        layout.add(db_tables, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let db_sql = win::textarea_with(hwnd, "", CONTROL_DB_SQL, font, true, "vertical");
+        win::set_css(db_sql, "", "db_sql");
+        let _ = win::set_own_style(db_sql, "font-family: Consolas");
+        win::show(db_sql, false);
+        layout.add(db_sql, Item { bounds: Rect::new(284, 72, 716, 140), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_run_sql = win::button(hwnd, t("Go"), CONTROL_DB_RUN_SQL, font, false);
+        win::set_css(db_run_sql, "primary", "db_run_sql");
+        win::show(db_run_sql, false);
+        layout.add(db_run_sql, Item { bounds: Rect::new(284, 218, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_sql_result = win::label(hwnd, t(""), CONTROL_DB_SQL_RESULT, font);
+        win::set_css(db_sql_result, "muted", "db_sql_result");
+        win::show(db_sql_result, false);
+        layout.add(db_sql_result, Item { bounds: Rect::new(368, 221, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_sql_results = phai_ui::grid::grid(hwnd, CONTROL_DB_SQL_RESULTS, font, &[(t("Result"), 200)]);
+        win::set_css(db_sql_results, "", "db_sql_results");
+        phai_ui::props::read_only(db_sql_results, true);
+        phai_ui::props::allow_add_rows(db_sql_results, false);
+        phai_ui::props::allow_delete_rows(db_sql_results, false);
+        phai_ui::props::alternate_row_color(db_sql_results, "#fdf6f6");
+        phai_ui::props::header_back_color(db_sql_results, "#fbeeee");
+        win::show(db_sql_results, false);
+        layout.add(db_sql_results, Item { bounds: Rect::new(284, 250, 716, 310), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let db_export_intro = win::label(hwnd, t("The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers."), CONTROL_DB_EXPORT_INTRO, font);
+        win::set_css(db_export_intro, "", "db_export_intro");
+        win::show(db_export_intro, false);
+        layout.add(db_export_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_export = win::button(hwnd, t("Export as SQL..."), CONTROL_DB_EXPORT, font, false);
+        win::set_css(db_export, "primary", "db_export");
+        win::show(db_export, false);
+        layout.add(db_export, Item { bounds: Rect::new(284, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_export_result = win::label(hwnd, t(""), CONTROL_DB_EXPORT_RESULT, font);
+        win::set_css(db_export_result, "muted", "db_export_result");
+        win::show(db_export_result, false);
+        layout.add(db_export_result, Item { bounds: Rect::new(284, 144, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_import_intro = win::label(hwnd, t("A SQL file run on the database - one Export as SQL wrote, or another."), CONTROL_DB_IMPORT_INTRO, font);
+        win::set_css(db_import_intro, "", "db_import_intro");
+        win::show(db_import_intro, false);
+        layout.add(db_import_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_import = win::button(hwnd, t("Run a SQL File..."), CONTROL_DB_IMPORT, font, false);
+        win::set_css(db_import, "primary", "db_import");
+        win::show(db_import, false);
+        layout.add(db_import, Item { bounds: Rect::new(284, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_import_result = win::label(hwnd, t(""), CONTROL_DB_IMPORT_RESULT, font);
+        win::set_css(db_import_result, "muted", "db_import_result");
+        win::show(db_import_result, false);
+        layout.add(db_import_result, Item { bounds: Rect::new(284, 144, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let users_note = win::label(hwnd, t(""), CONTROL_USERS_NOTE, font);
+        win::set_css(users_note, "muted", "users_note");
+        win::show(users_note, false);
+        layout.add(users_note, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let add_user = win::button(hwnd, t("Add User..."), CONTROL_ADD_USER, font, false);
+        win::set_css(add_user, "", "add_user");
+        win::show(add_user, false);
+        layout.add(add_user, Item { bounds: Rect::new(284, 102, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let edit_user = win::button(hwnd, t("Edit..."), CONTROL_EDIT_USER, font, false);
+        win::set_css(edit_user, "", "edit_user");
+        win::show(edit_user, false);
+        layout.add(edit_user, Item { bounds: Rect::new(410, 102, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let drop_user = win::button(hwnd, t("Remove..."), CONTROL_DROP_USER, font, false);
+        win::set_css(drop_user, "", "drop_user");
+        win::show(drop_user, false);
+        layout.add(drop_user, Item { bounds: Rect::new(536, 102, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let users = phai_ui::grid::grid(hwnd, CONTROL_USERS, font, &[(t("User"), 180), (t("Connects from"), 200), (t("Rights"), 320)]);
+        win::set_css(users, "", "users");
+        phai_ui::props::read_only(users, true);
+        phai_ui::props::allow_add_rows(users, false);
+        phai_ui::props::allow_delete_rows(users, false);
+        phai_ui::props::alternate_row_color(users, "#fdf6f6");
+        phai_ui::props::header_back_color(users, "#fbeeee");
+        win::show(users, false);
+        layout.add(users, Item { bounds: Rect::new(284, 134, 716, 426), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let enc_state = win::label(hwnd, t(""), CONTROL_ENC_STATE, font);
+        win::set_css(enc_state, "", "enc_state");
+        let _ = win::set_own_style(enc_state, "font-weight: bold");
+        win::show(enc_state, false);
+        layout.add(enc_state, Item { bounds: Rect::new(284, 78, 716, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let enc_note = win::label(hwnd, t("AES-256 as SQLCipher 4 encrypts: the file opens in SQLCipher with the same key. Without the key, nobody reads it - keep it safe."), CONTROL_ENC_NOTE, font);
+        win::set_css(enc_note, "muted", "enc_note");
+        win::show(enc_note, false);
+        layout.add(enc_note, Item { bounds: Rect::new(284, 104, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let enc_key_label = win::label(hwnd, t("New key"), CONTROL_ENC_KEY_LABEL, font);
+        win::set_css(enc_key_label, "", "enc_key_label");
+        win::show(enc_key_label, false);
+        layout.add(enc_key_label, Item { bounds: Rect::new(284, 142, 130, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_key = win::edit(hwnd, "", CONTROL_ENC_KEY, font, true);
+        win::set_css(enc_key, "", "enc_key");
+        win::show(enc_key, false);
+        layout.add(enc_key, Item { bounds: Rect::new(420, 140, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_again_label = win::label(hwnd, t("New key again"), CONTROL_ENC_AGAIN_LABEL, font);
+        win::set_css(enc_again_label, "", "enc_again_label");
+        win::show(enc_again_label, false);
+        layout.add(enc_again_label, Item { bounds: Rect::new(284, 172, 130, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_again = win::edit(hwnd, "", CONTROL_ENC_AGAIN, font, true);
+        win::set_css(enc_again, "", "enc_again");
+        win::show(enc_again, false);
+        layout.add(enc_again, Item { bounds: Rect::new(420, 170, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_go = win::button(hwnd, t("Encrypt"), CONTROL_ENC_GO, font, false);
+        win::set_css(enc_go, "primary", "enc_go");
+        win::show(enc_go, false);
+        layout.add(enc_go, Item { bounds: Rect::new(420, 202, 140, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_remove = win::button(hwnd, t("Remove Encryption..."), CONTROL_ENC_REMOVE, font, false);
+        win::set_css(enc_remove, "", "enc_remove");
+        win::show(enc_remove, false);
+        layout.add(enc_remove, Item { bounds: Rect::new(566, 202, 154, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_slots = win::button(hwnd, t("Key Slots..."), CONTROL_ENC_SLOTS, font, false);
+        win::set_css(enc_slots, "", "enc_slots");
+        phai_ui::props::tooltip(enc_slots, t("A key for each person, a recovery key"));
+        win::show(enc_slots, false);
+        layout.add(enc_slots, Item { bounds: Rect::new(420, 236, 140, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let enc_result = win::label(hwnd, t(""), CONTROL_ENC_RESULT, font);
+        win::set_css(enc_result, "muted", "enc_result");
+        win::show(enc_result, false);
+        layout.add(enc_result, Item { bounds: Rect::new(284, 272, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_check = win::button(hwnd, t("Check"), CONTROL_DB_CHECK, font, false);
+        win::set_css(db_check, "", "db_check");
+        phai_ui::props::tooltip(db_check, t("PRAGMA integrity_check"));
+        win::show(db_check, false);
+        layout.add(db_check, Item { bounds: Rect::new(284, 76, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_vacuum = win::button(hwnd, t("Optimize"), CONTROL_DB_VACUUM, font, false);
+        win::set_css(db_vacuum, "", "db_vacuum");
+        phai_ui::props::tooltip(db_vacuum, t("VACUUM: the file written again, without its free pages"));
+        win::show(db_vacuum, false);
+        layout.add(db_vacuum, Item { bounds: Rect::new(420, 76, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_keys = win::button(hwnd, t("Key Slots..."), CONTROL_DB_KEYS, font, false);
+        win::set_css(db_keys, "", "db_keys");
+        win::show(db_keys, false);
+        layout.add(db_keys, Item { bounds: Rect::new(556, 76, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let db_operations_result = win::label(hwnd, t(""), CONTROL_DB_OPERATIONS_RESULT, font);
+        win::set_css(db_operations_result, "muted", "db_operations_result");
+        win::show(db_operations_result, false);
+        layout.add(db_operations_result, Item { bounds: Rect::new(284, 112, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, first_page, prev_page, page_info, next_page, last_page, page_size_label, page_size, filter, browse, change_structure, fields, indexes_label, indexes, fkeys_label, fkeys, sql, run_sql, sql_result, sql_results, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, open_db_table, db_new_table, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result]);
         MainWindowUi {
             hwnd,
             font,
             toolbar,
             status: phai_ui::ctl::StatusBar(status),
+            explorer_menu: phai_ui::ctl::ContextMenu(explorer_menu),
+            browse_menu: phai_ui::ctl::ContextMenu(browse_menu),
+            panes: phai_ui::ctl::SplitContainer(panes),
+            explorer_head: phai_ui::ctl::Panel(explorer_head),
+            explorer_title: phai_ui::ctl::Label(explorer_title),
+            explorer_line: phai_ui::ctl::Panel(explorer_line),
             explorer: phai_ui::ctl::TreeView(explorer),
-            details: phai_ui::ctl::ListView(details),
+            details_head: phai_ui::ctl::Panel(details_head),
+            details_title: phai_ui::ctl::Label(details_title),
+            details_info: phai_ui::ctl::Label(details_info),
+            details_line: phai_ui::ctl::Panel(details_line),
+            detail_tabs: phai_ui::ctl::TabControl(detail_tabs),
+            first_page: phai_ui::ctl::Button(first_page),
+            prev_page: phai_ui::ctl::Button(prev_page),
+            page_info: phai_ui::ctl::Label(page_info),
+            next_page: phai_ui::ctl::Button(next_page),
+            last_page: phai_ui::ctl::Button(last_page),
+            page_size_label: phai_ui::ctl::Label(page_size_label),
+            page_size: phai_ui::ctl::ComboBox(page_size),
+            filter: phai_ui::ctl::TextBox(filter),
+            browse: phai_ui::ctl::Grid(browse),
+            change_structure: phai_ui::ctl::Button(change_structure),
+            fields: phai_ui::ctl::Grid(fields),
+            indexes_label: phai_ui::ctl::Label(indexes_label),
+            indexes: phai_ui::ctl::Grid(indexes),
+            fkeys_label: phai_ui::ctl::Label(fkeys_label),
+            fkeys: phai_ui::ctl::Grid(fkeys),
+            sql: phai_ui::ctl::TextBox(sql),
+            run_sql: phai_ui::ctl::Button(run_sql),
+            sql_result: phai_ui::ctl::Label(sql_result),
+            sql_results: phai_ui::ctl::Grid(sql_results),
+            search_form: phai_ui::ctl::Grid(search_form),
+            run_search: phai_ui::ctl::Button(run_search),
+            clear_search: phai_ui::ctl::Button(clear_search),
+            search_result: phai_ui::ctl::Label(search_result),
+            search_results: phai_ui::ctl::Grid(search_results),
+            insert_form: phai_ui::ctl::Grid(insert_form),
+            insert_row: phai_ui::ctl::Button(insert_row),
+            insert_again: phai_ui::ctl::CheckBox(insert_again),
+            insert_result: phai_ui::ctl::Label(insert_result),
+            export_intro: phai_ui::ctl::Label(export_intro),
+            export_as_sql: phai_ui::ctl::RadioButton(export_as_sql),
+            export_as_csv: phai_ui::ctl::RadioButton(export_as_csv),
+            export_go: phai_ui::ctl::Button(export_go),
+            export_result: phai_ui::ctl::Label(export_result),
+            import_intro: phai_ui::ctl::Label(import_intro),
+            import_csv: phai_ui::ctl::Button(import_csv),
+            import_sql: phai_ui::ctl::Button(import_sql),
+            import_result: phai_ui::ctl::Label(import_result),
+            rename_label: phai_ui::ctl::Label(rename_label),
+            rename_to: phai_ui::ctl::TextBox(rename_to),
+            rename_go: phai_ui::ctl::Button(rename_go),
+            copy_label: phai_ui::ctl::Label(copy_label),
+            copy_to: phai_ui::ctl::TextBox(copy_to),
+            copy_rows: phai_ui::ctl::CheckBox(copy_rows),
+            copy_go: phai_ui::ctl::Button(copy_go),
+            maintenance_label: phai_ui::ctl::Label(maintenance_label),
+            check_db: phai_ui::ctl::Button(check_db),
+            vacuum_db: phai_ui::ctl::Button(vacuum_db),
+            empty_table: phai_ui::ctl::Button(empty_table),
+            drop_table_button: phai_ui::ctl::Button(drop_table_button),
+            operations_result: phai_ui::ctl::Label(operations_result),
+            db_tabs: phai_ui::ctl::TabControl(db_tabs),
+            open_db_table: phai_ui::ctl::Button(open_db_table),
+            db_new_table: phai_ui::ctl::Button(db_new_table),
+            db_tables: phai_ui::ctl::Grid(db_tables),
+            db_sql: phai_ui::ctl::TextBox(db_sql),
+            db_run_sql: phai_ui::ctl::Button(db_run_sql),
+            db_sql_result: phai_ui::ctl::Label(db_sql_result),
+            db_sql_results: phai_ui::ctl::Grid(db_sql_results),
+            db_export_intro: phai_ui::ctl::Label(db_export_intro),
+            db_export: phai_ui::ctl::Button(db_export),
+            db_export_result: phai_ui::ctl::Label(db_export_result),
+            db_import_intro: phai_ui::ctl::Label(db_import_intro),
+            db_import: phai_ui::ctl::Button(db_import),
+            db_import_result: phai_ui::ctl::Label(db_import_result),
+            users_note: phai_ui::ctl::Label(users_note),
+            add_user: phai_ui::ctl::Button(add_user),
+            edit_user: phai_ui::ctl::Button(edit_user),
+            drop_user: phai_ui::ctl::Button(drop_user),
+            users: phai_ui::ctl::Grid(users),
+            enc_state: phai_ui::ctl::Label(enc_state),
+            enc_note: phai_ui::ctl::Label(enc_note),
+            enc_key_label: phai_ui::ctl::Label(enc_key_label),
+            enc_key: phai_ui::ctl::TextBox(enc_key),
+            enc_again_label: phai_ui::ctl::Label(enc_again_label),
+            enc_again: phai_ui::ctl::TextBox(enc_again),
+            enc_go: phai_ui::ctl::Button(enc_go),
+            enc_remove: phai_ui::ctl::Button(enc_remove),
+            enc_slots: phai_ui::ctl::Button(enc_slots),
+            enc_result: phai_ui::ctl::Label(enc_result),
+            db_check: phai_ui::ctl::Button(db_check),
+            db_vacuum: phai_ui::ctl::Button(db_vacuum),
+            db_keys: phai_ui::ctl::Button(db_keys),
+            db_operations_result: phai_ui::ctl::Label(db_operations_result),
             layout,
         }
     }
@@ -327,6 +1377,37 @@ impl MainWindowUi {
     /// Example: `ui.show_window();`
     pub fn show_window(&self) {
         win::show(self.hwnd, true);
+    }
+
+    /// Context menu item `item` (its name in the form) shown, or left out the next time its menu opens - Visible. A separator
+    /// left at an end of the menu, or beside another, goes too.
+    pub fn set_menu_item_visible(&self, item: &str, on: bool) {
+        phai_ui::popup::set_visible(self.hwnd, item, on)
+    }
+
+    /// Whether context menu item `item` is visible: as the program set it, or as the form has it.
+    pub fn menu_item_visible(&self, item: &str) -> bool {
+        phai_ui::popup::visible(self.hwnd, item, !false)
+    }
+
+    /// Context menu item `item` (its name in the form) ticked or not - Checked.
+    pub fn set_menu_item_checked(&self, item: &str, on: bool) {
+        phai_ui::popup::set_checked(self.hwnd, item, on)
+    }
+
+    /// Whether context menu item `item` is checked: as the program set it, or as the form has it.
+    pub fn menu_item_checked(&self, item: &str) -> bool {
+        phai_ui::popup::checked(self.hwnd, item, false)
+    }
+
+    /// Context menu item `item` (its name in the form) usable or greyed - Enabled.
+    pub fn set_menu_item_enabled(&self, item: &str, on: bool) {
+        phai_ui::popup::set_enabled(self.hwnd, item, on)
+    }
+
+    /// Whether context menu item `item` is enabled: as the program set it, or as the form has it.
+    pub fn menu_item_enabled(&self, item: &str) -> bool {
+        phai_ui::popup::enabled(self.hwnd, item, !false)
     }
 
     /// Brings the window to the front, the keyboard on it.
@@ -460,6 +1541,279 @@ impl MainWindowUi {
         }
         win::set_toolbar(self.toolbar, &Self::toolbar_items());
         controls::status_text(self.status, 0, t("Ready"));
+        win::set_text(self.explorer_title, t("Explorer"));
+        win::set_text(self.details_title, t("Choose a table on the left"));
+        win::set_text(self.details_info, t(""));
+        controls::tabs_relabel(self.detail_tabs.hwnd(), &[t("Browse"), t("Structure"), t("SQL"), t("Search"), t("Insert"), t("Export"), t("Import"), t("Operations")]);
+        win::set_text(self.first_page, t("«"));
+        phai_ui::props::tooltip(self.first_page.hwnd(), t("First page"));
+        win::set_text(self.prev_page, t("‹"));
+        phai_ui::props::tooltip(self.prev_page.hwnd(), t("Previous page"));
+        win::set_text(self.page_info, t(""));
+        win::set_text(self.next_page, t("›"));
+        phai_ui::props::tooltip(self.next_page.hwnd(), t("Next page"));
+        win::set_text(self.last_page, t("»"));
+        phai_ui::props::tooltip(self.last_page.hwnd(), t("Last page"));
+        win::set_text(self.page_size_label, t("Rows per page"));
+        phai_ui::props::placeholder(self.filter.hwnd(), t("Filter rows on this page"));
+        win::set_text(self.change_structure, t("Change Structure..."));
+        win::set_text(self.indexes_label, t("Indexes"));
+        win::set_text(self.fkeys_label, t("Foreign keys"));
+        win::set_text(self.run_sql, t("Go"));
+        win::set_text(self.sql_result, t(""));
+        win::set_text(self.run_search, t("Search"));
+        win::set_text(self.clear_search, t("Clear"));
+        win::set_text(self.search_result, t(""));
+        win::set_text(self.insert_row, t("Go"));
+        win::set_text(self.insert_again, t("Then insert another row"));
+        win::set_text(self.insert_result, t(""));
+        win::set_text(self.export_intro, t("Export the table - or, with a database chosen, the whole database."));
+        win::set_text(self.export_as_sql, t("SQL (makes it again: CREATE and INSERT)"));
+        win::set_text(self.export_as_csv, t("CSV (the rows, for Excel)"));
+        win::set_text(self.export_go, t("Export"));
+        win::set_text(self.export_result, t(""));
+        win::set_text(self.import_intro, t("A CSV whose first line names the columns goes into this table; a SQL file runs on the database."));
+        win::set_text(self.import_csv, t("Import a CSV..."));
+        win::set_text(self.import_sql, t("Run a SQL File..."));
+        win::set_text(self.import_result, t(""));
+        win::set_text(self.rename_label, t("Rename table to"));
+        win::set_text(self.rename_go, t("Rename"));
+        win::set_text(self.copy_label, t("Copy table to"));
+        win::set_text(self.copy_rows, t("With its rows"));
+        win::set_text(self.copy_go, t("Copy"));
+        win::set_text(self.maintenance_label, t("Maintenance"));
+        win::set_text(self.check_db, t("Check"));
+        phai_ui::props::tooltip(self.check_db.hwnd(), t("PRAGMA integrity_check"));
+        win::set_text(self.vacuum_db, t("Optimize"));
+        phai_ui::props::tooltip(self.vacuum_db.hwnd(), t("VACUUM: the file written again, without its free pages"));
+        win::set_text(self.empty_table, t("Empty the Table..."));
+        win::set_text(self.drop_table_button, t("Delete the Table..."));
+        win::set_text(self.operations_result, t(""));
+        controls::tabs_relabel(self.db_tabs.hwnd(), &[t("Structure"), t("SQL"), t("Export"), t("Import"), t("Users"), t("Encryption"), t("Operations")]);
+        win::set_text(self.open_db_table, t("Open Table"));
+        win::set_text(self.db_new_table, t("New Table..."));
+        win::set_text(self.db_run_sql, t("Go"));
+        win::set_text(self.db_sql_result, t(""));
+        win::set_text(self.db_export_intro, t("The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers."));
+        win::set_text(self.db_export, t("Export as SQL..."));
+        win::set_text(self.db_export_result, t(""));
+        win::set_text(self.db_import_intro, t("A SQL file run on the database - one Export as SQL wrote, or another."));
+        win::set_text(self.db_import, t("Run a SQL File..."));
+        win::set_text(self.db_import_result, t(""));
+        win::set_text(self.users_note, t(""));
+        win::set_text(self.add_user, t("Add User..."));
+        win::set_text(self.edit_user, t("Edit..."));
+        win::set_text(self.drop_user, t("Remove..."));
+        win::set_text(self.enc_state, t(""));
+        win::set_text(self.enc_note, t("AES-256 as SQLCipher 4 encrypts: the file opens in SQLCipher with the same key. Without the key, nobody reads it - keep it safe."));
+        win::set_text(self.enc_key_label, t("New key"));
+        win::set_text(self.enc_again_label, t("New key again"));
+        win::set_text(self.enc_go, t("Encrypt"));
+        win::set_text(self.enc_remove, t("Remove Encryption..."));
+        win::set_text(self.enc_slots, t("Key Slots..."));
+        phai_ui::props::tooltip(self.enc_slots.hwnd(), t("A key for each person, a recovery key"));
+        win::set_text(self.enc_result, t(""));
+        win::set_text(self.db_check, t("Check"));
+        phai_ui::props::tooltip(self.db_check.hwnd(), t("PRAGMA integrity_check"));
+        win::set_text(self.db_vacuum, t("Optimize"));
+        phai_ui::props::tooltip(self.db_vacuum.hwnd(), t("VACUUM: the file written again, without its free pages"));
+        win::set_text(self.db_keys, t("Key Slots..."));
+        win::set_text(self.db_operations_result, t(""));
+    }
+
+    /// Shows the controls of detail_tabs's chosen page and hides its others.
+    /// Drawn once when all have changed, so the page does not flicker.
+    fn show_page(&self, page: usize) {
+        win::without_flicker(self.hwnd, || {
+            win::show(self.first_page, page == 0);
+            win::show(self.prev_page, page == 0);
+            win::show(self.page_info, page == 0);
+            win::show(self.next_page, page == 0);
+            win::show(self.last_page, page == 0);
+            win::show(self.page_size_label, page == 0);
+            win::show(self.page_size, page == 0);
+            win::show(self.filter, page == 0);
+            win::show(self.browse, page == 0);
+            win::show(self.change_structure, page == 1);
+            win::show(self.fields, page == 1);
+            win::show(self.indexes_label, page == 1);
+            win::show(self.indexes, page == 1);
+            win::show(self.fkeys_label, page == 1);
+            win::show(self.fkeys, page == 1);
+            win::show(self.sql, page == 2);
+            win::show(self.run_sql, page == 2);
+            win::show(self.sql_result, page == 2);
+            win::show(self.sql_results, page == 2);
+            win::show(self.search_form, page == 3);
+            win::show(self.run_search, page == 3);
+            win::show(self.clear_search, page == 3);
+            win::show(self.search_result, page == 3);
+            win::show(self.search_results, page == 3);
+            win::show(self.insert_form, page == 4);
+            win::show(self.insert_row, page == 4);
+            win::show(self.insert_again, page == 4);
+            win::show(self.insert_result, page == 4);
+            win::show(self.export_intro, page == 5);
+            win::show(self.export_as_sql, page == 5);
+            win::show(self.export_as_csv, page == 5);
+            win::show(self.export_go, page == 5);
+            win::show(self.export_result, page == 5);
+            win::show(self.import_intro, page == 6);
+            win::show(self.import_csv, page == 6);
+            win::show(self.import_sql, page == 6);
+            win::show(self.import_result, page == 6);
+            win::show(self.rename_label, page == 7);
+            win::show(self.rename_to, page == 7);
+            win::show(self.rename_go, page == 7);
+            win::show(self.copy_label, page == 7);
+            win::show(self.copy_to, page == 7);
+            win::show(self.copy_rows, page == 7);
+            win::show(self.copy_go, page == 7);
+            win::show(self.maintenance_label, page == 7);
+            win::show(self.check_db, page == 7);
+            win::show(self.vacuum_db, page == 7);
+            win::show(self.empty_table, page == 7);
+            win::show(self.drop_table_button, page == 7);
+            win::show(self.operations_result, page == 7);
+        });
+    }
+
+    /// detail_tabs and its chosen page shown - or it and every page of it hidden.
+    #[allow(dead_code)]
+    pub fn show_tabs_detail_tabs(&self, on: bool) {
+        win::without_flicker(self.hwnd, || {
+            win::show(self.detail_tabs, on);
+            let page = if on { self.detail_tabs.selected_index() } else { usize::MAX };
+            win::show(self.first_page, page == 0);
+            win::show(self.prev_page, page == 0);
+            win::show(self.page_info, page == 0);
+            win::show(self.next_page, page == 0);
+            win::show(self.last_page, page == 0);
+            win::show(self.page_size_label, page == 0);
+            win::show(self.page_size, page == 0);
+            win::show(self.filter, page == 0);
+            win::show(self.browse, page == 0);
+            win::show(self.change_structure, page == 1);
+            win::show(self.fields, page == 1);
+            win::show(self.indexes_label, page == 1);
+            win::show(self.indexes, page == 1);
+            win::show(self.fkeys_label, page == 1);
+            win::show(self.fkeys, page == 1);
+            win::show(self.sql, page == 2);
+            win::show(self.run_sql, page == 2);
+            win::show(self.sql_result, page == 2);
+            win::show(self.sql_results, page == 2);
+            win::show(self.search_form, page == 3);
+            win::show(self.run_search, page == 3);
+            win::show(self.clear_search, page == 3);
+            win::show(self.search_result, page == 3);
+            win::show(self.search_results, page == 3);
+            win::show(self.insert_form, page == 4);
+            win::show(self.insert_row, page == 4);
+            win::show(self.insert_again, page == 4);
+            win::show(self.insert_result, page == 4);
+            win::show(self.export_intro, page == 5);
+            win::show(self.export_as_sql, page == 5);
+            win::show(self.export_as_csv, page == 5);
+            win::show(self.export_go, page == 5);
+            win::show(self.export_result, page == 5);
+            win::show(self.import_intro, page == 6);
+            win::show(self.import_csv, page == 6);
+            win::show(self.import_sql, page == 6);
+            win::show(self.import_result, page == 6);
+            win::show(self.rename_label, page == 7);
+            win::show(self.rename_to, page == 7);
+            win::show(self.rename_go, page == 7);
+            win::show(self.copy_label, page == 7);
+            win::show(self.copy_to, page == 7);
+            win::show(self.copy_rows, page == 7);
+            win::show(self.copy_go, page == 7);
+            win::show(self.maintenance_label, page == 7);
+            win::show(self.check_db, page == 7);
+            win::show(self.vacuum_db, page == 7);
+            win::show(self.empty_table, page == 7);
+            win::show(self.drop_table_button, page == 7);
+            win::show(self.operations_result, page == 7);
+        });
+    }
+    /// Shows the controls of db_tabs's chosen page and hides its others.
+    /// Drawn once when all have changed, so the page does not flicker.
+    fn show_page_db_tabs(&self, page: usize) {
+        win::without_flicker(self.hwnd, || {
+            win::show(self.open_db_table, page == 0);
+            win::show(self.db_new_table, page == 0);
+            win::show(self.db_tables, page == 0);
+            win::show(self.db_sql, page == 1);
+            win::show(self.db_run_sql, page == 1);
+            win::show(self.db_sql_result, page == 1);
+            win::show(self.db_sql_results, page == 1);
+            win::show(self.db_export_intro, page == 2);
+            win::show(self.db_export, page == 2);
+            win::show(self.db_export_result, page == 2);
+            win::show(self.db_import_intro, page == 3);
+            win::show(self.db_import, page == 3);
+            win::show(self.db_import_result, page == 3);
+            win::show(self.users_note, page == 4);
+            win::show(self.add_user, page == 4);
+            win::show(self.edit_user, page == 4);
+            win::show(self.drop_user, page == 4);
+            win::show(self.users, page == 4);
+            win::show(self.enc_state, page == 5);
+            win::show(self.enc_note, page == 5);
+            win::show(self.enc_key_label, page == 5);
+            win::show(self.enc_key, page == 5);
+            win::show(self.enc_again_label, page == 5);
+            win::show(self.enc_again, page == 5);
+            win::show(self.enc_go, page == 5);
+            win::show(self.enc_remove, page == 5);
+            win::show(self.enc_slots, page == 5);
+            win::show(self.enc_result, page == 5);
+            win::show(self.db_check, page == 6);
+            win::show(self.db_vacuum, page == 6);
+            win::show(self.db_keys, page == 6);
+            win::show(self.db_operations_result, page == 6);
+        });
+    }
+
+    /// db_tabs and its chosen page shown - or it and every page of it hidden.
+    #[allow(dead_code)]
+    pub fn show_tabs_db_tabs(&self, on: bool) {
+        win::without_flicker(self.hwnd, || {
+            win::show(self.db_tabs, on);
+            let page = if on { self.db_tabs.selected_index() } else { usize::MAX };
+            win::show(self.open_db_table, page == 0);
+            win::show(self.db_new_table, page == 0);
+            win::show(self.db_tables, page == 0);
+            win::show(self.db_sql, page == 1);
+            win::show(self.db_run_sql, page == 1);
+            win::show(self.db_sql_result, page == 1);
+            win::show(self.db_sql_results, page == 1);
+            win::show(self.db_export_intro, page == 2);
+            win::show(self.db_export, page == 2);
+            win::show(self.db_export_result, page == 2);
+            win::show(self.db_import_intro, page == 3);
+            win::show(self.db_import, page == 3);
+            win::show(self.db_import_result, page == 3);
+            win::show(self.users_note, page == 4);
+            win::show(self.add_user, page == 4);
+            win::show(self.edit_user, page == 4);
+            win::show(self.drop_user, page == 4);
+            win::show(self.users, page == 4);
+            win::show(self.enc_state, page == 5);
+            win::show(self.enc_note, page == 5);
+            win::show(self.enc_key_label, page == 5);
+            win::show(self.enc_key, page == 5);
+            win::show(self.enc_again_label, page == 5);
+            win::show(self.enc_again, page == 5);
+            win::show(self.enc_go, page == 5);
+            win::show(self.enc_remove, page == 5);
+            win::show(self.enc_slots, page == 5);
+            win::show(self.enc_result, page == 5);
+            win::show(self.db_check, page == 6);
+            win::show(self.db_vacuum, page == 6);
+            win::show(self.db_keys, page == 6);
+            win::show(self.db_operations_result, page == 6);
+        });
     }
 }
 
@@ -491,9 +1845,64 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_SELECT_ROWS => events.select_rows(ui),
                 ID_DROP_TABLE => events.drop_table(ui),
                 ID_REFRESH => events.refresh(ui),
+                ID_BROWSE_TABLE => events.browse_table(ui),
+                ID_EXPORT_PAGE_CSV => events.export_page_csv(ui),
+                CONTROL_DETAIL_TABS => { ui.show_page(code as usize); events.detail_page_changed(ui); }
+                CONTROL_FIRST_PAGE if code == 0 => events.first_page_clicked(ui),
+                CONTROL_PREV_PAGE if code == 0 => events.prev_page_clicked(ui),
+                CONTROL_NEXT_PAGE if code == 0 => events.next_page_clicked(ui),
+                CONTROL_LAST_PAGE if code == 0 => events.last_page_clicked(ui),
+                CONTROL_PAGE_SIZE if code == 1 => events.page_size_changed(ui), // CBN_SELCHANGE
+                CONTROL_FILTER if code == 0x0300 => events.filter_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
+                CONTROL_CHANGE_STRUCTURE if code == 0 => events.design_table(ui),
+                CONTROL_RUN_SQL if code == 0 => events.run_sql_clicked(ui),
+                CONTROL_SEARCH_FORM if code == 0x0300 => events.search_form_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
+                CONTROL_RUN_SEARCH if code == 0 => events.run_search_clicked(ui),
+                CONTROL_CLEAR_SEARCH if code == 0 => events.clear_search_clicked(ui),
+                CONTROL_INSERT_ROW if code == 0 => events.insert_row_clicked(ui),
+                CONTROL_EXPORT_GO if code == 0 => events.export_clicked(ui),
+                CONTROL_IMPORT_CSV if code == 0 => events.import_csv_clicked(ui),
+                CONTROL_IMPORT_SQL if code == 0 => events.run_sql_file(ui),
+                CONTROL_RENAME_GO if code == 0 => events.rename_clicked(ui),
+                CONTROL_COPY_GO if code == 0 => events.copy_clicked(ui),
+                CONTROL_CHECK_DB if code == 0 => events.check_clicked(ui),
+                CONTROL_VACUUM_DB if code == 0 => events.vacuum_clicked(ui),
+                CONTROL_EMPTY_TABLE if code == 0 => events.empty_clicked(ui),
+                CONTROL_DROP_TABLE_BUTTON if code == 0 => events.drop_table(ui),
+                CONTROL_DB_TABS => { ui.show_page_db_tabs(code as usize); events.db_page_changed(ui); }
+                CONTROL_OPEN_DB_TABLE if code == 0 => events.open_db_table_clicked(ui),
+                CONTROL_DB_NEW_TABLE if code == 0 => events.new_table(ui),
+                CONTROL_DB_RUN_SQL if code == 0 => events.db_run_sql_clicked(ui),
+                CONTROL_DB_EXPORT if code == 0 => events.export_sql(ui),
+                CONTROL_DB_IMPORT if code == 0 => events.run_sql_file(ui),
+                CONTROL_ADD_USER if code == 0 => events.add_user_clicked(ui),
+                CONTROL_EDIT_USER if code == 0 => events.edit_user_clicked(ui),
+                CONTROL_DROP_USER if code == 0 => events.drop_user_clicked(ui),
+                CONTROL_ENC_GO if code == 0 => events.encrypt_clicked(ui),
+                CONTROL_ENC_REMOVE if code == 0 => events.decrypt_clicked(ui),
+                CONTROL_ENC_SLOTS if code == 0 => events.key_slots(ui),
+                CONTROL_DB_CHECK if code == 0 => events.check_clicked(ui),
+                CONTROL_DB_VACUUM if code == 0 => events.vacuum_clicked(ui),
+                CONTROL_DB_KEYS if code == 0 => events.key_slots(ui),
                 _ => {}
             }
             LRESULT(0)
+        }
+        wm::WM_CONTEXTMENU => {
+            let from = w.0 as isize;
+            let (x, y) = (win::loword(l.0 as usize) as i16 as i32, win::hiword(l.0 as usize) as i16 as i32);
+            if from == host.ui.explorer.hwnd().0 as isize {
+                if (x, y) != (-1, -1) && host.ui.explorer.select_at(x, y).is_none() {
+                    return LRESULT(0);
+                }
+                phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "browse_table", id: ID_BROWSE_TABLE, label: t("Browse"), ..Default::default() }, phai_ui::popup::Item { name: "edit_rows", id: ID_EDIT_ROWS, label: t("Edit Rows"), ..Default::default() }, phai_ui::popup::Item { name: "new_query", id: ID_NEW_QUERY, label: t("New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "design_table", id: ID_DESIGN_TABLE, label: t("Design Table..."), ..Default::default() }, phai_ui::popup::Item { name: "new_table", id: ID_NEW_TABLE, label: t("New Table..."), ..Default::default() }, phai_ui::popup::Item { name: "drop_table", id: ID_DROP_TABLE, label: t("Delete Table..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "run_sql_file", id: ID_RUN_SQL_FILE, label: t("Run SQL File..."), ..Default::default() }, phai_ui::popup::Item { name: "export_sql", id: ID_EXPORT_SQL, label: t("Export as SQL..."), ..Default::default() }, phai_ui::popup::Item { name: "key_slots", id: ID_KEY_SLOTS, label: t("Key Slots..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "refresh", id: ID_REFRESH, label: t("Refresh"), ..Default::default() }, phai_ui::popup::Item { name: "remove_connection", id: ID_REMOVE_CONNECTION, label: t("Remove Connection"), ..Default::default() }]);
+                return LRESULT(0);
+            }
+            if from == host.ui.browse.hwnd().0 as isize {
+                phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "edit_rows", id: ID_EDIT_ROWS, label: t("Edit Rows"), ..Default::default() }, phai_ui::popup::Item { name: "select_rows", id: ID_SELECT_ROWS, label: t("Open in a Query"), ..Default::default() }, phai_ui::popup::Item { name: "export_page_csv", id: ID_EXPORT_PAGE_CSV, label: t("Export This Page to CSV..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "refresh", id: ID_REFRESH, label: t("Refresh"), ..Default::default() }]);
+                return LRESULT(0);
+            }
+            win::def(hwnd, msg, w, l)
         }
         wm::WM_NOTIFY => {
             use windows::Win32::UI::Controls as cc;
@@ -522,6 +1931,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
             LRESULT(0)
         }
         wm::WM_DESTROY => {
+            phai_ui::popup::forget(hwnd);
             // The program ends with its main window; a window shown over another only closes.
             if host.main {
                 unsafe { wm::PostQuitMessage(0) };

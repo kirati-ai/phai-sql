@@ -4,10 +4,12 @@ format = 1
 [form]
 name = "MainWindow"
 title = "Phai Database Studio"
-size = [760, 480]
+size = [1000, 620]
 min_size = [480, 320]
 theme = "../theme.css"
+icon = "phai-dbstudio.ico"
 maximized = true
+toolbar_text = "below"
 
 [[menu]]
 label = "&File"
@@ -42,28 +44,28 @@ items = [
 
 [[toolbar]]
 id = "add_connection"
-label = "Add Connection..."
+label = "Connect"
 glyph = "LINK"
 
 [[toolbar]]
 id = "new_query"
-label = "New Query"
+label = "SQL Query"
 glyph = "CODE"
 
 [[toolbar]]
 id = "new_table"
-label = "New Table..."
+label = "New Table"
 glyph = "NEW"
 
 [[toolbar]]
 id = "design_table"
-label = "Design Table..."
-glyph = "LAY_GRID"
+label = "Design"
+glyph = "TABLE"
 
 [[toolbar]]
 id = "edit_rows"
 label = "Edit Rows"
-glyph = "LIST"
+glyph = "RENAME"
 
 [[toolbar]]
 id = "refresh"
@@ -76,17 +78,910 @@ id = "status"
 text = "Ready"
 bounds = [0, 0, 0, 26]
 dock = "bottom"
+parts = [260]
+
+[[control]]
+kind = "contextmenu"
+id = "explorer_menu"
+items = [
+  "browse_table | Browse",
+  "edit_rows | Edit Rows",
+  "new_query | New Query",
+  "-",
+  "design_table | Design Table...",
+  "new_table | New Table...",
+  "drop_table | Delete Table...",
+  "-",
+  "run_sql_file | Run SQL File...",
+  "export_sql | Export as SQL...",
+  "key_slots | Key Slots...",
+  "-",
+  "refresh | Refresh",
+  "remove_connection | Remove Connection",
+]
+
+[[control]]
+kind = "contextmenu"
+id = "browse_menu"
+items = [
+  "edit_rows | Edit Rows",
+  "select_rows | Open in a Query",
+  "export_page_csv | Export This Page to CSV...",
+  "-",
+  "refresh | Refresh",
+]
+
+[[control]]
+kind = "split"
+id = "panes"
+bounds = [0, 0, 1000, 560]
+dock = "fill"
+splitter_distance = 280
+on_change = "panes_moved"
+
+[[control]]
+kind = "panel"
+id = "explorer_head"
+bounds = [0, 0, 276, 32]
+anchor = "left top right"
+back_color = "#fbeeee"
+
+[[control]]
+kind = "label"
+id = "explorer_title"
+text = "Explorer"
+bounds = [10, 7, 256, 20]
+anchor = "left top right"
+class = "pane-title"
+
+[[control]]
+kind = "panel"
+id = "explorer_line"
+bounds = [0, 32, 276, 1]
+anchor = "left top right"
+back_color = "#efc7cb"
 
 [[control]]
 kind = "tree"
 id = "explorer"
-bounds = [0, 0, 260, 0]
-dock = "left"
+bounds = [0, 33, 276, 527]
+anchor = "all"
+context_menu = "explorer_menu"
+icons = "DATABASE #d42a3c, MONITOR #d42a3c, DATABASE #d42a3c, TABLE #b4445a, SEARCH #8a5cb8, FIELD #8a7474, KEY #e08a00"
 on_select = "explorer_selected"
 
 [[control]]
-kind = "list"
-id = "details"
-columns = [["Name", 180], ["Type", 120], ["Null", 60], ["Key", 60], ["Default", 160]]
-bounds = [0, 0, 0, 0]
-dock = "fill"
+kind = "panel"
+id = "details_head"
+bounds = [284, 0, 716, 32]
+anchor = "left top right"
+back_color = "#fbeeee"
+
+[[control]]
+kind = "label"
+id = "details_title"
+text = "Choose a table on the left"
+bounds = [294, 7, 400, 20]
+anchor = "left top"
+class = "pane-title"
+
+[[control]]
+kind = "label"
+id = "details_info"
+bounds = [700, 7, 290, 20]
+anchor = "left top right"
+class = "pane-info"
+text_align = "right"
+
+[[control]]
+kind = "panel"
+id = "details_line"
+bounds = [284, 32, 716, 1]
+anchor = "left top right"
+back_color = "#efc7cb"
+
+[[control]]
+kind = "tabs"
+id = "detail_tabs"
+bounds = [284, 36, 716, 30]
+anchor = "left top right"
+tabs = ["Browse", "Structure", "SQL", "Search", "Insert", "Export", "Import", "Operations"]
+on_change = "detail_page_changed"
+
+[[control]]
+kind = "button"
+id = "first_page"
+text = "«"
+bounds = [284, 72, 34, 25]
+anchor = "left top"
+tooltip = "First page"
+on_click = "first_page_clicked"
+page = 0
+
+[[control]]
+kind = "button"
+id = "prev_page"
+text = "‹"
+bounds = [322, 72, 34, 25]
+anchor = "left top"
+tooltip = "Previous page"
+on_click = "prev_page_clicked"
+page = 0
+
+[[control]]
+kind = "label"
+id = "page_info"
+bounds = [364, 75, 250, 20]
+anchor = "left top"
+page = 0
+
+[[control]]
+kind = "button"
+id = "next_page"
+text = "›"
+bounds = [618, 72, 34, 25]
+anchor = "left top"
+tooltip = "Next page"
+on_click = "next_page_clicked"
+page = 0
+
+[[control]]
+kind = "button"
+id = "last_page"
+text = "»"
+bounds = [656, 72, 34, 25]
+anchor = "left top"
+tooltip = "Last page"
+on_click = "last_page_clicked"
+page = 0
+
+[[control]]
+kind = "label"
+id = "page_size_label"
+text = "Rows per page"
+bounds = [704, 75, 100, 20]
+class = "muted"
+page = 0
+
+[[control]]
+kind = "combo"
+id = "page_size"
+bounds = [808, 72, 64, 23]
+items = ["25", "50", "100", "250", "500", "1000"]
+on_change = "page_size_changed"
+page = 0
+
+[[control]]
+kind = "edit"
+id = "filter"
+bounds = [882, 72, 118, 23]
+anchor = "left top right"
+placeholder = "Filter rows on this page"
+on_change = "filter_changed"
+page = 0
+
+[[control]]
+kind = "grid"
+id = "browse"
+columns = [["", 100]]
+bounds = [284, 104, 716, 456]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+context_menu = "browse_menu"
+page = 0
+
+[[control]]
+kind = "button"
+id = "change_structure"
+text = "Change Structure..."
+bounds = [284, 72, 150, 25]
+anchor = "left top"
+on_click = "design_table"
+page = 1
+
+[[control]]
+kind = "grid"
+id = "fields"
+columns = [["#", 40], ["Name", 180], ["Type", 130], ["Null", 60], ["Key", 80], ["Default", 160], ["Extra", 130]]
+bounds = [284, 102, 716, 230]
+anchor = "left top right"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+allow_filter = false
+page = 1
+
+[[control]]
+kind = "label"
+id = "indexes_label"
+text = "Indexes"
+bounds = [284, 340, 300, 20]
+bold = true
+page = 1
+
+[[control]]
+kind = "grid"
+id = "indexes"
+columns = [["Name", 220], ["Columns", 300], ["Unique", 90]]
+bounds = [284, 362, 716, 90]
+anchor = "left top right"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+allow_filter = false
+page = 1
+
+[[control]]
+kind = "label"
+id = "fkeys_label"
+text = "Foreign keys"
+bounds = [284, 460, 300, 20]
+bold = true
+page = 1
+
+[[control]]
+kind = "grid"
+id = "fkeys"
+columns = [["Name", 130], ["Columns", 130], ["References", 130], ["Their columns", 130], ["On delete", 90], ["On update", 90]]
+bounds = [284, 482, 716, 78]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+allow_filter = false
+page = 1
+
+[[control]]
+kind = "textarea"
+id = "sql"
+bounds = [284, 72, 716, 140]
+anchor = "left top right"
+font_family = "Consolas"
+page = 2
+
+[[control]]
+kind = "button"
+id = "run_sql"
+text = "Go"
+bounds = [284, 218, 75, 25]
+class = "primary"
+anchor = "left top"
+on_click = "run_sql_clicked"
+page = 2
+
+[[control]]
+kind = "label"
+id = "sql_result"
+bounds = [368, 221, 632, 20]
+anchor = "left top right"
+class = "muted"
+page = 2
+
+[[control]]
+kind = "grid"
+id = "sql_results"
+columns = [["Result", 200]]
+bounds = [284, 250, 716, 310]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+page = 2
+
+[[control]]
+kind = "grid"
+id = "search_form"
+columns = [["Column", 180], ["Type", 120], ["Operator", 130], ["Value", 260]]
+bounds = [284, 72, 716, 200]
+anchor = "left top right"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+allow_filter = false
+editor_show_mode = "click"
+on_change = "search_form_changed"
+page = 3
+
+[[control]]
+kind = "button"
+id = "run_search"
+text = "Search"
+bounds = [284, 278, 75, 25]
+class = "primary"
+anchor = "left top"
+on_click = "run_search_clicked"
+page = 3
+
+[[control]]
+kind = "button"
+id = "clear_search"
+text = "Clear"
+bounds = [364, 278, 75, 25]
+anchor = "left top"
+on_click = "clear_search_clicked"
+page = 3
+
+[[control]]
+kind = "label"
+id = "search_result"
+bounds = [448, 281, 552, 20]
+anchor = "left top right"
+class = "muted"
+page = 3
+
+[[control]]
+kind = "grid"
+id = "search_results"
+columns = [["", 100]]
+bounds = [284, 310, 716, 250]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+page = 3
+
+[[control]]
+kind = "grid"
+id = "insert_form"
+columns = [["Column", 180], ["Type", 120], ["Null", 60], ["Value", 330]]
+bounds = [284, 72, 716, 300]
+anchor = "left top right"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+allow_filter = false
+editor_show_mode = "click"
+page = 4
+
+[[control]]
+kind = "button"
+id = "insert_row"
+text = "Go"
+bounds = [284, 378, 75, 25]
+class = "primary"
+anchor = "left top"
+on_click = "insert_row_clicked"
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "insert_again"
+text = "Then insert another row"
+bounds = [368, 380, 220, 23]
+anchor = "left top"
+page = 4
+
+[[control]]
+kind = "label"
+id = "insert_result"
+bounds = [594, 381, 406, 20]
+anchor = "left top right"
+class = "muted"
+page = 4
+
+[[control]]
+kind = "label"
+id = "export_intro"
+text = "Export the table - or, with a database chosen, the whole database."
+bounds = [284, 76, 716, 20]
+anchor = "left top right"
+page = 5
+
+[[control]]
+kind = "radio"
+id = "export_as_sql"
+text = "SQL (makes it again: CREATE and INSERT)"
+bounds = [284, 108, 300, 23]
+group = 1
+checked = true
+page = 5
+
+[[control]]
+kind = "radio"
+id = "export_as_csv"
+text = "CSV (the rows, for Excel)"
+bounds = [284, 134, 300, 23]
+group = 1
+page = 5
+
+[[control]]
+kind = "button"
+id = "export_go"
+text = "Export"
+bounds = [284, 172, 75, 25]
+class = "primary"
+anchor = "left top"
+on_click = "export_clicked"
+page = 5
+
+[[control]]
+kind = "label"
+id = "export_result"
+bounds = [368, 175, 632, 20]
+anchor = "left top right"
+class = "muted"
+page = 5
+
+[[control]]
+kind = "label"
+id = "import_intro"
+text = "A CSV whose first line names the columns goes into this table; a SQL file runs on the database."
+bounds = [284, 76, 716, 20]
+anchor = "left top right"
+page = 6
+
+[[control]]
+kind = "button"
+id = "import_csv"
+text = "Import a CSV..."
+bounds = [284, 108, 150, 25]
+anchor = "left top"
+on_click = "import_csv_clicked"
+page = 6
+
+[[control]]
+kind = "button"
+id = "import_sql"
+text = "Run a SQL File..."
+bounds = [440, 108, 150, 25]
+anchor = "left top"
+on_click = "run_sql_file"
+page = 6
+
+[[control]]
+kind = "label"
+id = "import_result"
+bounds = [284, 144, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 6
+
+[[control]]
+kind = "label"
+id = "rename_label"
+text = "Rename table to"
+bounds = [284, 78, 160, 20]
+page = 7
+
+[[control]]
+kind = "edit"
+id = "rename_to"
+bounds = [452, 76, 240, 23]
+page = 7
+
+[[control]]
+kind = "button"
+id = "rename_go"
+text = "Rename"
+bounds = [698, 75, 75, 25]
+on_click = "rename_clicked"
+page = 7
+
+[[control]]
+kind = "label"
+id = "copy_label"
+text = "Copy table to"
+bounds = [284, 112, 160, 20]
+page = 7
+
+[[control]]
+kind = "edit"
+id = "copy_to"
+bounds = [452, 110, 240, 23]
+page = 7
+
+[[control]]
+kind = "checkbox"
+id = "copy_rows"
+text = "With its rows"
+bounds = [698, 110, 140, 23]
+checked = true
+page = 7
+
+[[control]]
+kind = "button"
+id = "copy_go"
+text = "Copy"
+bounds = [844, 109, 75, 25]
+on_click = "copy_clicked"
+page = 7
+
+[[control]]
+kind = "label"
+id = "maintenance_label"
+text = "Maintenance"
+bounds = [284, 154, 300, 20]
+bold = true
+page = 7
+
+[[control]]
+kind = "button"
+id = "check_db"
+text = "Check"
+bounds = [284, 178, 130, 25]
+anchor = "left top"
+tooltip = "PRAGMA integrity_check"
+on_click = "check_clicked"
+page = 7
+
+[[control]]
+kind = "button"
+id = "vacuum_db"
+text = "Optimize"
+bounds = [420, 178, 130, 25]
+anchor = "left top"
+tooltip = "VACUUM: the file written again, without its free pages"
+on_click = "vacuum_clicked"
+page = 7
+
+[[control]]
+kind = "button"
+id = "empty_table"
+text = "Empty the Table..."
+bounds = [556, 178, 130, 25]
+anchor = "left top"
+on_click = "empty_clicked"
+page = 7
+
+[[control]]
+kind = "button"
+id = "drop_table_button"
+text = "Delete the Table..."
+bounds = [692, 178, 130, 25]
+anchor = "left top"
+on_click = "drop_table"
+page = 7
+
+[[control]]
+kind = "label"
+id = "operations_result"
+bounds = [284, 214, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 7
+
+[[control]]
+kind = "tabs"
+id = "db_tabs"
+bounds = [284, 36, 716, 30]
+anchor = "left top right"
+tabs = ["Structure", "SQL", "Export", "Import", "Users", "Encryption", "Operations"]
+visible = false
+on_change = "db_page_changed"
+
+[[control]]
+kind = "button"
+id = "open_db_table"
+text = "Open Table"
+bounds = [284, 72, 110, 25]
+anchor = "left top"
+on_click = "open_db_table_clicked"
+page = 0
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_new_table"
+text = "New Table..."
+bounds = [400, 72, 110, 25]
+anchor = "left top"
+on_click = "new_table"
+page = 0
+page_of = "db_tabs"
+
+[[control]]
+kind = "grid"
+id = "db_tables"
+columns = [["Table", 220], ["Kind", 80], ["Rows", 100], ["Fields", 70], ["Indexes", 70]]
+bounds = [284, 102, 716, 458]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+page = 0
+page_of = "db_tabs"
+
+[[control]]
+kind = "textarea"
+id = "db_sql"
+bounds = [284, 72, 716, 140]
+anchor = "left top right"
+font_family = "Consolas"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_run_sql"
+text = "Go"
+bounds = [284, 218, 75, 25]
+class = "primary"
+anchor = "left top"
+on_click = "db_run_sql_clicked"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_sql_result"
+bounds = [368, 221, 632, 20]
+anchor = "left top right"
+class = "muted"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "grid"
+id = "db_sql_results"
+columns = [["Result", 200]]
+bounds = [284, 250, 716, 310]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_export_intro"
+text = "The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers."
+bounds = [284, 76, 716, 20]
+anchor = "left top right"
+page = 2
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_export"
+text = "Export as SQL..."
+bounds = [284, 108, 150, 25]
+class = "primary"
+anchor = "left top"
+on_click = "export_sql"
+page = 2
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_export_result"
+bounds = [284, 144, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 2
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_import_intro"
+text = "A SQL file run on the database - one Export as SQL wrote, or another."
+bounds = [284, 76, 716, 20]
+anchor = "left top right"
+page = 3
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_import"
+text = "Run a SQL File..."
+bounds = [284, 108, 150, 25]
+class = "primary"
+anchor = "left top"
+on_click = "run_sql_file"
+page = 3
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_import_result"
+bounds = [284, 144, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 3
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "users_note"
+bounds = [284, 76, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 4
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "add_user"
+text = "Add User..."
+bounds = [284, 102, 120, 25]
+anchor = "left top"
+on_click = "add_user_clicked"
+page = 4
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "edit_user"
+text = "Edit..."
+bounds = [410, 102, 120, 25]
+anchor = "left top"
+on_click = "edit_user_clicked"
+page = 4
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "drop_user"
+text = "Remove..."
+bounds = [536, 102, 120, 25]
+anchor = "left top"
+on_click = "drop_user_clicked"
+page = 4
+page_of = "db_tabs"
+
+[[control]]
+kind = "grid"
+id = "users"
+columns = [["User", 180], ["Connects from", 200], ["Rights", 320]]
+bounds = [284, 134, 716, 426]
+anchor = "all"
+allow_add_rows = false
+allow_delete_rows = false
+header_back_color = "#fbeeee"
+alternate_row_color = "#fdf6f6"
+read_only = true
+page = 4
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "enc_state"
+bounds = [284, 78, 716, 22]
+anchor = "left top right"
+bold = true
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "enc_note"
+text = "AES-256 as SQLCipher 4 encrypts: the file opens in SQLCipher with the same key. Without the key, nobody reads it - keep it safe."
+bounds = [284, 104, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "enc_key_label"
+text = "New key"
+bounds = [284, 142, 130, 20]
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "edit"
+id = "enc_key"
+bounds = [420, 140, 300, 23]
+password = true
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "enc_again_label"
+text = "New key again"
+bounds = [284, 172, 130, 20]
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "edit"
+id = "enc_again"
+bounds = [420, 170, 300, 23]
+password = true
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "enc_go"
+text = "Encrypt"
+bounds = [420, 202, 140, 25]
+class = "primary"
+anchor = "left top"
+on_click = "encrypt_clicked"
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "enc_remove"
+text = "Remove Encryption..."
+bounds = [566, 202, 154, 25]
+anchor = "left top"
+on_click = "decrypt_clicked"
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "enc_slots"
+text = "Key Slots..."
+bounds = [420, 236, 140, 25]
+anchor = "left top"
+tooltip = "A key for each person, a recovery key"
+on_click = "key_slots"
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "enc_result"
+bounds = [284, 272, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 5
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_check"
+text = "Check"
+bounds = [284, 76, 130, 25]
+anchor = "left top"
+tooltip = "PRAGMA integrity_check"
+on_click = "check_clicked"
+page = 6
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_vacuum"
+text = "Optimize"
+bounds = [420, 76, 130, 25]
+anchor = "left top"
+tooltip = "VACUUM: the file written again, without its free pages"
+on_click = "vacuum_clicked"
+page = 6
+page_of = "db_tabs"
+
+[[control]]
+kind = "button"
+id = "db_keys"
+text = "Key Slots..."
+bounds = [556, 76, 130, 25]
+anchor = "left top"
+on_click = "key_slots"
+page = 6
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_operations_result"
+bounds = [284, 112, 716, 20]
+anchor = "left top right"
+class = "muted"
+page = 6
+page_of = "db_tabs"

@@ -43,9 +43,34 @@ pub fn parse(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
+/// `headings` and `rows` as a CSV Excel opens, Thai and all: a UTF-8 BOM, CRLF lines, a field
+/// quoted when it holds a comma, a quote or a new line.
+pub fn write(headings: &[String], rows: &[Vec<String>]) -> String {
+    let field = |f: &str| if f.contains([',', '"', '\n', '\r']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.to_string() };
+    let line = |r: &[String]| r.iter().map(|f| field(f)).collect::<Vec<_>>().join(",");
+    let mut out = String::from("\u{FEFF}");
+    out.push_str(&line(headings));
+    out.push_str("\r\n");
+    for r in rows {
+        out.push_str(&line(r));
+        out.push_str("\r\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_and_read_back() {
+        let h = vec!["a".to_string(), "b".to_string()];
+        let rows = vec![vec!["x, y".to_string(), "say \"hi\"".to_string()], vec!["ไทย".to_string(), "two\nlines".to_string()]];
+        let text = write(&h, &rows);
+        let mut back = parse(&text);
+        assert_eq!(back.remove(0), h);
+        assert_eq!(back, rows);
+    }
 
     #[test]
     fn fields_quoted_and_not() {

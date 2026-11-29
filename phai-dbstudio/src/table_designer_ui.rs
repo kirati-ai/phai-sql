@@ -231,9 +231,11 @@ impl TableDesignerUi {
             let ui = Self::build(hwnd);
             let mut host = Box::new(Host { ui, events, main });
             host.events.loaded(&host.ui);
-            host.ui.show_page(host.ui.pages.selected_index());
+            let shown = win::visible_flag(host.ui.pages.hwnd());
+            host.ui.show_page(if shown { host.ui.pages.selected_index() } else { usize::MAX });
             win::set_state(hwnd, host);
             win::theme_frame(hwnd);
+            phai_ui::form::set_icon(hwnd, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/phai-dbstudio.ico")));
             let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
             let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
             let mut r = RECT { left: 0, top: 0, right: win::px(hwnd, 860), bottom: win::px(hwnd, 560) };
@@ -557,7 +559,7 @@ impl TableDesignerUi {
         win::set_text(self.close, t("Close"));
     }
 
-    /// Shows the controls of the chosen tab's page and hides the others.
+    /// Shows the controls of pages's chosen page and hides its others.
     /// Drawn once when all have changed, so the page does not flicker.
     fn show_page(&self, page: usize) {
         win::without_flicker(self.hwnd, || {

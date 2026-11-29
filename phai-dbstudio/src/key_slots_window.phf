@@ -7,6 +7,7 @@ title = "Key Slots"
 size = [640, 420]
 min_size = [520, 320]
 theme = "../theme.css"
+icon = "phai-dbstudio.ico"
 start = "center"
 cancel_button = "close"
 

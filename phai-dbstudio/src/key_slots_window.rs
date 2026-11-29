@@ -26,7 +26,7 @@ pub struct KeySlotsWindow {
     names: Vec<String>,
 }
 
-fn kind_word(k: SlotKind) -> &'static str {
+pub fn kind_word(k: SlotKind) -> &'static str {
     match k {
         SlotKind::Password => t("Password"),
         SlotKind::Recovery => t("Recovery key"),
@@ -35,7 +35,7 @@ fn kind_word(k: SlotKind) -> &'static str {
 }
 
 /// `unix` seconds as a date: 2026-11-29.
-fn day(unix: i64) -> String {
+pub fn day(unix: i64) -> String {
     let days = unix.div_euclid(86_400);
     // Civil from days (Howard Hinnant's algorithm).
     let z = days + 719_468;

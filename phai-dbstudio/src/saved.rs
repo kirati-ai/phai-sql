@@ -32,6 +32,22 @@ pub fn save(list: &[Connection]) -> Result<(), String> {
     std::fs::write(file(), phai_data::to_lines(list)).map_err(|e| e.to_string())
 }
 
+/// A setting of the window (`sidebar` = 280), from `settings.txt` beside the connections.
+pub fn setting(name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(folder().join("settings.txt")).ok()?;
+    text.lines().find_map(|l| l.split_once('=').filter(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_string()))
+}
+
+/// A setting remembered, the others kept.
+pub fn set_setting(name: &str, value: &str) {
+    let path = folder().join("settings.txt");
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().filter(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != name)).map(str::to_string).collect();
+    lines.push(format!("{name} = {value}"));
+    let _ = std::fs::create_dir_all(folder());
+    let _ = std::fs::write(path, lines.join("\n") + "\n");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

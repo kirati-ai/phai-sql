@@ -64,6 +64,26 @@ pub fn dump(c: &Connection, db: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// One table as a script that makes it again: its CREATE, its rows, and - for a file - its
+/// indexes and triggers (Export on a table's tab).
+pub fn dump_table(c: &Connection, db: &str, table: &str) -> Result<String, String> {
+    if c.kind != Kind::Sqlite {
+        let mut out = format!("{};\n", c.create_sql(db, table)?.trim_end().trim_end_matches(';'));
+        out.push_str(&inserts(c, db, table, &c.table_ref(db, table))?);
+        return Ok(out);
+    }
+    let rows = c.execute(None, "SELECT type, sql FROM sqlite_schema WHERE tbl_name = ?1 AND sql IS NOT NULL ORDER BY type = 'table' DESC, rowid", &[Some(table.to_string())])?.rows;
+    let mut out = String::from("BEGIN TRANSACTION;\n");
+    for r in &rows {
+        out.push_str(&format!("{};\n", r[1]));
+        if r[0] == "table" {
+            out.push_str(&inserts(c, db, table, &format!("\"{}\"", table.replace('"', "\"\"")))?);
+        }
+    }
+    out.push_str("COMMIT;\n");
+    Ok(out)
+}
+
 /// The INSERTs of `table`'s rows, each value quoted by the database itself.
 fn inserts(c: &Connection, db: &str, table: &str, from: &str) -> Result<String, String> {
     let def = c.table_def(db, table)?;
@@ -138,6 +158,25 @@ mod tests {
         assert_eq!(n, 1);
         drop(s);
         for p in [path, again, by_sqlite] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// One table's dump, run into an empty file, gives the table, its rows and its index.
+    #[test]
+    fn a_table_alone() {
+        let path = scratch("dump-table");
+        let c = file(&path, None);
+        c.query(None, "CREATE TABLE a (x INTEGER PRIMARY KEY, y TEXT); CREATE INDEX ix_a_y ON a(y); INSERT INTO a VALUES (1, 'หนึ่ง'), (2, NULL); CREATE TABLE b (z)").unwrap();
+        let script = dump_table(&c, "main", "a").unwrap();
+        assert!(!script.contains("CREATE TABLE b"), "{script}");
+        let again = scratch("dump-table-to");
+        let d = file(&again, None);
+        d.query(None, &script).unwrap();
+        assert_eq!(d.query(None, "SELECT x, y FROM a ORDER BY x").unwrap().rows, vec![vec!["1".to_string(), "หนึ่ง".to_string()], vec!["2".to_string(), "NULL".to_string()]]);
+        assert_eq!(d.query(None, "SELECT name FROM sqlite_schema WHERE type = 'index'").unwrap().rows, vec![vec!["ix_a_y".to_string()]]);
+        assert_eq!(sqlite_says(&again), "ok");
+        for p in [path, again] {
             let _ = std::fs::remove_file(p);
         }
     }

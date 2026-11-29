@@ -6,6 +6,7 @@ name = "RecoveryKeyDialog"
 title = "Recovery Key"
 size = [560, 230]
 theme = "../theme.css"
+icon = "phai-dbstudio.ico"
 start = "center"
 border = "fixed_dialog"
 accept_button = "ok"

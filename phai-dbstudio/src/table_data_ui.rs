@@ -144,6 +144,7 @@ impl TableDataUi {
             host.events.loaded(&host.ui);
             win::set_state(hwnd, host);
             win::theme_frame(hwnd);
+            phai_ui::form::set_icon(hwnd, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/phai-dbstudio.ico")));
             let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
             let ex = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
             let mut r = RECT { left: 0, top: 0, right: win::px(hwnd, 900), bottom: win::px(hwnd, 560) };
@@ -223,7 +224,7 @@ impl TableDataUi {
         layout.add(status, Item { bounds: Rect::new(0, 0, 0, unscale(controls::status_height(status), dpi)), dock: Dock::Bottom, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let rows = phai_ui::grid::grid(hwnd, CONTROL_ROWS, font, &[(t("Column"), 120)]);
         win::set_css(rows, "", "rows");
-        phai_ui::props::alternate_row_color(rows, "#f4f8f6");
+        phai_ui::props::alternate_row_color(rows, "#fdf6f6");
         layout.add(rows, Item { bounds: Rect::new(0, 0, 0, 0), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         TableDataUi {
             hwnd,

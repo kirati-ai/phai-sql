@@ -1,7 +1,20 @@
-//! MainWindow: the Server Explorer down the left - each connection, its databases (a file has
-//! one), their tables and views - and on the right the columns of the table chosen. File > Add
-//! Connection opens ConnectDialog; Table > New Table and Design Table open the Table Designer.
-//! The window itself is in main_window_ui.rs, which Phai Studio writes from main_window.phf.
+//! MainWindow, laid out as phpMyAdmin lays out a database: the explorer down the left - each
+//! connection, its databases (a file has one), their tables and views, with a right-click menu -
+//! and on the right a strip with what is chosen and tabs:
+//! - **Browse**: the rows, a page at a time (« ‹ › », rows per page), filtered on the page;
+//! - **Structure**: the fields, then the indexes and foreign keys; Change Structure opens the
+//!   Table Designer;
+//! - **SQL**: a query on the database, run here;
+//! - **Search**: query by example - an operator and a value a column, every value a parameter;
+//! - **Insert**: a value a column, Go adds the row;
+//! - **Export**: the table (or, a database chosen, the whole database) as SQL or CSV;
+//! - **Import**: a CSV into the table, in one transaction, or a SQL file run;
+//! - **Operations**: rename, copy, check, optimize, empty, delete.
+//!
+//! A database chosen shows the database's own tabs instead: Structure (its tables), SQL, Export,
+//! Import, Users (a server's accounts, or a file's key slots), Encryption, Operations.
+//! File > Add Connection opens ConnectDialog. The window itself is in main_window_ui.rs, which
+//! Phai Studio writes from main_window.phf.
 
 use crate::connect_dialog::ConnectDialog;
 use crate::connect_dialog_ui::ConnectDialogUi;
@@ -14,10 +27,22 @@ use crate::table_data::TableData;
 use crate::table_data_ui::TableDataUi;
 use crate::table_designer::TableDesigner;
 use crate::table_designer_ui::TableDesignerUi;
+use crate::user_dialog::UserDialog;
+use crate::user_dialog_ui::UserDialogUi;
+use phai_data::schema::TableDef;
 use phai_data::{Connection, Kind};
 use phai_ui::ctl::Node;
 use phai_ui::form::DialogResult;
+use phai_ui::grid::Editor;
 use phai_ui::prelude::*;
+
+/// The tabs, in the form's order.
+const BROWSE: usize = 0;
+const STRUCTURE: usize = 1;
+const SQL_TAB: usize = 2;
+
+/// The explorer's least width, design pixels: the bar can't be dragged further left.
+const SIDEBAR_LEAST: i32 = 150;
 
 /// What a node of the explorer stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +53,8 @@ enum Item {
     Database(usize, String),
     /// A table or view: its connection, database, name, and whether it is a view.
     Table(usize, String, String, bool),
+    /// A field of a table: its connection, database, table, and whether the table is a view.
+    Field(usize, String, String, bool),
     /// A message where a branch could not be read.
     Message(usize),
 }
@@ -35,9 +62,19 @@ enum Item {
 impl Item {
     fn connection(&self) -> usize {
         match self {
-            Item::Connection(i) | Item::Database(i, _) | Item::Table(i, ..) | Item::Message(i) => *i,
+            Item::Connection(i) | Item::Database(i, _) | Item::Table(i, ..) | Item::Field(i, ..) | Item::Message(i) => *i,
         }
     }
+}
+
+/// The table the right pane shows.
+#[derive(Clone)]
+struct Shown {
+    i: usize,
+    db: String,
+    table: String,
+    view: bool,
+    def: TableDef,
 }
 
 #[derive(Default)]
@@ -47,6 +84,16 @@ pub struct MainWindow {
     temporary: usize,
     /// Each node and what it stands for.
     nodes: Vec<(isize, Item)>,
+    /// The table on the right; `None` when a database (or nothing) is chosen.
+    shown: Option<Shown>,
+    /// The accounts the Users tab lists (a server's), in its order.
+    accounts: Vec<crate::accounts::Account>,
+    /// The key slots the Users tab lists (a file's), by name.
+    slot_names: Vec<String>,
+    /// Browse's page (from 0), rows a page, and the table's rows.
+    page: usize,
+    per_page: usize,
+    total: usize,
 }
 
 impl MainWindow {
@@ -58,15 +105,23 @@ impl MainWindow {
         ui.explorer.selected_node().and_then(|n| self.item(n)).cloned()
     }
 
+    /// The table chosen - or the table of the field chosen: connection, database, name, view.
+    fn chosen_table(&self, ui: &MainWindowUi) -> Option<(usize, String, String, bool)> {
+        match self.chosen(ui)? {
+            Item::Table(i, db, t, v) | Item::Field(i, db, t, v) => Some((i, db, t, v)),
+            _ => None,
+        }
+    }
+
     /// The explorer made again from `connections`, drawn once when it is all there; `select`
     /// chosen again when it is still there.
     fn fill(&mut self, ui: &MainWindowUi, select: Option<&Item>) {
         ui.explorer.suspend_layout();
         ui.explorer.nodes_clear();
-        ui.details.items_clear();
         self.nodes.clear();
         for (i, s) in self.connections.iter().enumerate() {
-            let top = ui.explorer.nodes_add(&crate::source::label(s));
+            // The pictures, in the form's `icons` order: a file, a server, a database, a table, a view.
+            let top = ui.explorer.nodes_add_with_icon(&crate::source::label(s), if s.kind == Kind::Sqlite { 0 } else { 1 });
             self.nodes.push((top.0, Item::Connection(i)));
             let databases = match s.databases() {
                 Ok(d) => d,
@@ -82,7 +137,7 @@ impl MainWindow {
                 let under = if file {
                     top
                 } else {
-                    let n = ui.explorer.nodes_add_under(top, &db);
+                    let n = ui.explorer.nodes_add_under_with_icon(top, &db, 2);
                     self.nodes.push((n.0, Item::Database(i, db.clone())));
                     n
                 };
@@ -90,7 +145,14 @@ impl MainWindow {
                     Ok(tables) => {
                         for (name, view) in tables {
                             let label = if view { format!("{name} ({})", t("view")) } else { name.clone() };
-                            let n = ui.explorer.nodes_add_under(under, &label);
+                            let n = ui.explorer.nodes_add_under_with_icon(under, &label, if view { 4 } else { 3 });
+                            // Its fields under it, a key for the primary key's (folded until opened).
+                            if let Ok(d) = s.table_def(&db, &name) {
+                                for col in &d.columns {
+                                    let f = ui.explorer.nodes_add_under_with_icon(n, &format!("{}  {}", col.name, col.ty.to_lowercase()), if col.pk { 6 } else { 5 });
+                                    self.nodes.push((f.0, Item::Field(i, db.clone(), name.clone(), view)));
+                                }
+                            }
                             self.nodes.push((n.0, Item::Table(i, db.clone(), name, view)));
                         }
                     }
@@ -106,10 +168,11 @@ impl MainWindow {
             ui.explorer.expand(top);
         }
         ui.explorer.resume_layout();
-        if let Some(n) = select.and_then(|want| self.nodes.iter().find(|(_, it)| it == want)).map(|(h, _)| Node(*h)) {
-            ui.explorer.select(n);
+        match select.and_then(|want| self.nodes.iter().find(|(_, it)| it == want)).map(|(h, _)| Node(*h)) {
+            Some(n) => ui.explorer.select(n),
+            None => self.show_chosen(ui),
         }
-        ui.status.set_part_text(0, &tf("{0} connection(s)", &[&self.connections.len()]));
+        ui.status.set_part_text(1, &tf("{0} connection(s)", &[&self.connections.len()]));
     }
 
     /// The connections remembered for the next run (those named on the command line left out).
@@ -119,12 +182,12 @@ impl MainWindow {
         }
     }
 
-    /// The connection and database a new table goes in: the chosen node's.
+    /// The connection and database the chosen node is in.
     fn place(&self, ui: &MainWindowUi) -> Option<(usize, String)> {
         let item = self.chosen(ui)?;
         let i = item.connection();
         let db = match item {
-            Item::Database(_, db) | Item::Table(_, db, ..) => db,
+            Item::Database(_, db) | Item::Table(_, db, ..) | Item::Field(_, db, ..) => db,
             _ if self.connections[i].kind == Kind::Sqlite => "main".to_string(),
             _ if !self.connections[i].database.is_empty() => self.connections[i].database.clone(),
             _ => return None,
@@ -182,19 +245,386 @@ impl MainWindow {
             }
         }
     }
+
+    /// The explorer read again, the same node chosen.
+    fn reload(&mut self, ui: &MainWindowUi) {
+        let keep = self.chosen(ui);
+        self.fill(ui, keep.as_ref());
+    }
+
+    // ------------------------------------------------------------ the right pane
+
+    /// The right pane for what the explorer has chosen: a table's tabs, or a database's tables.
+    fn show_chosen(&mut self, ui: &MainWindowUi) {
+        let chosen = self.chosen(ui);
+        // A field chosen, as phpMyAdmin's tree opens a column: its table's Structure, its row
+        // chosen there (the table read only when it is another).
+        if let Some(Item::Field(i, db, table, view)) = chosen.clone() {
+            if !self.shown.as_ref().is_some_and(|s| s.i == i && s.db == db && s.table == table) {
+                self.clear_details(ui);
+                self.show_table(ui, i, db, table, view);
+            }
+            let field = ui.explorer.selected_text().unwrap_or_default();
+            let name = field.split("  ").next().unwrap_or("").to_string();
+            if let Some(row) = self.shown.as_ref().and_then(|s| s.def.columns.iter().position(|c| c.name == name)) {
+                ui.detail_tabs.select_tab(STRUCTURE);
+                ui.fields.select_row(row);
+                ui.status.set_part_text(0, &tf("Field {0}: Change Structure to change it", &[&name]));
+            }
+            return;
+        }
+        self.clear_details(ui);
+        match chosen {
+            Some(Item::Table(i, db, table, view)) => self.show_table(ui, i, db, table, view),
+            Some(Item::Database(..) | Item::Connection(_)) => {
+                if let Some((i, db)) = self.place(ui) {
+                    self.show_database(ui, i, &db);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn clear_details(&mut self, ui: &MainWindowUi) {
+        self.shown = None;
+        self.total = 0;
+        ui.details_title.set_text(t("Choose a table on the left"));
+        ui.details_info.set_text("");
+        for g in [ui.browse, ui.fields, ui.indexes, ui.fkeys, ui.search_form, ui.search_results, ui.insert_form] {
+            g.rows_clear();
+        }
+        ui.page_info.set_text("");
+        ui.filter.set_text("");
+        for b in [ui.first_page, ui.prev_page, ui.next_page, ui.last_page] {
+            b.set_enabled(false);
+        }
+        ui.db_tables.rows_clear();
+        for l in [ui.sql_result, ui.search_result, ui.insert_result, ui.export_result, ui.import_result, ui.operations_result, ui.db_sql_result, ui.db_export_result, ui.db_import_result, ui.db_operations_result] {
+            l.set_text("");
+        }
+        ui.rename_to.set_text("");
+        ui.copy_to.set_text("");
+    }
+
+    /// A database chosen: its tables in Browse, how many rows each has.
+    fn show_database(&mut self, ui: &MainWindowUi, i: usize, db: &str) {
+        let c = self.connections[i].clone();
+        let title = if c.kind == Kind::Sqlite { crate::source::label(&c) } else { db.to_string() };
+        ui.details_title.set_text(&title);
+        let tables = c.tables(db).unwrap_or_default();
+        let rows: Vec<Vec<String>> = tables
+            .iter()
+            .map(|(name, view)| {
+                let n = c.query(Some(db), &format!("SELECT count(*) FROM {}", c.table_ref(db, name))).ok().and_then(|g| g.rows.first().and_then(|r| r.first().cloned())).unwrap_or_default();
+                let d = c.table_def(db, name).ok();
+                let fields = d.as_ref().map(|d| d.columns.len().to_string()).unwrap_or_default();
+                let indexes = d.as_ref().map(|d| d.indexes.len().to_string()).unwrap_or_default();
+                vec![name.clone(), if *view { t("view") } else { t("table") }.to_string(), n, fields, indexes]
+            })
+            .collect();
+        ui.db_tables.fill(&rows);
+        ui.details_info.set_text(&tf("{0} table(s)", &[&tables.len()]));
+        self.show_users(ui, i);
+        self.show_encryption(ui, i);
+        ui.show_tabs_detail_tabs(false);
+        ui.show_tabs_db_tabs(true);
+    }
+
+    /// Users: a server's accounts - or, for a file, the people its key slots let in.
+    fn show_users(&mut self, ui: &MainWindowUi, i: usize) {
+        let c = self.connections[i].clone();
+        ui.users.rows_clear();
+        self.accounts.clear();
+        self.slot_names.clear();
+        match c.kind {
+            Kind::Sqlite => {
+                ui.users.set_columns(&[(t("Person"), 220), (t("Opens it with"), 200), (t("Added"), 140)]);
+                ui.edit_user.set_enabled(false);
+                match crate::slots::state(&c.host, &c.password) {
+                    Ok(crate::slots::State::Slots(list)) => {
+                        ui.users_note.set_text(t("A file has no server accounts: who can open it is who has a key slot."));
+                        let rows: Vec<Vec<String>> = list.iter().map(|s| vec![s.name.clone(), crate::key_slots_window::kind_word(s.kind).to_string(), crate::key_slots_window::day(s.created)]).collect();
+                        self.slot_names = list.into_iter().map(|s| s.name).collect();
+                        ui.users.fill(&rows);
+                        ui.add_user.set_enabled(true);
+                        ui.drop_user.set_enabled(true);
+                    }
+                    _ => {
+                        ui.users_note.set_text(t("A file has no server accounts. Give each person a key: Encryption > Key Slots."));
+                        ui.add_user.set_enabled(false);
+                        ui.drop_user.set_enabled(false);
+                    }
+                }
+            }
+            Kind::MySql => {
+                ui.users.set_columns(&[(t("User"), 180), (t("Connects from"), 220), (t("Rights"), 360)]);
+                ui.users_note.set_text(t("The server's accounts: where each may connect from, and what it may do (GRANT)."));
+                for b in [ui.add_user, ui.edit_user, ui.drop_user] {
+                    b.set_enabled(true);
+                }
+                match crate::accounts::list(&c) {
+                    Ok(list) => {
+                        let rows: Vec<Vec<String>> = list.iter().map(|a| vec![a.user.clone(), t(a.place_words()).to_string(), a.rights_words()]).collect();
+                        ui.users.fill(&rows);
+                        self.accounts = list;
+                    }
+                    Err(e) => ui.users_note.set_text(&tf("The accounts could not be read: {0}", &[&e])),
+                }
+            }
+            Kind::Postgres => {
+                ui.users_note.set_text(t("PostgreSQL keeps roles, not MySQL's accounts: manage them with SQL (CREATE ROLE, GRANT)."));
+                for b in [ui.add_user, ui.edit_user, ui.drop_user] {
+                    b.set_enabled(false);
+                }
+            }
+        }
+    }
+
+    /// Encryption: how the file is locked now, and what can be done.
+    fn show_encryption(&mut self, ui: &MainWindowUi, i: usize) {
+        let c = &self.connections[i];
+        ui.enc_key.set_text("");
+        ui.enc_again.set_text("");
+        let file = c.kind == Kind::Sqlite;
+        for b in [ui.enc_key, ui.enc_again] {
+            b.set_enabled(file);
+        }
+        if !file {
+            ui.enc_state.set_text(t("Encryption is for a phai-sql file: a server keeps its own files."));
+            for b in [ui.enc_go, ui.enc_remove, ui.enc_slots] {
+                b.set_enabled(false);
+            }
+            return;
+        }
+        let state = crate::slots::state(&c.host, &c.password);
+        let (says, go, remove, can_key) = match &state {
+            Ok(crate::slots::State::Plain) => (t("Not encrypted: anyone with the file reads it.").to_string(), t("Encrypt"), false, true),
+            Ok(crate::slots::State::Password) => (t("Encrypted with one key.").to_string(), t("Change Key"), true, true),
+            Ok(crate::slots::State::Slots(list)) => (tf("Encrypted, {0} key slot(s): each person opens it with their own password.", &[&list.len()]), t("Change Key"), true, false),
+            Err(e) => (e.clone(), t("Encrypt"), false, false),
+        };
+        ui.enc_state.set_text(&says);
+        ui.enc_go.set_text(go);
+        ui.enc_go.set_enabled(can_key);
+        ui.enc_key.set_enabled(can_key);
+        ui.enc_again.set_enabled(can_key);
+        ui.enc_remove.set_enabled(remove);
+        ui.enc_slots.set_enabled(true);
+        if !can_key && state.is_ok() {
+            ui.enc_result.set_text(t("Its key is changed in Key Slots (Re-key)."));
+        }
+    }
+
+    /// Connection `i`'s password is now `pw` (the file's new key, or none): remembered, and the
+    /// explorer read again.
+    fn new_key(&mut self, ui: &MainWindowUi, i: usize, pw: String) {
+        crate::engine::forget(&self.connections[i].host);
+        self.connections[i].password = pw;
+        if i >= self.temporary {
+            self.remember(ui);
+        }
+        self.fill(ui, Some(&Item::Connection(i)));
+    }
+
+    /// A table chosen: every tab filled for it.
+    fn show_table(&mut self, ui: &MainWindowUi, i: usize, db: String, table: String, view: bool) {
+        let c = self.connections[i].clone();
+        let def = match c.table_def(&db, &table) {
+            Ok(d) => d,
+            Err(e) => {
+                ui.status.set_part_text(0, &e);
+                return;
+            }
+        };
+        let kind = if view { t("view") } else { t("table") };
+        ui.details_title.set_text(&format!("{table}  ({kind})"));
+        ui.show_tabs_db_tabs(false);
+        ui.show_tabs_detail_tabs(true);
+        // Structure.
+        let yes = |b: bool| if b { t("Yes") } else { t("No") }.to_string();
+        let fields: Vec<Vec<String>> = def
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(n, col)| vec![(n + 1).to_string(), col.name.clone(), col.ty.clone(), yes(col.nullable), if col.pk { t("Primary").to_string() } else { String::new() }, col.default.clone(), if col.auto { t("auto number").to_string() } else { String::new() }])
+            .collect();
+        ui.fields.fill(&fields);
+        ui.indexes.fill(&def.indexes.iter().map(|x| vec![x.name.clone(), x.columns.join(", "), yes(x.unique)]).collect::<Vec<_>>());
+        ui.fkeys.fill(&def.fkeys.iter().map(|f| vec![f.name.clone(), f.columns.join(", "), f.ref_table.clone(), f.ref_columns.join(", "), f.on_delete.clone(), f.on_update.clone()]).collect::<Vec<_>>());
+        // SQL, as phpMyAdmin starts it.
+        ui.sql.set_text(&format!("SELECT * FROM {} WHERE 1", c.table_ref(&db, &table)));
+        // Search and Insert: a row a column.
+        ui.search_form.fill(&def.columns.iter().map(|col| vec![col.name.clone(), col.ty.clone(), String::new(), String::new()]).collect::<Vec<_>>());
+        let mut op = ui.search_form.column(2);
+        op.editor = Editor::Combo(std::iter::once(String::new()).chain(crate::search::OPERATORS.iter().map(|s| s.to_string())).collect());
+        ui.search_form.set_column(2, op);
+        for col in [0, 1] {
+            let mut ro = ui.search_form.column(col);
+            ro.read_only = true;
+            ui.search_form.set_column(col, ro);
+        }
+        ui.insert_form.fill(&def.columns.iter().map(|col| vec![col.name.clone(), col.ty.clone(), "0".into(), String::new()]).collect::<Vec<_>>());
+        let mut null = ui.insert_form.column(2);
+        null.editor = Editor::Check;
+        ui.insert_form.set_column(2, null);
+        for col in [0, 1] {
+            let mut ro = ui.insert_form.column(col);
+            ro.read_only = true;
+            ui.insert_form.set_column(col, ro);
+        }
+        ui.rename_to.set_text(&table);
+        ui.copy_to.set_text(&format!("{table}_copy"));
+        // Browse.
+        self.total = c.query(Some(&db), &format!("SELECT count(*) FROM {}", c.table_ref(&db, &table))).ok().and_then(|g| g.rows.first().and_then(|r| r.first()).and_then(|n| n.parse().ok())).unwrap_or(0);
+        ui.details_info.set_text(&tf("{0} row(s) \u{00B7} {1} field(s) \u{00B7} {2} index(es)", &[&self.total, &def.columns.len(), &def.indexes.len()]));
+        let headings: Vec<(&str, i32)> = def.columns.iter().map(|col| (col.name.as_str(), 140)).collect();
+        ui.browse.set_columns(&headings);
+        // A view, as phpMyAdmin shows one: read, searched, exported - not inserted into, imported
+        // into, emptied, copied or renamed; its SQL tab holds its definition to change it.
+        for b in [ui.insert_row, ui.import_csv, ui.rename_go, ui.copy_go, ui.empty_table] {
+            b.set_enabled(!view);
+        }
+        if view {
+            ui.insert_result.set_text(t("A view: read only - its rows come from its query"));
+            ui.import_result.set_text(t("A view: read only - its rows come from its query"));
+            ui.operations_result.set_text(t("A view: change its query on the SQL tab, or delete it"));
+            if c.kind == Kind::Sqlite {
+                if let Ok(g) = c.execute(None, "SELECT sql FROM sqlite_schema WHERE type = 'view' AND name = ?1", &[Some(table.clone())]) {
+                    if let Some(sql) = g.rows.first().and_then(|r| r.first()) {
+                        let text = format!("-- {}\nDROP VIEW {};\n{};", t("Change the query, then Go: the view is made again"), c.table_ref(&db, &table), sql);
+                        ui.sql.set_text(&text.replace('\n', "\r\n"));
+                    }
+                }
+            } else if let Ok(sql) = c.create_sql(&db, &table) {
+                ui.sql.set_text(&sql.replace("CREATE ", "CREATE OR REPLACE ").replace('\n', "\r\n"));
+            }
+        }
+        self.shown = Some(Shown { i, db, table, view, def });
+        self.page = 0;
+        self.show_page(ui);
+    }
+
+    fn last_page(&self) -> usize {
+        self.total.saturating_sub(1) / self.per_page.max(1)
+    }
+
+    /// Browse: the rows of the page now (LIMIT and OFFSET, which every kind of database here
+    /// takes), the filter applied to them.
+    fn show_page(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.shown.clone() else { return };
+        let c = &self.connections[s.i];
+        let per = self.per_page.max(1);
+        let sql = format!("SELECT * FROM {} LIMIT {per} OFFSET {}", c.table_ref(&s.db, &s.table), self.page * per);
+        match c.query(Some(&s.db), &sql) {
+            Ok(g) => {
+                ui.browse.suspend_layout();
+                ui.browse.fill(&g.rows);
+                ui.browse.find(&ui.filter.text());
+                ui.browse.resume_layout();
+                let from = if g.rows.is_empty() { 0 } else { self.page * per + 1 };
+                let to = self.page * per + g.rows.len();
+                ui.page_info.set_text(&tf("Rows {0}-{1} of {2} \u{00B7} page {3} of {4}", &[&from, &to, &self.total, &(self.page + 1), &(self.last_page() + 1)]));
+            }
+            Err(e) => ui.page_info.set_text(&e),
+        }
+        let (first, last) = (self.page == 0, self.page >= self.last_page());
+        ui.first_page.set_enabled(!first);
+        ui.prev_page.set_enabled(!first);
+        ui.next_page.set_enabled(!last);
+        ui.last_page.set_enabled(!last);
+    }
+
+    /// The table shown, or a word to the label that it needs one.
+    fn need_table(&self, say: phai_ui::ctl::Label) -> Option<Shown> {
+        if self.shown.is_none() {
+            say.set_text(t("Choose a table on the left first"));
+        }
+        self.shown.clone()
+    }
+
+    /// The Operations label of the tabs shown: the table's, or the database's.
+    fn operations_label(&self, ui: &MainWindowUi) -> phai_ui::ctl::Label {
+        if self.shown.is_some() { ui.operations_result } else { ui.db_operations_result }
+    }
+
+    /// A query run on connection `i`'s `db`, waiting with a Cancel; its result in `grid`, what
+    /// it did in `said`. True when it changed something (the explorer is read again then).
+    fn run_sql_into(&mut self, ui: &MainWindowUi, sql: String, grid: phai_ui::ctl::Grid, said: phai_ui::ctl::Label) -> bool {
+        let Some((i, db)) = self.place(ui) else {
+            said.set_text(t("Choose a connection or a database first"));
+            return false;
+        };
+        if sql.trim().is_empty() {
+            return false;
+        }
+        let c = self.connections[i].clone();
+        let began = std::time::Instant::now();
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("SQL"), t("Running..."), move |_| c.query(Some(&db), &sql)) {
+            Some(Ok(g)) => {
+                crate::query_window::fill_result(grid, &g);
+                said.set_text(&format!("{} \u{00B7} {:.2} s", crate::query_window::summary(&g), began.elapsed().as_secs_f64()));
+                g.columns.is_empty()
+            }
+            Some(Err(e)) => {
+                grid.set_columns(&[(t("Error"), 600)]);
+                grid.rows_add(&[&e]);
+                said.set_text(&tf("Error: {0}", &[&e]));
+                false
+            }
+            None => {
+                said.set_text(t("Cancelled"));
+                false
+            }
+        }
+    }
+
+    /// Every table of the connection's databases (or of `db`), for a user to be granted.
+    fn grantable(&self, c: &Connection, db: &str) -> Vec<(String, String)> {
+        let dbs = if c.database.is_empty() { c.databases().unwrap_or_else(|_| vec![db.to_string()]) } else { vec![db.to_string()] };
+        dbs.into_iter().flat_map(|d| c.tables(&d).unwrap_or_default().into_iter().filter(|(_, v)| !v).map(move |(t, _)| (d.clone(), t))).collect()
+    }
+
+    /// UserDialog shown; its statements run, the Users tab read again.
+    fn run_account(&mut self, ui: &MainWindowUi, i: usize, dialog: UserDialog) {
+        let (DialogResult::Ok, Some(d)) = UserDialogUi::show_dialog_for(ui.hwnd, dialog) else { return };
+        let c = &self.connections[i];
+        let mut done = 0;
+        for st in &d.statements {
+            if let Err(e) = c.query(None, st) {
+                ui.users_note.set_text(&tf("Error: {0} ({1})", &[&e, st]));
+                self.show_users(ui, i);
+                return;
+            }
+            done += 1;
+        }
+        self.show_users(ui, i);
+        ui.users_note.set_text(&tf("Done: {0} statement(s)", &[&done]));
+    }
+
+    /// After a change to the table: its tabs and the explorer read again.
+    fn table_changed(&mut self, ui: &MainWindowUi) {
+        let keep = self.chosen(ui);
+        self.fill(ui, keep.as_ref());
+    }
 }
 
 impl MainWindowEvents for MainWindow {
     /// A file named on the command line opens at once: `phai-dbstudio shop.phdb`. Only a file
     /// that is there: a name mistyped is said, not made into a new, empty file.
     fn loaded(&mut self, ui: &MainWindowUi) {
+        self.per_page = 25;
+        ui.page_size.set_selected_index(Some(0));
+        // The explorer as wide as it was left.
+        if let Some(d) = crate::saved::setting("sidebar").and_then(|v| v.parse::<i32>().ok()) {
+            ui.panes.set_splitter_distance(d.max(SIDEBAR_LEAST));
+        }
         let args: Vec<String> = std::env::args().collect();
         let mut missing = Vec::new();
         let mut i = 1;
         while i < args.len() {
             let a = &args[i];
             i += 1;
-            if ["--select", "--design", "--page", "--query", "--rows", "--selftest", "--selftest-out"].contains(&a.as_str()) {
+            if ["--select", "--design", "--page", "--query", "--rows", "--selftest", "--selftest-out", "--tab"].contains(&a.as_str()) {
                 i += 1; // its value
             } else if !a.starts_with("--") {
                 if std::path::Path::new(a).is_file() {
@@ -210,11 +640,28 @@ impl MainWindowEvents for MainWindow {
         if !missing.is_empty() {
             ui.status.set_part_text(0, &tf("No such file: {0}", &[&missing.join(", ")]));
         }
-        // `--select <table>`: that table chosen, for a picture of it.
+        // `--select <table>` (and `--tab N`): that table chosen, for a picture of it.
         if let Some(want) = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)) {
-            if let Some(n) = self.nodes.iter().find(|(_, it)| matches!(it, Item::Table(_, _, name, _) if name == want)).map(|(h, _)| Node(*h)) {
+            // `--select .`: the first connection (a database's tabs).
+            // `--select table.field`: that field.
+            let field = want.split_once('.').filter(|_| want != ".");
+            let found = if want == "." {
+                self.nodes.iter().find(|(_, it)| matches!(it, Item::Connection(_)))
+            } else if let Some((tb, fd)) = field {
+                self.nodes.iter().find(|(h, it)| matches!(it, Item::Field(_, _, name, _) if name == tb) && ui.explorer.node_text(Node(*h)).split("  ").next() == Some(fd))
+            } else {
+                self.nodes.iter().find(|(_, it)| matches!(it, Item::Table(_, _, name, _) if name == want))
+            };
+            if let Some(n) = found.map(|(h, _)| Node(*h)) {
                 ui.explorer.select(n);
-                self.explorer_selected(ui);
+                self.show_chosen(ui);
+            }
+        }
+        if let Some(tab) = args.iter().position(|a| a == "--tab").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()) {
+            if self.shown.is_some() {
+                ui.detail_tabs.select_tab(tab);
+            } else {
+                ui.db_tabs.select_tab(tab);
             }
         }
         // `--query <sql>`: a Query window with it, run at once - for a picture of it.
@@ -234,8 +681,7 @@ impl MainWindowEvents for MainWindow {
                 self.rows(ui, 0, "main", &table, false);
             }
         }
-        // `--design <table>` / `--new-table`: the Table Designer once the window is up, for a
-        // picture of it.
+        // `--design <table>` / `--new-table`: the Table Designer once the window is up.
         let want = args.iter().position(|a| a == "--design").and_then(|i| args.get(i + 1)).cloned();
         if !self.connections.is_empty() && (want.is_some() || args.iter().any(|a| a == "--new-table")) {
             MainWindowUi::begin_invoke(ui.invoker(), move |me: &mut MainWindow, ui| me.design(ui, 0, "main", want.as_deref()));
@@ -272,8 +718,7 @@ impl MainWindowEvents for MainWindow {
         self.slots(ui, i);
     }
 
-    /// A .sql file run against the chosen database, all of it - a script Export as SQL wrote,
-    /// or one from elsewhere.
+    /// A .sql file run against the chosen database, all of it.
     fn run_sql_file(&mut self, ui: &MainWindowUi) {
         let Some((i, db)) = self.place(ui) else {
             ui.alert(t("Choose a connection or a database first"));
@@ -294,9 +739,11 @@ impl MainWindowEvents for MainWindow {
         let c = self.connections[i].clone();
         match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Run SQL File"), t("Running..."), move |_| c.query(Some(&db), &script)) {
             Some(Ok(g)) => {
-                let keep = self.chosen(ui);
-                self.fill(ui, keep.as_ref());
-                ui.status.set_part_text(0, &tf("{0}: {1}", &[&name, &crate::query_window::summary(&g)]));
+                let said = tf("{0}: {1}", &[&name, &crate::query_window::summary(&g)]);
+                self.reload(ui);
+                ui.import_result.set_text(&said);
+                ui.db_import_result.set_text(&said);
+                ui.status.set_part_text(0, &said);
             }
             Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
             None => {}
@@ -313,7 +760,12 @@ impl MainWindowEvents for MainWindow {
         let stem = if c.kind == Kind::Sqlite { std::path::Path::new(&c.host).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { db.clone() };
         let Some(p) = ui.save_file("SQL files|*.sql", &format!("{stem}.sql")) else { return };
         match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Export as SQL"), t("Writing..."), move |_| crate::dump::dump(&c, &db).and_then(|s| std::fs::write(&p, s).map_err(|e| e.to_string()).map(|_| p))) {
-            Some(Ok(p)) => ui.status.set_part_text(0, &tf("Saved {0}", &[&p.display()])),
+            Some(Ok(p)) => {
+                let said = tf("Saved {0}", &[&p.display()]);
+                ui.export_result.set_text(&said);
+                ui.db_export_result.set_text(&said);
+                ui.status.set_part_text(0, &said);
+            }
             Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
             None => {}
         }
@@ -324,8 +776,7 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn refresh(&mut self, ui: &MainWindowUi) {
-        let keep = self.chosen(ui);
-        self.fill(ui, keep.as_ref());
+        self.reload(ui);
     }
 
     fn new_table(&mut self, ui: &MainWindowUi) {
@@ -336,9 +787,9 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn design_table(&mut self, ui: &MainWindowUi) {
-        match self.chosen(ui) {
-            Some(Item::Table(i, db, name, false)) => self.design(ui, i, &db, Some(&name)),
-            Some(Item::Table(_, _, _, true)) => ui.alert(t("A view is not designed here: it is a query")),
+        match self.chosen_table(ui) {
+            Some((i, db, name, false)) => self.design(ui, i, &db, Some(&name)),
+            Some((_, _, _, true)) => ui.alert(t("A view is not designed here: it is a query")),
             _ => ui.alert(t("Choose a table first")),
         }
     }
@@ -351,7 +802,7 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn edit_rows(&mut self, ui: &MainWindowUi) {
-        let Some(Item::Table(i, db, name, view)) = self.chosen(ui) else {
+        let Some((i, db, name, view)) = self.chosen_table(ui) else {
             ui.alert(t("Choose a table first"));
             return;
         };
@@ -359,7 +810,7 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn select_rows(&mut self, ui: &MainWindowUi) {
-        let Some(Item::Table(i, db, name, _)) = self.chosen(ui) else {
+        let Some((i, db, name, _)) = self.chosen_table(ui) else {
             ui.alert(t("Choose a table first"));
             return;
         };
@@ -369,7 +820,7 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn drop_table(&mut self, ui: &MainWindowUi) {
-        let Some(Item::Table(i, db, name, view)) = self.chosen(ui) else {
+        let Some((i, db, name, view)) = self.chosen_table(ui) else {
             ui.alert(t("Choose a table first"));
             return;
         };
@@ -384,20 +835,503 @@ impl MainWindowEvents for MainWindow {
         }
     }
 
-    /// A table chosen: its columns on the right.
+    fn browse_table(&mut self, ui: &MainWindowUi) {
+        ui.detail_tabs.select_tab(BROWSE);
+    }
+
+    fn export_page_csv(&mut self, ui: &MainWindowUi) {
+        let name = self.shown.as_ref().map(|s| s.table.clone()).unwrap_or_else(|| "rows".into());
+        let Some(p) = ui.save_file("CSV files|*.csv", &format!("{name}.csv")) else { return };
+        match ui.browse.export_csv(&p) {
+            Ok(()) => ui.status.set_part_text(0, &tf("Saved {0}", &[&p.display()])),
+            Err(e) => ui.alert(&e.to_string()),
+        }
+    }
+
+    /// The bar between the explorer and the tabs dragged: never narrower than [`SIDEBAR_LEAST`],
+    /// and remembered for the next run.
+    fn panes_moved(&mut self, ui: &MainWindowUi) {
+        let d = ui.panes.splitter_distance();
+        if d < SIDEBAR_LEAST {
+            ui.panes.set_splitter_distance(SIDEBAR_LEAST);
+        }
+        crate::saved::set_setting("sidebar", &ui.panes.splitter_distance().to_string());
+    }
+
     fn explorer_selected(&mut self, ui: &MainWindowUi) {
-        ui.details.items_clear();
-        let Some(Item::Table(i, db, table, _)) = self.chosen(ui) else { return };
-        match self.connections[i].table_def(&db, &table) {
-            Ok(d) => {
-                ui.details.suspend_layout();
-                for c in &d.columns {
-                    ui.details.items_add(&[&c.name, &c.ty, if c.nullable { "YES" } else { "NO" }, if c.pk { "PRI" } else { "" }, &c.default]);
+        self.show_chosen(ui);
+    }
+
+    fn detail_page_changed(&mut self, ui: &MainWindowUi) {
+        if ui.detail_tabs.selected_index() == SQL_TAB {
+            ui.sql.focus();
+        }
+    }
+
+    fn first_page_clicked(&mut self, ui: &MainWindowUi) {
+        self.page = 0;
+        self.show_page(ui);
+    }
+
+    fn prev_page_clicked(&mut self, ui: &MainWindowUi) {
+        self.page = self.page.saturating_sub(1);
+        self.show_page(ui);
+    }
+
+    fn next_page_clicked(&mut self, ui: &MainWindowUi) {
+        self.page = (self.page + 1).min(self.last_page());
+        self.show_page(ui);
+    }
+
+    fn last_page_clicked(&mut self, ui: &MainWindowUi) {
+        self.page = self.last_page();
+        self.show_page(ui);
+    }
+
+    /// Another number of rows a page: the first row shown stays on the page shown.
+    fn page_size_changed(&mut self, ui: &MainWindowUi) {
+        let first = self.page * self.per_page.max(1);
+        self.per_page = ui.page_size.selected_item().and_then(|s| s.parse().ok()).unwrap_or(25);
+        self.page = first / self.per_page.max(1);
+        self.show_page(ui);
+    }
+
+    fn filter_changed(&mut self, ui: &MainWindowUi) {
+        ui.browse.find(&ui.filter.text());
+    }
+
+    /// SQL: the query run on the database of what is chosen.
+    fn run_sql_clicked(&mut self, ui: &MainWindowUi) {
+        if self.run_sql_into(ui, ui.sql.text(), ui.sql_results, ui.sql_result) {
+            // A change: what the other tabs show may be old now.
+            let said = ui.sql_result.text();
+            self.reload(ui);
+            ui.detail_tabs.select_tab(SQL_TAB);
+            ui.sql_result.set_text(&said);
+        }
+    }
+
+    /// The database's SQL tab.
+    fn db_run_sql_clicked(&mut self, ui: &MainWindowUi) {
+        if self.run_sql_into(ui, ui.db_sql.text(), ui.db_sql_results, ui.db_sql_result) {
+            let said = ui.db_sql_result.text();
+            self.reload(ui);
+            ui.db_sql_result.set_text(&said);
+        }
+    }
+
+    fn db_page_changed(&mut self, _ui: &MainWindowUi) {}
+
+    /// Add User: a server account (UserDialog) - or, for a file, a person's key slot.
+    fn add_user_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else { return };
+        let c = self.connections[i].clone();
+        if c.kind == Kind::Sqlite {
+            if let (DialogResult::Ok, Some(p)) = crate::person_dialog_ui::PersonDialogUi::show_dialog_for(ui.hwnd, crate::person_dialog::PersonDialog::new(t("A new person's slot: their name and password."), "")) {
+                match crate::slots::add_person(&c.host, &c.password, &p.name, &p.password) {
+                    Ok(()) => ui.users_note.set_text(&tf("{0} can open the file now", &[&p.name])),
+                    Err(e) => ui.users_note.set_text(&tf("Not done: {0}", &[&e])),
                 }
-                ui.details.resume_layout();
-                ui.status.set_part_text(0, &tf("{0}: {1} column(s)", &[&table, &d.columns.len()]));
+                self.show_users(ui, i);
             }
-            Err(e) => ui.status.set_part_text(0, &e),
+            return;
+        }
+        let tables = self.grantable(&c, &db);
+        self.run_account(ui, i, UserDialog::new(None, tables));
+    }
+
+    fn edit_user_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else { return };
+        let Some(a) = ui.users.selected_row().and_then(|r| self.accounts.get(r)).cloned() else {
+            ui.users_note.set_text(t("Choose a user first"));
+            return;
+        };
+        let c = self.connections[i].clone();
+        let tables = self.grantable(&c, &db);
+        self.run_account(ui, i, UserDialog::new(Some(a), tables));
+    }
+
+    fn drop_user_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, _)) = self.place(ui) else { return };
+        let Some(r) = ui.users.selected_row() else {
+            ui.users_note.set_text(t("Choose a user first"));
+            return;
+        };
+        let c = self.connections[i].clone();
+        if c.kind == Kind::Sqlite {
+            let Some(name) = self.slot_names.get(r).cloned() else { return };
+            if name == "recovery key" || !ui.confirm(&tf("Remove {0}'s slot? Re-key the file afterwards, so a key they may have kept opens nothing.", &[&name])) {
+                return;
+            }
+            match crate::slots::remove(&c.host, &c.password, &name) {
+                Ok(()) => ui.users_note.set_text(&tf("{0} can no longer open the file", &[&name])),
+                Err(e) => ui.users_note.set_text(&tf("Not done: {0}", &[&e])),
+            }
+            self.show_users(ui, i);
+            return;
+        }
+        let Some(a) = self.accounts.get(r).cloned() else { return };
+        if !ui.confirm(&tf("Remove the account {0}? It can no longer connect.", &[&a.name()])) {
+            return;
+        }
+        match c.query(None, &format!("DROP USER {}", a.name())) {
+            Ok(_) => ui.users_note.set_text(&tf("Removed {0}", &[&a.name()])),
+            Err(e) => ui.users_note.set_text(&tf("Error: {0}", &[&e])),
+        }
+        self.show_users(ui, i);
+    }
+
+    /// Encrypt (or Change Key): the file under the key typed twice.
+    fn encrypt_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, _)) = self.place(ui) else { return };
+        let (key, again) = (ui.enc_key.text(), ui.enc_again.text());
+        if key.chars().count() < crate::person_dialog::SHORTEST {
+            ui.enc_result.set_text(&tf("A key needs at least {0} characters", &[&crate::person_dialog::SHORTEST]));
+            return;
+        }
+        if key != again {
+            ui.enc_result.set_text(t("The two keys are not the same"));
+            return;
+        }
+        let c = self.connections[i].clone();
+        let path = std::path::PathBuf::from(&c.host);
+        let old = c.password.clone();
+        let new_key = key.clone();
+        let work = move |_| -> Result<(), String> {
+            if old.is_empty() {
+                phai_sql::Database::encrypt_file(&path, &phai_sql::Key::Password(new_key)).map_err(|e| e.to_string())
+            } else {
+                phai_sql::Database::rekey_file(&path, &phai_sql::Key::Password(old), &phai_sql::Key::Password(new_key)).map_err(|e| e.to_string())
+            }
+        };
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Encryption"), t("Encrypting the file..."), work) {
+            Some(Ok(())) => {
+                self.new_key(ui, i, key);
+                ui.db_tabs.select_tab(5);
+                ui.enc_result.set_text(t("Done: the file opens only with the new key now. Keep it safe: without it nobody can read the file."));
+            }
+            Some(Err(e)) => ui.enc_result.set_text(&tf("Not done: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// Remove Encryption: the file written plain again (its key slots gone with it).
+    fn decrypt_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, _)) = self.place(ui) else { return };
+        let c = self.connections[i].clone();
+        let slots = crate::engine::has_slots(&c.host);
+        let ask = if slots { t("Remove the encryption? The file is written plain again - anyone with it reads it - and its key slots are removed.") } else { t("Remove the encryption? The file is written plain again: anyone with it reads it.") };
+        if !ui.confirm(ask) {
+            return;
+        }
+        let key = match crate::engine::key_for(&c.host, &c.password) {
+            Ok(Some(k)) => k,
+            Ok(None) => return,
+            Err(e) => {
+                ui.enc_result.set_text(&tf("Not done: {0}", &[&e]));
+                return;
+            }
+        };
+        let path = std::path::PathBuf::from(&c.host);
+        let work = move |_| -> Result<(), String> {
+            phai_sql::Database::decrypt_file(&path, &key).map_err(|e| e.to_string())?;
+            if slots {
+                std::fs::remove_file(phai_sql::KeySlots::path_for(&path)).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        };
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Encryption"), t("Writing..."), work) {
+            Some(Ok(())) => {
+                self.new_key(ui, i, String::new());
+                ui.db_tabs.select_tab(5);
+                ui.enc_result.set_text(t("Done: the file is plain again."));
+            }
+            Some(Err(e)) => ui.enc_result.set_text(&tf("Not done: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// The table chosen in the database's Structure tab opened: chosen in the explorer, its tabs
+    /// shown.
+    fn open_db_table_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(row) = ui.db_tables.selected_row() else { return };
+        let name = ui.db_tables.cell(row, 0);
+        let Some((i, db)) = self.place(ui) else { return };
+        if let Some(n) = self.nodes.iter().find(|(_, it)| matches!(it, Item::Table(ci, cdb, cname, _) if *ci == i && *cdb == db && *cname == name)).map(|(h, _)| Node(*h)) {
+            ui.explorer.select(n);
+        }
+    }
+
+    fn search_form_changed(&mut self, _ui: &MainWindowUi) {}
+
+    /// Search: the rows that match every condition given, at most 1000.
+    fn run_search_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.need_table(ui.search_result) else { return };
+        let rows = ui.search_form.rows();
+        let conds: Vec<crate::search::Condition> = rows.iter().map(|r| crate::search::Condition { column: &r[0], operator: &r[2], value: &r[3] }).collect();
+        let c = &self.connections[s.i];
+        let (sql, params) = match crate::search::sql(c, &s.db, &s.table, &conds, phai_data::MAX_ROWS) {
+            Ok(x) => x,
+            Err(e) => {
+                ui.search_result.set_text(&e);
+                return;
+            }
+        };
+        match c.execute(Some(&s.db), &sql, &params) {
+            Ok(g) => {
+                crate::query_window::fill_result(ui.search_results, &g);
+                ui.search_result.set_text(&crate::query_window::summary(&g));
+            }
+            Err(e) => ui.search_result.set_text(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    fn clear_search_clicked(&mut self, ui: &MainWindowUi) {
+        for r in 0..ui.search_form.rows_count() {
+            ui.search_form.set_cell(r, 2, "");
+            ui.search_form.set_cell(r, 3, "");
+        }
+        ui.search_results.rows_clear();
+        ui.search_result.set_text("");
+    }
+
+    /// Insert: the row the form says; a value left empty takes the column's default, Null ticked
+    /// gives NULL.
+    fn insert_row_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.need_table(ui.insert_result) else { return };
+        if s.view {
+            ui.insert_result.set_text(t("A view: read only"));
+            return;
+        }
+        let values: Vec<(String, Option<String>)> = ui
+            .insert_form
+            .rows()
+            .into_iter()
+            .filter_map(|r| {
+                if phai_ui::grid::truthy(&r[2]) {
+                    Some((r[0].clone(), None))
+                } else if r[3].is_empty() {
+                    None
+                } else {
+                    Some((r[0].clone(), Some(r[3].clone())))
+                }
+            })
+            .collect();
+        if values.is_empty() {
+            ui.insert_result.set_text(t("Type a value first"));
+            return;
+        }
+        let c = self.connections[s.i].clone();
+        match c.insert_row(&s.db, &s.table, &values) {
+            Ok(_) => {
+                self.total += 1;
+                ui.details_info.set_text(&tf("{0} row(s) \u{00B7} {1} field(s) \u{00B7} {2} index(es)", &[&self.total, &s.def.columns.len(), &s.def.indexes.len()]));
+                ui.insert_result.set_text(t("1 row inserted"));
+                if ui.insert_again.checked() {
+                    for r in 0..ui.insert_form.rows_count() {
+                        ui.insert_form.set_cell(r, 3, "");
+                        ui.insert_form.set_cell(r, 2, "0");
+                    }
+                } else {
+                    self.page = self.last_page();
+                    self.show_page(ui);
+                    ui.detail_tabs.select_tab(BROWSE);
+                }
+            }
+            Err(e) => ui.insert_result.set_text(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    /// Export: the table (or the database) as SQL or CSV, to a file chosen.
+    fn export_clicked(&mut self, ui: &MainWindowUi) {
+        let csv = ui.export_as_csv.checked();
+        let Some(s) = self.shown.clone() else {
+            if csv {
+                ui.export_result.set_text(t("CSV is a table's: choose a table on the left"));
+            } else {
+                self.export_sql(ui);
+            }
+            return;
+        };
+        let c = self.connections[s.i].clone();
+        let (filter, ext) = if csv { ("CSV files|*.csv", "csv") } else { ("SQL files|*.sql", "sql") };
+        let Some(p) = ui.save_file(filter, &format!("{}.{ext}", s.table)) else { return };
+        let work = move |_| -> Result<std::path::PathBuf, String> {
+            let text = if csv {
+                let g = c.query_all(Some(&s.db), &format!("SELECT * FROM {}", c.table_ref(&s.db, &s.table)))?;
+                crate::csv::write(&g.columns, &g.rows)
+            } else {
+                crate::dump::dump_table(&c, &s.db, &s.table)?
+            };
+            std::fs::write(&p, text).map_err(|e| e.to_string())?;
+            Ok(p)
+        };
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Export"), t("Writing..."), work) {
+            Some(Ok(p)) => ui.export_result.set_text(&tf("Saved {0}", &[&p.display()])),
+            Some(Err(e)) => ui.export_result.set_text(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// Import: a CSV whose first line names the columns, every row added in one transaction -
+    /// all of them, or none when one fails.
+    fn import_csv_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.need_table(ui.import_result) else { return };
+        let Some(p) = ui.open_file("CSV files|*.csv|All files|*.*") else { return };
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            Err(e) => {
+                ui.import_result.set_text(&e.to_string());
+                return;
+            }
+        };
+        let rows = crate::csv::parse(&text);
+        let Some((head, body)) = rows.split_first() else { return };
+        let mut columns = Vec::new();
+        for h in head {
+            match s.def.columns.iter().find(|c| c.name.eq_ignore_ascii_case(h.trim())) {
+                Some(c) => columns.push(c.name.clone()),
+                None => {
+                    ui.import_result.set_text(&tf("{0} is not a column of the table", &[h]));
+                    return;
+                }
+            }
+        }
+        let c = self.connections[s.i].clone();
+        let body = body.to_vec();
+        let (db, table) = (s.db.clone(), s.table.clone());
+        let work = move |_| {
+            c.transaction(&db, |tx| {
+                for r in &body {
+                    let values: Vec<(String, Option<String>)> = columns.iter().zip(r).filter(|(_, v)| !v.is_empty()).map(|(c, v)| (c.clone(), (v != "NULL").then(|| v.clone()))).collect();
+                    if !values.is_empty() {
+                        tx.insert_row(&table, &values)?;
+                    }
+                }
+                Ok(body.len())
+            })
+        };
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Import"), t("Importing..."), work) {
+            Some(Ok(n)) => {
+                self.table_changed(ui);
+                ui.detail_tabs.select_tab(6);
+                ui.import_result.set_text(&tf("{0} row(s) imported", &[&n]));
+            }
+            Some(Err(e)) => ui.import_result.set_text(&tf("Nothing imported: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    fn rename_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.need_table(ui.operations_result) else { return };
+        let to = ui.rename_to.text().trim().to_string();
+        if to.is_empty() || to == s.table {
+            return;
+        }
+        let c = &self.connections[s.i];
+        let sql = if c.kind == Kind::MySql { format!("RENAME TABLE {} TO {}", c.table_ref(&s.db, &s.table), c.table_ref(&s.db, &to)) } else { format!("ALTER TABLE {} RENAME TO {}", c.table_ref(&s.db, &s.table), c.q(&to)) };
+        match c.query(Some(&s.db), &sql) {
+            Ok(_) => {
+                let i = s.i;
+                self.fill(ui, Some(&Item::Table(i, s.db.clone(), to.clone(), s.view)));
+                ui.detail_tabs.select_tab(7);
+                ui.operations_result.set_text(&tf("Renamed to {0}", &[&to]));
+            }
+            Err(e) => ui.operations_result.set_text(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    /// Copy: a new table with the same design (its keys, defaults, indexes - each index named for
+    /// the new table), and its rows when asked.
+    fn copy_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.need_table(ui.operations_result) else { return };
+        let to = ui.copy_to.text().trim().to_string();
+        if to.is_empty() || to == s.table {
+            return;
+        }
+        let c = self.connections[s.i].clone();
+        let mut def = s.def.clone();
+        def.name = to.clone();
+        for ix in def.indexes.iter_mut() {
+            ix.name = format!("{}_{}", to, ix.name);
+        }
+        for f in def.fkeys.iter_mut() {
+            f.name = format!("{}_{}", to, f.name);
+        }
+        let mut script = c.design_script(&s.db, None, &def);
+        if ui.copy_rows.checked() {
+            let cols: Vec<String> = s.def.columns.iter().map(|x| c.q(&x.name)).collect();
+            script.push(format!("INSERT INTO {} ({}) SELECT {} FROM {}", c.table_ref(&s.db, &to), cols.join(", "), cols.join(", "), c.table_ref(&s.db, &s.table)));
+        }
+        match c.query(Some(&s.db), &(script.join(";\n") + ";")) {
+            Ok(_) => {
+                self.reload(ui);
+                ui.detail_tabs.select_tab(7);
+                ui.operations_result.set_text(&tf("Copied to {0}", &[&to]));
+            }
+            Err(e) => ui.operations_result.set_text(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    /// Check: a file's PRAGMA integrity_check; a MySQL table's CHECK TABLE.
+    fn check_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else { return };
+        let c = &self.connections[i];
+        let sql = match (c.kind, &self.shown) {
+            (Kind::Sqlite, _) => "PRAGMA integrity_check".to_string(),
+            (Kind::MySql, Some(s)) => format!("CHECK TABLE {}", c.table_ref(&db, &s.table)),
+            _ => {
+                self.operations_label(ui).set_text(t("Check is for a file, or a MySQL table"));
+                return;
+            }
+        };
+        match c.query(Some(&db), &sql) {
+            Ok(g) => self.operations_label(ui).set_text(&g.rows.iter().map(|r| r.last().cloned().unwrap_or_default()).collect::<Vec<_>>().join("; ")),
+            Err(e) => self.operations_label(ui).set_text(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    /// Optimize: a file written again without its free pages (VACUUM); a server's own.
+    fn vacuum_clicked(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else { return };
+        let c = self.connections[i].clone();
+        let sql = match (c.kind, &self.shown) {
+            (Kind::MySql, Some(s)) => format!("OPTIMIZE TABLE {}", c.table_ref(&db, &s.table)),
+            (Kind::MySql, None) => {
+                self.operations_label(ui).set_text(t("Choose a table on the left first"));
+                return;
+            }
+            _ => "VACUUM".to_string(),
+        };
+        let before = std::fs::metadata(&c.host).map(|m| m.len()).ok();
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Optimize"), t("Working..."), move |_| c.query(Some(&db), &sql)) {
+            Some(Ok(_)) => {
+                let after = std::fs::metadata(&self.connections[i].host).map(|m| m.len()).ok();
+                let said = match (before, after) {
+                    (Some(b), Some(a)) => tf("Done: the file was {0} KB, now {1} KB", &[&(b / 1024), &(a / 1024)]),
+                    _ => t("Done").to_string(),
+                };
+                self.operations_label(ui).set_text(&said);
+            }
+            Some(Err(e)) => self.operations_label(ui).set_text(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// Empty: every row deleted, the table kept.
+    fn empty_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.need_table(ui.operations_result) else { return };
+        if s.view || !ui.confirm(&tf("Delete every row of {0}? The table stays; this cannot be undone.", &[&s.table])) {
+            return;
+        }
+        let c = &self.connections[s.i];
+        match c.query(Some(&s.db), &format!("DELETE FROM {}", c.table_ref(&s.db, &s.table))) {
+            Ok(g) => {
+                self.table_changed(ui);
+                ui.detail_tabs.select_tab(7);
+                ui.operations_result.set_text(&tf("{0} row(s) deleted", &[&g.affected]));
+            }
+            Err(e) => ui.operations_result.set_text(&tf("Error: {0}", &[&e])),
         }
     }
 }

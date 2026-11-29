@@ -6,6 +6,7 @@ name = "PersonDialog"
 title = "Person"
 size = [400, 210]
 theme = "../theme.css"
+icon = "phai-dbstudio.ico"
 start = "center"
 border = "fixed_dialog"
 accept_button = "ok"

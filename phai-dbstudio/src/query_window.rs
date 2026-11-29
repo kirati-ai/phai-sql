@@ -38,6 +38,21 @@ pub fn summary(g: &Grid) -> String {
     }
 }
 
+/// A result in `grid`: its columns made for it and its rows, or, for statements without rows, a
+/// line saying how many rows they changed. The Query window's and the SQL tab's.
+pub fn fill_result(grid: phai_ui::ctl::Grid, g: &Grid) {
+    grid.suspend_layout();
+    if g.columns.is_empty() {
+        grid.set_columns(&[(t("Result"), 300)]);
+        grid.rows_add(&[&summary(g)]);
+    } else {
+        let cols: Vec<(&str, i32)> = g.columns.iter().enumerate().map(|(i, c)| (c.as_str(), width(c, g.rows.iter().take(200).map(|r| r.get(i).map(|v| v.chars().count()).unwrap_or(0))))).collect();
+        grid.set_columns(&cols);
+        grid.fill(&g.rows);
+    }
+    grid.resume_layout();
+}
+
 impl QueryWindow {
     pub fn new(conn: Connection, database: &str, sql: &str) -> QueryWindow {
         QueryWindow { conn, database: database.to_string(), initial: sql.to_string(), file: None }
@@ -57,17 +72,7 @@ impl QueryWindow {
     }
 
     fn show(&self, ui: &QueryWindowUi, g: &Grid) {
-        let grid = ui.results;
-        grid.suspend_layout();
-        if g.columns.is_empty() {
-            grid.set_columns(&[(t("Result"), 300)]);
-            grid.rows_add(&[&summary(g)]);
-        } else {
-            let cols: Vec<(&str, i32)> = g.columns.iter().enumerate().map(|(i, c)| (c.as_str(), width(c, g.rows.iter().take(200).map(|r| r.get(i).map(|v| v.chars().count()).unwrap_or(0))))).collect();
-            grid.set_columns(&cols);
-            grid.fill(&g.rows);
-        }
-        grid.resume_layout();
+        fill_result(ui.results, g);
     }
 }
 
