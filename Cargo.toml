@@ -22,6 +22,10 @@ aes-gcm = "0.10"
 argon2 = "0.5"
 zeroize = "1"
 getrandom = "0.2"
+# The server's RSA key for caching_sha2_password's full authentication outside TLS
+# (RustCrypto; 0.10 for its constant-time arithmetic, after RUSTSEC-2023-0071).
+rsa = { version = "0.10", features = ["sha1", "encoding"] }
+sha1 = "0.11"
 
 # File locks as SQLite takes them, so SQLite and phai-sql can use one file at once.
 [target.'cfg(windows)'.dependencies]

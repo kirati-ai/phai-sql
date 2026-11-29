@@ -2751,3 +2751,64 @@ was run under `php -S` on 127.0.0.1:8089 with cookie login to phai-dbserver on p
 
 - Checked: the whole suite (38 test binaries, tests/server.rs now 5 tests) passes. Only the
   server and Cargo.toml changed: no sqllogictest or soak needed for this one.
+
+## 2026-11-29, day: passwords as a slow salted hash, and caching_sha2's full authentication
+
+### What was done, as MySQL does it
+
+- **On disk, a slow salted hash**: `_users.phdb`'s `auth` is now Argon2id (RustCrypto's argon2,
+  already a dependency; its default 19 MB, 2 passes), in PHC string form (`$argon2id$v=19$...`),
+  with 16 random bytes of salt. A stolen `_users.phdb` can no longer be tried quickly against a
+  list of common passwords. (MySQL uses SHA-256 crypt of 5,000 rounds; Argon2id is slower to
+  attack, and the rule is RustCrypto.)
+- **The fast path from memory only**: SHA256(SHA256(password)) is kept in the server's memory
+  for a user who logged in with the full authentication since the server started, tied to the
+  `auth` on disk then (a new password makes it stale). Fast path hit: `0x01 0x03`.
+- **The full authentication** (`0x01 0x04`): inside TLS the client sends the password; outside
+  TLS it asks for the server's RSA public key (byte 2), gets it as PEM, and sends the password
+  (with its NUL, XORed with the scramble) under RSA-OAEP with SHA-1. A password sent plain outside
+  TLS can't be decrypted and is refused. The RSA key (3072 bits) is made when the server starts,
+  on a thread of its own, and never written anywhere: it is new each run (MySQL keeps a key
+  file).
+- **Users who aren't there** go through the same exchange against a hash no password matches,
+  so the answers don't tell which users exist. Slow hashes run one at a time (19 MB each).
+- **The form kept before** (32 bytes, SHA256(SHA256(password))) still logs in: it is checked,
+  the full authentication is asked for, and the slow hash replaces it on disk (only if the
+  password wasn't changed meanwhile). Tried on the phpMyAdmin test folder's `_users.phdb`: 32
+  bytes before, `$argon2id$` after one PHP login, SQLite's integrity_check ok.
+- **The owner's word (2026-11-29)**: RSA outside TLS, with RustCrypto's `rsa` **0.10** downloaded
+  for its constant-time arithmetic (0.9, already on this computer, carries RUSTSEC-2023-0071,
+  the "Marvin" timing attack on decryption, which is exactly this use). Downloaded with it:
+  crypto-bigint 0.7, crypto-primes 0.7, pkcs1 0.8, pkcs8 0.11, der 0.8, sha1 0.11, sha2 0.11,
+  digest 0.11, rand_core 0.10 and their small dependencies (the whole list: this commit's Cargo.lock). `sha1 = "0.11"` is a direct
+  dependency too (to name OAEP's hash).
+
+### What clients see
+
+- `mysql` 8.0 without TLS: the first login after a server start needs `--get-server-public-key`,
+  or the client itself refuses with 2061 "Authentication requires
+  secure connection", exactly as with MySQL 8. After that, the fast path. Inside TLS, nothing to
+  add. mysqldump the same.
+- PHP's mysqli and PDO (mysqlnd) ask for the key by themselves: phpMyAdmin and PHP code work
+  without TLS from the first login.
+
+### Not done yet
+
+- `--server-public-key-path` for clients needs the key in a file; it is only in memory, so a
+  client can only fetch it (`--get-server-public-key`). Writing it out (with the private key
+  kept, or made again each run) is a later choice.
+- The key slots of blueprint "A user may have a slot" (a password unlocking a database's key at
+  login) are not done; the full authentication now gives the password to the server, which they
+  need.
+
+### Tests
+
+- src/server/auth.rs: the slow hash on disk, the cache (unknown until a full login, stale after a
+  new password), the form before upgraded, the RSA exchange as a client does it (and a damaged
+  ciphertext refused).
+- tests/server.rs: `the_mysql_command` checks the 2061 refusal without the key and that
+  `$argon2id$` is what is on disk; every plain-TCP `mysql` / `mysqldump` call now passes
+  `--get-server-public-key`; `tls` logs in fully inside TLS; PHP's tests log in outside TLS.
+
+- Checked: the whole suite (38 test binaries) passes. Only the server, auth and Cargo changed:
+  no sqllogictest or soak needed.

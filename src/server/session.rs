@@ -254,7 +254,20 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         answer = c.read()?;
     }
     let kept = auth::lookup(&cfg.dir, &user).map_err(|e| io::Error::other(e.to_string()))?;
-    let ok = kept.as_ref().is_some_and(|(k, _)| auth::check(k, &scramble, &answer));
+    // A user that isn't there goes through the same steps, against a hash nobody's password
+    // matches, so the answers don't tell which users there are.
+    let k: &[u8] = kept.as_ref().map_or(auth::nobody(), |(k, _)| k.as_slice());
+    let ok = match auth::fast(&cfg.dir, &user, k, &scramble, &answer) {
+        Some(true) => {
+            if !answer.is_empty() {
+                // caching_sha2_password's "fast authentication succeeded".
+                c.write(&[0x01, 0x03])?;
+            }
+            kept.is_some()
+        }
+        Some(false) => false,
+        None => full_auth(&mut c, cfg, &user, k, &scramble, tls.is_some())? && kept.is_some(),
+    };
     let role = kept.map_or(auth::UserRole::Guest, |(_, r)| r);
     if !ok {
         // A wrong password costs time, the same for a user that isn't there.
@@ -263,10 +276,6 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         let using = if answer.is_empty() { "NO" } else { "YES" };
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'localhost' (using password: {using})")))?;
         return c.flush();
-    }
-    if !answer.is_empty() {
-        // caching_sha2_password's "fast authentication succeeded".
-        c.write(&[0x01, 0x03])?;
     }
     let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new() };
     if let Some(d) = db {
@@ -369,6 +378,33 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
 
 fn io_err(e: io::Error) -> MyErr {
     MyErr::new(0, "", e.to_string())
+}
+
+/// caching_sha2_password's full authentication: the password itself, inside TLS as it is (with
+/// a NUL after it); outside TLS encrypted with the server's RSA key, which the client asks for
+/// with the byte 2 unless it has it already. A password sent plain outside TLS can't be decrypted
+/// and is refused.
+fn full_auth(c: &mut C, cfg: &Config, user: &str, kept: &[u8], scramble: &[u8; 20], tls: bool) -> io::Result<bool> {
+    c.write(&[0x01, 0x04])?;
+    c.flush()?;
+    let mut p = c.read()?;
+    let password = if tls {
+        if p.last() == Some(&0) {
+            p.pop();
+        }
+        String::from_utf8(p).ok()
+    } else {
+        if p == [0x02] {
+            let Some(pem) = auth::rsa_public_pem() else { return Ok(false) };
+            let mut m = vec![0x01];
+            m.extend_from_slice(pem.as_bytes());
+            c.write(&m)?;
+            c.flush()?;
+            p = c.read()?;
+        }
+        auth::rsa_password(&p, scramble)
+    };
+    Ok(password.is_some_and(|pw| auth::full(&cfg.dir, user, kept, &pw)))
 }
 
 fn handshake(id: u32, scramble: &[u8; 20], caps: u32) -> Vec<u8> {

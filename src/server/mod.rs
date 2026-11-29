@@ -128,6 +128,7 @@ impl Server {
     /// Accepts connections until the listener fails, each on a thread of its own.
     pub fn run(self) -> std::io::Result<()> {
         let _ = stats::STARTED.set(std::time::Instant::now());
+        auth::warm_up();
         for stream in self.listener.incoming() {
             let stream = match stream {
                 Ok(s) => s,

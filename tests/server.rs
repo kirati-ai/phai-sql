@@ -34,7 +34,7 @@ fn start(name: &str) -> (PathBuf, u16) {
 /// Runs SQL through the `mysql` command (batch mode: tab-separated, a header line).
 fn mysql(bin: &Path, port: u16, db: Option<&str>, password: &str, sql: &str) -> Result<String, String> {
     let mut cmd = Command::new(bin);
-    cmd.args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--batch", "--default-character-set=utf8mb4"]);
+    cmd.args(["--protocol=TCP", "--get-server-public-key", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--batch", "--default-character-set=utf8mb4"]);
     cmd.arg(format!("--password={password}"));
     if let Some(d) = db {
         cmd.args(["-D", d]);
@@ -71,7 +71,7 @@ fn mysqldump_and_back() {
         INSERT INTO lines(item_id, qty) VALUES (3, 7);"#;
     mysql(&bin, port, Some("shop"), "ลับ-123", setup).unwrap();
     let run_dump = |db: &str| {
-        let out = Command::new(&dump).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "dumper", "--password=dump-123", "--default-character-set=utf8mb4", db]).output().unwrap();
+        let out = Command::new(&dump).args(["--protocol=TCP", "--get-server-public-key", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "dumper", "--password=dump-123", "--default-character-set=utf8mb4", db]).output().unwrap();
         assert!(out.status.success(), "mysqldump {db}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with("-- Dump completed") && !l.starts_with("-- Host")).collect::<Vec<_>>().join("
 ")
@@ -80,7 +80,7 @@ fn mysqldump_and_back() {
     assert!(first.contains("CREATE TABLE `items`") && first.contains("enum('a','b')") && first.contains("CONSTRAINT `price_pos` CHECK") && first.contains("TRIGGER `lines_note` AFTER INSERT ON `lines`"), "{first}");
     let file = dir.join("dump.sql");
     std::fs::write(&file, &first).unwrap();
-    let out = Command::new(&bin).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--default-character-set=utf8mb4", "copy"]).stdin(std::fs::File::open(&file).unwrap()).output().unwrap();
+    let out = Command::new(&bin).args(["--protocol=TCP", "--get-server-public-key", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--default-character-set=utf8mb4", "copy"]).stdin(std::fs::File::open(&file).unwrap()).output().unwrap();
     assert!(out.status.success(), "import: {}", String::from_utf8_lossy(&out.stderr));
     let q = "SELECT * FROM items ORDER BY id; SELECT * FROM lines ORDER BY id; SELECT * FROM cheap ORDER BY id";
     assert_eq!(mysql(&bin, port, Some("copy"), "ลับ-123", q).unwrap(), mysql(&bin, port, Some("shop"), "ลับ-123", q).unwrap());
@@ -108,6 +108,13 @@ fn the_mysql_command() {
         return;
     };
     let (dir, port) = start("cli");
+    // Outside TLS the first login needs the server's RSA key (the password is kept as a slow
+    // hash, the fast path only after a full login): without asking for it, MySQL's client
+    // refuses by itself, as it does with MySQL.
+    let out = Command::new(&bin).args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "-e", "SELECT 1"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ERROR 2061"), "{}", String::from_utf8_lossy(&out.stderr));
+    let kept = std::fs::read(dir.join("_users.phdb")).unwrap();
+    assert!(kept.windows(10).any(|w| w == b"$argon2id$"), "the slow hash is on disk");
     // A wrong password, and an unknown user, are refused alike.
     let e = mysql(&bin, port, None, "wrong", "SELECT 1").unwrap_err();
     assert!(e.contains("1045") && e.contains("Access denied"), "{e}");
@@ -195,7 +202,7 @@ food	2
     grant(&dir, "agent", "shop", "items").unwrap();
     let as_ai = |sql: &str| {
         let mut cmd = Command::new(&bin);
-        cmd.args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "agent", "--password=เอไอ", "--batch", "--default-character-set=utf8mb4", "-D", "shop", "-e", sql]);
+        cmd.args(["--protocol=TCP", "--get-server-public-key", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "agent", "--password=เอไอ", "--batch", "--default-character-set=utf8mb4", "-D", "shop", "-e", sql]);
         let out = cmd.output().unwrap();
         (String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), String::from_utf8_lossy(&out.stderr).into_owned())
     };
