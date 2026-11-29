@@ -17,6 +17,7 @@ pub(crate) mod json;
 pub(crate) mod lexer;
 pub(crate) mod parser;
 pub(crate) mod pragma;
+pub(crate) mod printf;
 pub(crate) mod spill;
 pub(crate) mod trigger;
 pub(crate) mod window;

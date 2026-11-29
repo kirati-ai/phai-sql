@@ -1570,7 +1570,7 @@ fn probe_arity(name: &str, n: usize) -> Result<()> {
         "trim" | "ltrim" | "rtrim" | "round" | "unhex" => n == 1 || n == 2,
         "like" => n == 2 || n == 3,
         "random" => n == 0,
-        "concat" | "printf" | "format" => n >= 1,
+        "concat" => n >= 1,
         "concat_ws" => n >= 2,
         "strftime" => n >= 1,
         _ => true,
