@@ -29,7 +29,7 @@ fn checksum(init: u32, data: &[u8]) -> u32 {
 
 /// Writes the journal: the database's size before the transaction and the original of each page
 /// about to change (only pages that existed before it). Flushed before returning.
-pub(crate) fn write(journal: &dyn Storage, page_size: usize, orig_pages: u32, originals: &[(u32, Vec<u8>)]) -> Result<()> {
+pub(crate) fn write<B: AsRef<[u8]>>(journal: &dyn Storage, page_size: usize, orig_pages: u32, originals: &[(u32, B)]) -> Result<()> {
     let init: u32 = {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
         t ^ 0x5348_4149
@@ -43,9 +43,10 @@ pub(crate) fn write(journal: &dyn Storage, page_size: usize, orig_pages: u32, or
     out[24..28].copy_from_slice(&(page_size as u32).to_be_bytes());
     out.reserve(originals.len() * (page_size + 8));
     for (n, data) in originals {
+        let b = data.as_ref();
         out.extend_from_slice(&n.to_be_bytes());
-        out.extend_from_slice(data);
-        out.extend_from_slice(&checksum(init, data).to_be_bytes());
+        out.extend_from_slice(b);
+        out.extend_from_slice(&checksum(init, b).to_be_bytes());
     }
     journal.set_len(0)?;
     journal.write_at(0, &out)?;
@@ -92,16 +93,17 @@ impl Writer {
     }
 
     /// Adds originals of pages not journaled yet, flushed, then counted in the header, flushed.
-    pub(crate) fn append(&mut self, originals: &[(u32, Vec<u8>)]) -> Result<()> {
-        let originals: Vec<&(u32, Vec<u8>)> = originals.iter().filter(|(n, _)| !self.at.contains_key(n)).collect();
+    pub(crate) fn append<B: AsRef<[u8]>>(&mut self, originals: &[(u32, B)]) -> Result<()> {
+        let originals: Vec<&(u32, B)> = originals.iter().filter(|(n, _)| !self.at.contains_key(n)).collect();
         if originals.is_empty() {
             return Ok(());
         }
         let mut out = Vec::with_capacity(originals.len() * (self.page_size + 8));
         for (n, data) in &originals {
+            let b = data.as_ref();
             out.extend_from_slice(&n.to_be_bytes());
-            out.extend_from_slice(data);
-            out.extend_from_slice(&checksum(self.init, data).to_be_bytes());
+            out.extend_from_slice(b);
+            out.extend_from_slice(&checksum(self.init, b).to_be_bytes());
         }
         self.file.write_at(self.end, &out)?;
         self.file.sync()?;

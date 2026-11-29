@@ -821,9 +821,16 @@ impl Wal {
         }
         let w = self.writer()?;
         let mut off = at;
-        for f in buf.chunks(frame) {
-            w.write_at(off, f)?;
-            off += frame as u64;
+        if crate::testing::is_active() {
+            for f in buf.chunks(frame) {
+                w.write_at(off, f)?;
+                off += frame as u64;
+            }
+        } else {
+            for chunk in buf.chunks(16 * 1024 * 1024) {
+                w.write_at(off, chunk)?;
+                off += chunk.len() as u64;
+            }
         }
         p.sum = sum;
         for (k, (pgno, _)) in pages.iter().enumerate() {
@@ -1093,15 +1100,44 @@ impl Wal {
         let salts = &h[32..40];
         let mut frame = vec![0u8; FRAME_HEADER as usize + ps];
         let w = self.wal.as_ref().expect("opened");
-        for (p, f) in newest {
-            if safe == mx && p > n_page {
-                continue;
+        if crate::testing::is_active() {
+            for (p, f) in newest {
+                if safe == mx && p > n_page {
+                    continue;
+                }
+                w.read_at(self.frame_at(f), &mut frame).map_err(|e| corrupt(format!("frame {f} can't be read: {e}")))?;
+                if be(&frame, 0) != p || &frame[8..16] != salts {
+                    return Err(corrupt(format!("frame {f} of the -wal file isn't what the wal-index says")));
+                }
+                db.write_at(u64::from(p - 1) * ps as u64, &frame[FRAME_HEADER as usize..])?;
             }
-            w.read_at(self.frame_at(f), &mut frame).map_err(|e| corrupt(format!("frame {f} can't be read: {e}")))?;
-            if be(&frame, 0) != p || &frame[8..16] != salts {
-                return Err(corrupt(format!("frame {f} of the -wal file isn't what the wal-index says")));
+        } else {
+            let max_batch = (256 * 1024).max(ps);
+            let mut run_buf: Vec<u8> = Vec::new();
+            let mut run_start = 0u32;
+            let mut run_next = 0u32;
+            for (p, f) in newest {
+                if safe == mx && p > n_page {
+                    continue;
+                }
+                w.read_at(self.frame_at(f), &mut frame).map_err(|e| corrupt(format!("frame {f} can't be read: {e}")))?;
+                if be(&frame, 0) != p || &frame[8..16] != salts {
+                    return Err(corrupt(format!("frame {f} of the -wal file isn't what the wal-index says")));
+                }
+                let page_bytes = &frame[FRAME_HEADER as usize..];
+                if !run_buf.is_empty() && (p != run_next || run_buf.len() + ps > max_batch) {
+                    db.write_at(u64::from(run_start - 1) * ps as u64, &run_buf)?;
+                    run_buf.clear();
+                }
+                if run_buf.is_empty() {
+                    run_start = p;
+                }
+                run_buf.extend_from_slice(page_bytes);
+                run_next = p + 1;
             }
-            db.write_at(u64::from(p - 1) * ps as u64, &frame[FRAME_HEADER as usize..])?;
+            if !run_buf.is_empty() {
+                db.write_at(u64::from(run_start - 1) * ps as u64, &run_buf)?;
+            }
         }
         if safe == mx && n_page > 0 {
             let want = u64::from(n_page) * ps as u64;

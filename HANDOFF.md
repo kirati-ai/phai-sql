@@ -3348,6 +3348,17 @@ does; Remove Encryption No, then Yes). What Phai Studio got for it (phai-studio 
 quiet mode a message box is never activated, and file dialogs take their answers from
 PHAI_FILE_ANSWERS. The tests run one program at a time; the crates under phai-dbstudio build
 optimised even in a debug build (PBKDF2's 256,000 rounds took minutes unoptimised).
+Then the owner: why Open Table, why Change Structure - edit the fields on the page itself; and
+the Values tab needs paging. So: the table's **Structure tab is the designer now** - its fields,
+indexes and foreign keys edited in place (data types and referenced tables offered, ticks for
+nulls / key / auto number / unique), Add / Remove / Move a column, Add / Remove an index or a
+foreign key, the SQL it would run under them, Save (asked first when the table is made anew).
+The toolbar's Design and the explorer's Design Table open that tab; the Table Designer window is
+for a new table only, and both share src/design.rs. The database's Structure tab: New Table
+first, Open Table gone - a double-click opens a table on Browse, its right-click menu opens
+Structure, Search or Insert, or empties or deletes it. The Values tab is paged as Browse is
+(red buttons, values a page). Window tests for each (18 now); Phai Studio got PHAI_MENU_ANSWERS
+for a test to choose from a context menu (phai-studio, after 23c2f9f).
 Not driven by a window test: a server connection's Users tab (accounts.rs tests it against
 phai-dbserver), the Table Designer's every field, the right-click menu.
 - The icon: 16-48 px drawn on their own (simplified, sharpened), the .ico holds 15 sizes, and
@@ -3455,4 +3466,22 @@ SQLite).
 - printf/format is far from SQLite's: no `!`, `#`, `,` flags, `%g` ignores its precision, no `*`
   width (`printf('%!.15g', x)` comes back as the text "%!.15g"). Found while checking -0.0.
 - Merging the branch: the owner's word. Then a HANDOFF section and docs/update-speed.md's table.
+
+## 2026-11-29, night: Gemini's UPDATE branch merged
+
+The owner's word ("Merge it"). `refs/agy/speed-update` (669e656, 4f452c6, 6a08b24) merged into
+main; round 4, uncommitted in phai-sql-agy, is not in it. One conflict, in src/sql/dml.rs: the
+branch moved update_fast's NOT NULL / STRICT checks into `check_constraints`; its side was taken
+and aa438c5's "INT value" carried into it.
+
+Checked on the merge: the whole suite and the 10-minute soak (the results in the merge commit's
+message). Before the merge, on 6a08b24: the random UPDATE test, check_update (see the section
+before this one).
+
+Still open, from the review:
+- fault injection doesn't reach the batched writes (`testing::is_active()` in database.rs,
+  wal.rs): make the crash tests cover them;
+- the flat VM bypasses a program's own function of a built-in name (lower, length...);
+- sqllogictest not run on the merge (the owner: not now); run it before the next push;
+- docs/update-speed.md's sprof table not measured again.
 

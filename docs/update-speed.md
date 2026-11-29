@@ -19,6 +19,12 @@ and SQLite alternating, on main at 4a14461):
 Through the server against MySQL 8.0.27 (PHP mysqli, 100,000 rows): UPDATE every row 0.107 s
 against MySQL's 0.960 s. Through the server phai-sql is ahead; embedded, SQLite still is.
 
+
+**Update, 2026-11-29 night:** Gemini's branch (one-pass and page-at-a-time leaf engines, a flat
+register VM for SET / WHERE / CHECK, batched index changes) is merged. check_update, side by side,
+best of 5, twice: phai-sql 73-187 ms before, 22-65 ms after; SQLite 29-63 ms in the same runs. The
+sprof table above is from before it and not measured again. See HANDOFF.md's sections of that night.
+
 **This laptop varies up to twice between runs** (P- and E-cores). Compare only runs made side by
 side, alternating, best of several; a ratio is worth more than a time.
 

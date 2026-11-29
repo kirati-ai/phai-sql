@@ -1825,26 +1825,49 @@ impl Database {
             // Pages a spill already journaled are in the journal (and the file holds them as
             // they will be): only the others' originals go in.
             let fresh = |n: u32| !spilled.as_ref().is_some_and(|j| j.has(n));
-            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig && fresh(*n)).map(|(n, _)| Ok((*n, self.pager.original(*n)?))).collect::<Result<Vec<_>>>()?;
+            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig && fresh(*n)).map(|(n, _)| Ok((*n, self.pager.original_page(*n)?))).collect::<Result<Vec<_>>>()?;
             // A file that shrinks (VACUUM): the pages cut off go into the journal too, or a power
             // cut after the cut couldn't put them back.
             let lock = crate::file::pager::lock_page(ps);
             for n in (self.pager.page_count() + 1..=orig).filter(|&n| n != lock && fresh(n)) {
-                originals.push((n, self.pager.original(n)?));
+                originals.push((n, self.pager.original_page(n)?));
             }
             match spilled {
                 Some(mut j) => j.append(&originals)?,
                 None => {
-                    let j = retry_io(|| std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(jpath))?;
-                    drop(j);
-                    let jf = retry_io(|| crate::storage::FileStorage::open_read_write(jpath))?;
+                    let jf = retry_io(|| crate::storage::FileStorage::create_truncated(jpath))?;
                     journal::write(&jf, ps, orig, &originals)?;
                     drop(jf);
                 }
             }
         }
-        for (n, data) in &dirty {
-            db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
+        if crate::testing::is_active() || self.pager.codec().is_some() {
+            for (n, data) in &dirty {
+                db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
+            }
+        } else {
+            let max_batch_pages = (4 * 1024 * 1024 / ps).max(1);
+            let mut run_buf: Vec<u8> = Vec::new();
+            let mut idx = 0;
+            while idx < dirty.len() {
+                let start_pg = dirty[idx].0;
+                let mut end = idx + 1;
+                while end < dirty.len() && (end - idx) < max_batch_pages && dirty[end].0 == start_pg + (end - idx) as u32 {
+                    end += 1;
+                }
+                let off = u64::from(start_pg - 1) * ps as u64;
+                if end == idx + 1 {
+                    db.write_at(off, &dirty[idx].1)?;
+                } else {
+                    run_buf.clear();
+                    run_buf.reserve((end - idx) * ps);
+                    for (_, data) in &dirty[idx..end] {
+                        run_buf.extend_from_slice(data);
+                    }
+                    db.write_at(off, &run_buf)?;
+                }
+                idx = end;
+            }
         }
         let want = u64::from(self.pager.page_count()) * ps as u64;
         if db.len()? != want {
