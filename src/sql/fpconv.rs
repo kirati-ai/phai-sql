@@ -174,3 +174,151 @@ pub(crate) fn decimal(r: f64) -> (String, i32) {
     let (v, exp) = fp2convert10(m, e, 18);
     (v.to_string(), exp)
 }
+
+/// d*10^p as the nearest double, as SQLite's sqlite3Fp10Convert2 works it out (after Russ Cox's
+/// fpfmt).
+fn fp10convert2(d: u64, p: i32) -> f64 {
+    if p < -348 {
+        return 0.0;
+    }
+    if p > 347 {
+        return f64::INFINITY;
+    }
+    let b = 64 - d.leading_zeros() as i32;
+    let lp = pwr10to2(p);
+    let mut e = 53 - b - lp;
+    if e > 1074 {
+        if e >= 1130 {
+            return 0.0;
+        }
+        e = 1074;
+    }
+    let s = -(e - (64 - b) + lp + 3);
+    let (mut pwr10h, mut pwr10l) = power_of_ten(p);
+    if pwr10l != 0 {
+        pwr10h += 1;
+        pwr10l = !pwr10l;
+    }
+    let x = d << (64 - b);
+    let (mut hi, lo) = mul128(x, pwr10h);
+    let mid1 = (lo >> 32) as u32;
+    let mut sticky = 1u64;
+    if hi & ((1u64 << s) - 1) == 0 {
+        let mid2 = (mul128(x, u64::from(pwr10l) << 32).0 >> 32) as u32;
+        sticky = u64::from(mid1.wrapping_sub(mid2) > 1);
+        hi -= u64::from(mid1 < mid2);
+    }
+    let mut u = (hi >> s) | sticky;
+    if u >= (1u64 << 55) - 2 {
+        u = (u >> 1) | (u & 1);
+        e -= 1;
+    }
+    let mut m = (u + 1 + ((u >> 2) & 1)) >> 2;
+    if e <= -972 {
+        return f64::INFINITY;
+    }
+    if m & (1u64 << 52) != 0 {
+        m = (m & !(1u64 << 52)) | (((1075 - e) as u64) << 52);
+    }
+    f64::from_bits(m)
+}
+
+/// A double as SQLite's sqlite3FpDecode gives it to printf: sign, the significant digits (no
+/// trailing zeros) and where the decimal point goes.
+pub(crate) struct FpDecode {
+    pub neg: bool,
+    /// 1 for an infinity, 2 for NaN.
+    pub special: u8,
+    pub z: Vec<u8>,
+    pub idp: i32,
+}
+
+/// `iround` > 0: that many significant digits (at most `mxround`); `iround` <= 0: -iround
+/// digits after the decimal point (at most `mxround` in all). As sqlite3FpDecode, line by line.
+pub(crate) fn fp_decode(r: f64, iround: i32, mxround: i32) -> FpDecode {
+    let mut r = r;
+    let mut neg = false;
+    if r < 0.0 {
+        neg = true;
+        r = -r;
+    } else if r == 0.0 {
+        return FpDecode { neg: false, special: 0, z: b"0".to_vec(), idp: 1 };
+    }
+    let bits = r.to_bits();
+    let biased = ((bits >> 52) & 0x7ff) as i32;
+    if biased == 0x7ff {
+        let special = 1 + u8::from(bits != 0x7ff0_0000_0000_0000);
+        return FpDecode { neg, special, z: Vec::new(), idp: 0 };
+    }
+    let frac = bits & 0x000f_ffff_ffff_ffff;
+    let (m, e) = if biased == 0 {
+        let nn = frac.leading_zeros() as i32;
+        (frac << nn, -1074 - nn)
+    } else {
+        ((frac << 11) | (1 << 63), biased - 1086)
+    };
+    let (v, exp) = fp2convert10(m, e, if iround <= 0 || iround >= 18 { 18 } else { iround + 1 });
+    let mut z: Vec<u8> = v.to_string().into_bytes();
+    let mut n = z.len() as i32;
+    let mut idp = n + exp;
+    let mut iround = iround;
+    if iround <= 0 {
+        iround = idp - iround;
+        if iround == 0 && z[0] >= b'5' {
+            iround = 1;
+            z.insert(0, b'0');
+            n += 1;
+            idp += 1;
+        }
+    }
+    if iround > 0 && (iround < n || n > mxround) {
+        if iround > mxround {
+            iround = mxround;
+        }
+        let num = |d: &[u8]| d.iter().fold(0u64, |a, &c| a * 10 + u64::from(c - b'0'));
+        if iround == 17 {
+            // Fewer digits when they come back to the same double (49.47, not 49.469999999999999).
+            if z[15] == b'9' && z[14] == b'9' {
+                let mut jj = 14;
+                while jj > 0 && z[jj - 1] == b'9' {
+                    jj -= 1;
+                }
+                let v2 = if jj == 0 { 1 } else { num(&z[..jj]) + 1 };
+                if r == fp10convert2(v2, exp + n - jj as i32) {
+                    iround = jj as i32 + 1;
+                }
+            } else if idp >= n || (z[15] == b'0' && z[14] == b'0' && z[13] == b'0') {
+                let mut jj = 13;
+                while z[jj - 1] == b'0' {
+                    jj -= 1;
+                }
+                if r == fp10convert2(num(&z[..jj]), exp + n - jj as i32) {
+                    iround = jj as i32 + 1;
+                }
+            }
+        }
+        n = iround;
+        if z[iround as usize] >= b'5' {
+            let mut j = iround as usize - 1;
+            loop {
+                z[j] += 1;
+                if z[j] <= b'9' {
+                    break;
+                }
+                z[j] = b'0';
+                if j == 0 {
+                    z.insert(0, b'1');
+                    n += 1;
+                    idp += 1;
+                    break;
+                }
+                j -= 1;
+            }
+        }
+    }
+    z.truncate(n as usize);
+    while z.last() == Some(&b'0') {
+        z.pop();
+    }
+    FpDecode { neg, special: 0, z, idp }
+}

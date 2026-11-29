@@ -3512,3 +3512,53 @@ crash_encrypted, ai_safety); the whole suite; the 10-minute soak.
 Left from the review: the flat VM bypassing a program's own function of a built-in name;
 sqllogictest on the merge.
 
+## 2026-11-29, night: printf() and format() as SQLite writes them
+
+### What was done
+
+printf/format was a simplified version (the last section's "Not done"). It is now SQLite's
+`sqlite3_str_vappendf` (printf.c, read in the bundled sqlite3.c of libsqlite3-sys 0.40, SQLite
+3.54.1), ported line by line in a file of its own, src/sql/printf.rs; func.rs only calls it.
+
+As SQLite does it:
+- Every conversion printf.c knows: %d %i %u %x %X %o %p %r (1st, 2nd, 3rd, 11th, -22nd) %c %s
+  %z %q %Q %w %j %J (JSON strings) %f %e %E %g %G %n %%. %T and %S are SQLite's own (not for
+  SQL): there, as at any unknown conversion, the text ends and what was written so far is the
+  result (`printf('a%yb')` is 'a'). A `%` at the very end is kept.
+- Flags `-` `+` ` ` `#` `!` `0` `,`, in any order, widths and precisions written or taken from
+  an argument (`*`, a negative width left-justifies, a negative precision is none), `l`/`ll`;
+  the odd orders SQLite rejects (`%5-d`, `%l5d`) end the text as it does.
+- Floats through sqlite3FpDecode, ported to src/sql/fpconv.rs (`fp_decode`, with
+  sqlite3Fp10Convert2 for the 17-digit round-trip check): at most 16 significant digits, 20
+  with `!` (`printf('%.20f', 0.1)` is 0.10000000000000000000, `%!.20f` 0.1000000000000000056);
+  `%g`'s precision; `#` keeps the point and zeros, `!` removes trailing zeros but keeps ".0";
+  `-0.0` prints without a sign but `-0.0001` as `%.2f` is "-0.00"; `%#f` drops the sign of a
+  value shown as zero; Inf is "Inf"/"-Inf"/"+Inf", and with the `0` flag it is printed as
+  9e999 (a thousand digits), as SQLite does; NaN is "NaN", "null" with `0`.
+- Arguments as SQLite reads them (sqlite3_value_int64 / _double / _text): missing ones are 0,
+  0.0 or NULL; text stops at a NUL; a blob gives its own bytes; `%c` of NULL or '' is a NUL
+  character; the format may be a number or a blob.
+- `printf()` with no arguments, or with a NULL format, is NULL (it was an arity error here).
+- Widths and precisions in bytes, in characters with `!` (also %c, always characters).
+- A result that would reach SQLITE_LIMIT_LENGTH (1,000,000,000 bytes) is "string or blob too
+  big", checked before anything is allocated (`printf('%1000000000d', 1)`, `%*d` with
+  2147483647, `%.2000000000d`).
+
+### Not done
+
+- Text that isn't UTF-8 (a byte precision that cuts a character: `printf('%.1s', 'é')`, or a
+  blob's bytes) becomes U+FFFD, as everywhere text is held here (value.rs); SQLite hands the
+  bytes over. The test compares SQLite's bytes read the same way.
+- SQLITE_LIMIT_LENGTH can't be changed (there is no sqlite3_limit here).
+- The old `fixed()` in func.rs (exact decimal digits) is still what round() uses; SQLite's
+  round() goes through its own code, not checked again here.
+
+### Tests
+
+tests/printf.rs `printf_matches_sqlite`: 76,378 printf calls run by both, the text compared:
+a fixed table of 136 formats (every conversion, flag and odd order above) over 94 values
+(integers to the i64 ends, reals with -0.0, 1e308, f64::MAX, subnormals, halves that round,
+infinities; text with quotes, controls, Thai, a 4-byte character; blobs with NULs; NULL),
+`*` widths and precisions -12..25, and 60,000 random formats (up to 3 fields, random flags,
+widths, precisions, `*`, `l`, words around). About 5 s. A changed digit limit (16 to 15) makes
+4,151 of them differ, so it does see. sqllogictest not run: none of its files uses printf.
