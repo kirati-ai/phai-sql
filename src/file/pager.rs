@@ -445,6 +445,21 @@ impl Pager {
         }
     }
 
+    /// Mutates page `n` directly in place when it is already a uniquely-owned dirty page (and
+    /// already saved for statement undo, if any). Returns `None` if `n` is clean or shared.
+    #[inline]
+    pub(crate) fn try_modify<R>(&self, n: u32, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+        {
+            let undo = self.undo.borrow();
+            if undo.as_ref().is_some_and(|(pages, _)| !pages.contains_key(&n)) {
+                return None;
+            }
+        }
+        let mut dirty = self.dirty.borrow_mut();
+        let buf = dirty.get_mut(&n).and_then(Rc::get_mut)?;
+        Some(f(buf))
+    }
+
     /// Changes page `n` within the write transaction. A page this transaction already changed (and,
     /// inside a statement that may be undone, already saved for that) is changed where it is, when
     /// nobody else holds it; otherwise it is copied first.

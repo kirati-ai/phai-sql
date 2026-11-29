@@ -47,6 +47,11 @@ pub fn writes() -> u64 {
     WRITES.with(Cell::get)
 }
 
+/// Whether fault injection is armed or has tripped on this thread.
+pub(crate) fn is_active() -> bool {
+    LEFT.with(|l| l.get().is_some()) || CRASHED.with(Cell::get)
+}
+
 pub(crate) fn before_write(buf: &mut &[u8]) -> io::Result<()> {
     if CRASHED.with(Cell::get) {
         return Err(crashed());

@@ -307,6 +307,19 @@ pub(crate) struct Hint {
     path: Path,
 }
 
+/// The index leaf an entry was last deleted from or inserted into, so sorted batch updates stay
+/// on the leaf instead of walking down from the root on every entry.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct IxHint {
+    valid: bool,
+    root: u32,
+    leaf: u32,
+    shape: u64,
+    pos: usize,
+    leftmost: bool,
+    rightmost: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Node {
     pub pgno: u32,
@@ -841,6 +854,35 @@ impl<'a> Tree<'a> {
     /// into a freeblock big enough, else into the gap after the page is defragmented in place.
     /// False only when the page hasn't the room at all (then `settle` balances it).
     fn insert_in_place(&self, pgno: u32, i: usize, cell: &[u8]) -> Result<bool> {
+        let usable = self.usable;
+        if let Some(res) = self.pager.try_modify(pgno, |b| -> Result<Option<bool>> {
+            let (hdr, _, n, hsize) = Self::head(b, pgno)?;
+            let rd = |x: &[u8], at: usize| usize::from(u16::from_be_bytes([x[at], x[at + 1]]));
+            let content = match rd(b, hdr + 5) {
+                0 => 65536,
+                c => c,
+            };
+            let ptr_end = hdr + hsize + 2 * n;
+            let space = cell.len().max(4);
+            if content > usable || content < ptr_end {
+                return Ok(Some(false));
+            }
+            if content >= ptr_end + 2 + space {
+                let at = hdr + hsize + 2 * i;
+                let start = content - space;
+                b[start..start + cell.len()].copy_from_slice(cell);
+                b.copy_within(at..ptr_end, at + 2);
+                b[at..at + 2].copy_from_slice(&(start as u16).to_be_bytes());
+                b[hdr + 3..hdr + 5].copy_from_slice(&((n + 1) as u16).to_be_bytes());
+                b[hdr + 5..hdr + 7].copy_from_slice(&(start as u16).to_be_bytes());
+                return Ok(Some(true));
+            }
+            Ok(None)
+        }) {
+            if let Some(done) = res? {
+                return Ok(done);
+            }
+        }
         let page = self.pager.page(pgno)?;
         let (hdr, _, n, hsize) = Self::head(&page, pgno)?;
         let rd = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
@@ -1877,6 +1919,273 @@ impl<'a> Tree<'a> {
         self.settle(leaf, nodes)
     }
 
+    #[inline]
+    fn cmp_local_ix(&self, page: &[u8], off: usize, entry: &[u8], cmp: Cmp) -> Result<Option<Ordering>> {
+        if let Some(&sz) = page.get(off) {
+            if sz < 94 {
+                let s = off + 1;
+                let e = s + usize::from(sz);
+                if let Some(slice) = page.get(s..e) {
+                    return cmp(slice, entry).map(Some);
+                }
+            }
+        }
+        let short = || corrupt("a cell is cut short");
+        let (size, n) = varint::read(page.get(off..).unwrap_or(&[])).ok_or_else(short)?;
+        let size = size as usize;
+        if local_size(size, self.usable, false) != size {
+            return Ok(None);
+        }
+        let s = off + n;
+        cmp(page.get(s..s + size).ok_or_else(short)?, entry).map(Some)
+    }
+
+    fn span_flags(&self, path: &Path) -> (bool, bool) {
+        let leftmost = path.iter().all(|&(_, idx)| idx == 0);
+        let rightmost = path.iter().all(|&(ppg, idx)| {
+            self.pager
+                .with_resident_page(ppg, |p| Self::head(p, ppg).map(|(_, _, pn, _)| idx == pn))
+                .ok()
+                .flatten()
+                .and_then(Result::ok)
+                .unwrap_or(false)
+        });
+        (leftmost, rightmost)
+    }
+
+    /// Inserts an index entry using `hint` when `entry` belongs strictly on the remembered leaf.
+    pub(crate) fn insert_entry_hinted(&self, cell: Option<&[u8]>, entry: &[u8], cmp: Cmp, hint: &std::cell::Cell<IxHint>) -> Result<()> {
+        let max_local = (self.usable - 12) * 64 / 255 - 23;
+        let h = hint.get();
+        if h.valid && h.root == self.root && h.shape == self.pager.shape() && entry.len() <= max_local {
+            let found = self.pager.with_resident_page(h.leaf, |page| -> Result<Option<(usize, bool)>> {
+                let hdr = Self::hdr(h.leaf);
+                if page.get(hdr) != Some(&10) {
+                    return Ok(None);
+                }
+                let n = usize::from(u16_at(page, hdr + 3).ok_or_else(|| corrupt("a page header is cut short"))?);
+                if n == 0 {
+                    return Ok(if h.leftmost && h.rightmost { Some((0, false)) } else { None });
+                }
+                let cmp_k = |k: usize| -> Result<Option<Ordering>> {
+                    let off = Self::cell_at(page, hdr, 8, k)?;
+                    self.cmp_local_ix(page, off, entry, cmp)
+                };
+                if h.rightmost {
+                    match cmp_k(n - 1)? {
+                        Some(Ordering::Less) => return Ok(Some((n, false))),
+                        Some(Ordering::Equal) => return Ok(Some((n - 1, true))),
+                        Some(Ordering::Greater) => {}
+                        None => return Ok(None),
+                    }
+                } else {
+                    match cmp_k(n - 1)? {
+                        Some(Ordering::Greater) => {}
+                        Some(Ordering::Equal) => return Ok(Some((n - 1, true))),
+                        _ => return Ok(None),
+                    }
+                }
+                match cmp_k(0)? {
+                    Some(Ordering::Less) => {}
+                    Some(Ordering::Equal) => return Ok(Some((0, true))),
+                    Some(Ordering::Greater) if h.leftmost => return Ok(Some((0, false))),
+                    _ => return Ok(None),
+                }
+                let mut lo = 1usize;
+                let mut hi = n - 1;
+                if h.pos >= 1 && h.pos <= hi {
+                    match cmp_k(h.pos - 1)? {
+                        Some(Ordering::Less) => {
+                            lo = h.pos;
+                            if lo < hi {
+                                match cmp_k(lo)? {
+                                    Some(Ordering::Greater) => return Ok(Some((lo, false))),
+                                    Some(Ordering::Equal) => return Ok(Some((lo, true))),
+                                    Some(Ordering::Less) => lo += 1,
+                                    None => return Ok(None),
+                                }
+                            }
+                        }
+                        Some(Ordering::Equal) => return Ok(Some((h.pos - 1, true))),
+                        Some(Ordering::Greater) => hi = h.pos - 1,
+                        None => return Ok(None),
+                    }
+                }
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    match cmp_k(mid)? {
+                        Some(Ordering::Less) => lo = mid + 1,
+                        Some(Ordering::Equal) => return Ok(Some((mid, true))),
+                        Some(Ordering::Greater) => hi = mid,
+                        None => return Ok(None),
+                    }
+                }
+                Ok(Some((lo, false)))
+            })?;
+            if let Some(res) = found {
+                if let Some((ins_i, hit)) = res? {
+                    if hit {
+                        return Ok(());
+                    }
+                    let made;
+                    let c: &[u8] = match cell {
+                        Some(c) => c,
+                        None => {
+                            made = self.make_cell(None, entry)?;
+                            &made
+                        }
+                    };
+                    if self.insert_in_place(h.leaf, ins_i, c)? {
+                        hint.set(IxHint { pos: ins_i + 1, ..h });
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        let key = Key::Entry(entry);
+        let (path, leaf_pg, i, hit, _) = self.locate(&key, Some(cmp))?;
+        if hit {
+            return Ok(());
+        }
+        let (leftmost, rightmost) = self.span_flags(&path);
+        let cell_vec = match cell {
+            Some(c) if entry.len() <= max_local => {
+                if self.insert_in_place(leaf_pg, i, c)? {
+                    hint.set(IxHint { valid: true, root: self.root, leaf: leaf_pg, shape: self.pager.shape(), pos: i + 1, leftmost, rightmost });
+                    return Ok(());
+                }
+                c.to_vec()
+            }
+            _ => {
+                let c = self.make_cell(None, entry)?;
+                if self.insert_in_place(leaf_pg, i, &c)? {
+                    hint.set(IxHint { valid: true, root: self.root, leaf: leaf_pg, shape: self.pager.shape(), pos: i + 1, leftmost, rightmost });
+                    return Ok(());
+                }
+                c
+            }
+        };
+        hint.set(IxHint::default());
+        let nodes = self.nodes(&path)?;
+        let mut leaf = self.read(leaf_pg)?;
+        leaf.cells.insert(i, cell_vec.into());
+        self.settle(leaf, nodes)
+    }
+
+    /// Deletes an index entry using `hint` when `entry` is on the remembered leaf.
+    pub(crate) fn delete_entry_hinted(&self, entry: &[u8], cmp: Cmp, hint: &std::cell::Cell<IxHint>) -> Result<bool> {
+        let h = hint.get();
+        if h.valid && h.root == self.root && h.shape == self.pager.shape() {
+            let found = self.pager.with_resident_page(h.leaf, |page| -> Result<Option<(usize, usize, usize, usize, usize)>> {
+                let hdr = Self::hdr(h.leaf);
+                if page.get(hdr) != Some(&10) {
+                    return Ok(None);
+                }
+                let n = usize::from(u16_at(page, hdr + 3).ok_or_else(|| corrupt("a page header is cut short"))?);
+                if (n <= 1 && h.leaf != self.root) || h.pos >= n {
+                    return Ok(None);
+                }
+                let cmp_k = |k: usize| -> Result<Option<(Ordering, usize, usize)>> {
+                    let off = Self::cell_at(page, hdr, 8, k)?;
+                    let Some(&sz) = page.get(off) else { return Ok(None) };
+                    if sz >= 94 {
+                        return Ok(None);
+                    }
+                    let len = usize::from(sz);
+                    let Some(slice) = page.get(off + 1..off + 1 + len) else { return Ok(None) };
+                    Ok(Some((cmp(slice, entry)?, off, 1 + len)))
+                };
+                let hit_info = match cmp_k(h.pos)? {
+                    Some((Ordering::Equal, off, clen)) => Some((h.pos, off, clen)),
+                    Some((Ordering::Greater, _, _)) => {
+                        let (mut lo, mut hi) = (0usize, h.pos);
+                        let mut found = None;
+                        while lo < hi {
+                            let mid = (lo + hi) / 2;
+                            match cmp_k(mid)? {
+                                Some((Ordering::Less, _, _)) => lo = mid + 1,
+                                Some((Ordering::Greater, _, _)) => hi = mid,
+                                Some((Ordering::Equal, off, clen)) => {
+                                    found = Some((mid, off, clen));
+                                    break;
+                                }
+                                None => return Ok(None),
+                            }
+                        }
+                        found
+                    }
+                    Some((Ordering::Less, _, _)) => match cmp_k(n - 1)? {
+                        Some((Ordering::Less, _, _)) | None => return Ok(None),
+                        Some((Ordering::Equal, off, clen)) => Some((n - 1, off, clen)),
+                        Some((Ordering::Greater, _, _)) => {
+                            let (mut lo, mut hi) = (h.pos + 1, n - 1);
+                            let mut found = None;
+                            while lo < hi {
+                                let mid = (lo + hi) / 2;
+                                match cmp_k(mid)? {
+                                    Some((Ordering::Less, _, _)) => lo = mid + 1,
+                                    Some((Ordering::Greater, _, _)) => hi = mid,
+                                    Some((Ordering::Equal, off, clen)) => {
+                                        found = Some((mid, off, clen));
+                                        break;
+                                    }
+                                    None => return Ok(None),
+                                }
+                            }
+                            found
+                        }
+                    },
+                    None => return Ok(None),
+                };
+                Ok(hit_info.map(|(idx, off, clen)| (hdr, n, idx, off, clen)))
+            })?;
+            if let Some(res) = found {
+                if let Some((hdr, n, hit_i, off, clen)) = res? {
+                    let at = hdr + 8 + 2 * hit_i;
+                    let ptr_end = hdr + 8 + 2 * n;
+                    let usable = self.usable;
+                    let mut done = false;
+                    self.pager.modify(h.leaf, |b| {
+                        let content = match usize::from(u16::from_be_bytes([b[hdr + 5], b[hdr + 6]])) {
+                            0 => 65536,
+                            c => c,
+                        };
+                        if free_space(b, hdr, off, clen.max(4), content, usable) {
+                            b.copy_within(at + 2..ptr_end, at);
+                            b[ptr_end - 2..ptr_end].fill(0);
+                            b[hdr + 3..hdr + 5].copy_from_slice(&((n - 1) as u16).to_be_bytes());
+                            done = true;
+                        }
+                    })?;
+                    if done {
+                        hint.set(IxHint { pos: hit_i, ..h });
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        let key = Key::Entry(entry);
+        {
+            let (path, pg, i, hit, leaf) = self.locate(&key, Some(cmp))?;
+            if !hit {
+                return Ok(false);
+            }
+            if leaf {
+                let s0 = self.pager.shape();
+                self.remove_leaf_cell(path, pg, i)?;
+                let s1 = self.pager.shape();
+                if s1 == s0 {
+                    hint.set(IxHint { valid: true, root: self.root, leaf: pg, shape: s1, pos: i, leftmost: false, rightmost: false });
+                } else {
+                    hint.set(IxHint::default());
+                }
+                return Ok(true);
+            }
+        }
+        hint.set(IxHint::default());
+        self.delete_entry_slow(&key, cmp)
+    }
+
     /// Inserts an index entry (its payload ends with the rowid, so entries are unique).
     pub(crate) fn insert_entry(&self, entry: &[u8], cmp: Cmp) -> Result<()> {
         self.insert_entry_encoded(None, entry, cmp)
@@ -1986,49 +2295,51 @@ impl<'a> Tree<'a> {
                 return Ok(true);
             }
         }
-        {
-            let (path, mut node, hit) = self.descend(&key, Some(cmp))?;
-            let Some(i) = hit else { return Ok(false) };
-            if node.leaf {
-                let old = node.cells.remove(i);
-                self.free_overflow(&old, true)?;
-                self.settle(node, path)?;
-                return Ok(true);
-            }
-            // In an interior page: take the entry just before it (the largest in its left
-            // subtree, always in a leaf) out first, then put that in its place.
-            let mut pg = cell32(&node.cells[i], 0);
-            let pred = loop {
-                let n = self.read(pg)?;
-                if n.leaf {
-                    let last = n.cells.last().ok_or_else(|| corrupt("an empty leaf under an index entry"))?;
-                    break self.payload(last, true)?;
-                }
-                pg = n.right;
-            };
-            self.delete_entry(&pred, cmp)?;
-            // The tree may have changed shape; find the entry again.
-            let (path, mut node, hit) = self.descend(&key, Some(cmp))?;
-            let Some(i) = hit else { return Ok(false) };
-            if node.leaf {
-                let old = node.cells.remove(i);
-                self.free_overflow(&old, true)?;
-                self.settle(node, path)?;
-                // The predecessor came out, but the entry itself was in a leaf after all: put the
-                // predecessor back.
-                self.insert_entry(&pred, cmp)?;
-                return Ok(true);
-            }
-            let child = cell32(&node.cells[i], 0);
-            let old = std::mem::replace(&mut node.cells[i], {
-                let mut c = child.to_be_bytes().to_vec();
-                c.extend_from_slice(&self.make_cell(None, &pred)?);
-                Cell::Own(c)
-            });
-            self.free_overflow(&old, false)?;
+        self.delete_entry_slow(&key, cmp)
+    }
+
+    fn delete_entry_slow(&self, key: &Key, cmp: Cmp) -> Result<bool> {
+        let (path, mut node, hit) = self.descend(key, Some(cmp))?;
+        let Some(i) = hit else { return Ok(false) };
+        if node.leaf {
+            let old = node.cells.remove(i);
+            self.free_overflow(&old, true)?;
             self.settle(node, path)?;
-            Ok(true)
+            return Ok(true);
         }
+        // In an interior page: take the entry just before it (the largest in its left
+        // subtree, always in a leaf) out first, then put that in its place.
+        let mut pg = cell32(&node.cells[i], 0);
+        let pred = loop {
+            let n = self.read(pg)?;
+            if n.leaf {
+                let last = n.cells.last().ok_or_else(|| corrupt("an empty leaf under an index entry"))?;
+                break self.payload(last, true)?;
+            }
+            pg = n.right;
+        };
+        self.delete_entry(&pred, cmp)?;
+        // The tree may have changed shape; find the entry again.
+        let (path, mut node, hit) = self.descend(key, Some(cmp))?;
+        let Some(i) = hit else { return Ok(false) };
+        if node.leaf {
+            let old = node.cells.remove(i);
+            self.free_overflow(&old, true)?;
+            self.settle(node, path)?;
+            // The predecessor came out, but the entry itself was in a leaf after all: put the
+            // predecessor back.
+            self.insert_entry(&pred, cmp)?;
+            return Ok(true);
+        }
+        let child = cell32(&node.cells[i], 0);
+        let old = std::mem::replace(&mut node.cells[i], {
+            let mut c = child.to_be_bytes().to_vec();
+            c.extend_from_slice(&self.make_cell(None, &pred)?);
+            Cell::Own(c)
+        });
+        self.free_overflow(&old, false)?;
+        self.settle(node, path)?;
+        Ok(true)
     }
 
     /// Writes a changed node, balancing it with its siblings if it no longer fits or is empty.

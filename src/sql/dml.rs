@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 use crate::file::btree::Scan;
 use crate::file::header::TextEncoding;
 use crate::file::record;
-use crate::file::write::{alloc, Tree};
+use crate::file::write::{alloc, IxHint, Tree};
 use crate::schema::{self, Affinity, Table};
 use crate::value::Value;
 
@@ -506,6 +506,20 @@ fn index_parts(sql: &str) -> Result<(Vec<Term>, Option<String>)> {
 /// Two index entries in index order: each column with its collation (DESC reversed), then the
 /// rowid.
 fn cmp_entries(a: &[u8], b: &[u8], colls: &[Coll], descs: &[bool], enc: TextEncoding) -> Result<Ordering> {
+    if matches!(enc, TextEncoding::Utf8) && matches!(colls.first(), Some(Coll::Binary)) && matches!(descs.first(), Some(false)) {
+        if let ([hsa, ta, ..], [hsb, tb, ..]) = (a, b) {
+            let (hsa, ta, hsb, tb) = (usize::from(*hsa), usize::from(*ta), usize::from(*hsb), usize::from(*tb));
+            if hsa < 0x80 && hsb < 0x80 && hsa >= 2 && hsb >= 2 && (13..0x80).contains(&ta) && ta % 2 == 1 && (13..0x80).contains(&tb) && tb % 2 == 1 {
+                let (la, lb) = ((ta - 13) / 2, (tb - 13) / 2);
+                if let (Some(xa), Some(xb)) = (a.get(hsa..hsa + la), b.get(hsb..hsb + lb)) {
+                    let o = xa.cmp(xb);
+                    if o != Ordering::Equal {
+                        return Ok(o);
+                    }
+                }
+            }
+        }
+    }
     // The two records side by side, compared where they are.
     let mut ia = record::RawIter::new(a)?;
     let mut ib = record::RawIter::new(b)?;
@@ -1617,6 +1631,47 @@ impl<'d> W<'d> {
         record::encode_fields(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
     }
 
+    fn insert_ix_cell_hinted(&self, ix: &Ix, cell: &[u8], at: usize, hint: &std::cell::Cell<IxHint>) -> Result<()> {
+        let e = &cell[at..];
+        let enc = self.enc;
+        let ep = e.as_ptr();
+        if ix.cols.len() + 1 <= 8 && ix.computed.is_none() {
+            let mut pbuf = [record::Raw::Null; 8];
+            let mut pn = 0;
+            for item in record::RawIter::new(e)? {
+                pbuf[pn] = item?;
+                pn += 1;
+            }
+            let probe = &pbuf[..pn];
+            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+            return self.tree(ix.root, true).insert_entry_hinted(Some(cell), e, &cmp, hint);
+        }
+        let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+        self.tree(ix.root, true).insert_entry_hinted(Some(cell), e, &cmp, hint)
+    }
+
+    fn delete_ix_entry_hinted(&self, ix: &Ix, e: &[u8], hint: &std::cell::Cell<IxHint>) -> Result<()> {
+        let enc = self.enc;
+        let ep = e.as_ptr();
+        if ix.cols.len() + 1 <= 8 && ix.computed.is_none() {
+            let mut pbuf = [record::Raw::Null; 8];
+            let mut pn = 0;
+            for item in record::RawIter::new(e)? {
+                pbuf[pn] = item?;
+                pn += 1;
+            }
+            let probe = &pbuf[..pn];
+            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+            self.tree(ix.root, true).delete_entry_hinted(e, &cmp, hint)?;
+            return Ok(());
+        }
+        let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
+        self.tree(ix.root, true).delete_entry_hinted(e, &cmp, hint)?;
+        Ok(())
+    }
+
     fn insert_ix_cell(&self, ix: &Ix, cell: &[u8], at: usize) -> Result<()> {
         let e = &cell[at..];
         let enc = self.enc;
@@ -2387,12 +2442,27 @@ impl<'d> W<'d> {
                         let mut ix_ops: Vec<(usize, bool, u32, u32, u32)> = Vec::new();
                         let mut scratch_ix: Vec<u8> = Vec::new();
                         let flush_ix_ops = |ops: &mut Vec<(usize, bool, u32, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
+                            if ops.is_empty() {
+                                return Ok(());
+                            }
+                            ops.sort_unstable_by(|&(x1, a1, _, es1, ce1), &(x2, a2, _, es2, ce2)| {
+                                x1.cmp(&x2).then_with(|| a1.cmp(&a2)).then_with(|| {
+                                    let ix = &info.ixs[x1];
+                                    cmp_entries(&bytes[es1 as usize..ce1 as usize], &bytes[es2 as usize..ce2 as usize], &ix.colls, &ix.descs, self.enc).unwrap_or(Ordering::Equal)
+                                })
+                            });
+                            let hint = std::cell::Cell::new(IxHint::default());
+                            let mut prev_phase: Option<(usize, bool)> = None;
                             for &(x, is_add, cs, es, ce) in ops.iter() {
+                                if prev_phase != Some((x, is_add)) {
+                                    hint.set(IxHint::default());
+                                    prev_phase = Some((x, is_add));
+                                }
                                 let ix = &info.ixs[x];
                                 if is_add {
-                                    self.insert_ix_cell(ix, &bytes[cs as usize..ce as usize], (es - cs) as usize)?;
+                                    self.insert_ix_cell_hinted(ix, &bytes[cs as usize..ce as usize], (es - cs) as usize, &hint)?;
                                 } else {
-                                    self.delete_ix_entry(ix, &bytes[es as usize..ce as usize])?;
+                                    self.delete_ix_entry_hinted(ix, &bytes[es as usize..ce as usize], &hint)?;
                                 }
                             }
                             ops.clear();
@@ -2682,7 +2752,9 @@ impl<'d> W<'d> {
                                 }
                                 leaf_arena.clear();
                                 leaf_spans.clear();
-                                flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                if ix_bytes.len() >= 4 * 1024 * 1024 {
+                                    flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                }
                                 if overflowed {
                                     if last_rowid == i64::MAX {
                                         break;
@@ -2695,7 +2767,9 @@ impl<'d> W<'d> {
                                 }
                             } else {
                                 flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
-                                flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                if ix_bytes.len() >= 4 * 1024 * 1024 {
+                                    flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
+                                }
                             }
                             match tree.next_leaf(&mut path)? {
                                 Some(next_pg) => {
@@ -2705,6 +2779,7 @@ impl<'d> W<'d> {
                                 None => break,
                             }
                         }
+                        flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
                         crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
                         return Ok(n);
                     }
