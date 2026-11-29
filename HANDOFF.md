@@ -3043,8 +3043,8 @@ its `phpmyadmin` database (not set up) and 1381 for SHOW BINARY LOGS (there is n
 
 ### Not done
 
-- **phpMyAdmin in Docker**, as the blueprint words it: checked with the same 5.2.3 from
-  `D:\DesktopServer` instead; Docker would be a download (the owner's word first).
+- ~~phpMyAdmin in Docker~~: the owner (2026-11-29): not needed; the 5.2.3 in `D:\DesktopServer`
+  is enough. Stage 6 is done.
 - information_schema's own columns show as `longblob` in SHOW COLUMNS (its tables have no types).
 
 ### Tests

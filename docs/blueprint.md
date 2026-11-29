@@ -565,7 +565,7 @@ What MySQL tools expect to find:
 The version string names the engine (`8.0.27-phai-sql-0.1`: clients choose their syntax by the number, and 8.0.27 is the MySQL whose clients the tests use), and the guide never calls it
 MySQL.
 
-Done when: phpMyAdmin 5.2 in Docker, logged in to phai-dbserver, can:
+Done when: phpMyAdmin 5.2 (the owner, 2026-11-29: the 5.2.3 in `D:\DesktopServer` is enough, Docker not needed), logged in to phai-dbserver, can:
 - list databases and tables
 - browse, search, insert, edit and delete rows
 - create a table with its designer
