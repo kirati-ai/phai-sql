@@ -5,6 +5,23 @@
 use std::cell::{Cell, RefCell};
 use std::io;
 
+/// Writes `buf` at `offset` in one write: a run of pages, or of WAL frames, side by side. While
+/// the crash test is armed (`testing`), in one write per `piece` bytes instead, so that a cut
+/// can land between any two pages of the run, as a power cut may - the run itself is built and
+/// placed the same way either way.
+pub(crate) fn write_run(file: &dyn Storage, offset: u64, buf: &[u8], piece: usize) -> io::Result<()> {
+    if crate::testing::is_active() {
+        let mut off = offset;
+        for p in buf.chunks(piece.max(1)) {
+            file.write_at(off, p)?;
+            off += p.len() as u64;
+        }
+        Ok(())
+    } else {
+        file.write_at(offset, buf)
+    }
+}
+
 /// SQLite's locks on a database file (sqlite.org/lockingv3.html), in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Lock {

@@ -3492,3 +3492,23 @@ Still open, from the review:
 - sqllogictest not run on the merge (the owner: not now); run it before the next push;
 - docs/update-speed.md's sprof table not measured again.
 
+## 2026-11-29, night: the crash tests reach the batched writes
+
+The merged branch wrote runs of pages (the commit's dirty pages, WAL frames, a checkpoint's
+pages) in one write, but only when fault injection was off (`testing::is_active()`); a crash test
+took the old page-at-a-time loop, so the new code was never cut.
+
+Now the runs are always built and placed the same way, and only their last step differs:
+`storage::write_run` writes the run in one write, or, while the crash test is armed, one write
+per page (per frame in the WAL), so a cut can land between any two pages of a run, tearing the
+page it lands on, as a power cut may. The number of cut points stays what it was. An encrypted
+file still writes a page at a time (each page is encrypted on its own).
+
+Checked: in power_cut_at_every_write and power_cut_at_every_write_in_wal_mode, 520 runs of 129
+pages and 39 of 38 were written under an armed crash test (counted once, the counter removed);
+every crash test passes (write, wal, spill, journal_modes, more_dml, vacuum, auto_vacuum,
+crash_encrypted, ai_safety); the whole suite; the 10-minute soak.
+
+Left from the review: the flat VM bypassing a program's own function of a built-in name;
+sqllogictest on the merge.
+

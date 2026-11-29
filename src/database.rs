@@ -1841,7 +1841,7 @@ impl Database {
                 }
             }
         }
-        if crate::testing::is_active() || self.pager.codec().is_some() {
+        if self.pager.codec().is_some() {
             for (n, data) in &dirty {
                 db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
             }
@@ -1864,7 +1864,7 @@ impl Database {
                     for (_, data) in &dirty[idx..end] {
                         run_buf.extend_from_slice(data);
                     }
-                    db.write_at(off, &run_buf)?;
+                    crate::storage::write_run(db, off, &run_buf, ps)?;
                 }
                 idx = end;
             }

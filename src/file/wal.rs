@@ -821,16 +821,9 @@ impl Wal {
         }
         let w = self.writer()?;
         let mut off = at;
-        if crate::testing::is_active() {
-            for f in buf.chunks(frame) {
-                w.write_at(off, f)?;
-                off += frame as u64;
-            }
-        } else {
-            for chunk in buf.chunks(16 * 1024 * 1024) {
-                w.write_at(off, chunk)?;
-                off += chunk.len() as u64;
-            }
+        for chunk in buf.chunks((16 * 1024 * 1024 / frame).max(1) * frame) {
+            crate::storage::write_run(w, off, chunk, frame)?;
+            off += chunk.len() as u64;
         }
         p.sum = sum;
         for (k, (pgno, _)) in pages.iter().enumerate() {
@@ -1100,18 +1093,7 @@ impl Wal {
         let salts = &h[32..40];
         let mut frame = vec![0u8; FRAME_HEADER as usize + ps];
         let w = self.wal.as_ref().expect("opened");
-        if crate::testing::is_active() {
-            for (p, f) in newest {
-                if safe == mx && p > n_page {
-                    continue;
-                }
-                w.read_at(self.frame_at(f), &mut frame).map_err(|e| corrupt(format!("frame {f} can't be read: {e}")))?;
-                if be(&frame, 0) != p || &frame[8..16] != salts {
-                    return Err(corrupt(format!("frame {f} of the -wal file isn't what the wal-index says")));
-                }
-                db.write_at(u64::from(p - 1) * ps as u64, &frame[FRAME_HEADER as usize..])?;
-            }
-        } else {
+        {
             let max_batch = (256 * 1024).max(ps);
             let mut run_buf: Vec<u8> = Vec::new();
             let mut run_start = 0u32;
@@ -1126,7 +1108,7 @@ impl Wal {
                 }
                 let page_bytes = &frame[FRAME_HEADER as usize..];
                 if !run_buf.is_empty() && (p != run_next || run_buf.len() + ps > max_batch) {
-                    db.write_at(u64::from(run_start - 1) * ps as u64, &run_buf)?;
+                    crate::storage::write_run(db, u64::from(run_start - 1) * ps as u64, &run_buf, ps)?;
                     run_buf.clear();
                 }
                 if run_buf.is_empty() {
@@ -1136,7 +1118,7 @@ impl Wal {
                 run_next = p + 1;
             }
             if !run_buf.is_empty() {
-                db.write_at(u64::from(run_start - 1) * ps as u64, &run_buf)?;
+                crate::storage::write_run(db, u64::from(run_start - 1) * ps as u64, &run_buf, ps)?;
             }
         }
         if safe == mx && n_page > 0 {

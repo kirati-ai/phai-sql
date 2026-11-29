@@ -47,7 +47,8 @@ pub fn writes() -> u64 {
     WRITES.with(Cell::get)
 }
 
-/// Whether fault injection is armed or has tripped on this thread.
+/// Whether fault injection is armed or has tripped on this thread: then a run of pages is
+/// written a page at a time (`storage::write_run`), so a cut can land inside it.
 pub(crate) fn is_active() -> bool {
     LEFT.with(|l| l.get().is_some()) || CRASHED.with(Cell::get)
 }
