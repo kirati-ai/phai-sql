@@ -371,3 +371,92 @@ fn phpmyadmin_import_and_alter() {
     );
     common::integrity(&dir.join("shop.phdb"));
 }
+
+/// TLS through SChannel: a certificate made here with OpenSSL's command (from PHAI_OPENSSL or
+/// `D:\DesktopServer`), a server that refuses logins outside TLS (MySQL's 3159), the `mysql`
+/// command checking the certificate and the name, TLS 1.2 and 1.3, and PHP's mysqli and PDO
+/// sending and reading back a value of many TLS records.
+#[cfg(windows)]
+#[test]
+fn tls() {
+    let (Some(openssl), Some(bin), Some(php)) = (
+        tool("PHAI_OPENSSL", r"D:\DesktopServer\apache24\bin\openssl.exe"),
+        tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe"),
+        tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe"),
+    ) else {
+        eprintln!("no openssl / mysql / php here: skipped");
+        return;
+    };
+    let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-server-tls", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let certs = dir.join("certs");
+    std::fs::create_dir_all(&certs).unwrap();
+    std::fs::write(certs.join("min.cnf"), "[req]\ndistinguished_name=dn\n[dn]\n").unwrap();
+    let ossl = |args: &[&str]| {
+        let out = Command::new(&openssl).args(args).current_dir(&certs).env("OPENSSL_CONF", certs.join("min.cnf")).output().unwrap();
+        assert!(out.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    ossl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"]);
+    ossl(&["pkcs12", "-export", "-in", "cert.pem", "-inkey", "key.pem", "-out", "server.pfx", "-passout", "pass:test-pfx-123"]);
+    let ca = certs.join("cert.pem");
+
+    set_password(&dir, "phai", "ลับ-123").unwrap();
+    let mut cfg = Config::new(&dir);
+    cfg.addr = "127.0.0.1:0".parse().unwrap();
+    cfg.tls = Some(std::sync::Arc::new(phai_sql::server::tls::Identity::from_pfx_file(&certs.join("server.pfx"), "test-pfx-123").unwrap()));
+    cfg.require_tls = true;
+    assert!(phai_sql::server::tls::Identity::from_pfx_file(&certs.join("server.pfx"), "wrong").is_err());
+    let server = Server::bind(cfg).unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || server.run());
+
+    let run = |extra: &[String], sql: &str| -> Result<String, String> {
+        let out = Command::new(&bin)
+            .args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"])
+            .args(extra)
+            .args(["-e", sql])
+            .output()
+            .unwrap();
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    };
+    let verify = vec!["--ssl-mode=VERIFY_IDENTITY".to_string(), format!("--ssl-ca={}", ca.display())];
+    assert_eq!(run(&verify, "SHOW SESSION STATUS LIKE 'Ssl_version'").unwrap(), "Ssl_version\tTLSv1.3\n");
+    assert_eq!(run(&["--tls-version=TLSv1.2".to_string()], "SHOW SESSION STATUS LIKE 'Ssl_version'; SELECT @@have_ssl, @@require_secure_transport").unwrap(), "Ssl_version\tTLSv1.2\nYES\t1\n");
+    let e = run(&["--ssl-mode=DISABLED".to_string()], "SELECT 1").unwrap_err();
+    assert!(e.contains("ERROR 3159"), "{e}");
+
+    let script = dir.join("t.php");
+    std::fs::write(
+        &script,
+        r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+[$_, $port, $ca] = $argv;
+$m = mysqli_init();
+$m->ssl_set(null, null, $ca, null, null);
+$m->options(MYSQLI_OPT_SSL_VERIFY_SERVER_CERT, true);
+if (!$m->real_connect('127.0.0.1', 'phai', 'ลับ-123', '', (int)$port, null, MYSQLI_CLIENT_SSL)) { echo "connect ", $m->connect_errno, "\n"; exit(1); }
+$m->query("CREATE DATABASE big");
+$m->select_db('big');
+$m->query("CREATE TABLE b(id INT AUTO_INCREMENT PRIMARY KEY, v LONGTEXT)");
+$v = str_repeat("ข้อมูล-", 150000);
+$st = $m->prepare("INSERT INTO b(v) VALUES (?)");
+$st->bind_param('s', $v);
+$st->execute();
+$back = $m->query("SELECT v FROM b WHERE id = " . $m->insert_id)->fetch_row()[0];
+echo "big ", strlen($v), " ", $back === $v ? "same" : "different", "\n";
+$pdo = new PDO("mysql:host=127.0.0.1;port=$port;dbname=big", 'phai', 'ลับ-123', [PDO::MYSQL_ATTR_SSL_CA => $ca, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+echo "pdo ", $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_version'")->fetch(PDO::FETCH_NUM)[1], " ", $pdo->query("SELECT count(*) FROM b")->fetchColumn(), "\n";
+"#,
+    )
+    .unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).arg(&ca).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout, "big 2850000 same\npdo TLSv1.3 1\n");
+    common::integrity(&dir.join("big.phdb"));
+}

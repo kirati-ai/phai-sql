@@ -2686,3 +2686,68 @@ was run under `php -S` on 127.0.0.1:8089 with cookie login to phai-dbserver on p
 - src/server/mysql.rs: DIV, and the database name dropped from names.
 - Checked: the whole suite (38 test binaries) passes; sqllogictest 622 of 622 files, 0 wrong.
   No change to the pager, the WAL or the B-tree writer, so no soak.
+
+## 2026-11-29, day: TLS through SChannel (blueprint stage 5)
+
+### What was done
+
+- `src/server/tls.rs`: the server's side of TLS through Windows' own SChannel (SSPI:
+  AcquireCredentialsHandleW, AcceptSecurityContext, EncryptMessage, DecryptMessage), reached
+  through windows-sys (already a dependency; two more of its features, no download). No TLS code
+  of ours and no TLS crate. Written from Microsoft's SSPI documentation.
+- As MySQL does it: the handshake offers CLIENT_SSL when there is a certificate; a client's
+  SSLRequest (32 bytes with CLIENT_SSL) switches the connection to TLS, and the handshake
+  response (the password with it) comes again inside TLS. `--require-tls` refuses a login outside
+  TLS with MySQL's 3159 (`require_secure_transport`). `@@have_ssl` is YES with a certificate;
+  SHOW STATUS gives `Ssl_version` (TLSv1.2 / TLSv1.3) and `Ssl_cipher` (the suite's IANA name,
+  e.g. TLS_AES_256_GCM_SHA384; MySQL gives OpenSSL's names for TLS 1.2 suites, which differ).
+- phai-dbserver: `--tls-pfx <file.pfx>` (the password from PHAI_TLS_PASSWORD, never the command
+  line) and `--require-tls`. Listening on another address than loopback without --require-tls
+  warns that passwords and data may cross the network unencrypted.
+- **The key, and the owner's word on it (2026-11-29: "Import it")**: SChannel does its work in
+  LSASS and won't use a key that is only in this process's memory (PKCS12_NO_PERSIST_KEY gives
+  SEC_E_NO_CREDENTIALS, with or without CNG). So the PFX's key is imported into the user's CNG key
+  store, and **deleted again right after AcquireCredentialsHandle** (NCryptDeleteKey): SChannel
+  keeps what it needs in the credentials. Checked: `%APPDATA%\Microsoft\Crypto\Keys` held 135
+  files before, while the server ran, and after the tests; nothing goes into a certificate store.
+  If the process were killed between the import and the delete (microseconds), one key file would
+  stay there.
+
+### Tried
+
+- `mysql` 8.0: `--ssl-mode=VERIFY_IDENTITY --ssl-ca=cert.pem` (the certificate and the name
+  127.0.0.1 checked) on TLS 1.3, `--tls-version=TLSv1.2`, `--ssl-mode=DISABLED` refused with 3159.
+- PHP 8.2: mysqli with MYSQLI_OPT_SSL_VERIFY_SERVER_CERT and PDO with MYSQL_ATTR_SSL_CA; a value of
+  2.85 MB (Thai) sent in a prepared statement and read back the same (many TLS records each way).
+
+### Not done yet
+
+- Only on Windows: on unix `--tls-pfx` says so and stops (OpenSSL or rustls there is the owner's
+  call: a crate, a download).
+- No close_notify is sent when the server ends a connection (the client's is understood). TLS
+  renegotiation and TLS 1.3 key updates from the client end the connection with an error.
+- No client certificates (MySQL's X509 / REQUIRE SUBJECT).
+- **A PFX with a non-ASCII password**: openssl.exe on Windows takes `-passout pass:...` in the
+  console's code page, so a Thai password there makes a PFX whose password is something else.
+  Make PFX files with an ASCII password (or from PowerShell's Export-PfxCertificate).
+- `REPEAT()` (MySQL's) is missing; seen while testing, not needed by phpMyAdmin.
+
+### Tests
+
+- tests/server.rs `tls` (Windows): makes a certificate and a PFX with openssl.exe (PHAI_OPENSSL or
+  `D:\DesktopServer\apache24\bin\openssl.exe`; skipped with a note without it), a wrong PFX
+  password refused, then everything under "Tried" above, and integrity_check on the file written.
+
+### Next, in this order
+
+1. **The slow salted hash on disk and caching_sha2_password's full authentication** (now that
+   TLS is there to carry the password): the stored form becomes a salted, slow hash; the fast
+   path only for a user whose password was seen since the server started; outside TLS, full
+   authentication needs the RSA key exchange, or is refused as MySQL refuses it.
+2. **phpMyAdmin's last two pages**: Privileges (a `mysql.user` made from `_phai_users`, read-only)
+   and the int / integer display.
+3. The rest of stage 6 and after: as the morning's section lists (HeidiSQL, DBeaver, phai-data's
+   wire.rs; Thai; the speed of writing measured best of three).
+
+- Checked: the whole suite (38 test binaries, tests/server.rs now 5 tests) passes. Only the
+  server and Cargo.toml changed: no sqllogictest or soak needed for this one.

@@ -193,8 +193,13 @@ compound SELECT, VACUUM ของไฟล์ auto-vacuum/UTF-16/เข้าร
   (ทนไฟดับ), สำเนาเพื่อแชร์ที่ mask ให้แล้ว
 - การเรียงภาษาไทยตามพจนานุกรม `COLLATE THAI` (สระหน้าเรียงตามพยัญชนะที่ตามมา วรรณยุกต์ตัดสิน
   เมื่อเท่ากัน) ใช้ได้ใน query เท่านั้น ไม่เก็บลงตารางหรือ index เพราะ SQLite ไม่รู้จัก
-- เซิร์ฟเวอร์ที่พูดภาษา MySQL (preview, ยังไม่มี TLS): ทดสอบกับ MySQL 8.0 `mysql`,
-  `mysqldump` (dump แล้วโหลดกลับได้ฐานข้อมูลเหมือนเดิม) และ PHP 8.2 mysqli / PDO
+- เซิร์ฟเวอร์ที่พูดภาษา MySQL (preview): ทดสอบกับ MySQL 8.0 `mysql`,
+  `mysqldump` (dump แล้วโหลดกลับได้ฐานข้อมูลเหมือนเดิม), PHP 8.2 mysqli / PDO และ
+  phpMyAdmin 5.2.3 (login, สร้างตาราง, เพิ่ม / แก้ / ลบแถว, ค้นหา, export แล้ว import กลับ
+  ได้ฐานข้อมูลเหมือนเดิม; ยกเว้นหน้า Privileges และ Advisor ที่ยังใช้ไม่ได้)
+- TLS 1.2 / 1.3 ของ Windows เอง (SChannel) ไม่ใช่โค้ด TLS ของเรา: ทดสอบกับ `mysql
+  --ssl-mode=VERIFY_IDENTITY` และ mysqli / PDO ที่ตรวจใบรับรอง (Windows เท่านั้น;
+  ใบรับรองเป็นไฟล์ PFX ที่ผู้ใช้ให้มา)
 
 ## วิธีวัดซ้ำ
 

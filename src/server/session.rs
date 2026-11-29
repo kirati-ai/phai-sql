@@ -26,7 +26,69 @@ const COM_STMT_RESET: u8 = 0x1a;
 const COM_SET_OPTION: u8 = 0x1b;
 const COM_RESET_CONNECTION: u8 = 0x1f;
 
-type C = Conn<TcpStream>;
+type C = Conn<Stream>;
+
+/// The connection: plain TCP, or inside TLS after the client's SSLRequest.
+pub(crate) enum Stream {
+    Plain(TcpStream),
+    #[cfg(windows)]
+    Tls(Box<super::tls::TlsStream<TcpStream>>),
+    /// Only while the one becomes the other.
+    Gone,
+}
+
+impl Stream {
+    fn tcp(&self) -> io::Result<&TcpStream> {
+        match self {
+            Stream::Plain(s) => Ok(s),
+            #[cfg(windows)]
+            Stream::Tls(t) => Ok(t.get_ref()),
+            Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
+        }
+    }
+}
+
+impl io::Read for Stream {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Stream::Plain(s) => s.read(b),
+            #[cfg(windows)]
+            Stream::Tls(t) => t.read(b),
+            Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
+        }
+    }
+}
+
+impl io::Write for Stream {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        match self {
+            Stream::Plain(s) => s.write(b),
+            #[cfg(windows)]
+            Stream::Tls(t) => t.write(b),
+            Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Stream::Plain(s) => s.flush(),
+            #[cfg(windows)]
+            Stream::Tls(t) => t.flush(),
+            Stream::Gone => Ok(()),
+        }
+    }
+}
+
+/// Whether a certificate is there to offer.
+fn tls_offered(cfg: &Config) -> bool {
+    #[cfg(windows)]
+    return cfg.tls.is_some();
+    #[cfg(not(windows))]
+    return {
+        let _ = cfg;
+        false
+    };
+}
 
 /// What a statement failed with, as MySQL reports it.
 struct MyErr {
@@ -127,17 +189,39 @@ struct Session<'a> {
     scratch: Option<Database>,
     /// User variables (`SET @x = ...`), as mysqldump saves and restores settings with them.
     uvars: HashMap<String, Value>,
+    /// Inside TLS: its version and cipher suite (Ssl_version, Ssl_cipher).
+    tls: Option<(String, String)>,
 }
 
 pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(cfg.login_timeout))?;
     stream.set_write_timeout(Some(std::time::Duration::from_secs(60)))?;
-    let mut c = Conn::new(stream);
+    let mut c = Conn::new(Stream::Plain(stream));
     let scramble = auth::scramble().map_err(|e| io::Error::other(e.to_string()))?;
-    c.write(&handshake(id, &scramble))?;
+    let offered = if tls_offered(cfg) { SERVER_CAPS | CLIENT_SSL } else { SERVER_CAPS };
+    c.write(&handshake(id, &scramble, offered))?;
     c.flush()?;
-    let resp = c.read()?;
+    let mut resp = c.read()?;
+    let mut tls: Option<(String, String)> = None;
+    if resp.len() >= 4 && u32::from_le_bytes([resp[0], resp[1], resp[2], resp[3]]) & CLIENT_SSL != 0 {
+        // The SSLRequest: TLS from here on, then the handshake response again inside it.
+        #[cfg(windows)]
+        if let Some(id) = &cfg.tls {
+            let Stream::Plain(tcp) = std::mem::replace(&mut c.io, Stream::Gone) else { unreachable!("plain until now") };
+            let t = super::tls::accept(id, tcp)?;
+            tls = Some(t.cipher());
+            c.io = Stream::Tls(Box::new(t));
+            resp = c.read()?;
+        }
+        if tls.is_none() {
+            c.write(&err_packet(1105, "HY000", "TLS was asked for, but this server has no certificate"))?;
+            return c.flush();
+        }
+    } else if cfg.require_tls {
+        c.write(&err_packet(3159, "HY000", "Connections using insecure transport are prohibited while --require_secure_transport=ON."))?;
+        return c.flush();
+    }
     let mut r = Reader::new(&resp);
     let caps = r.u32()?;
     if caps & CLIENT_PROTOCOL_41 == 0 {
@@ -184,7 +268,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         // caching_sha2_password's "fast authentication succeeded".
         c.write(&[0x01, 0x03])?;
     }
-    let mut s = Session { cfg, id, user, role, caps: caps & SERVER_CAPS, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new() };
+    let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new() };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -194,7 +278,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
     c.write(&ok_packet(0, 0, s.status(false), 0, false))?;
     c.flush()?;
     c.max = MAX_PACKET;
-    c.io.set_read_timeout(Some(cfg.idle_timeout))?;
+    c.io.tcp()?.set_read_timeout(Some(cfg.idle_timeout))?;
     loop {
         let p = match c.read() {
             Ok(p) => p,
@@ -287,17 +371,17 @@ fn io_err(e: io::Error) -> MyErr {
     MyErr::new(0, "", e.to_string())
 }
 
-fn handshake(id: u32, scramble: &[u8; 20]) -> Vec<u8> {
+fn handshake(id: u32, scramble: &[u8; 20], caps: u32) -> Vec<u8> {
     let mut p = vec![10];
     p.extend_from_slice(VERSION.as_bytes());
     p.push(0);
     p.extend_from_slice(&id.to_le_bytes());
     p.extend_from_slice(&scramble[..8]);
     p.push(0);
-    p.extend_from_slice(&(SERVER_CAPS as u16).to_le_bytes());
+    p.extend_from_slice(&(caps as u16).to_le_bytes());
     p.push(UTF8MB4_BIN as u8);
     p.extend_from_slice(&STATUS_AUTOCOMMIT.to_le_bytes());
-    p.extend_from_slice(&((SERVER_CAPS >> 16) as u16).to_le_bytes());
+    p.extend_from_slice(&((caps >> 16) as u16).to_le_bytes());
     p.push(21);
     p.extend_from_slice(&[0; 10]);
     p.extend_from_slice(&scramble[8..]);
@@ -369,7 +453,8 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         // LOAD DATA LOCAL INFILE is refused.
         ("local_infile", i(0)),
         ("foreign_key_checks", i(1)),
-        ("have_ssl", t("DISABLED")),
+        ("have_ssl", t(if tls_offered(s.cfg) { "YES" } else { "DISABLED" })),
+        ("require_secure_transport", i(i64::from(s.cfg.require_tls))),
         ("hostname", t("localhost")),
         ("init_connect", t("")),
         ("interactive_timeout", i(28800)),
@@ -1158,6 +1243,8 @@ impl Session<'_> {
                     ("Max_used_connections", n(get(&MAX_OPEN))),
                     ("Questions", n(get(&QUESTIONS))),
                     ("Queries", n(get(&QUESTIONS))),
+                    ("Ssl_cipher", self.tls.as_ref().map_or(String::new(), |t| t.1.clone())),
+                    ("Ssl_version", self.tls.as_ref().map_or(String::new(), |t| t.0.clone())),
                     ("Threads_connected", n(get(&OPEN))),
                     ("Threads_created", n(get(&CONNECTIONS))),
                     ("Threads_running", n(1)),

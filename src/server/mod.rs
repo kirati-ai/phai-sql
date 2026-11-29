@@ -18,6 +18,8 @@
 
 mod alter;
 mod auth;
+#[cfg(windows)]
+pub mod tls;
 mod groupby;
 mod infoschema;
 mod showcreate;
@@ -79,6 +81,11 @@ pub struct Config {
     pub idle_timeout: Duration,
     /// Each statement and each error written to stderr (`--log`), to see what a client asks.
     pub log: bool,
+    /// The certificate offered for TLS (Windows' SChannel); without one, no TLS is offered.
+    #[cfg(windows)]
+    pub tls: Option<Arc<tls::Identity>>,
+    /// A login not inside TLS is refused (MySQL's require_secure_transport).
+    pub require_tls: bool,
 }
 
 impl Config {
@@ -90,6 +97,9 @@ impl Config {
             login_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(8 * 3600),
             log: false,
+            #[cfg(windows)]
+            tls: None,
+            require_tls: false,
         }
     }
 }

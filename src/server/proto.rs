@@ -13,6 +13,7 @@ pub(crate) const CLIENT_FOUND_ROWS: u32 = 2;
 pub(crate) const CLIENT_LONG_FLAG: u32 = 4;
 pub(crate) const CLIENT_CONNECT_WITH_DB: u32 = 8;
 pub(crate) const CLIENT_PROTOCOL_41: u32 = 0x200;
+pub(crate) const CLIENT_SSL: u32 = 0x800;
 pub(crate) const CLIENT_TRANSACTIONS: u32 = 0x2000;
 pub(crate) const CLIENT_SECURE_CONNECTION: u32 = 0x8000;
 pub(crate) const CLIENT_MULTI_STATEMENTS: u32 = 0x1_0000;
@@ -23,7 +24,7 @@ pub(crate) const CLIENT_CONNECT_ATTRS: u32 = 0x10_0000;
 pub(crate) const CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA: u32 = 0x20_0000;
 pub(crate) const CLIENT_DEPRECATE_EOF: u32 = 0x100_0000;
 
-/// What this server offers. (No CLIENT_SSL until TLS is written; no LOCAL INFILE.)
+/// What this server offers (and CLIENT_SSL when it has a certificate; no LOCAL INFILE).
 pub(crate) const SERVER_CAPS: u32 = CLIENT_LONG_PASSWORD
     | CLIENT_FOUND_ROWS
     | CLIENT_LONG_FLAG

@@ -2,13 +2,15 @@
 //!
 //! ```text
 //! phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64] [--log]
+//!     [--tls-pfx <file.pfx>] [--require-tls]
+//!     (TLS through Windows' SChannel; the PFX's password from PHAI_TLS_PASSWORD)
 //! phai-dbserver <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
 //! phai-dbserver <folder> --set-password <user> [--role owner|ai|guest]
 //!     (the password from PHAI_PASSWORD, or the first line of stdin)
 //! ```
 //!
-//! It listens on 127.0.0.1 unless told otherwise. There is no TLS yet: keep it on this computer,
-//! or reach it over a VPN, never from the internet.
+//! It listens on 127.0.0.1 unless told otherwise. Without --tls-pfx there is no TLS: keep it on
+//! this computer, or reach it over a VPN.
 
 use std::io::BufRead;
 
@@ -63,9 +65,36 @@ fn main() {
             eprintln!("--listen {a}: {e}");
             std::process::exit(2);
         });
-        if !cfg.addr.ip().is_loopback() {
-            eprintln!("warning: listening on {} lets other computers in, and there is no TLS yet: use a VPN", cfg.addr);
+    }
+    if let Some(pfx) = flag("--tls-pfx") {
+        #[cfg(windows)]
+        {
+            let pw = std::env::var("PHAI_TLS_PASSWORD").unwrap_or_default();
+            match phai_sql::server::tls::Identity::from_pfx_file(std::path::Path::new(&pfx), &pw) {
+                Ok(id) => cfg.tls = Some(std::sync::Arc::new(id)),
+                Err(e) => {
+                    eprintln!("--tls-pfx {pfx}: {e}");
+                    std::process::exit(2);
+                }
+            }
         }
+        #[cfg(not(windows))]
+        {
+            eprintln!("--tls-pfx {pfx}: TLS is only written for Windows (SChannel) so far");
+            std::process::exit(2);
+        }
+    }
+    cfg.require_tls = args.iter().any(|a| a == "--require-tls");
+    #[cfg(windows)]
+    let has_tls = cfg.tls.is_some();
+    #[cfg(not(windows))]
+    let has_tls = false;
+    if cfg.require_tls && !has_tls {
+        eprintln!("--require-tls needs --tls-pfx");
+        std::process::exit(2);
+    }
+    if !cfg.addr.ip().is_loopback() && !cfg.require_tls {
+        eprintln!("warning: listening on {} lets other computers in; without --require-tls their passwords and data may cross the network unencrypted", cfg.addr);
     }
     cfg.log = args.iter().any(|a| a == "--log");
     if let Some(n) = flag("--max-connections").and_then(|n| n.parse().ok()) {
