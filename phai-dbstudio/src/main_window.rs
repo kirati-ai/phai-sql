@@ -98,6 +98,8 @@ pub struct MainWindow {
     filling: bool,
     /// The field's distinct values (the Values grid pages them).
     values_total: usize,
+    /// The SQL boxes' words by (connection, database), read once (`words_for`).
+    words: Vec<((usize, String), crate::sql_words::Words)>,
 }
 
 impl MainWindow {
@@ -120,6 +122,8 @@ impl MainWindow {
     /// The explorer made again from `connections`, drawn once when it is all there; `select`
     /// chosen again when it is still there.
     fn fill(&mut self, ui: &MainWindowUi, select: Option<&Item>) {
+        // Tables may have come or gone: the SQL boxes' words are read again when next wanted.
+        self.words.clear();
         ui.explorer.suspend_layout();
         ui.explorer.nodes_clear();
         self.nodes.clear();
@@ -317,6 +321,7 @@ impl MainWindow {
             .collect();
         ui.db_tables.fill(&rows);
         ui.details_info.set_text(&tf("{0} table(s)", &[&tables.len()]));
+        self.words_for(i, db).give(ui.db_sql.hwnd());
         self.show_users(ui, i);
         self.show_encryption(ui, i);
         ui.show_tabs_detail_tabs(false);
@@ -455,6 +460,7 @@ impl MainWindow {
         // A file has one database (SQLite's "main"): the table alone names it.
         let named = if c.kind == Kind::Sqlite { table.clone() } else { format!("{db}.{table}") };
         ui.sql_title.set_text(&tf("Run SQL query/queries on {0} {1}:", &[&kind, &named]));
+        self.words_for(i, &db).give(ui.sql.hwnd());
         ui.sql_fields.items_clear();
         for col in &def.columns {
             ui.sql_fields.items_add(&col.name);
@@ -713,6 +719,17 @@ impl MainWindow {
                 false
             }
         }
+    }
+
+    /// The words the SQL boxes offer for database `db` of connection `i` - read once, kept until
+    /// the explorer is read again (a change, Refresh).
+    fn words_for(&mut self, i: usize, db: &str) -> crate::sql_words::Words {
+        if let Some((_, w)) = self.words.iter().find(|(k, _)| k.0 == i && k.1 == db) {
+            return w.clone();
+        }
+        let w = crate::sql_words::Words::of(&self.connections[i], db);
+        self.words.push(((i, db.to_string()), w.clone()));
+        w
     }
 
     /// The SQL tab's table as a statement names it, and its fields quoted - all of them, or only

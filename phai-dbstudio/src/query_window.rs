@@ -79,6 +79,8 @@ impl QueryWindow {
 impl QueryWindowEvents for QueryWindow {
     fn loaded(&mut self, ui: &QueryWindowUi) {
         ui.sql.set_text(&self.initial.replace("\r\n", "\n").replace('\n', "\r\n"));
+        // The database's tables and columns offered as words are typed.
+        crate::sql_words::Words::of(&self.conn, &self.database).give(ui.sql.hwnd());
         self.say_title(ui);
         ui.status.set_part_text(1, &self.place());
     }

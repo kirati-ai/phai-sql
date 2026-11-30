@@ -3700,3 +3700,58 @@ name back and both buttons greyed.
   it closes; print preview takes the same (`hold_owner`). The ask box and wait_for already
   enabled the owner first. Phai Studio after e702108; its test
   `a_modal_windows_owner_is_enabled_before_it_is_hidden` fails without the change.
+
+## 2026-11-30: as SSMS (1): the SQL boxes are a code editor - colours, line numbers, completion
+
+The owner, after the comparison with SQL Server Management Studio: make it all as SSMS. Item 1 of
+the list (the order in "Next, as SSMS" below).
+
+### What it does
+
+The table's and the database's SQL tabs and the Query window are Phai Studio's code editor now
+(phai-editor, the one Studio edits code in): SQL keywords, types and functions in their colours,
+'strings', "names" / `names` / [names], `--` and `/* */` comments; line numbers; Ctrl+/ comments
+lines with `--`. Completion as SSMS's IntelliSense: a word begun opens a list of SQL's keywords
+and functions, the database's tables and views and their columns; after `table.` that table's
+columns (its name in any case, quoted or not). Ctrl+Space opens it too.
+
+### How (Phai Studio d2711b3)
+
+- phai-form: a textarea's `language` (`text`, `sql`, `rust`, `css`, `toml`). A code language makes
+  the generated code create phai-editor's editor in its place - still a `TextBox`, because the
+  editor now answers what a Windows edit box answers (WM_GETTEXT / SETTEXT with CR LF,
+  EM_GETSEL / SETSEL / REPLACESEL in UTF-16 places, EM_UNDO / CANUNDO, EM_SCROLLCARET), so the
+  program's code, `win::text_of` and the tests' WM_SETTEXT / EM_SETSEL work as before. Framed as a
+  text box. Studio (saving the form, or `--gen`) names `phai-editor` in the project's Cargo.toml.
+- phai-editor: `Language::Sql`; `set_words`, `set_members` (completion with no language server);
+  `set_language`, `set_framed`.
+- dbstudio: `sql_words.rs` - a database's words (keywords, functions, tables, views, columns; at
+  most 300 tables' columns read), kept per connection and database until the explorer is read
+  again; given to the three boxes.
+
+### Not done
+
+- Aliases: after `c.` (FROM customer AS c) no columns - only a table's own name is known.
+- The read-only SQL boxes (Structure's "The SQL it runs", the field page's) stay plain: the editor
+  has no read-only mode yet.
+- The web version of a form keeps a plain textarea for `language`.
+
+### Tests
+
+phai-editor: SQL tokens (`sql_keywords_names_strings_and_comments`), the edit-box messages
+(`it_answers_as_an_edit_box`), its own words and a table's columns after `table.`
+(`its_own_words_and_a_tables_columns`). phai-form: `a_textarea_with_a_language_is_a_code_editor`.
+Studio: `a_library_is_named_once`. dbstudio: `sql_words::a_databases_tables_and_columns`; the SQL
+tab's window test now runs on the editor (templates, `<<` at the caret, a double-click, Format,
+Go) and passes unchanged.
+
+### Next, as SSMS (the owner's word: all of it)
+
+2. Results: several result sets, a Messages tab, results as text.
+3. The execution plan (EXPLAIN QUERY PLAN).
+4. Query history.
+5. The explorer: indexes and triggers; Script as CREATE / DROP / SELECT / INSERT.
+6. A database diagram (tables and their foreign keys).
+7. Backup and restore.
+What SSMS has that this engine has no part of (SQL Server Agent, replication, Always On, Profiler)
+is not on the list.

@@ -65,6 +65,7 @@ id = "sql"
 bounds = [0, 0, 900, 218]
 anchor = "all"
 font_family = "Consolas"
+language = "sql"
 
 [[control]]
 kind = "grid"

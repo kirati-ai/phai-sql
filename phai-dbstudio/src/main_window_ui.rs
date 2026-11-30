@@ -1159,7 +1159,7 @@ impl MainWindowUi {
         let _ = win::set_own_style(sql_title, "font-weight: bold");
         win::show(sql_title, false);
         layout.add(sql_title, Item { bounds: Rect::new(284, 74, 540, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
-        let sql = win::textarea_with(hwnd, "", CONTROL_SQL, font, true, "vertical");
+        let sql = { let e = phai_editor::view::create(hwnd, CONTROL_SQL, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(sql, "", "sql");
         let _ = win::set_own_style(sql, "font-family: Consolas");
         win::show(sql, false);
@@ -1389,7 +1389,7 @@ impl MainWindowUi {
         phai_ui::props::alternate_row_color(db_tables, "#fdf6f6");
         phai_ui::props::header_back_color(db_tables, "#fbeeee");
         layout.add(db_tables, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
-        let db_sql = win::textarea_with(hwnd, "", CONTROL_DB_SQL, font, true, "vertical");
+        let db_sql = { let e = phai_editor::view::create(hwnd, CONTROL_DB_SQL, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(db_sql, "", "db_sql");
         let _ = win::set_own_style(db_sql, "font-family: Consolas");
         win::show(db_sql, false);

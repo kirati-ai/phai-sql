@@ -217,7 +217,7 @@ impl QueryWindowUi {
         let halves = phai_ui::split::split(hwnd, CONTROL_HALVES, false, 220);
         win::set_css(halves, "", "halves");
         layout.add(halves, Item { bounds: Rect::new(0, 0, 900, 540), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let sql = win::textarea_with(hwnd, "", CONTROL_SQL, font, true, "vertical");
+        let sql = { let e = phai_editor::view::create(hwnd, CONTROL_SQL, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(sql, "", "sql");
         let _ = win::set_own_style(sql, "font-family: Consolas");
         layout.add(sql, Item { bounds: Rect::new(0, 0, 900, 218), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });

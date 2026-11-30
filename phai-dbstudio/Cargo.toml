@@ -16,6 +16,7 @@ icon = "phai-dbstudio.ico"
 [workspace]
 
 [dependencies]
+phai-editor = { path = "D:/Project.NET/phai-studio/crates/phai-editor" }
 phai-ui = { path = "D:/Project.NET/phai-studio/crates/phai-ui" }
 # Servers (MySQL / MariaDB, PostgreSQL) as Phai Studio's Server Explorer talks to them.
 phai-data = { path = "D:/Project.NET/phai-studio/crates/phai-data" }

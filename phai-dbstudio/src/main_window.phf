@@ -479,6 +479,7 @@ id = "sql"
 bounds = [284, 98, 540, 150]
 anchor = "left top right"
 font_family = "Consolas"
+language = "sql"
 page = 2
 
 [[control]]
@@ -945,6 +946,7 @@ id = "db_sql"
 bounds = [284, 72, 716, 140]
 anchor = "left top right"
 font_family = "Consolas"
+language = "sql"
 page = 1
 page_of = "db_tabs"
 
