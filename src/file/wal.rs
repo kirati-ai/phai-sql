@@ -207,6 +207,9 @@ pub(crate) struct Wal {
     /// Frames this write transaction spilled into the WAL before its commit, none marked as the
     /// commit: no reader or recovery takes them, and this connection reads its pages there.
     pending: Option<Pending>,
+    /// The -shm's header and read marks as memory (Windows), made once the file holds them.
+    #[cfg(windows)]
+    head_map: std::cell::RefCell<Option<crate::storage::MappedHead>>,
     /// Reused staging buffer for assembling WAL frames across commits/spills.
     write_buf: Vec<u8>,
     /// Salts and highest frame number already flushed by this connection (`sync()`), so an
@@ -278,6 +281,8 @@ impl Wal {
             scanned: None,
             frame_pages: Vec::new(),
             pending: None,
+            #[cfg(windows)]
+            head_map: std::cell::RefCell::new(None),
             write_buf: Vec::new(),
             synced_salts: [0; 8],
             synced_upto: 0,
@@ -349,8 +354,33 @@ impl Wal {
     /// The -shm's first bytes (headers, nBackfill, read marks), and whether the index is built.
     fn shm_head(&self) -> Result<([u8; SHM_DATA], bool)> {
         let mut b = [0u8; SHM_DATA];
-        let built = self.shm.len()? >= SHM_HEADER && self.shm.read_at(0, &mut b).is_ok() && b[..48] == b[48..96] && index_header_ok(&b[..48]);
+        let read = self.read_shm_data(&mut b);
+        let built = read && b[..48] == b[48..96] && index_header_ok(&b[..48]);
         Ok((b, built))
+    }
+
+    /// The -shm's first SHM_DATA bytes (the header twice, the backfill count, the read marks),
+    /// false if the file doesn't hold its whole header (SHM_HEADER bytes) yet. From the memory
+    /// view on Windows (made the first time the file is long enough), else read from the file in
+    /// one call: a file shorter than the header fails the read, so its length isn't asked.
+    fn read_shm_data(&self, out: &mut [u8; SHM_DATA]) -> bool {
+        #[cfg(windows)]
+        {
+            let mut m = self.head_map.borrow_mut();
+            if m.is_none() {
+                *m = self.shm.map_head(SHM_HEADER as usize);
+            }
+            if let Some(v) = m.as_ref() {
+                v.copy_to(out);
+                return true;
+            }
+        }
+        let mut whole = [0u8; SHM_HEADER as usize];
+        if self.shm.read_at(0, &mut whole).is_err() {
+            return false;
+        }
+        out.copy_from_slice(&whole[..SHM_DATA]);
+        true
     }
 
     fn check_page_size(&self, h: &[u8]) -> Result<()> {
@@ -410,7 +440,7 @@ impl Wal {
         };
         // Nothing moved between the look and the lock?
         let mut c = [0u8; SHM_DATA];
-        let same = self.shm.read_at(0, &mut c).is_ok() && c[..48] == h && (slot == 0 || le(&c, 100 + 4 * slot) == mark);
+        let same = self.read_shm_data(&mut c) && c[..48] == h && (slot == 0 || le(&c, 100 + 4 * slot) == mark);
         if !same {
             self.shm.unlock_bytes(read_lock(slot), 1);
             return Ok(false);
@@ -1208,6 +1238,9 @@ impl Drop for Wal {
     fn drop(&mut self) {
         self.writing = false;
         self.end_read();
+        // The view goes before the DMS lock: once that is gone, another program may cut the -shm.
+        #[cfg(windows)]
+        self.head_map.borrow_mut().take();
         self.shm.unlock_bytes(DMS_LOCK, 1);
     }
 }

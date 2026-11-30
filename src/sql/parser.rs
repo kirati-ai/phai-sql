@@ -1597,7 +1597,7 @@ pub fn parse_view(sql: &str) -> Result<(Vec<String>, Select)> {
     Ok((cols, sel))
 }
 
-fn number(text: &str) -> Result<Value> {
+pub(crate) fn number(text: &str) -> Result<Value> {
     if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         if hex.is_empty() || hex.len() > 16 {
             return Err(Error::Sql(format!("hex literal too big: {text}")));

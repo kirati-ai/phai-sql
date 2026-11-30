@@ -2569,6 +2569,13 @@ impl<'d> Runner<'d> {
                 None
             })
             .collect();
+        // GROUP BY of plain columns only: each row's key hashed and compared where it is in the
+        // row, copied only for a new group (no slots, no program run per row).
+        let plain_group_cols: Option<Vec<usize>> = if use_hash_groups {
+            c.group.iter().map(|e| if let CE::Col { depth: 0, idx } = e { Some(*idx) } else { None }).collect()
+        } else {
+            None
+        };
         // With no GROUP BY there is one group: kept here, not looked up in the map every row.
         let mut single: Option<Group> = None;
         if pre_ok && groups.is_empty() {
@@ -2576,6 +2583,17 @@ impl<'d> Runner<'d> {
                 let env = Env { row: r, aggs: &[], outer, params };
                 let g: &mut Group = if c.group.is_empty() {
                     single.get_or_insert_with(|| new_group(r.to_vec()))
+                } else if let Some(cols) = &plain_group_cols {
+                    let mut h = 0xcbf2_9ce4_8422_2325u64;
+                    for (j, &ci) in cols.iter().enumerate() {
+                        h = hash_sql_val(h, &r[ci], c.group_colls[j]);
+                    }
+                    hash_groups.get_or_insert_by(
+                        h,
+                        |existing| cols.iter().enumerate().all(|(j, &ci)| compare(&existing[j], &r[ci], c.group_colls[j]) == Ordering::Equal),
+                        || cols.iter().map(|&ci| r[ci].clone()).collect(),
+                        || new_group(if c.needs_rep { r.to_vec() } else { Vec::new() }),
+                    )
                 } else if use_hash_groups {
                     if let Some((ref prog, ref mut slots, ref cols_used)) = group_vm {
                         for &ci in cols_used {
@@ -3759,7 +3777,7 @@ impl<'a> LikeShape<'a> {
             LikeShape::Exact(p) => func::eq_ci_bytes(p, s),
             LikeShape::Prefix(p) => s.len() >= p.len() && func::eq_ci_bytes(&s[..p.len()], p),
             LikeShape::Suffix(p) => s.len() >= p.len() && func::eq_ci_bytes(&s[s.len() - p.len()..], p),
-            LikeShape::Contains(p) => s.windows(p.len()).any(|w| func::eq_ci_bytes(w, p)),
+            LikeShape::Contains(p) => func::contains_ci(s, p),
         }
     }
 }

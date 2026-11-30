@@ -1,12 +1,13 @@
 <?php
 // The same work through PHP mysqli against a MySQL-speaking server: phai-sql-server or MySQL.
 // php bench.php <port> <user> <password> [rows]   Prints one line per task, the best of 3 rounds.
+// BENCH_HOST=localhost reaches the server by its unix socket (a MariaDB with skip-networking).
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 [$_, $port, $user, $pass] = $argv;
 $rows = (int)($argv[4] ?? 100000);
 $best = [];
 for ($round = 0; $round < 3; $round++) {
-    $m = new mysqli('127.0.0.1', $user, $pass, '', (int)$port);
+    $m = new mysqli(getenv('BENCH_HOST') ?: '127.0.0.1', $user, $pass, '', (int)$port);
     // A new database each round (phai-sql-server has no DROP DATABASE yet).
     $db = 'bench_' . getmypid() . '_' . $round;
     $m->query("CREATE DATABASE $db");
