@@ -4012,7 +4012,7 @@ Server ahead of MySQL everywhere but id lookups (even).
 
 ### Found, not done
 
-- **Point lookups in WAL mode, embedded: SQLite is 2.9x faster** (20,000 lookups by id: 0.119 s
+- **(Fixed the same afternoon: see "speed after review step 1" below.)** **Point lookups in WAL mode, embedded: SQLite is 2.9x faster** (20,000 lookups by id: 0.119 s
   against 0.340 s; about 6 against 17 microseconds each; by index 1.15x). In rollback mode phai-sql
   is ahead (0.847 against 1.297 s), so the cost is in starting a WAL read per statement
   (wal_begin_read / the wal-index), not in the B-tree. The next speed item.
@@ -4345,3 +4345,56 @@ tests ok (the SQL tab's scenario checks `SEARCH customer USING INTEGER PRIMARY K
 a DELETE refused with "SELECT only"); clippy clean. No soak: wal.rs, pager.rs and the B-tree writer
 are untouched. dbstudio never named the server `phai-dbserver`; only examples/bench_same_work.rs's
 comments and old HANDOFF sections still do.
+
+## 2026-11-30, afternoon: speed after review step 1 (3da6f2c, merged in 0a5514a)
+
+Written late (the work was merged without its section). Four items, each measured before it was
+changed; examples/bench_lookup.rs measures the first two.
+
+### Point lookups in WAL mode (were 2.9x SQLite's time)
+
+Timers put in for the measurement (taken out again) showed the lookup itself at 2.2 us against
+SQLite's 3.1; all of the gap was starting a read for each statement, 44 us against SQLite's ~9:
+`shm_head` 8.5 us (it asked the -shm for its length, metadata() on Windows, before reading it),
+the read lock 1.8, the second read of the header to check it 2.4, the unlock 1.5.
+- `shm_head` / `read_shm_data` (src/file/wal.rs): the -shm's header and read marks are read from a
+  read-only memory view on Windows (src/storage.rs `MappedHead`: CreateFileMappingW /
+  MapViewOfFile, made the first time the file holds its header, dropped before the DMS lock), as
+  SQLite's os_win.c maps its wal-index; elsewhere one read of the whole header, a short file failing
+  the read instead of its length being asked. Coherent with the WriteFile calls that change it, as
+  SQLite's own mixing relies on; the -shm is never cut while a connection with a view holds DMS.
+- `FileStorage::len` seeks to the end instead of metadata() (one light call; nothing here relies
+  on the file position: every read and write gives its offset).
+- Result (a busy machine, compare within a run): 4.2 us a lookup against SQLite's 4.4-7.7.
+  Starting a read costs ~2.3 us now. Linux still reads the header with a call (group A item 4).
+
+### INSERTs of written-out values (were 4.2x SQLite's time)
+
+PHP without prepare and dump imports send each row as its own SQL text. Measured: parsing alone was
+11.7 us a statement (tokenize 4, parse 7.7), keeping it in the parse cache 1.8, plan and run 6.4.
+- `literal_insert` (src/sql/dml.rs): a one-row INSERT of values and no parameters gets the kept plan
+  of its shape (table, columns, OR mode, number of values), the values passed as its parameters.
+- `mask_values` + `Database::literal_shapes`: the text with each value masked (`?`) maps to that
+  shape once learned, so the next statement of the same shape takes its values from the text with
+  no parsing. It is learned from the parser the first time only when the values taken from the text
+  are exactly the statement's (`same_values`: same types too); anything unusual (comments,
+  parameters, hex numbers, a `;` before the end, `+5`, an expression) goes the usual way. The
+  scanner follows the lexer and parser exactly: quotes and doubled quotes, x'..' blobs, numbers by
+  `parser::number`, NULL, a minus after `(` or `,` folded as the kept plan folds it, and
+  -9223372036854775808 an integer as `parser::unary` makes it (found by the random test).
+- Result: 100,000 such INSERTs in one transaction 0.32-0.38 s against SQLite's 0.58-0.67 (were
+  4.2x slower).
+
+### Smaller ones
+
+- Hash GROUP BY of plain columns: the key hashed and compared where it is in the row, copied only
+  for a new group (no slots, no flat program per row).
+- LIKE '%x%': `func::contains_ci` looks for the needle's first byte (either case) and compares only
+  there, in func::like and the raw LIKE.
+
+### Tests
+
+tests/literal_inserts.rs (every kind of value, one shape with other types and constraint errors,
+texts that must go the usual way, shapes across ALTER/DROP/CREATE TRIGGER, 3,000 random values of
+every form in one shape); the whole suite (42 test binaries), sqllogictest 622/622, the 10-minute
+soak (wal.rs changed): ok.
