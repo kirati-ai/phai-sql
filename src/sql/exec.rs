@@ -4178,10 +4178,10 @@ enum FastRowidPred {
     ModEq { div: i64, rem: i64, eq: bool },
 }
 
-/// Evaluates an UPDATE's WHERE and SET expressions directly on a table's B-tree rows in one pass
-/// (no intermediate `RowList`), reusing a single flat register file across all rows.
-pub(crate) struct DirectEval<'d> {
-    runner: Runner<'d>,
+/// Evaluates an UPDATE or DELETE's WHERE (and, for UPDATE, SET expressions) directly on a table's
+/// B-tree rows in one pass (no intermediate `RowList`), reusing a single flat register file across
+/// all rows and across repeated executions of the same statement.
+pub(crate) struct DirectEval {
     plan: Rc<SelPlan>,
     slots: Vec<Value>,
     row_width: usize,
@@ -4197,8 +4197,8 @@ pub(crate) struct DirectEval<'d> {
     enc: crate::file::header::TextEncoding,
 }
 
-impl<'d> DirectEval<'d> {
-    pub(crate) fn try_new(db: &'d Database, plan: Rc<SelPlan>, extra_read: &[bool], params: &[Value]) -> Option<(DirectKind, DirectEval<'d>)> {
+impl DirectEval {
+    pub(crate) fn try_new(db: &Database, plan: Rc<SelPlan>, extra_read: &[bool], params: &[Value]) -> Option<(DirectKind, DirectEval)> {
         if plan.cores.len() != 1 || !plan.sort.is_empty() || plan.limit.is_some() || plan.offset.is_some() {
             return None;
         }
@@ -4272,30 +4272,57 @@ impl<'d> DirectEval<'d> {
             FastRowidPred::None
         };
         let enc = db.cached_header().text_encoding;
-        let runner = Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) };
-        Some((kind, DirectEval { runner, plan, slots, row_width, nparams, filter_prog, set_prog, rowid_pred, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
+        Some((kind, DirectEval { plan, slots, row_width, nparams, filter_prog, set_prog, rowid_pred, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
     }
 
-    pub(crate) fn pre_ok(&self, params: &[Value]) -> Result<bool> {
-        let _ = self.nparams;
+    #[inline]
+    pub(crate) fn bind_params(&mut self, params: &[Value]) {
+        for k in 0..self.nparams {
+            match params.get(k) {
+                Some(v) => copy_slot_val(&mut self.slots[self.row_width + k], v),
+                None => self.slots[self.row_width + k] = Value::Null,
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn cols(&self, ncols: usize) -> &[Value] {
+        &self.slots[1..1 + ncols]
+    }
+
+    pub(crate) fn pre_ok(&self, db: &Database, params: &[Value]) -> Result<bool> {
         let c = &self.plan.cores[0].1;
         if c.pre.is_empty() {
             return Ok(true);
         }
+        let runner = Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) };
         let env = Env { row: &self.slots[..self.row_width], aggs: &[], outer: None, params };
         for p in &c.pre {
-            if truth(&self.runner.eval(p, &env)?) != Some(true) {
+            if truth(&runner.eval(p, &env)?) != Some(true) {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    pub(crate) fn exact_rowid(&self, params: &[Value]) -> Result<Option<i64>> {
+    #[inline]
+    pub(crate) fn exact_rowid(&self, db: &Database, params: &[Value]) -> Result<Option<i64>> {
         let lv = &self.plan.cores[0].1.levels[0];
         let Access::Rowid { eq: Some(k), .. } = &lv.access else { return Ok(None) };
+        match k {
+            CE::Lit(Value::Integer(i)) => return Ok(Some(*i)),
+            CE::Param(n) => {
+                return Ok(match params.get(*n) {
+                    Some(Value::Integer(i)) => Some(*i),
+                    Some(other) => rowid_key(other.clone()),
+                    None => None,
+                });
+            }
+            _ => {}
+        }
+        let runner = Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) };
         let env = Env { row: &self.slots[..self.row_width], aggs: &[], outer: None, params };
-        Ok(rowid_key(self.runner.eval(k, &env)?))
+        Ok(rowid_key(runner.eval(k, &env)?))
     }
 
     /// True when WHERE reads only the rowid (or rowid alias), so non-matching rows can be rejected
@@ -4305,7 +4332,7 @@ impl<'d> DirectEval<'d> {
     }
 
     #[inline(always)]
-    pub(crate) fn passes_rowid(&mut self, rowid: i64, rowid_alias: Option<usize>, params: &[Value]) -> Result<bool> {
+    pub(crate) fn passes_rowid(&mut self, db: &Database, rowid: i64, rowid_alias: Option<usize>, params: &[Value]) -> Result<bool> {
         if let FastRowidPred::ModEq { div, rem, eq } = self.rowid_pred {
             return Ok((rowid.wrapping_rem(div) == rem) == eq);
         }
@@ -4313,7 +4340,7 @@ impl<'d> DirectEval<'d> {
         if let Some(a) = rowid_alias {
             self.slots[1 + a] = Value::Integer(rowid);
         }
-        run_flat_prog(self.runner.db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+        run_flat_prog(db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
         for &out in &self.filter_prog.outs {
             if truth(&self.slots[out as usize]) != Some(true) {
                 return Ok(false);
@@ -4326,7 +4353,7 @@ impl<'d> DirectEval<'d> {
     /// decodes needed columns into `self.slots[1..]`, and evaluates SET expressions in place in
     /// `self.slots` (zero heap allocations for text concatenations and scalar ops).
     #[inline]
-    pub(crate) fn eval_row(&mut self, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
+    pub(crate) fn eval_row(&mut self, db: &Database, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
         let ncols = t.columns.len();
         self.slots[0] = Value::Integer(rowid);
         if let Some(a) = t.rowid_alias {
@@ -4349,7 +4376,7 @@ impl<'d> DirectEval<'d> {
                     }
                 }
             }
-            run_flat_prog(self.runner.db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+            run_flat_prog(db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
             for &out in &self.filter_prog.outs {
                 if truth(&self.slots[out as usize]) != Some(true) {
                     return Ok(false);
@@ -4383,7 +4410,80 @@ impl<'d> DirectEval<'d> {
                 }
             }
         }
-        run_flat_prog(self.runner.db, &self.set_prog, &mut self.slots, self.row_width, params)?;
+        run_flat_prog(db, &self.set_prog, &mut self.slots, self.row_width, params)?;
+        Ok(true)
+    }
+
+    /// Evaluates WHERE (when not already checked by `passes_rowid`) and decodes only indexed
+    /// columns (`rest_cols`) for `DELETE`, skipping `parse_fields` completely when no payload
+    /// column is needed.
+    #[inline]
+    pub(crate) fn eval_delete_row(&mut self, db: &Database, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
+        let need_filter = !rowid_checked && self.has_filters;
+        if !need_filter && self.rest_cols.is_empty() {
+            return Ok(true);
+        }
+        let ncols = t.columns.len();
+        self.slots[0] = Value::Integer(rowid);
+        if let Some(a) = t.rowid_alias {
+            self.slots[1 + a] = Value::Integer(rowid);
+        }
+        let enc = self.enc;
+        let need_parse = (need_filter && self.any_filter_col) || !self.rest_cols.is_empty();
+        let short = if need_parse {
+            record::parse_fields(payload, fields)?;
+            fields.len() < ncols
+        } else {
+            false
+        };
+        if need_filter {
+            for &(idx, is_real) in &self.filter_cols {
+                if idx < fields.len() {
+                    let (st, s, e) = fields[idx];
+                    put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                } else {
+                    self.slots[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                }
+                if is_real {
+                    if let Value::Integer(x) = self.slots[1 + idx] {
+                        self.slots[1 + idx] = Value::Real(x as f64);
+                    }
+                }
+            }
+            run_flat_prog(db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+            for &out in &self.filter_prog.outs {
+                if truth(&self.slots[out as usize]) != Some(true) {
+                    return Ok(false);
+                }
+            }
+        }
+        if !self.rest_cols.is_empty() {
+            if !short {
+                for &(idx, is_real) in &self.rest_cols {
+                    let (st, s, e) = fields[idx];
+                    put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                    if is_real {
+                        if let Value::Integer(x) = self.slots[1 + idx] {
+                            self.slots[1 + idx] = Value::Real(x as f64);
+                        }
+                    }
+                }
+            } else {
+                for &(idx, is_real) in &self.rest_cols {
+                    if idx < fields.len() {
+                        let (st, s, e) = fields[idx];
+                        put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                    } else {
+                        self.slots[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                    }
+                    if is_real {
+                        if let Value::Integer(x) = self.slots[1 + idx] {
+                            self.slots[1 + idx] = Value::Real(x as f64);
+                        }
+                    }
+                }
+            }
+        }
         Ok(true)
     }
 

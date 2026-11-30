@@ -209,6 +209,10 @@ pub(crate) struct Wal {
     pending: Option<Pending>,
     /// Reused staging buffer for assembling WAL frames across commits/spills.
     write_buf: Vec<u8>,
+    /// Salts and highest frame number already flushed by this connection (`sync()`), so an
+    /// immediate `autocheckpoint` in the same connection skips a redundant WAL `sync()`.
+    synced_salts: [u8; 8],
+    synced_upto: u32,
 }
 
 /// Frames appended by the transaction in progress: from frame `base` + 1, with the running
@@ -275,6 +279,8 @@ impl Wal {
             frame_pages: Vec::new(),
             pending: None,
             write_buf: Vec::new(),
+            synced_salts: [0; 8],
+            synced_upto: 0,
         })
     }
 
@@ -905,6 +911,8 @@ impl Wal {
             self.pending = Some(p);
             return Err(e.into());
         }
+        self.synced_salts = p.salts;
+        self.synced_upto = committed + p.frames.len() as u32;
         let mut cur = None;
         for (k, pgno) in p.frames.iter().enumerate() {
             self.index_frame(&mut cur, committed + 1 + k as u32, *pgno, committed)?;
@@ -1126,10 +1134,15 @@ impl Wal {
         if !self.open_wal()? {
             return Err(corrupt("the wal-index has frames but there is no -wal file"));
         }
-        // The WAL on the disk before the file changes.
-        self.writer()?.sync()?;
-        let ps = self.page_size;
         let salts = &h[32..40];
+        // The WAL on the disk before the file changes (skipped only when this connection already
+        // flushed these exact salts up to `safe`, and never skipped during power-cut tests).
+        if crate::testing::is_active() || self.synced_salts != salts || self.synced_upto < safe {
+            self.writer()?.sync()?;
+            self.synced_salts.copy_from_slice(salts);
+            self.synced_upto = safe;
+        }
+        let ps = self.page_size;
         let mut frame = vec![0u8; FRAME_HEADER as usize + ps];
         let w = self.wal.as_ref().expect("opened");
         {

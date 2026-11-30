@@ -621,7 +621,12 @@ impl<'a> Tree<'a> {
         if !leaf && !self.index {
             return Ok(());
         }
-        let (_, _, mut ovfl) = self.payload_parts(cell, leaf)?;
+        let (_, _, ovfl) = self.payload_parts(cell, leaf)?;
+        self.free_overflow_chain(ovfl)
+    }
+
+    /// Frees an overflow chain starting at `ovfl` (`0` = none).
+    pub(crate) fn free_overflow_chain(&self, mut ovfl: u32) -> Result<()> {
         let mut hops = 0;
         while ovfl != 0 {
             hops += 1;
@@ -2587,6 +2592,11 @@ impl<'a> Tree<'a> {
         let mut leaf = self.read(leaf_pg)?;
         leaf.cells.remove(i);
         self.settle(leaf, nodes)
+    }
+
+    /// Deletes a table row whose leaf path and cell index were already found by `locate_rowid`.
+    pub(crate) fn remove_table_leaf_cell(&self, path: Path, leaf_pg: u32, i: usize) -> Result<()> {
+        self.remove_leaf_cell(path, leaf_pg, i)
     }
 
     /// Deletes a table row. Gives whether it was there.
