@@ -714,6 +714,28 @@ impl MainWindow {
         }
     }
 
+    /// Where a query ran, as History says it: the file, or the server and its database.
+    fn place_label(&self, i: usize, db: &str) -> String {
+        let c = &self.connections[i];
+        if c.kind == Kind::Sqlite { crate::source::label(c) } else { format!("{} \u{00B7} {db}", crate::source::label(c)) }
+    }
+
+    /// History: the queries run before; the one chosen back in `sql_box`, or in a Query window.
+    fn history_into(&mut self, ui: &MainWindowUi, sql_box: phai_ui::ctl::TextBox) {
+        let (_, w) = crate::history_window_ui::HistoryWindowUi::show_dialog_for(ui.hwnd, crate::history_window::HistoryWindow::default());
+        match w.and_then(|w| w.chosen) {
+            Some(crate::history_window::Chosen::Use(sql)) => {
+                sql_box.set_text(&sql);
+                sql_box.focus();
+            }
+            Some(crate::history_window::Chosen::Query(sql)) => match self.place(ui) {
+                Some((i, db)) => self.query(ui, i, &db, &sql),
+                None => ui.alert(t("Choose a connection or a database first")),
+            },
+            None => {}
+        }
+    }
+
     /// The table's SQL tab's results, or the database's.
     fn sql_area(ui: &MainWindowUi, db_tab: bool) -> crate::results::Area {
         if db_tab {
@@ -736,11 +758,13 @@ impl MainWindow {
         }
         let c = self.connections[i].clone();
         let began = std::time::Instant::now();
+        let (sql_run, db_name) = (sql.clone(), db.clone());
         match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("SQL"), t("Running..."), move |_| c.query_sets(Some(&db), &sql)) {
             Some(b) => {
                 let took = began.elapsed().as_secs_f64();
                 Self::sql_area(ui, db_tab).show(&b, took);
                 said.set_text(&crate::results::summary(&b, took));
+                crate::history::add(crate::history::Entry { when: crate::history::now(), place: self.place_label(i, &db_name), seconds: took, result: crate::results::summary(&b, took), sql: sql_run });
                 let changed = crate::results::changed(&b);
                 if db_tab {
                     self.db_sql_batch = b;
@@ -1169,6 +1193,14 @@ impl MainWindowEvents for MainWindow {
 
     fn db_sql_plan_clicked(&mut self, ui: &MainWindowUi) {
         self.plan_into(ui, ui.db_sql.text(), true, ui.db_sql_result);
+    }
+
+    fn sql_history_clicked(&mut self, ui: &MainWindowUi) {
+        self.history_into(ui, ui.sql);
+    }
+
+    fn db_sql_history_clicked(&mut self, ui: &MainWindowUi) {
+        self.history_into(ui, ui.db_sql);
     }
 
     /// Table > Display Plan (Ctrl+L): the plan of the SQL tab shown, the table's or the database's.

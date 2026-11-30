@@ -309,3 +309,11 @@ fn the_sql_tab_writes_with_the_tables_fields() {
     run(&dir, &db, &["--select", "customer", "--selftest", "sql_tab"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// History: the queries run remembered, found by a word, one used again.
+#[test]
+fn queries_run_are_remembered() {
+    let (dir, db) = scratch("history");
+    run(&dir, &db, &["--select", "customer", "--selftest", "history"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -598,9 +598,19 @@ on_click = "sql_plan_clicked"
 page = 2
 
 [[control]]
+kind = "button"
+id = "sql_history"
+text = "History..."
+bounds = [440, 290, 86, 25]
+anchor = "left top"
+tooltip = "The queries run before: find one, use it again"
+on_click = "sql_history_clicked"
+page = 2
+
+[[control]]
 kind = "label"
 id = "sql_result"
-bounds = [444, 293, 266, 20]
+bounds = [534, 293, 176, 20]
 anchor = "left top right"
 class = "muted"
 page = 2
@@ -1031,9 +1041,20 @@ page = 1
 page_of = "db_tabs"
 
 [[control]]
+kind = "button"
+id = "db_sql_history"
+text = "History..."
+bounds = [440, 218, 86, 25]
+anchor = "left top"
+tooltip = "The queries run before: find one, use it again"
+on_click = "db_sql_history_clicked"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
 kind = "label"
 id = "db_sql_result"
-bounds = [444, 221, 266, 20]
+bounds = [534, 221, 176, 20]
 anchor = "left top right"
 class = "muted"
 page = 1

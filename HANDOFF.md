@@ -3823,3 +3823,18 @@ phai-data `plans_become_steps_with_depths` (MySQL's tree, PostgreSQL's with deta
 SQLite's rows by their parents, and the built-in SQLite's real plan through `Connection::plan`);
 dbstudio `results::a_plan_as_a_tree`; the SQL tab's window test asks for a file's plan and gets
 "not supported yet".
+
+## 2026-11-30: as SSMS (4): query history
+
+Every script run (the table's and the database's SQL tabs, the Query window) is remembered in
+`history.txt` beside the connections (when, where, how long, what came of it, the SQL; the latest
+1000). History... beside Plan (and Ctrl+H in the Query window) opens the Query History window
+(history_window.phf, made in Phai Studio's form format): the queries the latest first, found by
+every word typed (in the SQL, where it ran, or its result), the one chosen shown whole in a code
+editor below (it may be changed there before it is used); Use puts it back in the SQL box the
+window was opened from, Open in a Query Window opens it in a new one on that connection; Delete,
+Clear History... (asked first). Nothing in the engine.
+
+Tests: dbstudio `history` (a line written and read back with tabs, line ends and backslashes;
+found by words, the latest first; the first line); window test `queries_run_are_remembered`: two
+queries run, History lists both (the latest first), found by "id = 3", Use, the SQL box has it.

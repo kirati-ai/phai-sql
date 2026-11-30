@@ -15,6 +15,7 @@ label = "&Query"
 items = [
   { id = "run", label = "Run", key = "F5" },
   { id = "plan", label = "Display Plan", key = "Ctrl+L" },
+  { id = "history", label = "History...", key = "Ctrl+H" },
   { separator = true },
   { id = "open_sql", label = "Open SQL File...", key = "Ctrl+O" },
   { id = "save_sql", label = "Save SQL File...", key = "Ctrl+S" },

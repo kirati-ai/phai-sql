@@ -95,15 +95,33 @@ impl QueryWindowEvents for QueryWindow {
         }
         let (c, db) = (self.conn.clone(), self.database.clone());
         let began = Instant::now();
+        let sql_run = sql.clone();
         let answer = phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Query"), t("Running..."), move |_| c.query_sets(Some(&db).filter(|d| !d.is_empty()).map(|d| d.as_str()), &sql));
         let took = began.elapsed().as_secs_f64();
         match answer {
             Some(b) => {
                 self.area(ui).show(&b, took);
                 ui.status.set_part_text(0, &crate::results::summary(&b, took));
+                crate::history::add(crate::history::Entry { when: crate::history::now(), place: self.place(), seconds: took, result: crate::results::summary(&b, took), sql: sql_run });
                 self.batch = b;
             }
             None => ui.status.set_part_text(0, t("Cancelled")),
+        }
+    }
+
+    /// History (Ctrl+H): the queries run before; the one chosen back in the box, or in another
+    /// Query window on this connection.
+    fn history(&mut self, ui: &QueryWindowUi) {
+        let (_, w) = crate::history_window_ui::HistoryWindowUi::show_dialog_for(ui.hwnd, crate::history_window::HistoryWindow::default());
+        match w.and_then(|w| w.chosen) {
+            Some(crate::history_window::Chosen::Use(sql)) => {
+                ui.sql.set_text(&sql);
+                ui.sql.focus();
+            }
+            Some(crate::history_window::Chosen::Query(sql)) => {
+                QueryWindowUi::show(ui.hwnd, QueryWindow::new(self.conn.clone(), &self.database, &sql));
+            }
+            None => {}
         }
     }
 

@@ -13,6 +13,7 @@ mod main_window;
 mod main_window_ui;
 mod saved;
 mod search;
+mod history;
 mod results;
 mod sql_words;
 mod selftest;
@@ -67,6 +68,12 @@ mod recovery_key_dialog_ui;
 mod user_dialog;
 #[allow(dead_code)]
 mod user_dialog_ui;
+// HistoryWindow: show it from another window with HistoryWindowUi::show(ui.hwnd, history_window::HistoryWindow::default())
+// (or HistoryWindowUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod history_window;
+#[allow(dead_code)]
+mod history_window_ui;
 
 fn main() {
     text::load();

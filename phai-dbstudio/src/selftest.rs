@@ -77,6 +77,7 @@ pub fn start() {
             "db_tables" => db_tables(),
             "values_paging" => values_paging(),
             "sql_tab" => sql_tab(),
+            "history" => history(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -737,6 +738,36 @@ fn sql_tab() -> Result<(), String> {
     type_into(w, "sql", "SELECT name FROM customer WHERE id = 2")?;
     click(w, "sql_plan")?;
     wait_text(w, "sql_result", "not supported yet")?;
+    Ok(())
+}
+
+/// History: the queries run are remembered; found by a word, one used again goes back in the SQL
+/// box it was asked from.
+fn history() -> Result<(), String> {
+    let w = main_window()?;
+    phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).select_tab(2);
+    let said = ctl(w, "sql_result")?;
+    for (sql, words) in [("SELECT name FROM customer WHERE id = 3", "1 row(s)"), ("SELECT count(*) FROM customer", "1 row(s)")] {
+        type_into(w, "sql", sql)?;
+        let before = win::text_of(said);
+        click(w, "run_sql")?;
+        wait_until("the query run", || { let now = win::text_of(said); (now != before && now.contains(words)).then_some(()) })?;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    type_into(w, "sql", "")?;
+    click(w, "sql_history")?;
+    let h = window("Query History")?;
+    wait_until("both queries listed", || (rows_in(h, "entries").ok() == Some(2)).then_some(()))?;
+    if cell(h, "entries", 0, 4)? != "SELECT count(*) FROM customer" {
+        return Err(format!("the latest first: {:?}", cell(h, "entries", 0, 4)));
+    }
+    wait_text(h, "count", "2 of 2")?;
+    type_into(h, "find", "id = 3")?;
+    wait_until("one found", || (rows_in(h, "entries").ok() == Some(1)).then_some(()))?;
+    wait_text(h, "preview", "SELECT name FROM customer WHERE id = 3")?;
+    click(h, "use_query")?;
+    gone("Query History")?;
+    wait_text(w, "sql", "SELECT name FROM customer WHERE id = 3")?;
     Ok(())
 }
 
