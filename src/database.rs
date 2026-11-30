@@ -236,6 +236,10 @@ pub struct Database {
     /// schema cookie; `last_dml` caches the most recent statement for O(1) loop execution.
     pub(crate) dml_plans: RefCell<std::collections::HashMap<String, (u32, Rc<dyn std::any::Any>)>>,
     pub(crate) last_dml: RefCell<Option<(String, u32, Rc<dyn std::any::Any>)>>,
+    /// INSERTs of written-out values by their text with the values masked (dml::mask_values):
+    /// the key of their shape's kept plan, or None when that text isn't such an INSERT. Only
+    /// what the text says: the plan itself is checked against the schema when it runs.
+    pub(crate) literal_shapes: RefCell<std::collections::HashMap<String, Option<String>>>,
     /// `PRAGMA foreign_keys`: off by default, as in SQLite.
     pub(crate) fk_on: Cell<bool>,
     /// How many triggers are running (RAISE() is only for them).
@@ -819,6 +823,7 @@ impl Database {
             memo: RefCell::new(std::collections::HashMap::new()),
             dml_plans: RefCell::new(std::collections::HashMap::new()),
             last_dml: RefCell::new(None),
+            literal_shapes: RefCell::new(std::collections::HashMap::new()),
             fk_on: Cell::new(false),
             in_trigger: Cell::new(0),
             fk_statement: Cell::new(0),

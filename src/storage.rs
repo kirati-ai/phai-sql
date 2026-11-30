@@ -115,6 +115,69 @@ fn unix_lock(file: &std::fs::File, off: u64, len: u64, kind: Fl) -> bool {
     unsafe { libc::fcntl(file.as_raw_fd(), cmd, &mut fl) != -1 }
 }
 
+/// The first bytes of a file (the -shm's header and read marks) mapped read-only into memory, as
+/// SQLite's os_win.c maps its wal-index: reading them is then a memory read, where ReadFile was two
+/// system calls on every statement in WAL mode. Coherent with the WriteFile calls that change
+/// them, here or in another program, as SQLite's own mixing of the two relies on. The -shm is
+/// never cut while a connection holds its DMS lock, which every connection with a view holds.
+#[cfg(windows)]
+pub(crate) struct MappedHead {
+    map: windows_sys::Win32::Foundation::HANDLE,
+    view: windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS,
+    len: usize,
+}
+
+#[cfg(windows)]
+impl MappedHead {
+    /// Copies the first `out.len()` bytes; another program may be changing them meanwhile, so
+    /// each byte is read once (volatile) and the caller checks what it got, as with ReadFile.
+    pub(crate) fn copy_to(&self, out: &mut [u8]) {
+        assert!(out.len() <= self.len);
+        let p = self.view.Value as *const u8;
+        for (i, b) in out.iter_mut().enumerate() {
+            // SAFETY: the view is `len` bytes long and lives as long as `self`.
+            *b = unsafe { std::ptr::read_volatile(p.add(i)) };
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for MappedHead {
+    fn drop(&mut self) {
+        use windows_sys::Win32::{Foundation::CloseHandle, System::Memory::UnmapViewOfFile};
+        // SAFETY: both were made by map_head and are released once, here.
+        unsafe {
+            UnmapViewOfFile(self.view);
+            CloseHandle(self.map);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl FileStorage {
+    /// The file's first `len` bytes as a read-only view, if the file holds that many.
+    pub(crate) fn map_head(&self, len: usize) -> Option<MappedHead> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{Foundation::CloseHandle, System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY}};
+        if self.len().ok()? < len as u64 {
+            return None;
+        }
+        // SAFETY: the handle is this open file's; a null name and attributes are allowed.
+        let map = unsafe { CreateFileMappingW(self.file.as_raw_handle() as _, std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null()) };
+        if map.is_null() {
+            return None;
+        }
+        // SAFETY: `map` is the mapping just made; `len` is within the file's length.
+        let view = unsafe { MapViewOfFile(map, FILE_MAP_READ, 0, 0, len) };
+        if view.Value.is_null() {
+            // SAFETY: made above, not used again.
+            unsafe { CloseHandle(map) };
+            return None;
+        }
+        Some(MappedHead { map, view, len })
+    }
+}
+
 /// A byte range locked or unlocked with LockFileEx / UnlockFileEx, as SQLite's os_win.c does.
 #[cfg(windows)]
 fn win_lock(file: &std::fs::File, off: u64, len: u64, exclusive: bool) -> bool {
@@ -254,7 +317,11 @@ impl Storage for FileStorage {
     }
 
     fn len(&self) -> io::Result<u64> {
-        Ok(self.file.metadata()?.len())
+        // Seeking to the end gives the length in one light call (metadata() asks the file system
+        // for everything about the file). Reads and writes here say their own offsets, so the
+        // file's position is never relied on.
+        use std::io::Seek;
+        (&self.file).seek(io::SeekFrom::End(0))
     }
 
     fn write_at(&self, mut offset: u64, mut buf: &[u8]) -> io::Result<()> {

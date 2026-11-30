@@ -44,15 +44,58 @@ pub(super) fn parsed(db: &Database, sql: &str) -> Result<std::rc::Rc<Vec<Stmt>>>
 }
 
 pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
-    if !db.restricted() && !db.audit_active() && !db.fk_on.get() && db.in_trigger.get() == 0 {
+    let fast_ok = !db.restricted() && !db.audit_active() && !db.fk_on.get() && db.in_trigger.get() == 0;
+    // An INSERT of written-out values whose shape was seen before: its values taken from the
+    // text, no parsing, the shape's kept plan run with them.
+    let mut learn = None;
+    if fast_ok && params.is_empty() {
+        if let Some((masked, vals)) = mask_values(sql) {
+            let known = db.literal_shapes.borrow().get(&masked).cloned();
+            match known {
+                Some(Some(key)) => {
+                    if let Some(res) = try_run_cached_dml(db, &key, &vals) {
+                        return res;
+                    }
+                }
+                Some(None) => {}
+                None => learn = Some((masked, vals)),
+            }
+        }
+    }
+    if fast_ok {
         if let Some(res) = try_run_cached_dml(db, sql, params) {
             return res;
         }
     }
     let stmts = parsed(db, sql)?;
     if stmts.len() == 1 && !db.restricted() && !db.audit_active() && !db.fk_on.get() && db.in_trigger.get() == 0 {
-        if let Some(res) = try_compile_and_run_dml(db, sql, &stmts[0], params) {
-            return res;
+        let lit = literal_insert(&stmts[0], params);
+        if let Some((masked, scanned)) = learn.take() {
+            // The text's masked shape is learned once, from what the parser made of it: only when
+            // the values taken from the text are exactly the statement's values does the mask
+            // stand for the statement.
+            let shape = lit.as_ref().filter(|(_, _, vals)| same_values(vals, &scanned)).map(|(key, _, _)| key.clone());
+            let mut m = db.literal_shapes.borrow_mut();
+            if m.len() >= 1024 {
+                m.clear();
+            }
+            m.insert(masked, shape);
+        }
+        match lit {
+            // An INSERT of written-out values: its plan kept by the statement's shape.
+            Some((key, shaped, vals)) => {
+                if let Some(res) = try_run_cached_dml(db, &key, &vals) {
+                    return res;
+                }
+                if let Some(res) = try_compile_and_run_dml(db, &key, &shaped, &vals) {
+                    return res;
+                }
+            }
+            None => {
+                if let Some(res) = try_compile_and_run_dml(db, sql, &stmts[0], params) {
+                    return res;
+                }
+            }
         }
     }
     let mut changed = 0;
@@ -4047,6 +4090,227 @@ fn try_run_cached_dml(db: &Database, sql: &str, params: &[Value]) -> Option<Resu
         return None;
     }
     Some(run_fast_dml(db, dml, params))
+}
+
+/// The same values, of the same types (1 and 1.0 differ, as do 'a' and x'61').
+fn same_values(a: &[Value], b: &[Value]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (Value::Null, Value::Null) => true,
+            (Value::Integer(p), Value::Integer(q)) => p == q,
+            (Value::Real(p), Value::Real(q)) => p.to_bits() == q.to_bits(),
+            (Value::Text(p), Value::Text(q)) => p == q,
+            (Value::Blob(p), Value::Blob(q)) => p == q,
+            _ => false,
+        })
+}
+
+/// An INSERT's text with each written-out value replaced by `?`, and the values: strings, numbers
+/// (with a minus sign right after `(` or `,`), blobs and NULL, read as the lexer and parser read
+/// them. None for anything else (not an INSERT, a comment, a parameter, a hex number, a `;`
+/// before the end): such a statement goes the usual way. Whether the masked text is an INSERT of
+/// one row of values at all is learned from the parser, the first time (`literal_shapes`).
+fn mask_values(sql: &str) -> Option<(String, Vec<Value>)> {
+    let b = sql.as_bytes();
+    let lead = b.iter().take_while(|c| c.is_ascii_whitespace()).count();
+    if !b.get(lead..lead + 6).is_some_and(|w| w.eq_ignore_ascii_case(b"INSERT")) {
+        return None;
+    }
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
+    let number_at = |k: usize| b.get(k).is_some_and(|d| d.is_ascii_digit()) || (b.get(k) == Some(&b'.') && b.get(k + 1).is_some_and(|d| d.is_ascii_digit()));
+    let mut out = String::with_capacity(sql.len());
+    let mut vals = Vec::new();
+    // The last byte written that wasn't a space: a minus after `(` or `,` is a value's sign.
+    let mut last = 0u8;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'-' if b.get(i + 1) == Some(&b'-') => return None,
+            b'/' if b.get(i + 1) == Some(&b'*') => return None,
+            b'?' | b':' | b'@' => return None,
+            b';' => {
+                if b[i + 1..].iter().all(|c| c.is_ascii_whitespace() || *c == b';') {
+                    break;
+                }
+                return None;
+            }
+            b'\'' => {
+                let (text, end) = quoted_text(sql, i, b'\'')?;
+                vals.push(Value::Text(text));
+                out.push('?');
+                last = b'?';
+                i = end;
+                continue;
+            }
+            b'x' | b'X' if b.get(i + 1) == Some(&b'\'') && (i == 0 || !ident(b[i - 1])) => {
+                let (hex, end) = quoted_text(sql, i + 1, b'\'')?;
+                if hex.len() % 2 != 0 || !hex.bytes().all(|h| h.is_ascii_hexdigit()) {
+                    return None;
+                }
+                vals.push(Value::Blob((0..hex.len()).step_by(2).map(|k| u8::from_str_radix(&hex[k..k + 2], 16).expect("hex")).collect()));
+                out.push('?');
+                last = b'?';
+                i = end;
+                continue;
+            }
+            b'"' | b'`' | b'[' => {
+                // A quoted name: copied as it is.
+                let close = if c == b'[' { b']' } else { c };
+                let mut j = i + 1;
+                loop {
+                    match b.get(j) {
+                        None => return None,
+                        Some(&ch) if ch == close => {
+                            if close != b']' && b.get(j + 1) == Some(&close) {
+                                j += 2;
+                            } else {
+                                j += 1;
+                                break;
+                            }
+                        }
+                        Some(_) => j += 1,
+                    }
+                }
+                out.push_str(&sql[i..j]);
+                last = close;
+                i = j;
+                continue;
+            }
+            _ => {}
+        }
+        // A minus sign before a number, as the first thing of a value: folded into it, as the
+        // kept plan folds `-5` (compile_src_expr).
+        let mut neg = false;
+        let mut s = i;
+        if c == b'-' && matches!(last, b'(' | b',') {
+            let mut k = i + 1;
+            while b.get(k).is_some_and(|c| c.is_ascii_whitespace()) {
+                k += 1;
+            }
+            if number_at(k) {
+                neg = true;
+                s = k;
+            }
+        }
+        if (neg || (number_at(i) && (i == 0 || !ident(b[i - 1])))) && !(b[s] == b'0' && matches!(b.get(s + 1), Some(b'x' | b'X'))) {
+            // A number as the lexer reads one: digits and points, then an exponent.
+            let mut e = s;
+            while e < b.len() && (b[e].is_ascii_digit() || b[e] == b'.') {
+                e += 1;
+            }
+            if matches!(b.get(e), Some(b'e' | b'E')) {
+                let mut j = e + 1;
+                if matches!(b.get(j), Some(b'+' | b'-')) {
+                    j += 1;
+                }
+                if b.get(j).is_some_and(|d| d.is_ascii_digit()) {
+                    e = j;
+                    while e < b.len() && b[e].is_ascii_digit() {
+                        e += 1;
+                    }
+                }
+            }
+            if e < b.len() && ident(b[e]) {
+                return None;
+            }
+            let v = super::parser::number(&sql[s..e]).ok()?;
+            vals.push(if neg && &sql[s..e] == "9223372036854775808" {
+                // As the parser's unary(): -9223372036854775808 is an integer.
+                Value::Integer(i64::MIN)
+            } else if neg {
+                match v {
+                    Value::Integer(n) => Value::Integer(n.checked_neg()?),
+                    Value::Real(r) => Value::Real(-r),
+                    _ => return None,
+                }
+            } else {
+                v
+            });
+            out.push('?');
+            last = b'?';
+            i = e;
+            continue;
+        }
+        if ident(c) {
+            let mut e = i;
+            while e < b.len() && ident(b[e]) {
+                e += 1;
+            }
+            let w = &sql[i..e];
+            if w.eq_ignore_ascii_case("NULL") {
+                vals.push(Value::Null);
+                out.push('?');
+                last = b'?';
+            } else {
+                out.push_str(w);
+                last = b'a';
+            }
+            i = e;
+            continue;
+        }
+        out.push(c as char);
+        if !c.is_ascii_whitespace() {
+            last = c;
+        }
+        i += 1;
+    }
+    Some((out, vals))
+}
+
+/// A quoted string starting at `at` (its opening quote): its text, with doubled quotes made one,
+/// and where it ends.
+fn quoted_text(sql: &str, at: usize, q: u8) -> Option<(String, usize)> {
+    let b = sql.as_bytes();
+    let mut v = Vec::new();
+    let mut i = at + 1;
+    loop {
+        match b.get(i) {
+            None => return None,
+            Some(&ch) if ch == q => {
+                if b.get(i + 1) == Some(&q) {
+                    v.push(q);
+                    i += 2;
+                } else {
+                    return Some((String::from_utf8(v).ok()?, i + 1));
+                }
+            }
+            Some(&ch) => {
+                v.push(ch);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// An INSERT of one row of written-out values and no parameters (what PHP without prepare and a
+/// dump being imported send, each with its own SQL text): the key of its shape (table, columns,
+/// OR mode, how many values), the same statement with `?1, ?2, ...` in place of the values, and the
+/// values as those parameters. Its plan is then kept once for the shape, not made again for every
+/// row's text. The values are only those the kept plan takes as written (compile_src_expr).
+fn literal_insert(st: &Stmt, params: &[Value]) -> Option<(String, Stmt, Vec<Value>)> {
+    let Stmt::Insert { conflict, table, columns, source: InsertSource::Select(s), upsert, returning, .. } = st else { return None };
+    if !params.is_empty() || !upsert.is_empty() || returning.is_some() || !s.with.is_empty() || !s.rest.is_empty() || !s.order.is_empty() || s.limit.is_some() || s.offset.is_some() {
+        return None;
+    }
+    let Core::Values(rows) = &s.first else { return None };
+    let [row] = rows.as_slice() else { return None };
+    let mut vals = Vec::with_capacity(row.len());
+    for e in row {
+        vals.push(match compile_src_expr(e)? {
+            FastColSrc::Lit(v) => v,
+            FastColSrc::Param(_) => return None,
+        });
+    }
+    // NUL can't be in SQL text, so a shape's key never meets a statement's.
+    let key = format!(" insert {table} {} {conflict:?} {}", columns.join(" "), row.len());
+    let mut shaped_sel = s.clone();
+    shaped_sel.first = Core::Values(vec![(0..row.len()).map(Expr::Param).collect()]);
+    let mut shaped = st.clone();
+    if let Stmt::Insert { source, .. } = &mut shaped {
+        *source = InsertSource::Select(shaped_sel);
+    }
+    Some((key, shaped, vals))
 }
 
 fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]) -> Option<Result<usize>> {
