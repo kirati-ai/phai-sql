@@ -3913,3 +3913,27 @@ The whole suite (40 test binaries) ok; every crash test (16 files with power cut
 ok; the 10-minute soak ok (rollback and WAL, integrity_check ok); 16 transcripts of random
 UPDATEs (24,000 statements after 6,400 inserts, plain, CHECK, STRICT and UNIQUE tables) are
 byte for byte the same as main's (f71c836's engine); sqllogictest 622 of 622 files clean (5,729,093 queries, 0 wrong).
+
+## 2026-11-30, late morning: speed after the merge, against SQLite and MySQL
+
+Measured on main at 5803e9d with the machine idle (every other session stopped; a loop checked
+every 20 s that no build or test ran). docs/facts.md has the tables and their limits.
+
+- Reads, 10M rows (`bench_db`, 3 runs): phai-sql 0.3-0.6x SQLite's time on every query; sum/avg,
+  scans without an index, GROUP BY and ORDER BY ... LIMIT went from about even to 0.3-0.6x.
+- Writes, 10M rows, 8 MB cache each, one side at a time: insert 0.85x, update a tenth 0.39x,
+  delete a tenth 0.26x; peak RAM 51 MB (102 MB before; SQLite 15 MB). SQLite's own insert was
+  twice this morning's time, so 3M rows were run again alternating (SQLite, ours, SQLite, ours):
+  0.78 / 0.57 / 0.32, the two pairs within 0.5% of each other. Both sides in one process
+  (`bench_write 3000000`): SQLite's integrity_check of our file ok, rows right, our file 6%
+  larger, so not faster by writing less. Why insert is faster now is not profiled part by part
+  (likely AppendHint, the Clock cache keeping the index's upper pages, spills written in runs).
+- Through the server, PHP mysqli, 100,000 rows: phai-dbserver ahead of MySQL 8.0.27 everywhere but
+  lookups by id (even): UPDATE every row 0.041 s against 0.795 s, DELETE half 0.082 s against
+  0.418 s, GROUP BY x5 0.094 s against 0.341 s. The script is kept now: docs/bench-mysql/run.sh
+  (bench.php), MySQL as an instance of its own on port 3310 with its data in BENCH_DIR; the
+  owner's MySQL on 3306 is not touched. phai-dbserver has no DROP DATABASE (refused clearly), so
+  each round makes a new database.
+
+Not done: WAL mode and other table shapes not measured; many writers at once against MySQL not
+measured; one run of each set, so not for the website yet.
