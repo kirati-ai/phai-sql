@@ -4003,39 +4003,47 @@ fn try_run_cached_dml(db: &Database, sql: &str, params: &[Value]) -> Option<Resu
         }
     };
     let dml = any_plan.downcast_ref::<FastDml>()?;
+    // The plan was chosen by the schema this connection last saw. Taking the write lock notices
+    // another program's commit (and reads its schema), so lock first and look again: a plan made
+    // for a schema that has gone points at root pages that may now be another table's.
+    if let Err(e) = db.check_writable() {
+        return Some(Err(e));
+    }
+    if let Err(e) = db.begin_write() {
+        db.unlock_if_idle();
+        return Some(Err(e));
+    }
+    if db.schema_cookie() != cookie {
+        *db.last_dml.borrow_mut() = None;
+        db.unlock_if_idle();
+        return None;
+    }
     Some(run_fast_dml(db, dml, params))
 }
 
 fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]) -> Option<Result<usize>> {
-    let fast = match st {
-        Stmt::Insert { conflict, table, columns, source, upsert, returning, .. } => {
-            match compile_fast_insert(db, *conflict, table, columns, source, upsert, returning) {
-                Ok(Some(plan)) => FastDml::Insert(plan),
-                Ok(None) => return None,
-                Err(e) => return Some(Err(e)),
-            }
+    if !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
+        return None;
+    }
+    // As run_one does: the write lock (and with it the schema as the file holds it now) before
+    // the plan is made from the schema.
+    if let Err(e) = db.check_writable() {
+        return Some(Err(e));
+    }
+    if let Err(e) = db.begin_write() {
+        db.unlock_if_idle();
+        return Some(Err(e));
+    }
+    let fast = match compile_dml(db, st) {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            db.unlock_if_idle();
+            return None;
         }
-        Stmt::Update { conflict, table, sets, from, filter, returning } => {
-            if db.safe_mode() && filter.is_none() && from.is_none() {
-                return None;
-            }
-            match compile_fast_update(db, *conflict, table, sets, from.as_ref(), filter.as_ref(), returning) {
-                Ok(Some(plan)) => FastDml::Update(plan),
-                Ok(None) => return None,
-                Err(e) => return Some(Err(e)),
-            }
+        Err(e) => {
+            db.unlock_if_idle();
+            return Some(Err(e));
         }
-        Stmt::Delete { table, filter, returning } => {
-            if db.safe_mode() && filter.is_none() {
-                return None;
-            }
-            match compile_fast_delete(db, table, filter.as_ref(), returning) {
-                Ok(Some(plan)) => FastDml::Delete(plan),
-                Ok(None) => return None,
-                Err(e) => return Some(Err(e)),
-            }
-        }
-        _ => return None,
     };
     let cookie = db.schema_cookie();
     let rc: Rc<dyn std::any::Any> = Rc::new(fast);
@@ -4049,6 +4057,40 @@ fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]
     *db.last_dml.borrow_mut() = Some((sql.to_string(), cookie, rc.clone()));
     let dml = rc.downcast_ref::<FastDml>().expect("just created");
     Some(run_fast_dml(db, dml, params))
+}
+
+/// The fast plan of an INSERT, UPDATE or DELETE, if it can have one.
+fn compile_dml(db: &Database, st: &Stmt) -> Result<Option<FastDml>> {
+    Ok(Some(match st {
+        Stmt::Insert { conflict, table, columns, source, upsert, returning, .. } => {
+            match compile_fast_insert(db, *conflict, table, columns, source, upsert, returning) {
+                Ok(Some(plan)) => FastDml::Insert(plan),
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Stmt::Update { conflict, table, sets, from, filter, returning } => {
+            if db.safe_mode() && filter.is_none() && from.is_none() {
+                return Ok(None);
+            }
+            match compile_fast_update(db, *conflict, table, sets, from.as_ref(), filter.as_ref(), returning) {
+                Ok(Some(plan)) => FastDml::Update(plan),
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Stmt::Delete { table, filter, returning } => {
+            if db.safe_mode() && filter.is_none() {
+                return Ok(None);
+            }
+            match compile_fast_delete(db, table, filter.as_ref(), returning) {
+                Ok(Some(plan)) => FastDml::Delete(plan),
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        _ => return Ok(None),
+    }))
 }
 
 fn run_fast_dml(db: &Database, dml: &FastDml, params: &[Value]) -> Result<usize> {

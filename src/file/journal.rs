@@ -34,9 +34,11 @@ pub(crate) fn write<B: AsRef<[u8]>>(journal: &dyn Storage, page_size: usize, ori
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
         t ^ 0x5348_4149
     };
+    // As SQLite's pager does (writeJournalHdr, syncJournal) when the disk doesn't promise safe
+    // appends: the magic number and the record count stay zero until the records are on the
+    // disk, then go in and are flushed. A journal cut off before that is not hot, so a record
+    // torn by a power cut is never played back over a page the database still holds intact.
     let mut out = vec![0u8; SECTOR];
-    out[..8].copy_from_slice(&MAGIC);
-    out[8..12].copy_from_slice(&(originals.len() as u32).to_be_bytes());
     out[12..16].copy_from_slice(&init.to_be_bytes());
     out[16..20].copy_from_slice(&orig_pages.to_be_bytes());
     out[20..24].copy_from_slice(&(SECTOR as u32).to_be_bytes());
@@ -51,6 +53,11 @@ pub(crate) fn write<B: AsRef<[u8]>>(journal: &dyn Storage, page_size: usize, ori
     journal.set_len(0)?;
     journal.write_at(0, &out)?;
     journal.sync()?;
+    let mut head = [0u8; 12];
+    head[..8].copy_from_slice(&MAGIC);
+    head[8..].copy_from_slice(&(originals.len() as u32).to_be_bytes());
+    journal.write_at(0, &head)?;
+    journal.sync()?;
     Ok(())
 }
 
@@ -59,10 +66,11 @@ pub(crate) fn write<B: AsRef<[u8]>>(journal: &dyn Storage, page_size: usize, ori
 /// the originals of those pages must be in the journal, flushed, first. The journal then grows by
 /// each spill and finally by the commit.
 ///
-/// The first part is written as `write` writes a whole journal (header and records in one write,
-/// one flush). Each later part: its records appended and flushed, then the header's record count
-/// raised and flushed. A power cut before the count is raised leaves the new records uncounted,
-/// and they are for pages not yet written to the database.
+/// The first part is written as `write` writes a whole journal (records flushed, then the magic
+/// number and count, flushed). Each later part: its records appended and flushed, then the
+/// header's record count raised and flushed, as SQLite's pager orders them. A power cut before
+/// the count is raised leaves the new records uncounted, and they are for pages not yet written to
+/// the database.
 pub(crate) struct Writer {
     file: crate::storage::FileStorage,
     page_size: usize,
@@ -74,32 +82,12 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    /// Starts the journal at `file` (emptied) with these originals, flushed. Uses `-1`
-    /// (`u32::MAX`) for the header's record count as SQLite does for a journal grown across
-    /// spills (fileformat2.html §3.3), so each `append` needs only one flush (playback stops at
-    /// the file's end or any torn record's checksum).
+    /// Starts the journal at `file` (emptied) with these originals, flushed.
     pub(crate) fn create<B: AsRef<[u8]>>(file: crate::storage::FileStorage, page_size: usize, orig_pages: u32, originals: &[(u32, B)]) -> Result<Writer> {
-        let init: u32 = {
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
-            t ^ 0x5348_4149
-        };
-        let mut out = vec![0u8; SECTOR];
-        out[..8].copy_from_slice(&MAGIC);
-        out[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
-        out[12..16].copy_from_slice(&init.to_be_bytes());
-        out[16..20].copy_from_slice(&orig_pages.to_be_bytes());
-        out[20..24].copy_from_slice(&(SECTOR as u32).to_be_bytes());
-        out[24..28].copy_from_slice(&(page_size as u32).to_be_bytes());
-        out.reserve(originals.len() * (page_size + 8));
-        for (n, data) in originals {
-            let b = data.as_ref();
-            out.extend_from_slice(&n.to_be_bytes());
-            out.extend_from_slice(b);
-            out.extend_from_slice(&checksum(init, b).to_be_bytes());
-        }
-        file.set_len(0)?;
-        file.write_at(0, &out)?;
-        file.sync()?;
+        write(&file, page_size, orig_pages, originals)?;
+        let mut head = [0u8; 16];
+        file.read_at(0, &mut head)?;
+        let init = u32::from_be_bytes([head[12], head[13], head[14], head[15]]);
         let mut w = Writer { file, page_size, init, records: originals.len() as u32, end: SECTOR as u64, at: std::collections::HashMap::with_capacity(originals.len()) };
         for (n, _) in originals {
             w.at.insert(*n, w.end + 4);
@@ -112,7 +100,7 @@ impl Writer {
         self.at.contains_key(&n)
     }
 
-    /// Adds originals of pages not journaled yet and flushes once (header record count is `-1`).
+    /// Adds originals of pages not journaled yet, flushed, then counted in the header, flushed.
     pub(crate) fn append<B: AsRef<[u8]>>(&mut self, originals: &[(u32, B)]) -> Result<()> {
         let originals: Vec<&(u32, B)> = originals.iter().filter(|(n, _)| !self.at.contains_key(n)).collect();
         if originals.is_empty() {
@@ -128,6 +116,8 @@ impl Writer {
         self.file.write_at(self.end, &out)?;
         self.file.sync()?;
         let records = self.records + originals.len() as u32;
+        self.file.write_at(8, &records.to_be_bytes())?;
+        self.file.sync()?;
         for (n, _) in &originals {
             self.at.insert(*n, self.end + 4);
             self.end += self.page_size as u64 + 8;
@@ -141,19 +131,30 @@ impl Writer {
     }
 }
 
-/// Whether these journal bytes hold a transaction to roll back.
+/// Whether these journal bytes may hold a transaction to roll back. As SQLite's hasHotJournal:
+/// any byte but zero at the start (a journal whose header never went in is not hot). A journal
+/// whose header was cut off part way is hot by this, and `play_back` then finds no magic number,
+/// plays nothing and lets it be deleted, as SQLite's pager_playback does.
 pub(crate) fn is_hot(journal: &dyn Storage) -> bool {
-    let mut head = [0u8; 8];
-    journal.len().is_ok_and(|l| l >= 28) && journal.read_at(0, &mut head).is_ok() && head == MAGIC
+    let mut first = [0u8; 1];
+    journal.len().is_ok_and(|l| l >= 1) && journal.read_at(0, &mut first).is_ok() && first[0] != 0
 }
 
 /// Plays a hot journal back into the database: each original page written back, the file cut to
 /// its size before the transaction, flushed. Records whose checksum is wrong (cut off by the
 /// power going while the journal itself was written) end the playback; those pages had not been
-/// touched yet. Gives the database's size in pages afterwards.
-pub(crate) fn play_back(journal: &dyn Storage, db: &dyn Storage) -> Result<u32> {
+/// touched yet.
+pub(crate) fn play_back(journal: &dyn Storage, db: &dyn Storage) -> Result<()> {
     let mut h = [0u8; 28];
+    // A header cut off (shorter than itself, or without the whole magic number): nothing was
+    // written to the database yet, so nothing to play (readJournalHdr's SQLITE_DONE).
+    if journal.len()? < 28 {
+        return Ok(());
+    }
     journal.read_at(0, &mut h)?;
+    if h[..8] != MAGIC {
+        return Ok(());
+    }
     let be = |at: usize| u32::from_be_bytes([h[at], h[at + 1], h[at + 2], h[at + 3]]);
     let mut n_rec = be(8);
     let init = be(12);
@@ -191,5 +192,5 @@ pub(crate) fn play_back(journal: &dyn Storage, db: &dyn Storage) -> Result<u32> 
     }
     db.set_len(u64::from(orig_pages) * page_size as u64)?;
     db.sync()?;
-    Ok(orig_pages)
+    Ok(())
 }

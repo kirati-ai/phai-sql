@@ -114,11 +114,16 @@ fn one_pass_delete_overflows_leaf_emptying_and_cached_dml() {
     p.run("UPDATE u SET v = v + 10"); // fails on row 3 (96 + 10 = 106 >= 100): must undo rows 1 & 2!
     p.run("COMMIT");
 
-    // Safe mode must still refuse unqualified UPDATE / DELETE even when plans are cached.
-    p.db.execute("PRAGMA phai_safe_mode = on", &[]).unwrap();
+    // Safe mode must still refuse unqualified UPDATE / DELETE even when plans are cached: both
+    // statements run once first (and are rolled back), so their plans are kept.
+    p.run("BEGIN");
+    p.run("UPDATE u SET v = 1");
+    p.run("DELETE FROM u");
+    p.run("ROLLBACK");
+    p.db.execute("PRAGMA phai_safe = on", &[]).unwrap();
     assert!(p.db.execute("DELETE FROM u", &[]).is_err());
     assert!(p.db.execute("UPDATE u SET v = 1", &[]).is_err());
-    p.db.execute("PRAGMA phai_safe_mode = off", &[]).unwrap();
+    p.db.set_safe_mode(false);
 
     p.same("SELECT count(*), sum(score) FROM docs");
     p.same("SELECT id, cat, length(body) FROM docs WHERE cat = 'cat-7' ORDER BY score DESC, id LIMIT 25");
@@ -204,4 +209,51 @@ fn raw_like_fused_aggs_hash_group_by_and_top_n_sort_match_sqlite() {
     assert_eq!(ours.rows[0][1], ss.map_or(Value::Null, Value::Real));
 
     p.finish();
+}
+
+/// Another program (SQLite here) drops a table and makes new ones between two runs of the same
+/// statement: the plan phai-sql kept for that statement points at the old root page, which the
+/// new table `u` now has. The statement must see the schema as the file holds it.
+#[test]
+fn cached_plans_see_another_programs_schema_change() {
+    let dir = std::env::temp_dir().join(format!("phai-agy1-stale-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = [("insert", "INSERT INTO t VALUES (?, ?)"), ("update", "UPDATE t SET b = ? WHERE a = ?"), ("delete", "DELETE FROM t WHERE a = ?")];
+    for (name, sql) in cases {
+        let path = dir.join(format!("{name}.db"));
+        let ours = phai_sql::Database::create(&path).unwrap();
+        ours.execute("CREATE TABLE t(a, b)", &[]).unwrap();
+        ours.execute("INSERT INTO t VALUES (1, 'old'), (2, 'old')", &[]).unwrap();
+        let run = |k: i64| -> usize {
+            let params: Vec<Value> = match name {
+                "insert" => vec![Value::Integer(k), Value::Text("ours".into())],
+                "update" => vec![Value::Text("ours".into()), Value::Integer(k)],
+                _ => vec![Value::Integer(k)],
+            };
+            ours.execute(sql, &params).unwrap()
+        };
+        // Twice, so the second run takes the kept plan.
+        run(10);
+        run(2);
+        {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch("DROP TABLE t; CREATE TABLE u(a, b); INSERT INTO u VALUES (1, 'u'); CREATE TABLE t(a, b); INSERT INTO t VALUES (1, 't')").unwrap();
+        }
+        run(1);
+        drop(ours);
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let rows = |q: &str| -> Vec<(i64, String)> { c.prepare(q).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect() };
+        let u = rows("SELECT a, b FROM u ORDER BY rowid");
+        let t = rows("SELECT a, b FROM t ORDER BY rowid");
+        drop(c);
+        assert_eq!(u, vec![(1, "u".to_string())], "{name}: the new table u was written to");
+        let want_t = match name {
+            "insert" => vec![(1, "t".to_string()), (1, "ours".to_string())],
+            "update" => vec![(1, "ours".to_string())],
+            _ => vec![],
+        };
+        assert_eq!(t, want_t, "{name}: t");
+        integrity(&path);
+    }
 }
