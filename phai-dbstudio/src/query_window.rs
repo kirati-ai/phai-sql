@@ -107,6 +107,23 @@ impl QueryWindowEvents for QueryWindow {
         }
     }
 
+    /// Display Plan (Ctrl+L): the plan the database chooses for the query, without running it.
+    fn plan(&mut self, ui: &QueryWindowUi) {
+        let sql = ui.sql.text();
+        if sql.trim().is_empty() {
+            return;
+        }
+        let (c, db) = (self.conn.clone(), self.database.clone());
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Plan"), t("Running..."), move |_| c.plan(Some(&db).filter(|d| !d.is_empty()).map(|d| d.as_str()), &sql)) {
+            Some(Ok(steps)) => {
+                self.area(ui).show_plan(&steps);
+                ui.status.set_part_text(0, &tf("Plan: {0} step(s)", &[&steps.len()]));
+            }
+            Some(Err(e)) => ui.status.set_part_text(0, &tf("Error: {0}", &[&e])),
+            None => ui.status.set_part_text(0, t("Cancelled")),
+        }
+    }
+
     /// Another result set chosen: it in the grid.
     fn set_chosen(&mut self, ui: &QueryWindowUi) {
         if let Some(i) = ui.sets.selected_index() {

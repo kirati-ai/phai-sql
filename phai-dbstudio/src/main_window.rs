@@ -693,6 +693,27 @@ impl MainWindow {
         if self.shown.is_some() { ui.operations_result } else { ui.db_operations_result }
     }
 
+    /// The plan the database chooses for `sql` (not run) shown in the SQL tab's results; what
+    /// is wrong in `said` when there is none (a statement that is not a query, a mistake).
+    fn plan_into(&mut self, ui: &MainWindowUi, sql: String, db_tab: bool, said: phai_ui::ctl::Label) {
+        let Some((i, db)) = self.place(ui) else {
+            said.set_text(t("Choose a connection or a database first"));
+            return;
+        };
+        if sql.trim().is_empty() {
+            return;
+        }
+        let c = self.connections[i].clone();
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Plan"), t("Running..."), move |_| c.plan(Some(&db), &sql)) {
+            Some(Ok(steps)) => {
+                Self::sql_area(ui, db_tab).show_plan(&steps);
+                said.set_text(&tf("Plan: {0} step(s)", &[&steps.len()]));
+            }
+            Some(Err(e)) => said.set_text(&tf("Error: {0}", &[&e])),
+            None => said.set_text(t("Cancelled")),
+        }
+    }
+
     /// The table's SQL tab's results, or the database's.
     fn sql_area(ui: &MainWindowUi, db_tab: bool) -> crate::results::Area {
         if db_tab {
@@ -1137,6 +1158,26 @@ impl MainWindowEvents for MainWindow {
             let said = ui.db_sql_result.text();
             self.reload(ui);
             ui.db_sql_result.set_text(&said);
+        }
+    }
+
+    /// Plan: the plan the database chooses for the query, without running it (SSMS's Display
+    /// Estimated Execution Plan).
+    fn sql_plan_clicked(&mut self, ui: &MainWindowUi) {
+        self.plan_into(ui, ui.sql.text(), false, ui.sql_result);
+    }
+
+    fn db_sql_plan_clicked(&mut self, ui: &MainWindowUi) {
+        self.plan_into(ui, ui.db_sql.text(), true, ui.db_sql_result);
+    }
+
+    /// Table > Display Plan (Ctrl+L): the plan of the SQL tab shown, the table's or the database's.
+    fn display_plan(&mut self, ui: &MainWindowUi) {
+        if ui.db_tabs.visible() && ui.db_tabs.selected_index() == 1 {
+            self.db_sql_plan_clicked(ui);
+        } else if ui.detail_tabs.visible() {
+            ui.detail_tabs.select_tab(SQL_TAB);
+            self.sql_plan_clicked(ui);
         }
     }
 

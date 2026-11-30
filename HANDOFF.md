@@ -3790,3 +3790,36 @@ phai-data `a_scripts_results_statement_by_statement`; phai-ui
 lined up with Thai); the SQL tab's window test runs a four-statement script with an error third:
 Messages exactly, two sets listed, the second chosen, As text with every set, another tab and back
 (the text stays, the grid stays hidden), the grid back.
+
+## 2026-11-30: as SSMS (3): Display Plan - servers' plans; the engine's waits as a patch
+
+### What it does
+
+A Plan button beside Go on both SQL tabs, Display Plan (Ctrl+L) in the Query window and in the
+Table menu: the plan the database chooses for the query, without running it, as a tree in the
+results grid (a step a row, indented, `└─`) and as text, Messages saying the query was not run.
+- MySQL / MariaDB: `EXPLAIN FORMAT=TREE`; PostgreSQL: `EXPLAIN` - each line's depth from its
+  indent (phai-data `Connection::plan`, Phai Studio f89e6a3).
+- A phai-sql file: **not yet** - the Plan says "not supported yet: the phai-sql engine does not
+  give a query's plan yet". The engine has no EXPLAIN QUERY PLAN (on its list since 11-28), and
+  SQLite's own plan of the same file would be another engine's answer, so none is guessed.
+
+### The engine's plan, as a patch (not applied)
+
+The owner has another session working on the engine, and asked that it not be touched here
+unless needed. A way for the engine to give its plan was written and tested, then taken back out
+of the engine and kept as `phai-dbstudio/engine-query-plan.patch` (`git apply --check` passes on
+2150811): `Database::query_plan(sql) -> Vec<PlanStep { depth, detail }>` - the engine's own
+account of a SELECT from its compiled plan (SCAN t; SEARCH t USING [COVERING] INDEX ix (a=? AND
+b>?); SEARCH t USING INTEGER PRIMARY KEY (rowid=?); LEFT-JOIN; subqueries, compounds, VALUES;
+USE TEMP B-TREE FOR ORDER BY / GROUP BY / DISTINCT), and tests/plan.rs (3 tests, all passed). It
+is an API, not the SQL statement: SQLite's EXPLAIN QUERY PLAN numbers its rows by its bytecode,
+which this engine does not have, so that statement stays an error. When it goes in, dbstudio's
+engine.rs `plan` becomes one line (`self.0.query_plan(sql)` mapped to (depth, detail)).
+
+### Tests
+
+phai-data `plans_become_steps_with_depths` (MySQL's tree, PostgreSQL's with details under a step,
+SQLite's rows by their parents, and the built-in SQLite's real plan through `Connection::plan`);
+dbstudio `results::a_plan_as_a_tree`; the SQL tab's window test asks for a file's plan and gets
+"not supported yet".

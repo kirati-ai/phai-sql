@@ -733,6 +733,10 @@ fn sql_tab() -> Result<(), String> {
     tick(w, "sql_as_text", false)?;
     click(w, "sql_as_text")?;
     wait_until("the grid back", || (!shown(text) && shown(ctl(w, "sql_results").ok()?)).then_some(()))?;
+    // Plan: a phai-sql file's engine gives none yet - said so, nothing run, nothing guessed.
+    type_into(w, "sql", "SELECT name FROM customer WHERE id = 2")?;
+    click(w, "sql_plan")?;
+    wait_text(w, "sql_result", "not supported yet")?;
     Ok(())
 }
 

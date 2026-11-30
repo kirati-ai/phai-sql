@@ -318,6 +318,12 @@ pub static THAI: &[(&str, &str)] = &[
     ("Completed in {0} s", "เสร็จใน {0} วินาที"),
     ("{0} row(s) affected", "มีผล {0} แถว"),
     ("Result {0}: {1}", "ผลลัพธ์ {0}: {1}"),
+    ("Plan", "แผนการรัน"),
+    ("Step", "ขั้น"),
+    ("Display Plan", "แสดงแผนการรัน"),
+    ("Plan: {0} step(s)", "แผนการรัน: {0} ขั้น"),
+    ("The plan the database chose for the query; the query was not run.", "แผนที่ฐานข้อมูลเลือกใช้กับคำสั่งนี้ (ยังไม่ได้รันคำสั่ง)"),
+    ("The plan the database chooses for the query, without running it (Ctrl+L)", "แผนที่ฐานข้อมูลจะใช้กับคำสั่ง โดยไม่รันจริง (Ctrl+L)"),
 ];
 
 /// Names, the same in Thai.

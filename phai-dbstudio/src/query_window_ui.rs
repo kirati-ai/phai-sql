@@ -18,6 +18,7 @@ pub const TEXTS: &[&str] = &[
     "Query",
     "&Query",
     "Run",
+    "Display Plan",
     "Open SQL File...",
     "Save SQL File...",
     "Export Results to CSV...",
@@ -29,12 +30,13 @@ pub const TEXTS: &[&str] = &[
 ];
 
 const ID_RUN: i32 = 1000;
-const ID_OPEN_SQL: i32 = 1001;
-const ID_SAVE_SQL: i32 = 1002;
-const ID_EXPORT_CSV: i32 = 1003;
-const ID_CLOSE_WINDOW: i32 = 1004;
-const ID_SET_CHOSEN: i32 = 1005;
-const ID_AS_TEXT_CLICKED: i32 = 1006;
+const ID_PLAN: i32 = 1001;
+const ID_OPEN_SQL: i32 = 1002;
+const ID_SAVE_SQL: i32 = 1003;
+const ID_EXPORT_CSV: i32 = 1004;
+const ID_CLOSE_WINDOW: i32 = 1005;
+const ID_SET_CHOSEN: i32 = 1006;
+const ID_AS_TEXT_CLICKED: i32 = 1007;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_HALVES: i32 = 2001;
@@ -82,6 +84,7 @@ pub trait QueryWindowEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &QueryWindowUi) {}
     fn run(&mut self, ui: &QueryWindowUi) {}
+    fn plan(&mut self, ui: &QueryWindowUi) {}
     fn open_sql(&mut self, ui: &QueryWindowUi) {}
     fn save_sql(&mut self, ui: &QueryWindowUi) {}
     fn export_csv(&mut self, ui: &QueryWindowUi) {}
@@ -197,6 +200,8 @@ impl QueryWindowUi {
             let m1 = wm::CreatePopupMenu().unwrap_or_default();
             let s = wide(&format!("{}{}", t("Run"), "\tF5"));
             let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_RUN as usize, PCWSTR(s.as_ptr()));
+            let s = wide(&format!("{}{}", t("Display Plan"), "\tCtrl+L"));
+            let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_PLAN as usize, PCWSTR(s.as_ptr()));
             let _ = wm::AppendMenuW(m1, wm::MF_SEPARATOR, 0, None);
             let s = wide(&format!("{}{}", t("Open SQL File..."), "\tCtrl+O"));
             let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_OPEN_SQL as usize, PCWSTR(s.as_ptr()));
@@ -217,6 +222,7 @@ impl QueryWindowUi {
     fn toolbar_items() -> Vec<(i32, &'static str, u16)> {
         vec![
             (ID_RUN, t("Run (F5)"), phai_ui::icon::glyph::PLAY),
+            (ID_PLAN, t("Display Plan"), phai_ui::icon::glyph::SEARCH),
             (ID_OPEN_SQL, t("Open SQL File..."), phai_ui::icon::glyph::OPEN),
             (ID_SAVE_SQL, t("Save SQL File..."), phai_ui::icon::glyph::SAVE),
             (ID_EXPORT_CSV, t("Export Results to CSV..."), phai_ui::icon::glyph::DOWNLOAD),
@@ -293,7 +299,7 @@ impl QueryWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "run" => ID_RUN, "open_sql" => ID_OPEN_SQL, "save_sql" => ID_SAVE_SQL, "export_csv" => ID_EXPORT_CSV, "close_window" => ID_CLOSE_WINDOW, _ => 0 }
+        match item { "run" => ID_RUN, "plan" => ID_PLAN, "open_sql" => ID_OPEN_SQL, "save_sql" => ID_SAVE_SQL, "export_csv" => ID_EXPORT_CSV, "close_window" => ID_CLOSE_WINDOW, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -482,6 +488,7 @@ extern "system" fn proc_<E: QueryWindowEvents + 'static>(hwnd: HWND, msg: u32, w
             let Host { ui, events, .. } = host;
             match id {
                 ID_RUN => events.run(ui),
+                ID_PLAN => events.plan(ui),
                 ID_OPEN_SQL => events.open_sql(ui),
                 ID_SAVE_SQL => events.save_sql(ui),
                 ID_EXPORT_CSV => events.export_csv(ui),

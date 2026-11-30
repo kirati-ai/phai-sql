@@ -32,6 +32,7 @@ items = [
   { id = "design_table", label = "Structure", key = "Ctrl+D" },
   { id = "edit_rows", label = "Edit Rows", key = "Ctrl+E" },
   { id = "select_rows", label = "Select Top 1000 Rows" },
+  { id = "display_plan", label = "Display Plan", key = "Ctrl+L" },
   { separator = true },
   { id = "drop_table", label = "Delete Table..." },
 ]
@@ -587,9 +588,19 @@ on_click = "run_sql_clicked"
 page = 2
 
 [[control]]
+kind = "button"
+id = "sql_plan"
+text = "Plan"
+bounds = [364, 290, 70, 25]
+anchor = "left top"
+tooltip = "The plan the database chooses for the query, without running it (Ctrl+L)"
+on_click = "sql_plan_clicked"
+page = 2
+
+[[control]]
 kind = "label"
 id = "sql_result"
-bounds = [368, 293, 342, 20]
+bounds = [444, 293, 266, 20]
 anchor = "left top right"
 class = "muted"
 page = 2
@@ -1009,9 +1020,20 @@ page = 1
 page_of = "db_tabs"
 
 [[control]]
+kind = "button"
+id = "db_sql_plan"
+text = "Plan"
+bounds = [364, 218, 70, 25]
+anchor = "left top"
+tooltip = "The plan the database chooses for the query, without running it (Ctrl+L)"
+on_click = "db_sql_plan_clicked"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
 kind = "label"
 id = "db_sql_result"
-bounds = [368, 221, 342, 20]
+bounds = [444, 221, 266, 20]
 anchor = "left top right"
 class = "muted"
 page = 1

@@ -1,0 +1,235 @@
+diff --git a/src/database.rs b/src/database.rs
+index 64d4789..bfa52bc 100644
+--- a/src/database.rs
++++ b/src/database.rs
+@@ -1217,6 +1217,20 @@ impl Database {
+         Ok(QueryResult { columns, rows })
+     }
+ 
++    /// The plan the engine chose for a SELECT - how it reads each table (SCAN, SEARCH ... USING
++    /// INDEX ...), what it sorts - a step a line with its depth in the plan's tree. The engine's
++    /// own account, asked for apart from SQL: SQLite's `EXPLAIN QUERY PLAN` numbers its rows by
++    /// bytecode this engine does not have, so that statement stays unsupported.
++    pub fn query_plan(&self, sql: &str) -> Result<Vec<crate::sql::exec::PlanStep>> {
++        match crate::sql::parser::parse(sql)? {
++            crate::sql::ast::Stmt::Select(sel) => {
++                let _read = self.begin_read()?;
++                crate::sql::exec::plan_of(self, &sel)
++            }
++            _ => Err(Error::Unsupported("a plan is shown for SELECT only".into())),
++        }
++    }
++
+     /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
+     /// columns' names.
+     pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
+diff --git a/src/lib.rs b/src/lib.rs
+index 70a20af..d591991 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -31,6 +31,7 @@ mod value;
+ 
+ pub use database::{CheckpointMode, Database, Key, Role, IndexEntries, QueryResult, Row, Rows, DEFAULT_BUSY_TIMEOUT_MS, DEFAULT_CACHE_PAGES, DEFAULT_TEMP_MEMORY};
+ pub use error::{Error, Result};
++pub use sql::exec::PlanStep;
+ pub use keyslots::{KeySlots, SlotInfo, SlotKind};
+ pub use file::header::{Header, TextEncoding, PHAI_APPLICATION_ID};
+ pub use schema::{affinity_of, Affinity, Column, FkAction, ForeignKey, Generated, Index, IndexColumn, Table, View};
+diff --git a/src/sql/exec.rs b/src/sql/exec.rs
+index 3d8c531..62a78b5 100644
+--- a/src/sql/exec.rs
++++ b/src/sql/exec.rs
+@@ -3389,6 +3389,123 @@ pub(crate) fn compile_select(db: &Database, s: &Select) -> Result<Rc<SelPlan>> {
+     Compiler::new(db).select(s, None)
+ }
+ 
++/// One step of the plan the engine chose for a SELECT - how it will read each table, what it
++/// sorts - with its depth in the plan's tree. Phai-sql's own account: SQLite's EXPLAIN QUERY PLAN
++/// numbers its rows by its bytecode, which this engine does not have, so that statement is not
++/// offered; the words follow SQLite's where they say the same thing (SCAN, SEARCH ... USING
++/// INDEX ..., USE TEMP B-TREE FOR ORDER BY).
++#[derive(Clone, Debug, PartialEq)]
++pub struct PlanStep {
++    pub depth: usize,
++    pub detail: String,
++}
++
++impl SelPlan {
++    /// The plan's steps, from depth `depth`.
++    fn describe(&self, db: &Database, depth: usize, out: &mut Vec<PlanStep>) {
++        let mut push = |d: usize, s: String| out.push(PlanStep { depth: d, detail: s });
++        let compound = self.cores.len() > 1;
++        if compound {
++            push(depth, "COMPOUND QUERY".into());
++        }
++        let mut steps: Vec<PlanStep> = Vec::new();
++        for (i, (op, core)) in self.cores.iter().enumerate() {
++            let at = if compound { depth + 1 } else { depth };
++            if compound {
++                let what = match (i, op) {
++                    (0, _) => "LEFT-MOST SUBQUERY",
++                    (_, Some(Compound::UnionAll)) => "UNION ALL",
++                    (_, Some(Compound::Union)) => "UNION USING TEMP B-TREE",
++                    (_, Some(Compound::Intersect)) => "INTERSECT USING TEMP B-TREE",
++                    (_, Some(Compound::Except)) => "EXCEPT USING TEMP B-TREE",
++                    (_, None) => "SUBQUERY",
++                };
++                steps.push(PlanStep { depth: at, detail: what.into() });
++            }
++            core.describe(db, if compound { at + 1 } else { at }, &mut steps);
++        }
++        out.extend(steps);
++        if !self.sort.is_empty() {
++            out.push(PlanStep { depth, detail: "USE TEMP B-TREE FOR ORDER BY".into() });
++        }
++    }
++}
++
++impl CorePlan {
++    fn describe(&self, db: &Database, depth: usize, out: &mut Vec<PlanStep>) {
++        if let Some(rows) = &self.values {
++            out.push(PlanStep { depth, detail: if rows.len() == 1 { "SCAN CONSTANT ROW".into() } else { format!("SCAN {} CONSTANT ROWS", rows.len()) } });
++        }
++        let indexes = db.indexes();
++        for lv in &self.levels {
++            lv.describe(db, &indexes, depth, out);
++        }
++        if self.is_agg && !self.group.is_empty() {
++            out.push(PlanStep { depth, detail: "USE TEMP B-TREE FOR GROUP BY".into() });
++        }
++        if self.distinct {
++            out.push(PlanStep { depth, detail: "USE TEMP B-TREE FOR DISTINCT".into() });
++        }
++    }
++}
++
++impl Level {
++    fn describe(&self, db: &Database, indexes: &[crate::schema::Index], depth: usize, out: &mut Vec<PlanStep>) {
++        let join = if self.left { " LEFT-JOIN" } else { "" };
++        match &self.src {
++            Src::Table(t) => {
++                let detail = match &self.access {
++                    Access::Scan => format!("SCAN {}", t.name),
++                    Access::Rowid { eq: Some(_), .. } | Access::RowidIn(_) => format!("SEARCH {} USING INTEGER PRIMARY KEY (rowid=?)", t.name),
++                    Access::Rowid { eq: None, lo, hi } => {
++                        let parts: Vec<&str> = [lo.as_ref().map(|_| "rowid>?"), hi.as_ref().map(|_| "rowid<?")].into_iter().flatten().collect();
++                        format!("SEARCH {} USING INTEGER PRIMARY KEY ({})", t.name, parts.join(" AND "))
++                    }
++                    Access::Index { root, eq, lo, hi, cols, covering, .. } => {
++                        let name = indexes.iter().find(|ix| ix.root == *root).map(|ix| ix.name.clone()).unwrap_or_else(|| "?".into());
++                        let col = |k: usize| cols.get(k).and_then(|c| t.columns.get(*c)).map(|c| c.name.clone()).unwrap_or_else(|| "?".into());
++                        let mut parts: Vec<String> = (0..eq.len()).map(|k| format!("{}=?", col(k))).collect();
++                        if lo.is_some() {
++                            parts.push(format!("{}>?", col(eq.len())));
++                        }
++                        if hi.is_some() {
++                            parts.push(format!("{}<?", col(eq.len())));
++                        }
++                        let kind = if *covering { "COVERING INDEX" } else { "INDEX" };
++                        if parts.is_empty() {
++                            format!("SCAN {} USING {kind} {name}", t.name)
++                        } else {
++                            format!("SEARCH {} USING {kind} {name} ({})", t.name, parts.join(" AND "))
++                        }
++                    }
++                };
++                out.push(PlanStep { depth, detail: detail + join });
++            }
++            Src::Sub(p) | Src::Win(p, _) => {
++                out.push(PlanStep { depth, detail: format!("SCAN (subquery){join}") });
++                p.describe(db, depth + 1, out);
++            }
++            Src::Rec(r) => {
++                out.push(PlanStep { depth, detail: format!("SCAN (recursive common table expression){join}") });
++                r.init.describe(db, depth + 1, out);
++                for s in &r.steps {
++                    s.describe(db, depth + 1, out);
++                }
++            }
++            Src::Queue(_) => out.push(PlanStep { depth, detail: "SCAN (the recursive row)".into() }),
++            Src::Tvf(name, _) => out.push(PlanStep { depth, detail: format!("SCAN {name} VIRTUAL TABLE{join}") }),
++        }
++    }
++}
++
++/// The plan the engine chose for SELECT `s`.
++pub(crate) fn plan_of(db: &Database, s: &Select) -> Result<Vec<PlanStep>> {
++    let plan = compile_select(db, s)?;
++    let mut out = Vec::new();
++    plan.describe(db, 0, &mut out);
++    Ok(out)
++}
++
+ impl SelPlan {
+     /// The result columns' names and affinities (CREATE TABLE ... AS takes its columns from
+     /// them).
+diff --git a/tests/plan.rs b/tests/plan.rs
+new file mode 100644
+index 0000000..29c7595
+--- /dev/null
++++ b/tests/plan.rs
+@@ -0,0 +1,64 @@
++//! The plan the engine chose for a SELECT (`Database::query_plan`): how it reads each table and
++//! what it sorts, in the words SQLite's EXPLAIN QUERY PLAN uses for the same thing. The
++//! statement EXPLAIN QUERY PLAN itself stays unsupported (its rows are numbered by SQLite's
++//! bytecode).
++
++use phai_sql::{Database, PlanStep};
++
++fn db() -> (std::path::PathBuf, Database) {
++    let p = std::env::temp_dir().join(format!("phai-plan-{}-{}.db", std::process::id(), std::thread::current().name().unwrap_or("t").replace("::", "-")));
++    let _ = std::fs::remove_file(&p);
++    let db = Database::create(&p).unwrap();
++    for s in [
++        "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER, b TEXT, c TEXT)",
++        "CREATE INDEX ta ON t (a)",
++        "CREATE INDEX tb ON t (b, c)",
++        "CREATE TABLE u (id INTEGER PRIMARY KEY, t_id INTEGER, n TEXT)",
++        "CREATE INDEX ut ON u (t_id)",
++    ] {
++        db.execute(s, &[]).unwrap();
++    }
++    (p, db)
++}
++
++fn plan(db: &Database, sql: &str) -> Vec<String> {
++    db.query_plan(sql).unwrap().into_iter().map(|PlanStep { depth, detail }| format!("{}{detail}", "  ".repeat(depth))).collect()
++}
++
++#[test]
++fn how_each_table_is_read() {
++    let (p, db) = db();
++    assert_eq!(plan(&db, "SELECT * FROM t"), ["SCAN t"]);
++    assert_eq!(plan(&db, "SELECT * FROM t WHERE id = 5"), ["SEARCH t USING INTEGER PRIMARY KEY (rowid=?)"]);
++    assert_eq!(plan(&db, "SELECT * FROM t WHERE id > 5 AND id < 9"), ["SEARCH t USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)"]);
++    assert_eq!(plan(&db, "SELECT * FROM t WHERE a = 1"), ["SEARCH t USING INDEX ta (a=?)"]);
++    // Every column read is in the index: the table is not visited.
++    assert_eq!(plan(&db, "SELECT b, c FROM t WHERE b = 'x'"), ["SEARCH t USING COVERING INDEX tb (b=?)"]);
++    assert_eq!(plan(&db, "SELECT * FROM t WHERE b = 'x' AND c > 'm'"), ["SEARCH t USING INDEX tb (b=? AND c>?)"]);
++    let _ = std::fs::remove_file(&p);
++}
++
++#[test]
++fn joins_sorts_and_compounds() {
++    let (p, db) = db();
++    assert_eq!(plan(&db, "SELECT t.b, u.n FROM t JOIN u ON u.t_id = t.id"), ["SCAN t", "SEARCH u USING INDEX ut (t_id=?)"]);
++    assert_eq!(plan(&db, "SELECT t.b, u.n FROM t LEFT JOIN u ON u.t_id = t.id"), ["SCAN t", "SEARCH u USING INDEX ut (t_id=?) LEFT-JOIN"]);
++    assert_eq!(plan(&db, "SELECT * FROM t ORDER BY c"), ["SCAN t", "USE TEMP B-TREE FOR ORDER BY"]);
++    assert_eq!(plan(&db, "SELECT c, count(*) FROM t GROUP BY c"), ["SCAN t", "USE TEMP B-TREE FOR GROUP BY"]);
++    assert_eq!(plan(&db, "SELECT DISTINCT c FROM t"), ["SCAN t", "USE TEMP B-TREE FOR DISTINCT"]);
++    assert_eq!(plan(&db, "SELECT a FROM t UNION SELECT t_id FROM u"), ["COMPOUND QUERY", "  LEFT-MOST SUBQUERY", "    SCAN t", "  UNION USING TEMP B-TREE", "    SCAN u"]);
++    assert_eq!(plan(&db, "SELECT * FROM (SELECT a FROM t WHERE a = 2)"), ["SCAN (subquery)", "  SEARCH t USING COVERING INDEX ta (a=?)"], "only a is read: the index covers it");
++    assert_eq!(plan(&db, "VALUES (1), (2)"), ["SCAN 2 CONSTANT ROWS"]);
++    let _ = std::fs::remove_file(&p);
++}
++
++#[test]
++fn only_a_select_has_a_plan_here() {
++    let (p, db) = db();
++    let e = db.query_plan("DELETE FROM t WHERE a = 1").unwrap_err().to_string();
++    assert!(e.contains("not supported yet") && e.contains("SELECT only"), "{e}");
++    // The statement SQLite has is refused, not answered differently.
++    assert!(db.query("EXPLAIN QUERY PLAN SELECT * FROM t", &[]).is_err());
++    assert!(db.query_plan("SELECT * FROM nowhere").is_err());
++    let _ = std::fs::remove_file(&p);
++}

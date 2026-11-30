@@ -128,6 +128,29 @@ impl Area {
     }
 }
 
+/// A plan's steps as lines of a tree: each indented by its depth, `└─` before a step under
+/// another.
+pub fn plan_lines(steps: &[(usize, String)]) -> Vec<String> {
+    steps.iter().map(|(d, s)| if *d == 0 { s.clone() } else { format!("{}\u{2514}\u{2500} {s}", "   ".repeat(d - 1)) }).collect()
+}
+
+impl Area {
+    /// A query's plan (it was not run): its steps as a tree in the grid and as text, Messages
+    /// saying so.
+    pub fn show_plan(&self, steps: &[(usize, String)]) {
+        let lines = plan_lines(steps);
+        self.sets.items_clear();
+        self.sets.set_visible(false);
+        self.grid.suspend_layout();
+        self.grid.set_columns(&[(t("Step"), 50), (t("Plan"), 760)]);
+        self.grid.fill(&lines.iter().enumerate().map(|(i, l)| vec![(i + 1).to_string(), l.clone()]).collect::<Vec<_>>());
+        self.grid.resume_layout();
+        self.text.set_text(&lines.join("\r\n"));
+        self.messages.set_text(t("The plan the database chose for the query; the query was not run."));
+        self.mode();
+    }
+}
+
 /// Whether a script changed something (the explorer is read again then): a statement without rows.
 pub fn changed(b: &Batch) -> bool {
     b.sets.iter().any(|g| g.columns.is_empty())
@@ -159,6 +182,12 @@ mod tests {
         assert!(changed(&b));
         assert_eq!(set_label(0, &b.sets[0]), "Result 1: 2 row(s) affected");
         assert_eq!(summary(&b, 1.0), "Error: no such table: x");
+    }
+
+    #[test]
+    fn a_plan_as_a_tree() {
+        let steps = vec![(0, "COMPOUND QUERY".to_string()), (1, "LEFT-MOST SUBQUERY".to_string()), (2, "SCAN t".to_string())];
+        assert_eq!(plan_lines(&steps), vec!["COMPOUND QUERY", "\u{2514}\u{2500} LEFT-MOST SUBQUERY", "   \u{2514}\u{2500} SCAN t"]);
     }
 
     #[test]

@@ -14,6 +14,7 @@ start = "center"
 label = "&Query"
 items = [
   { id = "run", label = "Run", key = "F5" },
+  { id = "plan", label = "Display Plan", key = "Ctrl+L" },
   { separator = true },
   { id = "open_sql", label = "Open SQL File...", key = "Ctrl+O" },
   { id = "save_sql", label = "Save SQL File...", key = "Ctrl+S" },
@@ -27,6 +28,11 @@ items = [
 id = "run"
 label = "Run (F5)"
 glyph = "PLAY"
+
+[[toolbar]]
+id = "plan"
+label = "Display Plan"
+glyph = "SEARCH"
 
 [[toolbar]]
 id = "open_sql"
