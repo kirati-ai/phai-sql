@@ -4174,3 +4174,86 @@ binaries) ok; sqllogictest 622/622 clean; the 10-minute soak ok (rollback and WA
 
 2. The storage code Gemini changed (pager, wal, write, btree: ~800 lines). 3. The server
 (security). 4-5. General SQL and encryption.
+
+## 2026-11-30, evening: phai-sql-server on Linux - commits, a unix socket, a statement's cost
+
+Measured in the VirtualBox VM "Phai-Server-Test" (Alpine 3.24, 1 CPU, ext4), the same PHP mysqli
+work as docs/bench-mysql/bench.php beside the appliance's MariaDB 11.8 (unix socket). The host
+was shared with other builds: read the columns of one run against each other, not the seconds.
+
+### What was done
+
+- **A commit flushes with fdatasync on Linux** (src/storage.rs `FileStorage::sync`: `sync_data`
+  on Linux and Android, `sync_all` elsewhere as before). The count was already SQLite's: one
+  flush of the WAL per commit at synchronous=FULL (wal.c `sqlite3WalFrames`), no more. The call
+  was not: SQLite's os_unix.c `full_fsync` calls `fdatasync()` on Linux, which is `fsync()` only
+  in a build without HAVE_FDATASYNC (the bundled referee is one; a distribution's SQLite is
+  not). fdatasync flushes the data and the file's size, all that reading it back needs; fsync
+  also flushes the timestamps, and on ext4 that is a journal commit of its own at every commit
+  into a WAL already of its size. Measured in the VM with a 20-line program (300 writes of 4,120
+  bytes, a flush after each): over a file already that long, fsync 9.4-10.9 ms, fdatasync
+  4.6-4.9 ms; appending, 9-11 ms either way. MariaDB's redo log is preallocated and flushed the
+  second way.
+- **`--socket <path>`** (src/server/mod.rs, session.rs, src/bin/phai-sql-server.rs;
+  `Config::socket`): a unix socket beside `--listen`, both served. A socket left by a server
+  that stopped is removed first; a file that is not a socket, or a socket a server still
+  answers on, is an error. Mode 0777 as MySQL's (the password decides). The peer counts as
+  `localhost`. In caching_sha2_password's full authentication the password comes as it does
+  inside TLS (MySQL's clients treat a socket as a secure transport and send it so); a client
+  that asks for the public key instead still gets it. On Windows `--socket` is refused with a
+  word.
+- **A statement's cost** (measured with the server's own CPU time and /proc/<pid>/io):
+  - a command packet is read in one call, not two (src/server/proto.rs `Conn::read_ahead`,
+    after the login only: before it the connection may still become TLS);
+  - a SELECT's column origins are kept by its text and the schema cookie, as the engine keeps
+    its plans (session.rs `with_origins`); they were worked out from the schema at every
+    execute (172 us each on Windows, more than the query);
+  - a SELECT is parsed once for the "no table" and ONLY_FULL_GROUP_BY checks, not twice;
+  - a SELECT runs inside the read it was described under (`Database::describe_reading`), not
+    in a second read: file reads per id lookup 4 -> 2.
+  What a client receives is unchanged.
+
+### The VM, one run, seconds (best of 3 rounds)
+
+| task | before, TCP | now, TCP | now, socket | MariaDB, socket |
+|---|---:|---:|---:|---:|
+| insert in one transaction (100k executes) | 24.83 | 15.61 | 11.97 | 8.93 |
+| 500 single-row commits | 5.23 | 2.16 | 2.14 | 1.65 |
+| 20,000 lookups by id | 2.91 | 2.16 | 1.41 | 2.14 |
+| 5,000 lookups by index | 0.83 | 0.47 | 0.38 | 0.84 |
+| count, sum, avg x5 | 0.064 | 0.052 | 0.049 | 0.319 |
+| GROUP BY x5 | 0.39 | 0.47 | 0.40 | 1.15 |
+| read every row | 0.43 | 0.43 | 0.30 | 0.21 |
+| UPDATE every row | 0.40 | 0.42 | 0.45 | 0.95 |
+| DELETE half | 0.22 | 0.26 | 0.23 | 0.63 |
+
+Peak memory 24.3 MB. An earlier run the same hour: before 18.6 / 4.5 / 3.3, MariaDB 8.1 / 1.65 /
+1.72 for the first three rows; the insert row moves most with the host's load.
+
+### Not done, and why
+
+- **The prepared insert is still behind MariaDB** (about 120 us against 85 an execute). No file
+  is touched per execute (5 reads, 6 writes for 20,000 of them); the server's CPU is about 30 us
+  user and 30 us system an execute, the system part being the two socket calls and the switch
+  to the client on one CPU. Where the 30 us of user time go was not found: the VM has no
+  profiler, and nothing was installed.
+- **A commit is 4.3 ms against MariaDB's 3.3**: one fdatasync of the WAL each; the rest of the
+  difference was not looked into.
+- **Read every row** is behind (0.30 against 0.21 s): not looked into.
+- A WAL read still reads the wal-index header with a read call (2 per lookup); SQLite maps it.
+- SQLite also flushes the directory after it creates a journal or a WAL (os_unix.c
+  UNIXFILE_DIRSYNC); whether phai-sql does was not checked here (journal.rs was another
+  session's).
+- docs/facts.md does not carry these numbers yet: one VM run on a busy host.
+
+### Tests
+
+- `cargo test --offline --release` on Windows: all 39 test programs ok (tests/server.rs with the
+  real mysql, mysqldump and PHP clients).
+- tests/server_socket.rs (unix only): the socket's rules (a plain file kept, a stale socket
+  replaced, a second server refused), a wrong password refused as from 'localhost', a login by
+  the full authentication, a query answered. Built for musl by hand and run in the VM: ok
+  (cargo can't build the dev-dependencies' C code for Linux on this machine).
+- In the VM the whole bench.php through the socket, three rounds, with PHP 8.5's mysqli.
+- No soak: wal.rs, pager.rs, write.rs and autovac.rs were not touched, and on Windows `sync` is
+  what it was. sqllogictest not run: no SQL behaviour changed.

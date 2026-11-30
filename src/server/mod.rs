@@ -29,7 +29,7 @@ mod origin;
 mod proto;
 mod session;
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -112,6 +112,9 @@ pub struct Config {
     pub dir: PathBuf,
     /// Where it listens (127.0.0.1 by default).
     pub addr: SocketAddr,
+    /// A unix socket it listens on as well (`--socket`; MySQL's `socket`), for clients on this
+    /// computer: PHP's `localhost`. Unix only.
+    pub socket: Option<PathBuf>,
     pub max_connections: usize,
     /// Time to finish logging in.
     pub login_timeout: Duration,
@@ -131,6 +134,7 @@ impl Config {
         Config {
             dir: dir.into(),
             addr: SocketAddr::from(([127, 0, 0, 1], 3306)),
+            socket: None,
             max_connections: 64,
             login_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(8 * 3600),
@@ -145,9 +149,37 @@ impl Config {
 /// A server listening, not yet accepting.
 pub struct Server {
     listener: TcpListener,
+    #[cfg(unix)]
+    unix: Option<std::os::unix::net::UnixListener>,
+    doors: Doors,
+}
+
+/// What every listener shares: how the server runs, and the connections counted.
+#[derive(Clone)]
+struct Doors {
     cfg: Arc<Config>,
     open: Arc<AtomicUsize>,
     next_id: Arc<AtomicU32>,
+}
+
+/// Listens on a unix socket at `path`, as MySQL does on its own: a socket left there by a server
+/// that stopped is removed first (never another kind of file, never one a server still answers
+/// on), and any user of this computer may connect (the password decides who gets in).
+#[cfg(unix)]
+fn bind_socket(path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixListener> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    if let Ok(m) = std::fs::symlink_metadata(path) {
+        if !m.file_type().is_socket() {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} is there and is not a socket", path.display())));
+        }
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, format!("a server is already listening on {}", path.display())));
+        }
+        std::fs::remove_file(path)?;
+    }
+    let l = std::os::unix::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o777))?;
+    Ok(l)
 }
 
 impl Server {
@@ -155,8 +187,22 @@ impl Server {
         if !cfg.dir.is_dir() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} is not a folder", cfg.dir.display())));
         }
+        #[cfg(not(unix))]
+        if cfg.socket.is_some() {
+            return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a unix socket (--socket) is for Linux and other unixes; here use --listen"));
+        }
         let listener = TcpListener::bind(cfg.addr)?;
-        Ok(Server { listener, cfg: Arc::new(cfg), open: Arc::new(AtomicUsize::new(0)), next_id: Arc::new(AtomicU32::new(1)) })
+        #[cfg(unix)]
+        let unix = match &cfg.socket {
+            Some(p) => Some(bind_socket(p)?),
+            None => None,
+        };
+        Ok(Server {
+            listener,
+            #[cfg(unix)]
+            unix,
+            doors: Doors { cfg: Arc::new(cfg), open: Arc::new(AtomicUsize::new(0)), next_id: Arc::new(AtomicU32::new(1)) },
+        })
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
@@ -167,38 +213,50 @@ impl Server {
     pub fn run(self) -> std::io::Result<()> {
         let _ = stats::STARTED.set(std::time::Instant::now());
         auth::warm_up();
-        for stream in self.listener.incoming() {
-            let stream = match stream {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            if self.open.fetch_add(1, Ordering::SeqCst) >= self.cfg.max_connections {
-                self.open.fetch_sub(1, Ordering::SeqCst);
-                refuse(stream, id);
-                continue;
-            }
-            let (cfg, open) = (self.cfg.clone(), self.open.clone());
-            stats::add(&stats::CONNECTIONS, 1);
-            let now = stats::get(&stats::OPEN) + 1;
-            stats::OPEN.store(now, Ordering::Relaxed);
-            stats::MAX_OPEN.fetch_max(now, Ordering::Relaxed);
-            let asked = std::time::Instant::now();
+        #[cfg(unix)]
+        if let Some(unix) = self.unix {
+            let doors = self.doors.clone();
             std::thread::spawn(move || {
-                if asked.elapsed().as_secs() >= stats::SLOW_LAUNCH_SECS {
-                    stats::add(&stats::SLOW_LAUNCHES, 1);
+                for stream in unix.incoming().flatten() {
+                    doors.admit(session::Stream::Unix(stream));
                 }
-                let _ = session::serve(stream, &cfg, id);
-                open.fetch_sub(1, Ordering::SeqCst);
-                stats::OPEN.fetch_sub(1, Ordering::Relaxed);
             });
+        }
+        for stream in self.listener.incoming().flatten() {
+            self.doors.admit(session::Stream::Plain(stream));
         }
         Ok(())
     }
 }
 
+impl Doors {
+    /// One connection accepted: served on a thread of its own, or refused when there are too many.
+    fn admit(&self, stream: session::Stream) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        if self.open.fetch_add(1, Ordering::SeqCst) >= self.cfg.max_connections {
+            self.open.fetch_sub(1, Ordering::SeqCst);
+            refuse(stream, id);
+            return;
+        }
+        let (cfg, open) = (self.cfg.clone(), self.open.clone());
+        stats::add(&stats::CONNECTIONS, 1);
+        let now = stats::get(&stats::OPEN) + 1;
+        stats::OPEN.store(now, Ordering::Relaxed);
+        stats::MAX_OPEN.fetch_max(now, Ordering::Relaxed);
+        let asked = std::time::Instant::now();
+        std::thread::spawn(move || {
+            if asked.elapsed().as_secs() >= stats::SLOW_LAUNCH_SECS {
+                stats::add(&stats::SLOW_LAUNCHES, 1);
+            }
+            let _ = session::serve(stream, &cfg, id);
+            open.fetch_sub(1, Ordering::SeqCst);
+            stats::OPEN.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
+}
+
 /// Too many connections: MySQL's error 1040, before the handshake.
-fn refuse(stream: TcpStream, _id: u32) {
+fn refuse(stream: session::Stream, _id: u32) {
     let mut c = proto::Conn::new(stream);
     let _ = c.write(&proto::err_packet(1040, "08004", "Too many connections"));
     let _ = c.flush();

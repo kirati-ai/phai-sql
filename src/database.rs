@@ -1371,15 +1371,22 @@ impl Database {
     /// table), without running it: None for any other statement. The plan is kept, so running
     /// the same text next costs no planning.
     pub(crate) fn describe(&self, sql: &str) -> Result<Option<Vec<(String, Option<crate::schema::Affinity>)>>> {
+        Ok(self.describe_reading(sql)?.map(|(cols, _)| cols))
+    }
+
+    /// `describe`, handing over the read it was answered under: run inside it, the SELECT sees
+    /// the schema its columns were described from, and starts no second read of its own (the
+    /// server describes, then runs, every SELECT).
+    pub(crate) fn describe_reading(&self, sql: &str) -> Result<Option<(Vec<(String, Option<crate::schema::Affinity>)>, ReadGuard<'_>)>> {
         if let Some((cookie, plan)) = self.plans.borrow().get(sql).cloned() {
-            let _read = self.begin_read()?;
+            let read = self.begin_read()?;
             if cookie == self.header.borrow().schema_cookie {
-                return Ok(Some(plan.columns()));
+                return Ok(Some((plan.columns(), read)));
             }
         }
         let stmt = crate::sql::parser::parse(sql)?;
         let crate::sql::ast::Stmt::Select(s) = &stmt else { return Ok(None) };
-        let _read = self.begin_read()?;
+        let read = self.begin_read()?;
         let plan = crate::sql::exec::compile_select(self, s)?;
         let cols = plan.columns();
         let mut plans = self.plans.borrow_mut();
@@ -1387,7 +1394,7 @@ impl Database {
             plans.clear();
         }
         plans.insert(sql.to_string(), (self.header.borrow().schema_cookie, plan));
-        Ok(Some(cols))
+        Ok(Some((cols, read)))
     }
 
     /// Runs statements that change the database (CREATE, DROP, INSERT, UPDATE, DELETE, BEGIN,

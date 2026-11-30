@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! phai-sql-server --version
-//! phai-sql-server <folder> [--listen 127.0.0.1:3306] [--max-connections 64] [--log]
+//! phai-sql-server <folder> [--listen 127.0.0.1:3306] [--socket <path>] [--max-connections 64] [--log]
+//!     (--socket: a unix socket as well, for clients on this computer, as PHP's "localhost"; not on Windows)
 //!     [--tls-pfx <file.pfx>] [--require-tls]
 //!     (TLS through Windows' SChannel; the PFX's password from PHAI_TLS_PASSWORD)
 //! phai-sql-server <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
@@ -22,7 +23,7 @@ fn main() {
         return;
     }
     let Some(dir) = args.get(1).filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: phai-sql-server <folder> [--listen 127.0.0.1:3306] [--max-connections 64]\n       phai-sql-server <folder> --set-password <user>");
+        eprintln!("usage: phai-sql-server <folder> [--listen 127.0.0.1:3306] [--socket <path>] [--max-connections 64]\n       phai-sql-server <folder> --set-password <user>");
         std::process::exit(2);
     };
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
@@ -71,6 +72,14 @@ fn main() {
             std::process::exit(2);
         });
     }
+    if let Some(p) = flag("--socket") {
+        if cfg!(not(unix)) {
+            eprintln!("--socket {p}: a unix socket is for Linux and other unixes; here use --listen");
+            std::process::exit(2);
+        }
+        cfg.socket = Some(std::path::PathBuf::from(p));
+    }
+    let socket = cfg.socket.clone();
     if let Some(pfx) = flag("--tls-pfx") {
         #[cfg(windows)]
         {
@@ -112,7 +121,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!("{} {} serving {} on {}", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default());
+    let also = socket.map(|p| format!(" and {}", p.display())).unwrap_or_default();
+    println!("{} {} serving {} on {}{also}", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default());
     if let Err(e) = server.run() {
         eprintln!("{e}");
         std::process::exit(1);
