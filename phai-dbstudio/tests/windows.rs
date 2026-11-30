@@ -344,6 +344,25 @@ fn a_database_diagram_drawn_dragged_and_saved() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Back Up and Restore: the file backed up, its rows deleted, restored - the rows back, the file
+/// as it was before the restore kept beside it, both whole for SQLite.
+#[test]
+fn a_file_backed_up_and_restored() {
+    let (dir, db) = scratch("backup");
+    let bak = dir.join("shop.bak");
+    let answers = format!("{}|{}", bak.display(), bak.display());
+    run_with(&dir, &db, &["--select", "customer", "--selftest", "backup"], &[("PHAI_FILE_ANSWERS", answers.as_str())]);
+    let count = |f: &Path| -> i64 { rusqlite::Connection::open(f).unwrap().query_row("SELECT count(*) FROM customer", [], |r| r.get(0)).unwrap() };
+    assert_eq!(count(&db), 3, "the rows back");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("shop.before-restore-")).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(count(&kept[0]), 0, "the file as it was before the restore");
+    for f in [&db, &kept[0], &bak] {
+        assert_eq!(sqlite_says(f), "ok", "{f:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// History: the queries run remembered, found by a word, one used again.
 #[test]
 fn queries_run_are_remembered() {

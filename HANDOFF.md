@@ -4064,3 +4064,46 @@ window tests ok, clippy clean; phai-ui 84 ok.
 Also fixed: the window test `queries_run_are_remembered` failed once in the whole suite - two
 queries can say the same words to the hundredth of a second, and it waited for the words to
 change; the words are cleared before each query now.
+
+## 2026-11-30, afternoon: as SSMS (7): back up and restore a file - the list done
+
+### What it does
+
+File > Back Up... and Restore... (and on the explorer's menu), as SSMS's Back Up and Restore
+Database, for a phai-sql file:
+
+- **Back Up**: the file as it is at one moment copied into a new file (`shop-20261130-1530.bak`
+  offered), with phai-sql's `Database::backup_to` (page by page, a WAL's changes in it, encrypted
+  with the same key); its key slots (`-keys`) beside the copy, so the same people open it; the
+  copy then opened and checked (integrity_check) and its tables counted.
+- **Restore**: asked first; the backup checked (it must open with the connection's password and
+  be whole); refused while the file, its -wal or its journal is open in any program (Windows
+  lets a file be opened with no sharing only when no one else has it); the file as it is now is
+  kept beside it (`shop.before-restore-20261130-1530.phdb`, with its -wal, -shm, -journal and
+  -keys, so an old WAL is never played over the restored file), then the backup copied in its
+  place (written beside first, then renamed: the file is not touched until the copy is whole).
+- A server is refused with a word: its backup is its own tool's (mysqldump, pg_dump); Export as
+  SQL writes its tables and rows but not its views, triggers or routines, and does not order its
+  foreign keys, so it is not called a backup here.
+
+### Not done
+
+- Restore through the engine's pager while others have the file open: ENGINE-NEEDS.md item 2.
+- Servers' backup and restore; SSMS's differential and log backups, backup sets in one file,
+  and a schedule (SQL Server Agent) have no part here.
+
+### Tests
+
+dbstudio `a_plain_file_backed_up_and_restored` and `an_encrypted_file_backed_up_and_restored`
+(WAL mode: backed up, changed, refused while a program holds the file, restored: the rows as
+backed up, the changed file kept with its WAL; plain files checked by SQLite itself, encrypted
+ones by phai-sql and opened only with the password), `a_server_is_refused_with_a_word`; window
+test `a_file_backed_up_and_restored` (backed up, rows deleted on the SQL tab, restored, the rows
+back, the file from before the restore kept, all three whole for SQLite). dbstudio 34 unit and 23
+window tests ok, clippy clean.
+
+### The SSMS list
+
+Items 1-7 of "Next, as SSMS" are done (1-4 this morning, 5-7 this afternoon). What waits on the
+engine is in phai-dbstudio/ENGINE-NEEDS.md: the query plan (a patch, still applying to d2ca29b),
+a restore into an open file.

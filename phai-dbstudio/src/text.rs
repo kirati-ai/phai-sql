@@ -368,6 +368,21 @@ pub static THAI: &[(&str, &str)] = &[
     ("Arrange Tables", "จัดตารางใหม่"),
     ("Save as Picture...", "บันทึกเป็นภาพ..."),
     ("Reading the tables...", "กำลังอ่านตาราง..."),
+    ("Back Up...", "สำรองข้อมูล..."),
+    ("Restore...", "กู้คืน..."),
+    ("Back Up", "สำรองข้อมูล"),
+    ("Restore", "กู้คืน"),
+    ("Backing up...", "กำลังสำรองข้อมูล..."),
+    ("Restoring...", "กำลังกู้คืน..."),
+    ("Backed up to {0} ({1} table(s), checked)", "สำรองไว้ที่ {0} แล้ว ({1} ตาราง ตรวจแล้ว)"),
+    ("Restore {0} from {1}? What is in it now is replaced; the file as it is now is kept beside it.", "กู้คืน {0} จาก {1} ไหม? ข้อมูลที่มีอยู่ตอนนี้จะถูกแทนที่ ไฟล์ตอนนี้จะเก็บไว้ข้าง ๆ"),
+    ("Restored {0} from {1}; the file as it was is kept as {2}", "กู้คืน {0} จาก {1} แล้ว ไฟล์เดิมเก็บไว้เป็น {2}"),
+    ("not supported: a {0} server's backup is its own tool's (mysqldump, pg_dump); Export as SQL writes its tables and rows", "ยังไม่รองรับ: การสำรองข้อมูลของเซิร์ฟเวอร์ {0} ใช้เครื่องมือของมันเอง (mysqldump, pg_dump); ส่งออกเป็น SQL ได้ตารางและแถว"),
+    ("{0} could not be opened: {1}", "เปิด {0} ไม่ได้: {1}"),
+    ("{0} is damaged: {1}", "{0} เสียหาย: {1}"),
+    ("{0} is there already: choose another name", "มี {0} อยู่แล้ว: เลือกชื่ออื่น"),
+    ("The backup is the file itself", "ไฟล์สำรองคือไฟล์เดียวกันนี้เอง"),
+    ("{0} is open in another program: close it there, then restore", "{0} เปิดอยู่ในโปรแกรมอื่น: ปิดที่นั่นก่อน แล้วค่อยกู้คืน"),
 ];
 
 /// Names, the same in Thai.

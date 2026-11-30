@@ -22,6 +22,9 @@ items = [
   { id = "run_sql_file", label = "Run SQL File..." },
   { id = "export_sql", label = "Export as SQL..." },
   { separator = true },
+  { id = "back_up", label = "Back Up..." },
+  { id = "restore_database", label = "Restore..." },
+  { separator = true },
   { id = "exit", label = "Exit" },
 ]
 
@@ -110,6 +113,8 @@ items = [
   "database_diagram | Database Diagram",
   "run_sql_file | Run SQL File...",
   "export_sql | Export as SQL...",
+  "back_up | Back Up...",
+  "restore_database | Restore...",
   "key_slots | Key Slots...",
   "-",
   "refresh | Refresh",

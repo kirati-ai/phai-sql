@@ -80,6 +80,7 @@ pub fn start() {
             "history" => history(),
             "script_as" => script_as(),
             "diagram" => diagram(),
+            "backup" => backup(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -884,6 +885,29 @@ fn diagram() -> Result<(), String> {
     wait_status(d, "customer: 3 column(s)")?;
     post_close(d);
     gone("Database Diagram -")
+}
+
+/// Back Up and Restore: the file backed up (PHAI_FILE_ANSWERS' first path), its rows deleted on
+/// the SQL tab, then restored from the backup (the second) once the person says so.
+fn backup() -> Result<(), String> {
+    let w = main_window()?;
+    menu(w, "Back Up...")?;
+    wait_status(w, "Backed up to")?;
+    if !status(w)?.contains("(1 table(s), checked)") {
+        return Err(format!("the backup: {}", status(w)?));
+    }
+    phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).select_tab(2);
+    type_into(w, "sql", "DELETE FROM customer")?;
+    win::set_text(ctl(w, "sql_result")?, "");
+    click(w, "run_sql")?;
+    wait_text(w, "sql_result", "3 row(s)")?;
+    menu(w, "Restore...")?;
+    answer("Restore shop.phdb", true)?;
+    wait_status(w, "Restored shop.phdb")?;
+    if !status(w)?.contains("kept as shop.before-restore-") {
+        return Err(format!("the restore: {}", status(w)?));
+    }
+    Ok(())
 }
 
 fn operations() -> Result<(), String> {

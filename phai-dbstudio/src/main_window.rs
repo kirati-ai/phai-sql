@@ -1138,6 +1138,56 @@ impl MainWindowEvents for MainWindow {
         ui.detail_tabs.select_tab(BROWSE);
     }
 
+    /// File > Back Up...: the chosen file copied as it is now into a backup (its key slots with
+    /// it), and the copy checked (backup.rs).
+    fn back_up(&mut self, ui: &MainWindowUi) {
+        let Some((i, _)) = self.place(ui) else {
+            ui.alert(t("Choose a connection or a database first"));
+            return;
+        };
+        let c = self.connections[i].clone();
+        if let Some(why) = crate::backup::refused(&c) {
+            ui.alert(&why);
+            return;
+        }
+        let Some(p) = ui.save_file("Backups|*.bak|All files|*.*", &crate::backup::backup_name(&c.host)) else { return };
+        let to = p.clone();
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Back Up"), t("Backing up..."), move |_| crate::backup::back_up(&c, &to)) {
+            Some(Ok(n)) => ui.status.set_part_text(0, &tf("Backed up to {0} ({1} table(s), checked)", &[&p.display(), &n])),
+            Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
+    /// File > Restore...: the chosen file made again from a backup, once the person says so; the
+    /// file as it was kept beside it.
+    fn restore_database(&mut self, ui: &MainWindowUi) {
+        let Some((i, _)) = self.place(ui) else {
+            ui.alert(t("Choose a connection or a database first"));
+            return;
+        };
+        let c = self.connections[i].clone();
+        if let Some(why) = crate::backup::refused(&c) {
+            ui.alert(&why);
+            return;
+        }
+        let Some(from) = ui.open_file("Backups|*.bak|phai-sql files|*.phdb;*.db;*.sqlite|All files|*.*") else { return };
+        let name = crate::source::label(&c);
+        if !ui.confirm(&tf("Restore {0} from {1}? What is in it now is replaced; the file as it is now is kept beside it.", &[&name, &from.display()])) {
+            return;
+        }
+        let shown = from.clone();
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Restore"), t("Restoring..."), move |_| crate::backup::restore(&c, &from)) {
+            Some(Ok(kept)) => {
+                self.fill(ui, Some(&Item::Connection(i)));
+                let kept = kept.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                ui.status.set_part_text(0, &tf("Restored {0} from {1}; the file as it was is kept as {2}", &[&name, &shown.display(), &kept]));
+            }
+            Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
     /// View > Database Diagram (Ctrl+G): the chosen database's tables and their foreign keys, in
     /// a window of its own.
     fn database_diagram(&mut self, ui: &MainWindowUi) {
