@@ -22,9 +22,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use super::ast::*;
-use super::convert::{compare, truth, Coll};
+use super::convert::{apply_affinity, compare, numeric, to_int, truth, Coll};
 use super::func::AggState;
 use crate::error::{Error, Result};
+use crate::schema::Affinity;
 use crate::value::Value;
 
 /// The window stage's name as a source.
@@ -66,7 +67,7 @@ pub(crate) fn resolve_named(e: &mut Expr, defs: &[(String, WindowSpec)]) -> Resu
                 each(f)?;
             }
             let spec = match over {
-                WindowOver::Named(n) => defs.iter().find(|(d, _)| d.eq_ignore_ascii_case(n)).map(|(_, s)| s.clone()).ok_or_else(|| sql_err(format!("no such window: {n}")))?,
+                WindowOver::Named(n) => named(defs, n)?,
                 WindowOver::Spec(s) => (**s).clone(),
             };
             *over = WindowOver::Spec(Box::new(based(spec, defs)?));
@@ -122,12 +123,16 @@ pub(crate) fn resolve_named(e: &mut Expr, defs: &[(String, WindowSpec)]) -> Resu
     Ok(())
 }
 
+/// The window named `n`; a name defined twice is its later definition, as in SQLite.
+fn named(defs: &[(String, WindowSpec)], n: &str) -> Result<WindowSpec> {
+    defs.iter().rev().find(|(d, _)| d.eq_ignore_ascii_case(n)).map(|(_, s)| s.clone()).ok_or_else(|| sql_err(format!("no such window: {n}")))
+}
+
 /// A spec on its base window: the base's PARTITION BY, and its ORDER BY unless this has one
 /// (SQLite's rules: the base may have no frame).
 fn based(spec: WindowSpec, defs: &[(String, WindowSpec)]) -> Result<WindowSpec> {
     let Some(b) = &spec.base else { return Ok(spec) };
-    let base = defs.iter().find(|(d, _)| d.eq_ignore_ascii_case(b)).map(|(_, s)| s.clone()).ok_or_else(|| sql_err(format!("no such window: {b}")))?;
-    let base = based(base, defs)?;
+    let base = based(named(defs, b)?, defs)?;
     if !spec.partition.is_empty() {
         return Err(sql_err(format!("cannot override PARTITION clause of window: {b}")));
     }
@@ -154,13 +159,17 @@ impl Rw {
     }
 
     /// The same, the inner column named `alias` (so HAVING may use the alias); the stage still
-    /// calls it `_win_c<k>`.
+    /// calls it `_win_c<k>`, followed by `#` and the collation of an explicit COLLATE (the stage
+    /// gets no collations from the compiler, so the name carries it: see `coll_of`).
     fn leaf_as(&mut self, e: &Expr, alias: Option<&str>) -> String {
         let key = format!("{e:?}");
         if let Some((_, n)) = self.seen.iter().find(|(k, _)| *k == key) {
             return n.clone();
         }
-        let n = format!("_win_c{}", self.seen.len());
+        let n = match e {
+            Expr::Collate(_, c) if Coll::from_name(c).is_some() => format!("_win_c{}#{c}", self.seen.len()),
+            _ => format!("_win_c{}", self.seen.len()),
+        };
         let shown = alias.map_or_else(|| n.clone(), str::to_string);
         self.inner.push(ResultCol::Expr(e.clone(), Some(shown.clone()), shown));
         self.seen.push((key, n.clone()));
@@ -304,26 +313,33 @@ pub(crate) fn rewrite(s: &Select) -> Result<Option<Select>> {
     }))
 }
 
-/// A frame offset (N PRECEDING / FOLLOWING): a constant, as SQLite requires.
-fn offset(e: &Expr) -> Result<f64> {
+/// A frame offset (N PRECEDING / FOLLOWING) as SQLite checks it (windowCheckValue): for ROWS
+/// and GROUPS an integer (text that is one will do, as OP_MustBeInt takes it), for RANGE any
+/// number (text that is one too); never negative, never NULL.
+fn offset(e: &Expr, unit: FrameUnit, is_start: bool) -> Result<Value> {
     let v = match e {
         Expr::Lit(v) => v.clone(),
         Expr::Unary(UnOp::Neg, a) => match &**a {
-            Expr::Lit(Value::Integer(i)) => Value::Integer(-i),
+            Expr::Lit(Value::Integer(i)) => i.checked_neg().map_or(Value::Real(-(*i as f64)), Value::Integer),
             Expr::Lit(Value::Real(r)) => Value::Real(-r),
             _ => return Err(Error::Unsupported("a frame offset that isn't a number".into())),
         },
         _ => return Err(Error::Unsupported("a frame offset that isn't a number".into())),
     };
-    let x = match v {
-        Value::Integer(i) => i as f64,
-        Value::Real(r) => r,
-        _ => return Err(sql_err("frame starting offset must be a non-negative number")),
-    };
-    if x < 0.0 {
-        return Err(sql_err("frame starting offset must be a non-negative number"));
+    let which = if is_start { "starting" } else { "ending" };
+    let n = apply_affinity(v.clone(), Affinity::Numeric);
+    if unit == FrameUnit::Range {
+        match num(&n) {
+            // The value as the arithmetic will see it ('1.0' a real, as OP_Add makes it).
+            Some(x) if x >= 0.0 => Ok(numeric(&v)),
+            _ => Err(sql_err(format!("frame {which} offset must be a non-negative number"))),
+        }
+    } else {
+        match n {
+            Value::Integer(i) if i >= 0 => Ok(Value::Integer(i)),
+            _ => Err(sql_err(format!("frame {which} offset must be a non-negative integer"))),
+        }
     }
-    Ok(x)
 }
 
 /// A window definition with its columns found in the stage's rows.
@@ -335,19 +351,47 @@ pub(crate) struct Bound {
     pub filter: Option<usize>,
 }
 
-/// Two rows' keys at these columns, in window order (NULLs first ascending, last descending,
-/// unless written).
-fn cmp_keys(a: &[Value], b: &[Value], cols: &[(usize, bool, Option<bool>)]) -> Ordering {
-    for &(c, desc, nulls_first) in cols {
-        let (x, y) = (&a[c], &b[c]);
-        let nf = nulls_first.unwrap_or(!desc);
+/// The collation of a stage column, by its name: an explicit COLLATE's, which `Rw::leaf_as`
+/// writes after a `#`; BINARY otherwise. (A column's declared collation doesn't reach the stage:
+/// that needs the compiler to hand over the stage's collations.)
+fn coll_of(name: &str) -> Coll {
+    name.rsplit_once('#').and_then(|(_, c)| Coll::from_name(c)).unwrap_or(Coll::Binary)
+}
+
+/// One key column: the stage column, DESC, NULLS FIRST as written, its collation.
+#[derive(Clone, Copy)]
+struct KeyCol {
+    col: usize,
+    desc: bool,
+    nulls_first: Option<bool>,
+    coll: Coll,
+}
+
+impl KeyCol {
+    /// NULLs first (ascending) or last (descending), unless written.
+    fn nulls_first(&self) -> bool {
+        self.nulls_first.unwrap_or(!self.desc)
+    }
+
+    /// NULLS LAST ascending or NULLS FIRST descending: SQLite's KEYINFO_ORDER_BIGNULL, NULLs
+    /// greater than every value.
+    fn bignull(&self) -> bool {
+        self.nulls_first() == self.desc
+    }
+}
+
+/// Two rows' keys at these columns, in window order.
+fn cmp_keys(a: &[Value], b: &[Value], cols: &[KeyCol]) -> Ordering {
+    for k in cols {
+        let (x, y) = (&a[k.col], &b[k.col]);
+        let nf = k.nulls_first();
         let o = match (matches!(x, Value::Null), matches!(y, Value::Null)) {
             (true, true) => Ordering::Equal,
             (true, false) => if nf { Ordering::Less } else { Ordering::Greater },
             (false, true) => if nf { Ordering::Greater } else { Ordering::Less },
             _ => {
-                let o = compare(x, y, Coll::Binary);
-                if desc { o.reverse() } else { o }
+                let o = compare(x, y, k.coll);
+                if k.desc { o.reverse() } else { o }
             }
         };
         if o != Ordering::Equal {
@@ -386,8 +430,8 @@ impl PartialEq for WKey {
 
 impl Eq for WKey {}
 
-fn same(a: &[Value], b: &[Value], cols: &[usize]) -> bool {
-    cols.iter().all(|&c| compare(&a[c], &b[c], Coll::Binary) == Ordering::Equal)
+fn same(a: &[Value], b: &[Value], cols: &[KeyCol]) -> bool {
+    cols.iter().all(|k| compare(&a[k.col], &b[k.col], k.coll) == Ordering::Equal)
 }
 
 fn num(v: &Value) -> Option<f64> {
@@ -409,18 +453,39 @@ pub(crate) fn compute(rows: &mut [Vec<Value>], wins: &[Bound]) -> Result<()> {
     Ok(())
 }
 
+/// A row position `rowid + off` (lead) or `rowid - off` (lag), as SQLite's OP_Add / OP_Subtract
+/// and OP_SeekRowid find it: text taken as a number, a sum that overflows a real, and a real that
+/// isn't a whole number no row.
+fn lag_target(rowid: i64, off: &Value, lag: bool) -> Option<i64> {
+    let t = match numeric(off) {
+        Value::Integer(o) => match if lag { rowid.checked_sub(o) } else { rowid.checked_add(o) } {
+            Some(t) => return Some(t),
+            None => Value::Real(if lag { rowid as f64 - o as f64 } else { rowid as f64 + o as f64 }),
+        },
+        Value::Real(r) => Value::Real(if lag { rowid as f64 - r } else { rowid as f64 + r }),
+        _ => return None,
+    };
+    match apply_affinity(t, Affinity::Numeric) {
+        Value::Integer(t) => Some(t),
+        _ => None,
+    }
+}
+
 fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
     let n = rows.len();
     let mut out = vec![Value::Null; n];
-    let pcols: Vec<(usize, bool, Option<bool>)> = w.partition.iter().map(|&c| (c, false, None)).collect();
+    let pcols: Vec<KeyCol> = w.partition.iter().zip(&w.def.partition).map(|(&col, name)| KeyCol { col, desc: false, nulls_first: None, coll: coll_of(name) }).collect();
+    let ocols: Vec<KeyCol> = w.order.iter().zip(&w.def.order).map(|(&(col, desc, nulls_first), (name, ..))| KeyCol { col, desc, nulls_first, coll: coll_of(name) }).collect();
+    let acoll = w.def.args.first().map_or(Coll::Binary, |a| coll_of(a));
     let mut idx: Vec<usize> = (0..n).collect();
-    idx.sort_by(|&a, &b| cmp_keys(&rows[a], &rows[b], &pcols).then_with(|| cmp_keys(&rows[a], &rows[b], &w.order)));
-    let ocols: Vec<usize> = w.order.iter().map(|o| o.0).collect();
+    idx.sort_by(|&a, &b| cmp_keys(&rows[a], &rows[b], &pcols).then_with(|| cmp_keys(&rows[a], &rows[b], &ocols)));
     let name = w.def.func.as_str();
+    let uses_frame = !matches!(name, "row_number" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile" | "lag" | "lead");
+    let exclude = w.def.frame.as_ref().map_or(Exclude::NoOthers, |f| f.exclude);
     let mut start = 0;
     while start < n {
         let mut end = start + 1;
-        while end < n && same(&rows[idx[start]], &rows[idx[end]], &w.partition) {
+        while end < n && same(&rows[idx[start]], &rows[idx[end]], &pcols) {
             end += 1;
         }
         let part = &idx[start..end];
@@ -437,17 +502,33 @@ fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
             }
         }
         let last_of = |g: usize| firsts.get(g + 1).map_or(len - 1, |&f| f - 1);
-        let frame = |i: usize| -> Result<(usize, usize, Vec<usize>)> { frame_of(rows, part, i, &group, &firsts, w) };
-        let arg = |i: usize, k: usize| -> Value { w.args.get(k).map_or(Value::Null, |&c| rows[part[i]][c].clone()) };
-        let positive = |v: &Value, what: &str| -> Result<usize> {
-            match num(v) {
-                Some(x) if x >= 1.0 && x.fract() == 0.0 => Ok(x as usize),
-                _ => Err(sql_err(what.to_string())),
-            }
+        let frames = if uses_frame { frames(rows, part, &group, &firsts, w, &ocols)? } else { Vec::new() };
+        // The positions in row i's frame, after EXCLUDE.
+        let positions = |i: usize| -> Vec<usize> {
+            let Some((s, e)) = frames[i] else { return Vec::new() };
+            let g = group[i];
+            (s..=e)
+                .filter(|&j| match exclude {
+                    Exclude::NoOthers => true,
+                    Exclude::CurrentRow => j != i,
+                    Exclude::Group => group[j] != g,
+                    Exclude::Ties => j == i || group[j] != g,
+                })
+                .collect()
         };
+        let arg = |i: usize, k: usize| -> Value { w.args.get(k).map_or(Value::Null, |&c| rows[part[i]][c].clone()) };
         // A running frame (from the partition's start, growing): kept as it grows.
         let running = w.def.frame.as_ref().is_none_or(|f| matches!(f.start, FrameBound::UnboundedPreceding) && f.exclude == Exclude::NoOthers);
         let mut run: Option<(AggState, Option<BTreeSet<WKey>>, usize)> = None;
+        // ntile's bucket count: its argument on the partition's first row (sqlite3_value_int64).
+        let buckets = if name == "ntile" {
+            match to_int(&arg(0, 0)) {
+                Some(k) if k > 0 => k as u64 as usize,
+                _ => return Err(sql_err("argument of ntile must be a positive integer")),
+            }
+        } else {
+            0
+        };
         for i in 0..len {
             let v = match name {
                 "row_number" => Value::Integer(i as i64 + 1),
@@ -456,7 +537,7 @@ fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
                 "percent_rank" => Value::Real(if len > 1 { firsts[group[i]] as f64 / (len - 1) as f64 } else { 0.0 }),
                 "cume_dist" => Value::Real((last_of(group[i]) + 1) as f64 / len as f64),
                 "ntile" => {
-                    let k = positive(&arg(i, 0), "argument of ntile must be a positive integer")?;
+                    let k = buckets;
                     let (size, extra) = (len / k, len % k);
                     // The first `extra` buckets hold one more row.
                     let big = extra * (size + 1);
@@ -464,25 +545,25 @@ fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
                     Value::Integer(b as i64 + 1)
                 }
                 "lag" | "lead" => {
-                    let off = match w.args.get(1) {
-                        Some(_) => match num(&arg(i, 1)) {
-                            Some(x) => x as i64,
-                            None => return Err(sql_err(format!("second argument to {name} must be an integer"))),
-                        },
-                        None => 1,
+                    let rowid = i as i64 + 1;
+                    let at = match w.args.get(1) {
+                        Some(_) => lag_target(rowid, &arg(i, 1), name == "lag"),
+                        None => Some(if name == "lag" { rowid - 1 } else { rowid + 1 }),
                     };
-                    let at = if name == "lag" { i as i64 - off } else { i as i64 + off };
-                    if at >= 0 && (at as usize) < len { arg(at as usize, 0) } else { arg(i, 2) }
+                    match at {
+                        Some(t) if t >= 1 && t <= len as i64 => arg(t as usize - 1, 0),
+                        _ => arg(i, 2),
+                    }
                 }
                 "first_value" | "last_value" | "nth_value" => {
-                    let (_, _, f) = frame(i)?;
+                    let f = positions(i);
                     let pick = match name {
                         "first_value" => f.first().copied(),
                         "last_value" => f.last().copied(),
-                        _ => {
-                            let k = positive(&arg(i, 1), "second argument to nth_value must be a positive integer")?;
-                            f.get(k - 1).copied()
-                        }
+                        _ => match apply_affinity(arg(i, 1), Affinity::Numeric) {
+                            Value::Integer(k) if k >= 1 => usize::try_from(k - 1).ok().and_then(|k| f.get(k).copied()),
+                            _ => return Err(sql_err("second argument to nth_value must be a positive integer")),
+                        },
                     };
                     pick.map_or(Value::Null, |j| arg(j, 0))
                 }
@@ -498,21 +579,37 @@ fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
                                 return;
                             }
                         }
-                        st.step(agg, &a, Coll::Binary);
+                        st.step(agg, &a, acoll);
                     };
                     if running {
-                        let (_, e, _) = frame(i)?;
                         let (st, dset, upto) = run.get_or_insert_with(|| (AggState::new(agg), w.def.distinct.then(BTreeSet::new), 0));
-                        while *upto <= e && *upto < len {
-                            step(st, dset, *upto);
-                            *upto += 1;
+                        if let Some((_, e)) = frames[i] {
+                            while *upto <= e {
+                                step(st, dset, *upto);
+                                *upto += 1;
+                            }
                         }
                         st.finish()?
+                    } else if matches!(agg, "min" | "max") && w.args.len() == 1 && exclude == Exclude::NoOthers {
+                        // SQLite keeps such a frame in an index of (value, arrival) and reads its
+                        // last entry (min's index descending by value): of equal values, the
+                        // latest row's.
+                        let mut best: Option<Value> = None;
+                        for j in positions(i) {
+                            let a = arg(j, 0);
+                            if !take(j) || matches!(a, Value::Null) {
+                                continue;
+                            }
+                            let o = best.as_ref().map_or(Ordering::Equal, |b| compare(&a, b, acoll));
+                            if best.is_none() || if agg == "min" { o != Ordering::Greater } else { o != Ordering::Less } {
+                                best = Some(a);
+                            }
+                        }
+                        best.unwrap_or(Value::Null)
                     } else {
-                        let (_, _, f) = frame(i)?;
                         let mut st = AggState::new(agg);
                         let mut dset = w.def.distinct.then(BTreeSet::new);
-                        for j in f {
+                        for j in positions(i) {
                             step(&mut st, &mut dset, j);
                         }
                         st.finish()?
@@ -526,39 +623,114 @@ fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// The frame of row `i` (a position in its partition): its first and last positions, and every
-/// position in it after EXCLUDE.
-fn frame_of(rows: &[Vec<Value>], part: &[usize], i: usize, group: &[usize], firsts: &[usize], w: &Bound) -> Result<(usize, usize, Vec<usize>)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Ge,
+    Gt,
+    Le,
+    Lt,
+}
+
+/// SQLite's windowCodeRangeTest: whether `v1 + n  op  v2` (`v1 - n`, the operator turned round,
+/// when the ORDER BY is descending). The offset is added to a number only (a text, blob or NULL
+/// stays as it is); NULLs are least, or greatest under NULLS LAST ascending / NULLS FIRST
+/// descending; text compares by the ORDER BY's collation.
+fn range_test(op: Op, v1: &Value, n: &Value, v2: &Value, k: &KeyCol) -> bool {
+    let (op, sub) = if k.desc {
+        (match op { Op::Ge => Op::Le, Op::Gt => Op::Lt, Op::Le => Op::Ge, Op::Lt => Op::Gt }, true)
+    } else {
+        (op, false)
+    };
+    let (null1, null2) = (matches!(v1, Value::Null), matches!(v2, Value::Null));
+    if k.bignull() && (null1 || null2) {
+        return if null1 {
+            match op {
+                Op::Ge => true,
+                Op::Gt => !null2,
+                Op::Le => null2,
+                Op::Lt => false,
+            }
+        } else {
+            matches!(op, Op::Le | Op::Lt)
+        };
+    }
+    let holds = |a: &Value| -> bool {
+        let o = match (matches!(a, Value::Null), null2) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            _ => compare(a, v2, k.coll),
+        };
+        match op {
+            Op::Ge => o != Ordering::Less,
+            Op::Gt => o == Ordering::Greater,
+            Op::Le => o != Ordering::Greater,
+            Op::Lt => o == Ordering::Less,
+        }
+    };
+    let lhs = match v1 {
+        Value::Integer(_) | Value::Real(_) => {
+            // Taken before the arithmetic when it already holds (no NULL matches here).
+            if ((op == Op::Ge && !sub) || (op == Op::Le && sub)) && !null2 && holds(v1) {
+                return true;
+            }
+            match (v1, n) {
+                (Value::Integer(x), Value::Integer(y)) => match if sub { x.checked_sub(*y) } else { x.checked_add(*y) } {
+                    Some(r) => Value::Integer(r),
+                    None => Value::Real(if sub { *x as f64 - *y as f64 } else { *x as f64 + *y as f64 }),
+                },
+                _ => {
+                    let (x, y) = (num(v1).unwrap_or(0.0), num(n).unwrap_or(0.0));
+                    let r = if sub { x - y } else { x + y };
+                    if r.is_nan() { Value::Null } else { Value::Real(r) }
+                }
+            }
+        }
+        _ => v1.clone(),
+    };
+    holds(&lhs)
+}
+
+/// Every row's frame in a partition (positions; None when empty), before EXCLUDE.
+fn frames(rows: &[Vec<Value>], part: &[usize], group: &[usize], firsts: &[usize], w: &Bound, ocols: &[KeyCol]) -> Result<Vec<Option<(usize, usize)>>> {
     let len = part.len();
     let last_of = |g: usize| firsts.get(g + 1).map_or(len - 1, |&f| f - 1);
-    let g = group[i];
-    let default = Frame { unit: FrameUnit::Range, start: FrameBound::UnboundedPreceding, end: FrameBound::CurrentRow, exclude: Exclude::NoOthers };
     let f = match &w.def.frame {
         Some(f) => f.clone(),
-        // No ORDER BY: every row a peer, so the default frame is the whole partition.
-        None => default,
+        // No frame: RANGE UNBOUNDED PRECEDING to the current row's last peer (no ORDER BY: every
+        // row a peer, so the whole partition).
+        None => Frame { unit: FrameUnit::Range, start: FrameBound::UnboundedPreceding, end: FrameBound::CurrentRow, exclude: Exclude::NoOthers },
     };
-    let ngroups = firsts.len();
-    let clamp = |x: i64| x.clamp(0, len as i64 - 1) as usize;
-    // RANGE with an offset: by the one ORDER BY key's value.
-    let key = |j: usize| -> Option<f64> { w.order.first().and_then(|&(c, ..)| num(&rows[part[j]][c])) };
-    let desc = w.order.first().is_some_and(|o| o.1);
-    let bound = |b: &FrameBound, is_start: bool| -> Result<i64> {
-        Ok(match (b, &f.unit) {
+    let ngroups = firsts.len() as i64;
+    // The offsets, checked as SQLite does on a partition's first row: the start's, then the end's.
+    let off = |b: &FrameBound, is_start: bool| -> Result<Option<Value>> {
+        match b {
+            FrameBound::Preceding(e) | FrameBound::Following(e) => offset(e, f.unit, is_start).map(Some),
+            _ => Ok(None),
+        }
+    };
+    let (soff, eoff) = (off(&f.start, true)?, off(&f.end, false)?);
+    let int = |o: &Option<Value>| match o {
+        Some(Value::Integer(i)) => *i,
+        _ => 0,
+    };
+    // A bound by position (ROWS, GROUPS, UNBOUNDED, CURRENT ROW): the start's first or the end's
+    // last position, outside 0..len when the frame is empty.
+    let at = |b: &FrameBound, o: &Option<Value>, i: usize, is_start: bool| -> i64 {
+        let g = group[i];
+        let n = int(o);
+        match (b, f.unit) {
             (FrameBound::UnboundedPreceding, _) => 0,
             (FrameBound::UnboundedFollowing, _) => len as i64 - 1,
             (FrameBound::CurrentRow, FrameUnit::Rows) => i as i64,
             (FrameBound::CurrentRow, _) => if is_start { firsts[g] as i64 } else { last_of(g) as i64 },
-            (FrameBound::Preceding(e) | FrameBound::Following(e), FrameUnit::Rows) => {
-                let n = offset(e)? as i64;
-                if matches!(b, FrameBound::Preceding(_)) { i as i64 - n } else { i as i64 + n }
-            }
-            (FrameBound::Preceding(e) | FrameBound::Following(e), FrameUnit::Groups) => {
-                let n = offset(e)? as i64;
-                let tg = if matches!(b, FrameBound::Preceding(_)) { g as i64 - n } else { g as i64 + n };
+            (FrameBound::Preceding(_), FrameUnit::Rows) => (i as i64).saturating_sub(n),
+            (FrameBound::Following(_), FrameUnit::Rows) => (i as i64).saturating_add(n),
+            (FrameBound::Preceding(_) | FrameBound::Following(_), _) => {
+                let tg = if matches!(b, FrameBound::Preceding(_)) { (g as i64).saturating_sub(n) } else { (g as i64).saturating_add(n) };
                 if tg < 0 {
                     if is_start { 0 } else { -1 }
-                } else if tg as usize >= ngroups {
+                } else if tg >= ngroups {
                     if is_start { len as i64 } else { len as i64 - 1 }
                 } else if is_start {
                     firsts[tg as usize] as i64
@@ -566,39 +738,61 @@ fn frame_of(rows: &[Vec<Value>], part: &[usize], i: usize, group: &[usize], firs
                     last_of(tg as usize) as i64
                 }
             }
-            (FrameBound::Preceding(e) | FrameBound::Following(e), FrameUnit::Range) => {
-                if w.order.len() != 1 {
-                    return Err(sql_err("RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression"));
+        }
+    };
+    let range_off = |b: &FrameBound| f.unit == FrameUnit::Range && matches!(b, FrameBound::Preceding(_) | FrameBound::Following(_));
+    let (srange, erange) = (range_off(&f.start), range_off(&f.end));
+    if (srange || erange) && ocols.len() != 1 {
+        return Err(sql_err("RANGE with offset PRECEDING/FOLLOWING requires one ORDER BY expression"));
+    }
+    let key = |j: usize| -> &Value { &rows[part[j]][ocols[0].col] };
+    // RANGE with an offset: SQLite's start and end cursors, which only move forward, each stopping
+    // where windowCodeRangeTest says (end: the position after the frame).
+    let (mut sptr, mut eptr) = (0usize, 0usize);
+    let same_kind = matches!((&f.start, &f.end), (FrameBound::Preceding(_), FrameBound::Preceding(_)) | (FrameBound::Following(_), FrameBound::Following(_)));
+    let mut out = Vec::with_capacity(len);
+    for i in 0..len {
+        let e = if erange {
+            let n = eoff.as_ref().expect("an offset");
+            let k = &ocols[0];
+            match f.end {
+                FrameBound::Preceding(_) => {
+                    while eptr < len && !range_test(Op::Gt, key(eptr), n, key(i), k) {
+                        eptr += 1;
+                    }
                 }
-                let n = offset(e)?;
-                let Some(k) = key(i) else {
-                    // A NULL key: its frame is its peers.
-                    return Ok(if is_start { firsts[g] as i64 } else { last_of(g) as i64 });
-                };
-                // In the window's order, values move up (ascending) or down (descending).
-                let toward = if matches!(b, FrameBound::Preceding(_)) != desc { -n } else { n };
-                let lim = k + toward;
-                let inside = |j: usize| key(j).is_some_and(|x| if desc { if is_start { x <= lim } else { x >= lim } } else if is_start { x >= lim } else { x <= lim });
-                if is_start {
-                    (0..len).find(|&j| key(j).is_some() && inside(j)).map_or(len as i64, |j| j as i64)
-                } else {
-                    (0..len).rev().find(|&j| key(j).is_some() && inside(j)).map_or(-1, |j| j as i64)
+                _ => {
+                    while eptr < len && range_test(Op::Ge, key(i), n, key(eptr), k) {
+                        eptr += 1;
+                    }
                 }
             }
-        })
-    };
-    let s = bound(&f.start, true)?;
-    let e = bound(&f.end, false)?;
-    if s > e || s >= len as i64 || e < 0 {
-        return Ok((1, 0, Vec::new()));
+            eptr as i64 - 1
+        } else {
+            at(&f.end, &eoff, i, false)
+        };
+        let s = if srange {
+            let n = soff.as_ref().expect("an offset");
+            let k = &ocols[0];
+            // The start never passes the end's cursor when both are PRECEDING or both FOLLOWING.
+            let lim = if same_kind && erange { eptr } else { len };
+            match f.start {
+                FrameBound::Preceding(_) => {
+                    while sptr < lim && !range_test(Op::Ge, key(sptr), n, key(i), k) {
+                        sptr += 1;
+                    }
+                }
+                _ => {
+                    while sptr < lim && !range_test(Op::Le, key(i), n, key(sptr), k) {
+                        sptr += 1;
+                    }
+                }
+            }
+            sptr as i64
+        } else {
+            at(&f.start, &soff, i, true)
+        };
+        out.push(if s > e || s >= len as i64 || e < 0 { None } else { Some((s.max(0) as usize, (e as usize).min(len - 1))) });
     }
-    let (s, e) = (clamp(s), clamp(e));
-    let mut pos: Vec<usize> = (s..=e).collect();
-    match f.exclude {
-        Exclude::NoOthers => {}
-        Exclude::CurrentRow => pos.retain(|&j| j != i),
-        Exclude::Group => pos.retain(|&j| group[j] != g),
-        Exclude::Ties => pos.retain(|&j| j == i || group[j] != g),
-    }
-    Ok((s, e, pos))
+    Ok(out)
 }
