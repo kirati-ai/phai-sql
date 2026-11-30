@@ -402,3 +402,22 @@ fn the_dark_theme_and_a_colour_are_taken_by_every_window() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Help > SQL Lessons: the guide's pages made and shown, a page's Try it button running its
+/// example, an answer checked wrong then right, a plan before and after an index, the practice data
+/// made again. The practice file passes SQLite's integrity_check and the page reached is remembered.
+#[test]
+fn the_sql_lessons_are_run_checked_and_reset() {
+    let (dir, db) = scratch("lessons");
+    run(&dir, &db, &["--select", "customer", "--selftest", "lessons"]);
+    let practice = dir.join("lessons").join("practice.phdb");
+    assert_eq!(sqlite_says(&practice), "ok");
+    let n: i64 = rusqlite::Connection::open(&practice).unwrap().query_row("SELECT count(*) FROM order_item", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 28, "the practice data as it starts");
+    let kept = std::fs::read_to_string(dir.join("settings.txt")).unwrap();
+    assert!(kept.lines().any(|l| l == "lesson = 18"), "{kept:?}");
+    for page in ["index.html", "start.html", "practice-data.html", "lesson-01.html", "lesson-18.html", "practice-diagram.png"] {
+        assert!(dir.join("lessons").join("guide").join(page).is_file(), "the guide's {page}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

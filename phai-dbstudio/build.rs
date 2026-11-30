@@ -25,6 +25,44 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
+    copy_webview2_loader();
+}
+
+/// The SQL Lessons' pages are shown by WebView2, whose loader (WebView2Loader.dll, Microsoft's
+/// redistributable, which webview2-com-sys brings) must be beside the program: copied from that
+/// crate's build into the folder the program is built in. On a first, clean build it may not be
+/// there yet when this runs; the next build copies it (a warning says so).
+fn copy_webview2_loader() {
+    let Some(out) = std::env::var_os("OUT_DIR").map(std::path::PathBuf::from) else { return };
+    // OUT_DIR is <target>/<profile>/build/<package>/<hash>/out (or .../build/<package>-<hash>/out).
+    let Some(build) = out.ancestors().find(|a| a.file_name().is_some_and(|n| n == "build")) else { return };
+    let Some(profile) = build.parent() else { return };
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86") => "x86",
+        _ => "x64",
+    };
+    let mut found = None;
+    if let Ok(entries) = std::fs::read_dir(build) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with("webview2-com-sys") {
+                continue;
+            }
+            let mut tries = vec![e.path().join("out").join(arch).join("WebView2Loader.dll")];
+            if let Ok(inner) = std::fs::read_dir(e.path()) {
+                tries.extend(inner.flatten().map(|i| i.path().join("out").join(arch).join("WebView2Loader.dll")));
+            }
+            found = found.or_else(|| tries.into_iter().find(|p| p.is_file()));
+        }
+    }
+    match found {
+        Some(dll) => {
+            let _ = std::fs::copy(&dll, profile.join("WebView2Loader.dll"));
+            println!("cargo:rerun-if-changed={}", dll.display());
+        }
+        None => println!("cargo:warning=WebView2Loader.dll was not built yet: build once more so the SQL Lessons' pages show"),
+    }
 }
 
 /// `icon = "..."` under `[package.metadata.phai]` in Cargo.toml.

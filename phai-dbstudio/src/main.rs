@@ -16,7 +16,9 @@ mod main_window_ui;
 mod options;
 mod saved;
 mod search;
+mod guide;
 mod history;
+mod lessons;
 mod results;
 mod sql_words;
 mod selftest;
@@ -89,6 +91,12 @@ mod diagram_window_ui;
 mod options_window;
 #[allow(dead_code)]
 mod options_window_ui;
+// LessonsWindow: show it from another window with LessonsWindowUi::show(ui.hwnd, lessons_window::LessonsWindow::default())
+// (or LessonsWindowUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod lessons_window;
+#[allow(dead_code)]
+mod lessons_window_ui;
 
 fn main() {
     text::load();

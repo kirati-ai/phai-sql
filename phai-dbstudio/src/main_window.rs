@@ -1228,6 +1228,11 @@ impl MainWindowEvents for MainWindow {
         ui.status.set_part_text(0, t("Options saved"));
     }
 
+    /// Help > SQL Lessons (F1): SQL taught on a practice shop, in a window of its own.
+    fn sql_lessons(&mut self, ui: &MainWindowUi) {
+        crate::lessons_window_ui::LessonsWindowUi::show(ui.hwnd, crate::lessons_window::LessonsWindow::default());
+    }
+
     /// Help > About, as PhaiDesk's: a Windows message box with the program, its version, what
     /// it is, who makes it.
     fn about(&mut self, ui: &MainWindowUi) {

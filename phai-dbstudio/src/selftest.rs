@@ -83,6 +83,8 @@ pub fn start() {
             "backup" => backup(),
             "options" => options(),
             "theme" => theme(),
+            "lessons" => lessons(),
+            "lessons_picture" => lessons_picture(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -1380,5 +1382,92 @@ fn theme() -> Result<(), String> {
         phai_ui::shot::save(w, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
         phai_ui::shot::save(q, std::path::Path::new(&format!("{p}.query.png"))).map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// Help > SQL Lessons as a learner goes through them: the guide opens on "What SQL is"; lesson 1's
+/// page shown, its Try it button (the page's message) puts the example in the box and runs it (the
+/// customers in the grid); a wrong answer told why, the answer shown and passing; Next; lesson 16's
+/// plan a SCAN, then a SEARCH once the index is made with Run; Reset Practice Data (asked first)
+/// and the plan a SCAN again. PHAI_SELFTEST_SHOT=<png>: the window kept as a picture once lesson 1
+/// is shown and its example has run.
+fn lessons() -> Result<(), String> {
+    let w = main_window()?;
+    menu(w, "SQL Lessons")?;
+    let l = window("SQL Lessons")?;
+    wait_status(l, "Start here")?;
+    let page = ctl(l, "page")?;
+    wait_until("the first page", || phai_ui::browser::url(page).ends_with("/index.html").then_some(()))?;
+    pick(l, "lessons", 3)?;
+    wait_status(l, "Lesson 1 of 18")?;
+    wait_until("lesson 1's page", || phai_ui::browser::url(page).ends_with("/lesson-01.html").then_some(()))?;
+    // The page's Try it button, as the page sends it.
+    type_into(l, "sql", "")?;
+    phai_ui::browser::receive(page, "SELECT name, city FROM customer;");
+    wait_until("the customers in the grid", || cell(l, "results", 0, 0).ok().filter(|s| s == "Somchai Jaidee"))?;
+    if !text(l, "sql")?.contains("SELECT name, city FROM customer;") {
+        return Err(format!("the Try it button's SQL is not in the box: {:?}", text(l, "sql")?));
+    }
+    if let Ok(p) = std::env::var("PHAI_SELFTEST_SHOT") {
+        // The page drawn by WebView2 first.
+        let began = Instant::now();
+        while !phai_ui::browser::ready(page) && began.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(Duration::from_millis(2500));
+        phai_ui::shot::save(l, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+    }
+    type_into(l, "sql", "SELECT name FROM product")?;
+    click(l, "check_button")?;
+    wait_text(l, "said", "Not yet: Your rows have 1 column(s); the answer has 2")?;
+    click(l, "answer_button")?;
+    click(l, "check_button")?;
+    wait_text(l, "said", "Correct!")?;
+    click(l, "next_button")?;
+    wait_status(l, "Lesson 2 of 18")?;
+    pick(l, "lessons", 18)?;
+    wait_status(l, "Lesson 16 of 18")?;
+    click(l, "plan_button")?;
+    wait_until("the plan: a scan", || cell(l, "results", 0, 1).ok().filter(|s| s.contains("SCAN order_item")))?;
+    type_into(l, "sql", "CREATE INDEX order_item_product ON order_item (product_id)")?;
+    click(l, "run_button")?;
+    wait_text(l, "said", "row(s) changed")?;
+    click(l, "example_button")?;
+    click(l, "plan_button")?;
+    wait_until("the plan: the index", || cell(l, "results", 0, 1).ok().filter(|s| s.contains("SEARCH order_item USING INDEX order_item_product")))?;
+    click(l, "reset_button")?;
+    answer("Make the practice data again", true)?;
+    wait_text(l, "said", "as it starts again")?;
+    click(l, "plan_button")?;
+    wait_until("the plan: a scan again", || cell(l, "results", 0, 1).ok().filter(|s| s.contains("SCAN order_item")))?;
+    menu(l, "Close")?;
+    gone("SQL Lessons")
+}
+
+/// A picture of the SQL Lessons window for the guide, in the language the program shows
+/// (`--thai`): lesson 1's page, its example run from the page's Try it button. Kept at
+/// PHAI_SELFTEST_SHOT.
+fn lessons_picture() -> Result<(), String> {
+    let w = main_window()?;
+    let lessons = win::menu_command(w, "SQL Lessons").or_else(|| win::menu_command(w, "บทเรียน SQL")).ok_or("no SQL Lessons in the menu")?;
+    unsafe { wm::PostMessageW(Some(w), wm::WM_COMMAND, WPARAM(lessons as usize), LPARAM(0)) }.map_err(|e| e.to_string())?;
+    let l = wait_until("the lessons window", || find_window("SQL Lessons").or_else(|| find_window("บทเรียน SQL")).filter(|h| ctl(*h, "page").is_ok()))?;
+    let page = ctl(l, "page")?;
+    // PHAI_SELFTEST_PAGE: another page of the guide (2 the practice data); lesson 1's otherwise.
+    let at: usize = std::env::var("PHAI_SELFTEST_PAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    pick(l, "lessons", at)?;
+    if at == 3 {
+        wait_until("lesson 1's page", || phai_ui::browser::url(page).ends_with("/lesson-01.html").then_some(()))?;
+        phai_ui::browser::receive(page, "SELECT name, city FROM customer;");
+        wait_until("the customers in the grid", || cell(l, "results", 0, 0).ok().filter(|s| s == "Somchai Jaidee"))?;
+    }
+    let began = Instant::now();
+    while !phai_ui::browser::ready(page) && began.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    let p = std::env::var("PHAI_SELFTEST_SHOT").map_err(|_| "PHAI_SELFTEST_SHOT names no file".to_string())?;
+    phai_ui::shot::save(l, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+    post_close(l);
     Ok(())
 }

@@ -1,0 +1,147 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "LessonsWindow"
+title = "SQL Lessons"
+size = [1100, 800]
+min_size = [900, 640]
+theme = "../theme.css"
+icon = "phai-dbstudio.ico"
+start = "center"
+
+[[menu]]
+label = "&Lesson"
+items = [
+  { id = "run", label = "Run", key = "F5" },
+  { id = "plan", label = "Display Plan", key = "Ctrl+L" },
+  { id = "check", label = "Check My Answer", key = "F6" },
+  { separator = true },
+  { id = "previous", label = "Previous Lesson", key = "Alt+Left" },
+  { id = "next", label = "Next Lesson", key = "Alt+Right" },
+  { separator = true },
+  { id = "reset", label = "Reset Practice Data" },
+  { id = "close_window", label = "Close" },
+]
+
+[[control]]
+kind = "listbox"
+id = "lessons"
+bounds = [12, 12, 250, 640]
+anchor = "left top bottom"
+on_select = "lesson_chosen"
+
+[[control]]
+kind = "button"
+id = "previous_button"
+text = "< Previous"
+bounds = [12, 660, 122, 28]
+anchor = "left bottom"
+on_click = "previous"
+
+[[control]]
+kind = "button"
+id = "next_button"
+text = "Next >"
+bounds = [140, 660, 122, 28]
+anchor = "left bottom"
+class = "primary"
+on_click = "next"
+
+[[control]]
+kind = "button"
+id = "reset_button"
+text = "Reset Practice Data"
+bounds = [12, 694, 250, 28]
+anchor = "left bottom"
+tooltip = "The practice data made again as it starts: what you changed with Run is gone"
+on_click = "reset"
+
+# The lesson as a web page (guide.rs), its Try it buttons sending their SQL here (on_change).
+[[control]]
+kind = "browser"
+id = "page"
+bounds = [276, 12, 812, 360]
+anchor = "left top right"
+on_change = "page_message"
+
+[[control]]
+kind = "textarea"
+id = "sql"
+bounds = [276, 380, 812, 96]
+anchor = "left top right"
+font_family = "Consolas"
+language = "sql"
+
+[[control]]
+kind = "button"
+id = "run_button"
+text = "Run"
+bounds = [276, 484, 90, 28]
+class = "primary"
+tooltip = "Runs the SQL in the box on the practice data (F5)"
+on_click = "run"
+
+[[control]]
+kind = "button"
+id = "plan_button"
+text = "Plan"
+bounds = [372, 484, 80, 28]
+tooltip = "The plan the database chooses for the query, without running it (Ctrl+L)"
+on_click = "plan"
+
+[[control]]
+kind = "button"
+id = "example_button"
+text = "Example"
+bounds = [458, 484, 90, 28]
+tooltip = "The lesson's example back in the box"
+on_click = "show_example"
+
+[[control]]
+kind = "button"
+id = "check_button"
+text = "Check My Answer"
+bounds = [554, 484, 150, 28]
+tooltip = "Runs your SQL and the answer each on a fresh copy of the practice data and compares them (F6)"
+on_click = "check"
+
+[[control]]
+kind = "button"
+id = "answer_button"
+text = "Show Answer"
+bounds = [710, 484, 120, 28]
+on_click = "show_answer"
+
+[[control]]
+kind = "button"
+id = "query_button"
+text = "Open in a Query"
+bounds = [936, 484, 152, 28]
+anchor = "top right"
+tooltip = "The SQL in a Query window of its own, on the practice data"
+on_click = "open_query"
+
+[[control]]
+kind = "label"
+id = "said"
+bounds = [276, 518, 812, 34]
+anchor = "left top right"
+
+[[control]]
+kind = "grid"
+id = "results"
+columns = [["Result", 200]]
+bounds = [276, 556, 812, 166]
+anchor = "all"
+read_only = true
+alternate_row_color = "var(--grid-alt, #fdf6f6)"
+header_back_color = "var(--grid-header, #fbeeee)"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "Ready"
+bounds = [0, 0, 0, 26]
+dock = "bottom"
+parts = [420]

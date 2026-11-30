@@ -39,6 +39,7 @@ pub const TEXTS: &[&str] = &[
     "T&ools",
     "Options...",
     "&Help",
+    "SQL Lessons",
     "About Phai Database Studio",
     "Connect",
     "SQL Query",
@@ -184,78 +185,79 @@ const ID_DROP_TABLE: i32 = 1014;
 const ID_DATABASE_DIAGRAM: i32 = 1015;
 const ID_REFRESH: i32 = 1016;
 const ID_OPTIONS: i32 = 1017;
-const ID_ABOUT: i32 = 1018;
-const ID_BROWSE_TABLE: i32 = 1019;
-const ID_SCRIPT_CREATE: i32 = 1020;
-const ID_SCRIPT_DROP: i32 = 1021;
-const ID_SCRIPT_DROP_CREATE: i32 = 1022;
-const ID_SCRIPT_SELECT: i32 = 1023;
-const ID_SCRIPT_INSERT: i32 = 1024;
-const ID_SCRIPT_UPDATE: i32 = 1025;
-const ID_SCRIPT_DELETE: i32 = 1026;
-const ID_SCRIPT_PART: i32 = 1027;
-const ID_DROP_PART: i32 = 1028;
-const ID_DB_TABLE_BROWSE: i32 = 1029;
-const ID_DB_TABLE_STRUCTURE: i32 = 1030;
-const ID_DB_TABLE_SEARCH: i32 = 1031;
-const ID_DB_TABLE_INSERT: i32 = 1032;
-const ID_DB_TABLE_EMPTY: i32 = 1033;
-const ID_DB_TABLE_DROP: i32 = 1034;
-const ID_EXPORT_PAGE_CSV: i32 = 1035;
-const ID_PANES_MOVED: i32 = 1036;
-const ID_EXPLORER_SELECTED: i32 = 1037;
-const ID_DETAIL_PAGE_CHANGED: i32 = 1038;
-const ID_FILTER_CHANGED: i32 = 1039;
-const ID_STRUCTURE_ADD_COLUMN: i32 = 1040;
-const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1041;
-const ID_STRUCTURE_UP: i32 = 1042;
-const ID_STRUCTURE_DOWN: i32 = 1043;
-const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1044;
-const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1045;
-const ID_STRUCTURE_CHANGED: i32 = 1046;
-const ID_STRUCTURE_ADD_INDEX: i32 = 1047;
-const ID_STRUCTURE_REMOVE_INDEX: i32 = 1048;
-const ID_STRUCTURE_ADD_FKEY: i32 = 1049;
-const ID_STRUCTURE_REMOVE_FKEY: i32 = 1050;
-const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1051;
-const ID_SQL_SELECT_ALL_CLICKED: i32 = 1052;
-const ID_SQL_SELECT_CLICKED: i32 = 1053;
-const ID_SQL_INSERT_CLICKED: i32 = 1054;
-const ID_SQL_UPDATE_CLICKED: i32 = 1055;
-const ID_SQL_DELETE_CLICKED: i32 = 1056;
-const ID_SQL_CLEAR_CLICKED: i32 = 1057;
-const ID_SQL_FORMAT_CLICKED: i32 = 1058;
-const ID_RUN_SQL_CLICKED: i32 = 1059;
-const ID_SQL_PLAN_CLICKED: i32 = 1060;
-const ID_SQL_HISTORY_CLICKED: i32 = 1061;
-const ID_SQL_SET_CHOSEN: i32 = 1062;
-const ID_SQL_AS_TEXT_CLICKED: i32 = 1063;
-const ID_SEARCH_FORM_CHANGED: i32 = 1064;
-const ID_RUN_SEARCH_CLICKED: i32 = 1065;
-const ID_CLEAR_SEARCH_CLICKED: i32 = 1066;
-const ID_INSERT_ROW_CLICKED: i32 = 1067;
-const ID_EXPORT_CLICKED: i32 = 1068;
-const ID_IMPORT_CSV_CLICKED: i32 = 1069;
-const ID_RENAME_CLICKED: i32 = 1070;
-const ID_COPY_CLICKED: i32 = 1071;
-const ID_CHECK_CLICKED: i32 = 1072;
-const ID_VACUUM_CLICKED: i32 = 1073;
-const ID_EMPTY_CLICKED: i32 = 1074;
-const ID_DB_PAGE_CHANGED: i32 = 1075;
-const ID_DB_RUN_SQL_CLICKED: i32 = 1076;
-const ID_DB_SQL_PLAN_CLICKED: i32 = 1077;
-const ID_DB_SQL_HISTORY_CLICKED: i32 = 1078;
-const ID_DB_SQL_SET_CHOSEN: i32 = 1079;
-const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1080;
-const ID_ADD_USER_CLICKED: i32 = 1081;
-const ID_EDIT_USER_CLICKED: i32 = 1082;
-const ID_DROP_USER_CLICKED: i32 = 1083;
-const ID_ENCRYPT_CLICKED: i32 = 1084;
-const ID_DECRYPT_CLICKED: i32 = 1085;
-const ID_FIELD_PAGE_CHANGED: i32 = 1086;
-const ID_FIELD_FORM_CHANGED: i32 = 1087;
-const ID_FIELD_SAVE_CLICKED: i32 = 1088;
-const ID_FIELD_DROP_CLICKED: i32 = 1089;
+const ID_SQL_LESSONS: i32 = 1018;
+const ID_ABOUT: i32 = 1019;
+const ID_BROWSE_TABLE: i32 = 1020;
+const ID_SCRIPT_CREATE: i32 = 1021;
+const ID_SCRIPT_DROP: i32 = 1022;
+const ID_SCRIPT_DROP_CREATE: i32 = 1023;
+const ID_SCRIPT_SELECT: i32 = 1024;
+const ID_SCRIPT_INSERT: i32 = 1025;
+const ID_SCRIPT_UPDATE: i32 = 1026;
+const ID_SCRIPT_DELETE: i32 = 1027;
+const ID_SCRIPT_PART: i32 = 1028;
+const ID_DROP_PART: i32 = 1029;
+const ID_DB_TABLE_BROWSE: i32 = 1030;
+const ID_DB_TABLE_STRUCTURE: i32 = 1031;
+const ID_DB_TABLE_SEARCH: i32 = 1032;
+const ID_DB_TABLE_INSERT: i32 = 1033;
+const ID_DB_TABLE_EMPTY: i32 = 1034;
+const ID_DB_TABLE_DROP: i32 = 1035;
+const ID_EXPORT_PAGE_CSV: i32 = 1036;
+const ID_PANES_MOVED: i32 = 1037;
+const ID_EXPLORER_SELECTED: i32 = 1038;
+const ID_DETAIL_PAGE_CHANGED: i32 = 1039;
+const ID_FILTER_CHANGED: i32 = 1040;
+const ID_STRUCTURE_ADD_COLUMN: i32 = 1041;
+const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1042;
+const ID_STRUCTURE_UP: i32 = 1043;
+const ID_STRUCTURE_DOWN: i32 = 1044;
+const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1045;
+const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1046;
+const ID_STRUCTURE_CHANGED: i32 = 1047;
+const ID_STRUCTURE_ADD_INDEX: i32 = 1048;
+const ID_STRUCTURE_REMOVE_INDEX: i32 = 1049;
+const ID_STRUCTURE_ADD_FKEY: i32 = 1050;
+const ID_STRUCTURE_REMOVE_FKEY: i32 = 1051;
+const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1052;
+const ID_SQL_SELECT_ALL_CLICKED: i32 = 1053;
+const ID_SQL_SELECT_CLICKED: i32 = 1054;
+const ID_SQL_INSERT_CLICKED: i32 = 1055;
+const ID_SQL_UPDATE_CLICKED: i32 = 1056;
+const ID_SQL_DELETE_CLICKED: i32 = 1057;
+const ID_SQL_CLEAR_CLICKED: i32 = 1058;
+const ID_SQL_FORMAT_CLICKED: i32 = 1059;
+const ID_RUN_SQL_CLICKED: i32 = 1060;
+const ID_SQL_PLAN_CLICKED: i32 = 1061;
+const ID_SQL_HISTORY_CLICKED: i32 = 1062;
+const ID_SQL_SET_CHOSEN: i32 = 1063;
+const ID_SQL_AS_TEXT_CLICKED: i32 = 1064;
+const ID_SEARCH_FORM_CHANGED: i32 = 1065;
+const ID_RUN_SEARCH_CLICKED: i32 = 1066;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1067;
+const ID_INSERT_ROW_CLICKED: i32 = 1068;
+const ID_EXPORT_CLICKED: i32 = 1069;
+const ID_IMPORT_CSV_CLICKED: i32 = 1070;
+const ID_RENAME_CLICKED: i32 = 1071;
+const ID_COPY_CLICKED: i32 = 1072;
+const ID_CHECK_CLICKED: i32 = 1073;
+const ID_VACUUM_CLICKED: i32 = 1074;
+const ID_EMPTY_CLICKED: i32 = 1075;
+const ID_DB_PAGE_CHANGED: i32 = 1076;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1077;
+const ID_DB_SQL_PLAN_CLICKED: i32 = 1078;
+const ID_DB_SQL_HISTORY_CLICKED: i32 = 1079;
+const ID_DB_SQL_SET_CHOSEN: i32 = 1080;
+const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1081;
+const ID_ADD_USER_CLICKED: i32 = 1082;
+const ID_EDIT_USER_CLICKED: i32 = 1083;
+const ID_DROP_USER_CLICKED: i32 = 1084;
+const ID_ENCRYPT_CLICKED: i32 = 1085;
+const ID_DECRYPT_CLICKED: i32 = 1086;
+const ID_FIELD_PAGE_CHANGED: i32 = 1087;
+const ID_FIELD_FORM_CHANGED: i32 = 1088;
+const ID_FIELD_SAVE_CLICKED: i32 = 1089;
+const ID_FIELD_DROP_CLICKED: i32 = 1090;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER_MENU: i32 = 2001;
@@ -864,6 +866,7 @@ pub trait MainWindowEvents {
     fn database_diagram(&mut self, ui: &MainWindowUi) {}
     fn refresh(&mut self, ui: &MainWindowUi) {}
     fn options(&mut self, ui: &MainWindowUi) {}
+    fn sql_lessons(&mut self, ui: &MainWindowUi) {}
     fn about(&mut self, ui: &MainWindowUi) {}
     fn browse_table(&mut self, ui: &MainWindowUi) {}
     fn script_create(&mut self, ui: &MainWindowUi) {}
@@ -1107,6 +1110,9 @@ impl MainWindowUi {
             let s = wide(t("T&ools"));
             let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m4.0 as usize, PCWSTR(s.as_ptr()));
             let m5 = wm::CreatePopupMenu().unwrap_or_default();
+            let s = wide(&format!("{}{}", t("SQL Lessons"), "\tF1"));
+            let _ = wm::AppendMenuW(m5, wm::MF_STRING, ID_SQL_LESSONS as usize, PCWSTR(s.as_ptr()));
+            let _ = wm::AppendMenuW(m5, wm::MF_SEPARATOR, 0, None);
             let s = wide(t("About Phai Database Studio"));
             let _ = wm::AppendMenuW(m5, wm::MF_STRING, ID_ABOUT as usize, PCWSTR(s.as_ptr()));
             let s = wide(t("&Help"));
@@ -1969,7 +1975,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "key_slots" => ID_KEY_SLOTS, "new_query" => ID_NEW_QUERY, "run_sql_file" => ID_RUN_SQL_FILE, "export_sql" => ID_EXPORT_SQL, "back_up" => ID_BACK_UP, "restore_database" => ID_RESTORE_DATABASE, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "display_plan" => ID_DISPLAY_PLAN, "drop_table" => ID_DROP_TABLE, "database_diagram" => ID_DATABASE_DIAGRAM, "refresh" => ID_REFRESH, "options" => ID_OPTIONS, "about" => ID_ABOUT, _ => 0 }
+        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "key_slots" => ID_KEY_SLOTS, "new_query" => ID_NEW_QUERY, "run_sql_file" => ID_RUN_SQL_FILE, "export_sql" => ID_EXPORT_SQL, "back_up" => ID_BACK_UP, "restore_database" => ID_RESTORE_DATABASE, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "display_plan" => ID_DISPLAY_PLAN, "drop_table" => ID_DROP_TABLE, "database_diagram" => ID_DATABASE_DIAGRAM, "refresh" => ID_REFRESH, "options" => ID_OPTIONS, "sql_lessons" => ID_SQL_LESSONS, "about" => ID_ABOUT, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -2631,6 +2637,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_DATABASE_DIAGRAM => events.database_diagram(ui),
                 ID_REFRESH => events.refresh(ui),
                 ID_OPTIONS => events.options(ui),
+                ID_SQL_LESSONS => events.sql_lessons(ui),
                 ID_ABOUT => events.about(ui),
                 ID_BROWSE_TABLE => events.browse_table(ui),
                 ID_SCRIPT_CREATE => events.script_create(ui),

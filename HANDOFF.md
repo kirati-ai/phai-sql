@@ -4450,3 +4450,95 @@ the_dark_theme_and_a_colour_are_taken_by_every_window covers:
 
 Pictures of the dark main window and Query window were checked. dbstudio: 37 unit and 25 window
 tests pass, and clippy is clean. Phai Studio's library tests pass.
+
+## 2026-11-30, late night: Phai Database Studio - SQL Lessons, in Thai and English (Help > SQL Lessons, F1)
+
+The owner asked for SQL lessons in Thai and English, as a gift to whoever wants to learn: clear
+examples to follow on the practice data, the story told first (what SQL is, where to start), as
+Phai Studio's own guide does, with pictures of the program and a way to try SQL from the guide.
+
+**The practice data** (lessons.rs `PRACTICE_SQL`) is a small shop: category (4), product (12),
+customer (10, two with no phone, two who never ordered), orders (15: paid, shipped and cancelled)
+and order_item (28). It is a phai-sql file of its own, `lessons\practice.phdb` beside the
+settings. Reset Practice Data makes it again.
+
+**18 lessons**, each with a title, explanation, example, exercise and answer in both languages:
+1. SELECT
+2. WHERE
+3. AND / OR / IN / BETWEEN
+4. LIKE and NULL
+5. ORDER BY / LIMIT
+6. Calculations and AS
+7. Aggregates
+8. GROUP BY / HAVING
+9. JOIN
+10. LEFT JOIN
+11. Subqueries
+12. CASE
+13. INSERT
+14. UPDATE / DELETE
+15. CREATE TABLE and its rules
+16. Indexes and the plan (SCAN, then SEARCH ... USING INDEX)
+17. Transactions
+18. Views and WITH
+
+**Check My Answer** runs the learner's SQL and the lesson's answer, each on a fresh copy of the
+practice data, then compares them:
+- the rows (order-free, or in order where the lesson asks for it);
+- or, for a change, a query run afterwards (Check::After).
+
+When they differ it says why: a different column count, a different row count, the first row that
+differs, rows right but in the wrong order, or the error. Another way to the same rows passes.
+
+**The guide** (guide.rs): web pages made each time the window opens, in the language the program
+shows, into `lessons\guide\`. The story comes first:
+- What SQL is: database, table, row, column, primary key; what SQL does, by lesson.
+- Where to start: the Lessons window with its picture, step by step, the buttons, how to learn.
+- The practice shop: its diagram, drawn by Database Diagram's own code; every table with its rows;
+  the CREATE statements.
+
+Then each lesson: its explanation, its example with a **Try it** button, and the rows that example
+really gives, run on the practice data by phai-sql as the page is made. Lesson 15's example says
+how it stops (UNIQUE). Then the exercise. The look follows Phai Studio's guide (a sidebar, light
+and dark), in the program's red. In an ordinary browser, Try it copies the SQL.
+
+**The window** (lessons_window.phf, designed in Phai Studio):
+- The pages on the left, the page itself in WebView2 on the right, and under it the SQL box, Run,
+  Plan, Example, Check My Answer, Show Answer and Open in a Query.
+- What came out shows in a grid with a line of words: green when right, red when not yet.
+- A page's Try it button sends its SQL to the window (WebView2 postMessage); it goes into the box
+  and runs.
+- The page reached is remembered. Language and theme changes are taken at once (the pages are made
+  again).
+
+Phai Studio gained the page-to-program messages (0e3ba0a). dbstudio turns on phai-ui's `browser`
+feature: webview2-com was already on this computer, nothing was downloaded. Its build.rs copies
+WebView2Loader.dll, Microsoft's redistributable that webview2-com-sys brings, beside the program.
+On a first clean build the DLL may not be built yet when build.rs runs; a warning says so, and the
+next build copies it.
+
+The pictures of the Lessons window in the guide (guide/lessons-window-en.png and -th.png) were
+taken by the `lessons_picture` scenario (`--thai` for the Thai one, PHAI_SELFTEST_SHOT) and
+shrunk to 1100 pixels wide.
+
+**Not done**: the lessons teach the SQL that SQLite and phai-sql share. MySQL's and PostgreSQL's
+differences (AUTO_INCREMENT, SERIAL, LIMIT and OFFSET forms) are mentioned only as "the details
+differ". There are no pictures of the other windows in the guide yet.
+
+**Tests**:
+- lessons::tests: every example runs on phai-sql and gives rows (lesson 15's stops at UNIQUE, on
+  purpose), and every answer passes its own check. Wrong answers are told why, other right ones
+  pass, and the order is named when it is the fault.
+- guide::tests::the_guide_is_made_in_both_languages.
+- lessons_window::tests::a_file_as_an_address.
+- Window test the_sql_lessons_are_run_checked_and_reset, which goes through:
+  1. the guide opens on "What SQL is", then lesson 1's page;
+  2. the page's Try it runs the example;
+  3. a wrong answer gets "Your rows have 1 column(s); the answer has 2", then Show Answer passes;
+  4. Next;
+  5. lesson 16's plan is a SCAN, then a SEARCH after Run makes the index;
+  6. after Reset, a SCAN again.
+  It also checks that the practice file passes SQLite's integrity_check and has its 28 items, the
+  page reached is remembered, and the guide's pages are there.
+
+dbstudio: 42 unit and 26 window tests pass, and clippy is clean. Phai Studio's libraries pass.
