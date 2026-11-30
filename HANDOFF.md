@@ -4714,3 +4714,27 @@ guest's limits and view, VACUUM INTO; a raw slow login cut off); the whole suite
   facts.md.
 - From the review: a read-only connection can hold a read transaction (BEGIN) for the idle timeout
   (8 hours), pinning the WAL; tls.rs, alter.rs, showcreate.rs not reviewed in depth.
+
+## 2026-11-30, night: group A item 3 - the server's prepared INSERT (foreign keys on)
+
+Through phai-sql-server a prepared INSERT cost about twice an embedded one. Measured on Windows
+(PHP mysqli, 20,000 prepared INSERTs in a transaction, the same server): 152-182 us an execute
+with foreign_key_checks = 1, 74-86 us with 0. The server turns foreign keys on for every database
+(MySQL's default), and dml::execute switched every fast plan off while they were on, even for a
+table no key touches.
+
+- `KeptDml` (src/sql/dml.rs): a kept plan and whether its table is free of keys (none of its own,
+  none pointing at it: `fk_free`), worked out when the plan is made (the plan is tied to its
+  schema's cookie). With keys on, a key-free table's plan runs; a keyed table's never does, though
+  it was kept while keys were off (it falls back to the usual path, which checks the keys). The
+  compile path refuses a keyed table while keys are on the same way.
+- Result: 90-94 us an execute with keys on (were 152-182); 68-70 with them off.
+- dml.rs held raw NUL bytes (the shape keys' separators, written by an earlier edit as the
+  character, not the escape): now ` ` escapes, same strings.
+
+Tests: tests/fk_fast_plans.rs (plans kept with keys off, then keys on: the child's key fails as in
+SQLite, the key-free table goes on, UPDATE and DELETE alike); the whole suite (48 test binaries);
+sqllogictest 622/622 (run before the owner's new rule; from now on only when the owner asks).
+
+Not done: the ~20 us left between keys on and off (not found); read every row behind MariaDB on
+Linux; the VM numbers not measured again with this.

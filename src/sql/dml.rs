@@ -44,7 +44,9 @@ pub(super) fn parsed(db: &Database, sql: &str) -> Result<std::rc::Rc<Vec<Stmt>>>
 }
 
 pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
-    let fast_ok = !db.restricted() && !db.audit_active() && !db.fk_on.get() && db.in_trigger.get() == 0;
+    // Foreign keys on (the server turns them on) still take the fast plans, for a table no key
+    // touches: the plans check that themselves (`KeptDml::fk_free`, `compile_dml`).
+    let fast_ok = !db.restricted() && !db.audit_active() && db.in_trigger.get() == 0;
     // An INSERT of written-out values whose shape was seen before: its values taken from the
     // text, no parsing, the shape's kept plan run with them.
     let mut learn = None;
@@ -4055,6 +4057,19 @@ enum FastDml {
     Delete(FastDeletePlan),
 }
 
+/// A kept plan, and whether its table is free of foreign keys (none of its own, none pointing at
+/// it): only then may it run while foreign keys are on, there being nothing to check. Worked out
+/// when the plan is made; the plan goes with the schema it was made under (its cookie).
+struct KeptDml {
+    dml: FastDml,
+    fk_free: bool,
+}
+
+/// No foreign key of `table`'s own, and none in another table pointing at it.
+fn fk_free(db: &Database, table: &str) -> bool {
+    db.cached_table(table).is_some_and(|t| t.foreign_keys.is_empty()) && super::fkey::children_of(db, table).is_empty()
+}
+
 #[inline]
 fn try_run_cached_dml(db: &Database, sql: &str, params: &[Value]) -> Option<Result<usize>> {
     let cookie = db.schema_cookie();
@@ -4073,7 +4088,7 @@ fn try_run_cached_dml(db: &Database, sql: &str, params: &[Value]) -> Option<Resu
             found
         }
     };
-    let dml = any_plan.downcast_ref::<FastDml>()?;
+    let kept = any_plan.downcast_ref::<KeptDml>()?;
     // The plan was chosen by the schema this connection last saw. Taking the write lock notices
     // another program's commit (and reads its schema), so lock first and look again: a plan made
     // for a schema that has gone points at root pages that may now be another table's.
@@ -4084,12 +4099,14 @@ fn try_run_cached_dml(db: &Database, sql: &str, params: &[Value]) -> Option<Resu
         db.unlock_if_idle();
         return Some(Err(e));
     }
-    if db.schema_cookie() != cookie {
-        *db.last_dml.borrow_mut() = None;
+    if db.schema_cookie() != cookie || (db.fk_on.get() && !kept.fk_free) {
+        if db.schema_cookie() != cookie {
+            *db.last_dml.borrow_mut() = None;
+        }
         db.unlock_if_idle();
         return None;
     }
-    Some(run_fast_dml(db, dml, params))
+    Some(run_fast_dml(db, &kept.dml, params))
 }
 
 /// The same values, of the same types (1 and 1.0 differ, as do 'a' and x'61').
@@ -4303,7 +4320,7 @@ fn literal_insert(st: &Stmt, params: &[Value]) -> Option<(String, Stmt, Vec<Valu
         });
     }
     // NUL can't be in SQL text, so a shape's key never meets a statement's.
-    let key = format!(" insert {table} {} {conflict:?} {}", columns.join(" "), row.len());
+    let key = format!("\0insert\0{table}\0{}\0{conflict:?}\0{}", columns.join("\0"), row.len());
     let mut shaped_sel = s.clone();
     shaped_sel.first = Core::Values(vec![(0..row.len()).map(Expr::Param).collect()]);
     let mut shaped = st.clone();
@@ -4326,6 +4343,16 @@ fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]
         db.unlock_if_idle();
         return Some(Err(e));
     }
+    // With foreign keys on, a table a key touches goes the usual way (its keys are checked there).
+    let table = match st {
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } => table.as_str(),
+        _ => "",
+    };
+    let free = fk_free(db, table);
+    if db.fk_on.get() && !free {
+        db.unlock_if_idle();
+        return None;
+    }
     let fast = match compile_dml(db, st) {
         Ok(Some(f)) => f,
         Ok(None) => {
@@ -4338,7 +4365,7 @@ fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]
         }
     };
     let cookie = db.schema_cookie();
-    let rc: Rc<dyn std::any::Any> = Rc::new(fast);
+    let rc: Rc<dyn std::any::Any> = Rc::new(KeptDml { dml: fast, fk_free: free });
     {
         let mut map = db.dml_plans.borrow_mut();
         if map.len() >= 256 {
@@ -4347,8 +4374,8 @@ fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]
         map.insert(sql.to_string(), (cookie, rc.clone()));
     }
     *db.last_dml.borrow_mut() = Some((sql.to_string(), cookie, rc.clone()));
-    let dml = rc.downcast_ref::<FastDml>().expect("just created");
-    Some(run_fast_dml(db, dml, params))
+    let kept = rc.downcast_ref::<KeptDml>().expect("just created");
+    Some(run_fast_dml(db, &kept.dml, params))
 }
 
 /// The fast plan of an INSERT, UPDATE or DELETE, if it can have one.
