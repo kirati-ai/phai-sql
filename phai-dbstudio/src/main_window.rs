@@ -1138,6 +1138,23 @@ impl MainWindowEvents for MainWindow {
         ui.detail_tabs.select_tab(BROWSE);
     }
 
+    /// View > Database Diagram (Ctrl+G): the chosen database's tables and their foreign keys, in
+    /// a window of its own.
+    fn database_diagram(&mut self, ui: &MainWindowUi) {
+        let Some((i, db)) = self.place(ui) else {
+            ui.alert(t("Choose a connection or a database first"));
+            return;
+        };
+        let (c, read_db) = (self.connections[i].clone(), db.clone());
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Database Diagram"), t("Reading the tables..."), move |_| crate::diagram::Diagram::read(&c, &read_db)) {
+            Some(Ok(d)) => {
+                crate::diagram_window_ui::DiagramWindowUi::show(ui.hwnd, crate::diagram_window::DiagramWindow::new(&self.place_label(i, &db), d));
+            }
+            Some(Err(e)) => ui.alert(&tf("Error: {0}", &[&e])),
+            None => {}
+        }
+    }
+
     // ------------------------------------------------------------ Script Table as
 
     /// What the explorer's menu offers for the node chosen: Script Table as for a table (or what

@@ -32,10 +32,12 @@ pub const TEXTS: &[&str] = &[
     "Display Plan",
     "Delete Table...",
     "&View",
+    "Database Diagram",
     "Refresh",
     "Connect",
     "SQL Query",
     "New Table",
+    "Diagram",
     "Ready",
     "Browse",
     "Script Table as",
@@ -171,78 +173,79 @@ const ID_EDIT_ROWS: i32 = 1009;
 const ID_SELECT_ROWS: i32 = 1010;
 const ID_DISPLAY_PLAN: i32 = 1011;
 const ID_DROP_TABLE: i32 = 1012;
-const ID_REFRESH: i32 = 1013;
-const ID_BROWSE_TABLE: i32 = 1014;
-const ID_SCRIPT_CREATE: i32 = 1015;
-const ID_SCRIPT_DROP: i32 = 1016;
-const ID_SCRIPT_DROP_CREATE: i32 = 1017;
-const ID_SCRIPT_SELECT: i32 = 1018;
-const ID_SCRIPT_INSERT: i32 = 1019;
-const ID_SCRIPT_UPDATE: i32 = 1020;
-const ID_SCRIPT_DELETE: i32 = 1021;
-const ID_SCRIPT_PART: i32 = 1022;
-const ID_DROP_PART: i32 = 1023;
-const ID_DB_TABLE_BROWSE: i32 = 1024;
-const ID_DB_TABLE_STRUCTURE: i32 = 1025;
-const ID_DB_TABLE_SEARCH: i32 = 1026;
-const ID_DB_TABLE_INSERT: i32 = 1027;
-const ID_DB_TABLE_EMPTY: i32 = 1028;
-const ID_DB_TABLE_DROP: i32 = 1029;
-const ID_EXPORT_PAGE_CSV: i32 = 1030;
-const ID_PANES_MOVED: i32 = 1031;
-const ID_EXPLORER_SELECTED: i32 = 1032;
-const ID_DETAIL_PAGE_CHANGED: i32 = 1033;
-const ID_FILTER_CHANGED: i32 = 1034;
-const ID_STRUCTURE_ADD_COLUMN: i32 = 1035;
-const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1036;
-const ID_STRUCTURE_UP: i32 = 1037;
-const ID_STRUCTURE_DOWN: i32 = 1038;
-const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1039;
-const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1040;
-const ID_STRUCTURE_CHANGED: i32 = 1041;
-const ID_STRUCTURE_ADD_INDEX: i32 = 1042;
-const ID_STRUCTURE_REMOVE_INDEX: i32 = 1043;
-const ID_STRUCTURE_ADD_FKEY: i32 = 1044;
-const ID_STRUCTURE_REMOVE_FKEY: i32 = 1045;
-const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1046;
-const ID_SQL_SELECT_ALL_CLICKED: i32 = 1047;
-const ID_SQL_SELECT_CLICKED: i32 = 1048;
-const ID_SQL_INSERT_CLICKED: i32 = 1049;
-const ID_SQL_UPDATE_CLICKED: i32 = 1050;
-const ID_SQL_DELETE_CLICKED: i32 = 1051;
-const ID_SQL_CLEAR_CLICKED: i32 = 1052;
-const ID_SQL_FORMAT_CLICKED: i32 = 1053;
-const ID_RUN_SQL_CLICKED: i32 = 1054;
-const ID_SQL_PLAN_CLICKED: i32 = 1055;
-const ID_SQL_HISTORY_CLICKED: i32 = 1056;
-const ID_SQL_SET_CHOSEN: i32 = 1057;
-const ID_SQL_AS_TEXT_CLICKED: i32 = 1058;
-const ID_SEARCH_FORM_CHANGED: i32 = 1059;
-const ID_RUN_SEARCH_CLICKED: i32 = 1060;
-const ID_CLEAR_SEARCH_CLICKED: i32 = 1061;
-const ID_INSERT_ROW_CLICKED: i32 = 1062;
-const ID_EXPORT_CLICKED: i32 = 1063;
-const ID_IMPORT_CSV_CLICKED: i32 = 1064;
-const ID_RENAME_CLICKED: i32 = 1065;
-const ID_COPY_CLICKED: i32 = 1066;
-const ID_CHECK_CLICKED: i32 = 1067;
-const ID_VACUUM_CLICKED: i32 = 1068;
-const ID_EMPTY_CLICKED: i32 = 1069;
-const ID_DB_PAGE_CHANGED: i32 = 1070;
-const ID_DB_RUN_SQL_CLICKED: i32 = 1071;
-const ID_DB_SQL_PLAN_CLICKED: i32 = 1072;
-const ID_DB_SQL_HISTORY_CLICKED: i32 = 1073;
-const ID_DB_SQL_SET_CHOSEN: i32 = 1074;
-const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1075;
-const ID_ADD_USER_CLICKED: i32 = 1076;
-const ID_EDIT_USER_CLICKED: i32 = 1077;
-const ID_DROP_USER_CLICKED: i32 = 1078;
-const ID_ENCRYPT_CLICKED: i32 = 1079;
-const ID_DECRYPT_CLICKED: i32 = 1080;
-const ID_FIELD_PAGE_CHANGED: i32 = 1081;
-const ID_FIELD_FORM_CHANGED: i32 = 1082;
-const ID_FIELD_SAVE_CLICKED: i32 = 1083;
-const ID_FIELD_DROP_CLICKED: i32 = 1084;
+const ID_DATABASE_DIAGRAM: i32 = 1013;
+const ID_REFRESH: i32 = 1014;
+const ID_BROWSE_TABLE: i32 = 1015;
+const ID_SCRIPT_CREATE: i32 = 1016;
+const ID_SCRIPT_DROP: i32 = 1017;
+const ID_SCRIPT_DROP_CREATE: i32 = 1018;
+const ID_SCRIPT_SELECT: i32 = 1019;
+const ID_SCRIPT_INSERT: i32 = 1020;
+const ID_SCRIPT_UPDATE: i32 = 1021;
+const ID_SCRIPT_DELETE: i32 = 1022;
+const ID_SCRIPT_PART: i32 = 1023;
+const ID_DROP_PART: i32 = 1024;
+const ID_DB_TABLE_BROWSE: i32 = 1025;
+const ID_DB_TABLE_STRUCTURE: i32 = 1026;
+const ID_DB_TABLE_SEARCH: i32 = 1027;
+const ID_DB_TABLE_INSERT: i32 = 1028;
+const ID_DB_TABLE_EMPTY: i32 = 1029;
+const ID_DB_TABLE_DROP: i32 = 1030;
+const ID_EXPORT_PAGE_CSV: i32 = 1031;
+const ID_PANES_MOVED: i32 = 1032;
+const ID_EXPLORER_SELECTED: i32 = 1033;
+const ID_DETAIL_PAGE_CHANGED: i32 = 1034;
+const ID_FILTER_CHANGED: i32 = 1035;
+const ID_STRUCTURE_ADD_COLUMN: i32 = 1036;
+const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1037;
+const ID_STRUCTURE_UP: i32 = 1038;
+const ID_STRUCTURE_DOWN: i32 = 1039;
+const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1040;
+const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1041;
+const ID_STRUCTURE_CHANGED: i32 = 1042;
+const ID_STRUCTURE_ADD_INDEX: i32 = 1043;
+const ID_STRUCTURE_REMOVE_INDEX: i32 = 1044;
+const ID_STRUCTURE_ADD_FKEY: i32 = 1045;
+const ID_STRUCTURE_REMOVE_FKEY: i32 = 1046;
+const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1047;
+const ID_SQL_SELECT_ALL_CLICKED: i32 = 1048;
+const ID_SQL_SELECT_CLICKED: i32 = 1049;
+const ID_SQL_INSERT_CLICKED: i32 = 1050;
+const ID_SQL_UPDATE_CLICKED: i32 = 1051;
+const ID_SQL_DELETE_CLICKED: i32 = 1052;
+const ID_SQL_CLEAR_CLICKED: i32 = 1053;
+const ID_SQL_FORMAT_CLICKED: i32 = 1054;
+const ID_RUN_SQL_CLICKED: i32 = 1055;
+const ID_SQL_PLAN_CLICKED: i32 = 1056;
+const ID_SQL_HISTORY_CLICKED: i32 = 1057;
+const ID_SQL_SET_CHOSEN: i32 = 1058;
+const ID_SQL_AS_TEXT_CLICKED: i32 = 1059;
+const ID_SEARCH_FORM_CHANGED: i32 = 1060;
+const ID_RUN_SEARCH_CLICKED: i32 = 1061;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1062;
+const ID_INSERT_ROW_CLICKED: i32 = 1063;
+const ID_EXPORT_CLICKED: i32 = 1064;
+const ID_IMPORT_CSV_CLICKED: i32 = 1065;
+const ID_RENAME_CLICKED: i32 = 1066;
+const ID_COPY_CLICKED: i32 = 1067;
+const ID_CHECK_CLICKED: i32 = 1068;
+const ID_VACUUM_CLICKED: i32 = 1069;
+const ID_EMPTY_CLICKED: i32 = 1070;
+const ID_DB_PAGE_CHANGED: i32 = 1071;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1072;
+const ID_DB_SQL_PLAN_CLICKED: i32 = 1073;
+const ID_DB_SQL_HISTORY_CLICKED: i32 = 1074;
+const ID_DB_SQL_SET_CHOSEN: i32 = 1075;
+const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1076;
+const ID_ADD_USER_CLICKED: i32 = 1077;
+const ID_EDIT_USER_CLICKED: i32 = 1078;
+const ID_DROP_USER_CLICKED: i32 = 1079;
+const ID_ENCRYPT_CLICKED: i32 = 1080;
+const ID_DECRYPT_CLICKED: i32 = 1081;
+const ID_FIELD_PAGE_CHANGED: i32 = 1082;
+const ID_FIELD_FORM_CHANGED: i32 = 1083;
+const ID_FIELD_SAVE_CLICKED: i32 = 1084;
+const ID_FIELD_DROP_CLICKED: i32 = 1085;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER_MENU: i32 = 2001;
@@ -846,6 +849,7 @@ pub trait MainWindowEvents {
     fn select_rows(&mut self, ui: &MainWindowUi) {}
     fn display_plan(&mut self, ui: &MainWindowUi) {}
     fn drop_table(&mut self, ui: &MainWindowUi) {}
+    fn database_diagram(&mut self, ui: &MainWindowUi) {}
     fn refresh(&mut self, ui: &MainWindowUi) {}
     fn browse_table(&mut self, ui: &MainWindowUi) {}
     fn script_create(&mut self, ui: &MainWindowUi) {}
@@ -1071,6 +1075,9 @@ impl MainWindowUi {
             let s = wide(t("&Table"));
             let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m2.0 as usize, PCWSTR(s.as_ptr()));
             let m3 = wm::CreatePopupMenu().unwrap_or_default();
+            let s = wide(&format!("{}{}", t("Database Diagram"), "\tCtrl+G"));
+            let _ = wm::AppendMenuW(m3, wm::MF_STRING, ID_DATABASE_DIAGRAM as usize, PCWSTR(s.as_ptr()));
+            let _ = wm::AppendMenuW(m3, wm::MF_SEPARATOR, 0, None);
             let s = wide(&format!("{}{}", t("Refresh"), "\tF5"));
             let _ = wm::AppendMenuW(m3, wm::MF_STRING, ID_REFRESH as usize, PCWSTR(s.as_ptr()));
             let s = wide(t("&View"));
@@ -1085,6 +1092,7 @@ impl MainWindowUi {
             (ID_NEW_QUERY, t("SQL Query"), phai_ui::icon::glyph::CODE),
             (ID_NEW_TABLE, t("New Table"), phai_ui::icon::glyph::NEW),
             (ID_EDIT_ROWS, t("Edit Rows"), phai_ui::icon::glyph::RENAME),
+            (ID_DATABASE_DIAGRAM, t("Diagram"), phai_ui::icon::glyph::TREE),
             (ID_REFRESH, t("Refresh"), phai_ui::icon::glyph::REFRESH),
         ]
     }
@@ -1932,7 +1940,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "key_slots" => ID_KEY_SLOTS, "new_query" => ID_NEW_QUERY, "run_sql_file" => ID_RUN_SQL_FILE, "export_sql" => ID_EXPORT_SQL, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "display_plan" => ID_DISPLAY_PLAN, "drop_table" => ID_DROP_TABLE, "refresh" => ID_REFRESH, _ => 0 }
+        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "key_slots" => ID_KEY_SLOTS, "new_query" => ID_NEW_QUERY, "run_sql_file" => ID_RUN_SQL_FILE, "export_sql" => ID_EXPORT_SQL, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "display_plan" => ID_DISPLAY_PLAN, "drop_table" => ID_DROP_TABLE, "database_diagram" => ID_DATABASE_DIAGRAM, "refresh" => ID_REFRESH, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -2583,6 +2591,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_SELECT_ROWS => events.select_rows(ui),
                 ID_DISPLAY_PLAN => events.display_plan(ui),
                 ID_DROP_TABLE => events.drop_table(ui),
+                ID_DATABASE_DIAGRAM => events.database_diagram(ui),
                 ID_REFRESH => events.refresh(ui),
                 ID_BROWSE_TABLE => events.browse_table(ui),
                 ID_SCRIPT_CREATE => events.script_create(ui),
@@ -2681,7 +2690,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                     return LRESULT(0);
                 }
                 host.events.explorer_menu_opening(&host.ui);
-                phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "browse_table", id: ID_BROWSE_TABLE, label: t("Browse"), ..Default::default() }, phai_ui::popup::Item { name: "edit_rows", id: ID_EDIT_ROWS, label: t("Edit Rows"), ..Default::default() }, phai_ui::popup::Item { name: "new_query", id: ID_NEW_QUERY, label: t("New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "design_table", id: ID_DESIGN_TABLE, label: t("Structure"), ..Default::default() }, phai_ui::popup::Item { name: "new_table", id: ID_NEW_TABLE, label: t("New Table..."), ..Default::default() }, phai_ui::popup::Item { name: "drop_table", id: ID_DROP_TABLE, label: t("Delete Table..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "script_table", label: t("Script Table as"), items: vec![phai_ui::popup::Item { name: "script_create", id: ID_SCRIPT_CREATE, label: t("CREATE To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_drop", id: ID_SCRIPT_DROP, label: t("DROP To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_drop_create", id: ID_SCRIPT_DROP_CREATE, label: t("DROP And CREATE To New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "script_select", id: ID_SCRIPT_SELECT, label: t("SELECT To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_insert", id: ID_SCRIPT_INSERT, label: t("INSERT To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_update", id: ID_SCRIPT_UPDATE, label: t("UPDATE To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_delete", id: ID_SCRIPT_DELETE, label: t("DELETE To New Query"), ..Default::default() }], ..Default::default() }, phai_ui::popup::Item { name: "script_part", id: ID_SCRIPT_PART, label: t("Script as CREATE To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "drop_part", id: ID_DROP_PART, label: t("Delete..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "run_sql_file", id: ID_RUN_SQL_FILE, label: t("Run SQL File..."), ..Default::default() }, phai_ui::popup::Item { name: "export_sql", id: ID_EXPORT_SQL, label: t("Export as SQL..."), ..Default::default() }, phai_ui::popup::Item { name: "key_slots", id: ID_KEY_SLOTS, label: t("Key Slots..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "refresh", id: ID_REFRESH, label: t("Refresh"), ..Default::default() }, phai_ui::popup::Item { name: "remove_connection", id: ID_REMOVE_CONNECTION, label: t("Remove Connection"), ..Default::default() }]);
+                phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "browse_table", id: ID_BROWSE_TABLE, label: t("Browse"), ..Default::default() }, phai_ui::popup::Item { name: "edit_rows", id: ID_EDIT_ROWS, label: t("Edit Rows"), ..Default::default() }, phai_ui::popup::Item { name: "new_query", id: ID_NEW_QUERY, label: t("New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "design_table", id: ID_DESIGN_TABLE, label: t("Structure"), ..Default::default() }, phai_ui::popup::Item { name: "new_table", id: ID_NEW_TABLE, label: t("New Table..."), ..Default::default() }, phai_ui::popup::Item { name: "drop_table", id: ID_DROP_TABLE, label: t("Delete Table..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "script_table", label: t("Script Table as"), items: vec![phai_ui::popup::Item { name: "script_create", id: ID_SCRIPT_CREATE, label: t("CREATE To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_drop", id: ID_SCRIPT_DROP, label: t("DROP To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_drop_create", id: ID_SCRIPT_DROP_CREATE, label: t("DROP And CREATE To New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "script_select", id: ID_SCRIPT_SELECT, label: t("SELECT To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_insert", id: ID_SCRIPT_INSERT, label: t("INSERT To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_update", id: ID_SCRIPT_UPDATE, label: t("UPDATE To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "script_delete", id: ID_SCRIPT_DELETE, label: t("DELETE To New Query"), ..Default::default() }], ..Default::default() }, phai_ui::popup::Item { name: "script_part", id: ID_SCRIPT_PART, label: t("Script as CREATE To New Query"), ..Default::default() }, phai_ui::popup::Item { name: "drop_part", id: ID_DROP_PART, label: t("Delete..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "database_diagram", id: ID_DATABASE_DIAGRAM, label: t("Database Diagram"), ..Default::default() }, phai_ui::popup::Item { name: "run_sql_file", id: ID_RUN_SQL_FILE, label: t("Run SQL File..."), ..Default::default() }, phai_ui::popup::Item { name: "export_sql", id: ID_EXPORT_SQL, label: t("Export as SQL..."), ..Default::default() }, phai_ui::popup::Item { name: "key_slots", id: ID_KEY_SLOTS, label: t("Key Slots..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "refresh", id: ID_REFRESH, label: t("Refresh"), ..Default::default() }, phai_ui::popup::Item { name: "remove_connection", id: ID_REMOVE_CONNECTION, label: t("Remove Connection"), ..Default::default() }]);
                 return LRESULT(0);
             }
             if from == host.ui.browse.hwnd().0 as isize {

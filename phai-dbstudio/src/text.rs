@@ -356,6 +356,18 @@ pub static THAI: &[(&str, &str)] = &[
     ("Choose an index or a trigger first", "เลือกดัชนีหรือทริกเกอร์ก่อน"),
     ("Delete {0}? This cannot be undone.", "ลบ {0} ไหม? ย้อนกลับไม่ได้"),
     ("{0} deleted", "ลบ {0} แล้ว"),
+    ("Database Diagram", "แผนภาพฐานข้อมูล"),
+    ("Diagram", "แผนภาพ"),
+    ("&Diagram", "แ&ผนภาพ"),
+    ("Drag a table to move it, or the space around to look along", "ลากตารางเพื่อย้าย หรือลากที่ว่างเพื่อเลื่อนดู"),
+    ("No tables", "ไม่มีตาราง"),
+    ("{0} table(s), {1} relationship(s)", "{0} ตาราง, {1} ความสัมพันธ์"),
+    ("{0} more left out", "อีก {0} ตารางไม่ได้แสดง"),
+    ("{0} moved", "ย้าย {0} แล้ว"),
+    ("The diagram is too large for one picture ({0} x {1} pixels)", "แผนภาพใหญ่เกินกว่าจะเป็นภาพเดียว ({0} x {1} พิกเซล)"),
+    ("Arrange Tables", "จัดตารางใหม่"),
+    ("Save as Picture...", "บันทึกเป็นภาพ..."),
+    ("Reading the tables...", "กำลังอ่านตาราง..."),
 ];
 
 /// Names, the same in Thai.

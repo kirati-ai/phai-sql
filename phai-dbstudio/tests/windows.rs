@@ -331,6 +331,19 @@ fn a_table_scripted_and_its_indexes_and_triggers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The database diagram: its boxes and line, a box dragged, the diagram saved as a PNG and laid
+/// out again.
+#[test]
+fn a_database_diagram_drawn_dragged_and_saved() {
+    let (dir, db) = scratch("diagram");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customer (id), total REAL);").unwrap();
+    let png = dir.join("diagram.png");
+    run_with(&dir, &db, &["--select", "customer", "--selftest", "diagram"], &[("PHAI_FILE_ANSWERS", png.to_str().unwrap())]);
+    let bytes = std::fs::read(&png).unwrap();
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']) && bytes.len() > 1000, "a PNG of the diagram, {} bytes", bytes.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// History: the queries run remembered, found by a word, one used again.
 #[test]
 fn queries_run_are_remembered() {

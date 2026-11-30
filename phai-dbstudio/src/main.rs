@@ -7,6 +7,7 @@
 mod accounts;
 mod csv;
 mod design;
+mod diagram;
 mod dump;
 mod engine;
 mod main_window;
@@ -74,6 +75,12 @@ mod user_dialog_ui;
 mod history_window;
 #[allow(dead_code)]
 mod history_window_ui;
+// DiagramWindow: show it from another window with DiagramWindowUi::show(ui.hwnd, diagram_window::DiagramWindow::default())
+// (or DiagramWindowUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod diagram_window;
+#[allow(dead_code)]
+mod diagram_window_ui;
 
 fn main() {
     text::load();

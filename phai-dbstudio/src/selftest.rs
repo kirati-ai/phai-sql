@@ -79,6 +79,7 @@ pub fn start() {
             "sql_tab" => sql_tab(),
             "history" => history(),
             "script_as" => script_as(),
+            "diagram" => diagram(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -750,9 +751,10 @@ fn history() -> Result<(), String> {
     let said = ctl(w, "sql_result")?;
     for (sql, words) in [("SELECT name FROM customer WHERE id = 3", "1 row(s)"), ("SELECT count(*) FROM customer", "1 row(s)")] {
         type_into(w, "sql", sql)?;
-        let before = win::text_of(said);
+        // Said again from nothing: two queries may well say the same words, to the hundredth.
+        win::set_text(said, "");
         click(w, "run_sql")?;
-        wait_until("the query run", || { let now = win::text_of(said); (now != before && now.contains(words)).then_some(()) })?;
+        wait_until("the query run", || win::text_of(said).contains(words).then_some(()))?;
         std::thread::sleep(Duration::from_millis(20));
     }
     type_into(w, "sql", "")?;
@@ -841,6 +843,47 @@ fn script_as() -> Result<(), String> {
         return Err("the trigger still in the explorer".into());
     }
     Ok(())
+}
+
+/// The mouse on a control the program draws, sent (a posted one is dropped while quiet): `msg`
+/// at `x, y` of it, the left button down for a move.
+fn mouse_at(c: HWND, msg: u32, x: i32, y: i32) {
+    let down = if msg == wm::WM_MOUSEMOVE { 1 } else { 0 }; // MK_LBUTTON
+    let at = ((y as u16 as isize) << 16) | (x as u16 as isize);
+    unsafe {
+        wm::SendMessageW(c, msg, Some(WPARAM(down)), Some(LPARAM(at)));
+    }
+}
+
+/// The database diagram: two tables and their foreign key; a box chosen and dragged, the space
+/// around clicked, the diagram saved as a picture (PHAI_FILE_ANSWERS), laid out again.
+fn diagram() -> Result<(), String> {
+    let w = main_window()?;
+    menu(w, "Database Diagram")?;
+    let d = window("Database Diagram -")?;
+    wait_status(d, "2 table(s), 1 relationship(s)")?;
+    let canvas = ctl(d, "canvas")?;
+    // customer refers to no table: the first box, at the top left.
+    let m = crate::diagram::MARGIN;
+    mouse_at(canvas, wm::WM_LBUTTONDOWN, m + 10, m + 10);
+    wait_status(d, "customer: 3 column(s)")?;
+    mouse_at(canvas, wm::WM_MOUSEMOVE, m + 200, m + 300);
+    mouse_at(canvas, wm::WM_LBUTTONUP, m + 200, m + 300);
+    wait_status(d, "customer moved")?;
+    // Where customer was is empty now: the whole diagram said again.
+    mouse_at(canvas, wm::WM_LBUTTONDOWN, m + 10, m + 10);
+    mouse_at(canvas, wm::WM_LBUTTONUP, m + 10, m + 10);
+    wait_status(d, "2 table(s)")?;
+    menu(d, "Save as Picture...")?;
+    wait_status(d, "Saved ")?;
+    // A menu's command is posted, the mouse sent (it would come first): Arrange's own words waited for.
+    menu(d, "Arrange Tables")?;
+    wait_status(d, "2 table(s)")?;
+    mouse_at(canvas, wm::WM_LBUTTONDOWN, m + 10, m + 10);
+    mouse_at(canvas, wm::WM_LBUTTONUP, m + 10, m + 10);
+    wait_status(d, "customer: 3 column(s)")?;
+    post_close(d);
+    gone("Database Diagram -")
 }
 
 fn operations() -> Result<(), String> {

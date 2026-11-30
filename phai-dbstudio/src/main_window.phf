@@ -40,6 +40,8 @@ items = [
 [[menu]]
 label = "&View"
 items = [
+  { id = "database_diagram", label = "Database Diagram", key = "Ctrl+G" },
+  { separator = true },
   { id = "refresh", label = "Refresh", key = "F5" },
 ]
 
@@ -62,6 +64,11 @@ glyph = "NEW"
 id = "edit_rows"
 label = "Edit Rows"
 glyph = "RENAME"
+
+[[toolbar]]
+id = "database_diagram"
+label = "Diagram"
+glyph = "TREE"
 
 [[toolbar]]
 id = "refresh"
@@ -100,6 +107,7 @@ items = [
   "script_part | Script as CREATE To New Query",
   "drop_part | Delete...",
   "-",
+  "database_diagram | Database Diagram",
   "run_sql_file | Run SQL File...",
   "export_sql | Export as SQL...",
   "key_slots | Key Slots...",

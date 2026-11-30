@@ -4017,3 +4017,50 @@ Server ahead of MySQL everywhere but id lookups (even).
   is ahead (0.847 against 1.297 s), so the cost is in starting a WAL read per statement
   (wal_begin_read / the wal-index), not in the B-tree. The next speed item.
 - Embedded RAM is higher than SQLite's (45 against 31 MB at 100,000 rows in WAL mode).
+
+## 2026-11-30, afternoon: as SSMS (6): the database diagram
+
+### What it does
+
+View > Database Diagram (Ctrl+G; Diagram on the toolbar; the explorer's menu) opens the chosen
+database's diagram in a window of its own (diagram_window.phf), as SSMS's Database Diagrams:
+each table a box - its name, its columns with their types, a key beside the primary key's, a link
+beside a foreign key's - and a line from each foreign key's column to the column it refers to, a
+crow's foot at the referring end (many) and a bar at the other (one). Laid out by how the tables
+refer to each other: a table that refers to no other at the left, each other one right of those
+it refers to and near them, a layer taller than 1400 px going on in another column, tables no
+foreign key touches at the right. Lines leaving a table across one gap are spread apart; boxes
+one above the other are joined round their right; a key to its own table loops on the right.
+A box is dragged with the mouse (it comes on top; the line follows); dragging the space around
+moves the view, so does the wheel (Shift: across). Arrange Tables lays them out again; Save as
+Picture... writes the whole diagram to a PNG. Views are not drawn (they have no keys); at most 300
+tables, the rest said to be left out.
+
+### How
+
+- Phai Studio, phai-ui: `PaintEventArgs::draw_rect`, `text_size` / `text_size_bold`,
+  `draw_text_bold`, `draw_glyph`; `paint::picture` draws into memory without a window (RGBA) and
+  `shot::save_png` writes it; `Control::set_capture` / `capture` (WinForms' Capture), not taken
+  while a test drives the program quietly. docs/phaiform.md has them.
+- dbstudio: `diagram.rs` (the model read from phai-data's table designs, measuring, layout,
+  hit-testing, routing, drawing) and `diagram_window.rs`.
+
+### Not done
+
+- Where boxes were moved is not remembered (SSMS keeps a diagram in the database); no scroll bars
+  (the view is dragged); no zoom; tables are not added to or taken from a diagram, nor keys made
+  by drawing a line.
+
+### Tests
+
+dbstudio `tables_left_of_those_that_refer_to_them` (layers, no two boxes overlapping, the tables
+no key touches at the right), `a_box_found_dragged_over_and_lines_routed` (hit-testing, raising,
+the routes across, round, and to itself), `drawn_where_the_boxes_are` (drawn in memory with the
+real font; `PHAI_SHOT=<file.png>` keeps the picture to look at); phai-ui `drawn_on_a_picture_in_memory`;
+window test `a_database_diagram_drawn_dragged_and_saved` (two tables and their key; a box chosen
+and dragged, the space around clicked, saved as a PNG, laid out again). dbstudio 31 unit and 22
+window tests ok, clippy clean; phai-ui 84 ok.
+
+Also fixed: the window test `queries_run_are_remembered` failed once in the whole suite - two
+queries can say the same words to the hundredth of a second, and it waited for the words to
+change; the words are cleared before each query now.
