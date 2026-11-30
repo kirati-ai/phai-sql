@@ -3562,3 +3562,78 @@ infinities; text with quotes, controls, Thai, a 4-byte character; blobs with NUL
 `*` widths and precisions -12..25, and 60,000 random formats (up to 3 fields, random flags,
 widths, precisions, `*`, `l`, words around). About 5 s. A changed digit limit (16 to 15) makes
 4,151 of them differ, so it does see. sqllogictest not run: none of its files uses printf.
+
+## 2026-11-30, morning: Gemini's second speed branch (speed-agy1) checked, fixed, merged
+
+### What Gemini did
+
+In D:\Project.Rust\phai-sql-agy1, branch `speed-agy1`, from f71c836 (taken here as
+refs/agy/speed-agy1; fixed on claude/agy1-fixes):
+- 6ff2ee7, writing: a kept plan for single-row INSERT (`FastInsertPlan`, literals and
+  parameters only, no triggers / AUTOINCREMENT / generated columns / upsert / RETURNING) that
+  appends at the right edge of the table in O(1) (`AppendHint`); CREATE INDEX sorts its keys
+  before it writes them; 4-byte varints inline; the page cache is Clock (second chance) instead
+  of FIFO; read-ahead 64 pages (16 before); a spill writes runs of pages as one write; the WAL's
+  little-endian checksum unrolled.
+- 050ef0b: DELETE in one pass over the leaves (`delete_fast_compiled`) with index changes batched
+  1.5 MB at a time instead of a RowList of every row; kept plans for UPDATE and DELETE
+  (`FastUpdatePlan`, `FastDeletePlan`, keyed by SQL text and schema cookie); the checkpoint skips
+  the WAL's sync when this connection's commit already synced those frames (never while a crash
+  test is armed); `begin_write` returns at once when the lock is already held.
+- cfaff8d, reading: leaf scans that look at the record's bytes (`for_each_table_row`), WHERE
+  comparisons and LIKE '%x%'-shaped patterns (no `_`, no ESCAPE) checked on the raw bytes
+  (`RawPred`) when no affinity is applied and the column has no DEFAULT, count/sum/avg fused
+  into the scan, GROUP BY through a hash table (`GroupHashTable`: 5 = 5.0, -0.0 = 0, NOCASE,
+  RTRIM; not for COLLATE THAI), ORDER BY ... LIMIT N filtering on the first key before a row is
+  built; tests/speed_agy1.rs (differential tests of all of it).
+
+### What was wrong, and fixed (aec5ae4)
+
+- **A kept plan was chosen before the write lock.** `try_run_cached_dml` compared the schema
+  cookie this connection last saw, then `begin_write` noticed another program's commit and read
+  the new schema, but the old plan ran anyway with the old root page. Shown by a new test
+  (`cached_plans_see_another_programs_schema_change`): SQLite drops `t`, creates `u` (which gets
+  `t`'s freed root page) and a new `t`; phai-sql's next run of the same INSERT went into `u`,
+  silently. Now both the cached path and the compile path take the lock first (check_writable,
+  begin_write, as run_one does) and drop a plan whose cookie moved. Passes for INSERT, UPDATE,
+  DELETE.
+- **The journal was flushed once where SQLite flushes twice.** Gemini wrote the record count as
+  -1 and dropped the second sync of each spill, citing fileformat2. SQLite's pager.c
+  (writeJournalHdr, syncJournal) uses -1 only with synchronous=OFF, a MEMORY journal or a disk
+  that promises SAFE_APPEND; otherwise the header goes in after the records are on the disk. With
+  one flush, a record torn by a power cut could pass the journal's checksum (it samples every
+  200th byte) and be played back over a page the database still held intact. Now:
+  - `journal::write` (each commit, and a spill's first part) writes the header with the magic
+    number and count zero, the records, flushes, then the magic and count, flushes: as SQLite.
+    This was also how main differed before Gemini (one write, one flush): fixed too. It costs a
+    second flush per rollback-mode commit, as SQLite pays.
+  - `Writer::append` (later spills): records flushed, then the count raised and flushed (as
+    before Gemini).
+  - `is_hot` is SQLite's hasHotJournal rule: a non-zero first byte. A journal whose header was
+    never written (zeros) is not hot and stays, as SQLite leaves it; one whose header was cut
+    off part way is hot, and `play_back` finds no magic number, plays nothing and it is deleted,
+    as pager_playback does (readJournalHdr's SQLITE_DONE). tests/crash_encrypted.rs now allows a
+    journal left behind only if its first 12 bytes are zero.
+- **speed_agy1's safe-mode test had never run:** it used `PRAGMA phai_safe_mode`, which doesn't
+  exist (Unsupported). Now `PRAGMA phai_safe = on`, `set_safe_mode(false)`, and both statements
+  run once first so their plans are kept when safe mode refuses them.
+
+Looked at and right: the checkpoint's skipped sync (a WAL commit here always syncs), the Clock
+cache, the 4-byte varint, the raw comparisons' guards (no affinity, no DEFAULT), the hash GROUP
+BY's equality.
+
+### Not done
+
+- Speed after the fixes not measured yet (next).
+- The raw LIKE and the flat VM run SQLite's built-ins even when a program has registered its own
+  function of that name (like(), lower(), length()...): SQLite would call the program's. Noted
+  on 2026-11-29 for the flat VM; the raw LIKE adds one more.
+- A non-hot leftover journal is opened on each read lock (to look at its first byte) until the
+  next transaction writes over it; SQLite does the same look.
+
+### Tests
+
+The whole suite (40 test binaries) ok; every crash test (16 files with power cuts or journals)
+ok; the 10-minute soak ok (rollback and WAL, integrity_check ok); 16 transcripts of random
+UPDATEs (24,000 statements after 6,400 inserts, plain, CHECK, STRICT and UNIQUE tables) are
+byte for byte the same as main's (f71c836's engine); sqllogictest 622 of 622 files clean (5,729,093 queries, 0 wrong).
