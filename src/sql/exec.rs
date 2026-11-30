@@ -495,10 +495,10 @@ impl<'d> Compiler<'d> {
                 // In a compound, ORDER BY names a result column: by number, alias or same text.
                 let idx = match &t.e {
                     Expr::Lit(Value::Integer(k)) if *k >= 1 && (*k as usize) <= names.len() => *k as usize - 1,
-                    Expr::Col { table: None, name } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("1st ORDER BY term does not match any column in the result set")))?,
+                    Expr::Col { table: None, name, .. } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("1st ORDER BY term does not match any column in the result set")))?,
                     Expr::Collate(inner, _) => match &**inner {
                         Expr::Lit(Value::Integer(k)) if *k >= 1 && (*k as usize) <= names.len() => *k as usize - 1,
-                        Expr::Col { table: None, name } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err("ORDER BY term does not match any column in the result set"))?,
+                        Expr::Col { table: None, name, .. } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err("ORDER BY term does not match any column in the result set"))?,
                         _ => return Err(sql_err("ORDER BY term does not match any column in the result set")),
                     },
                     _ => return Err(sql_err("ORDER BY term does not match any column in the result set")),
@@ -549,6 +549,21 @@ impl<'d> Compiler<'d> {
             Compound::Union => false,
             _ => return Err(sql_err(format!("recursive reference in a subquery: {}", cte.name))),
         };
+        // As SQLite's withExpand and generateWithRecursiveQuery check the recursive parts: one
+        // reference to the CTE in each FROM, and no aggregate.
+        for (_, core) in &s.rest[k..] {
+            let Core::Select { from: Some(f), .. } = core else { continue };
+            let is = |src: &Source| matches!(src, Source::Table { name, .. } if name.eq_ignore_ascii_case(&cte.name));
+            if is(&f.first) as usize + f.joins.iter().filter(|j| is(&j.src)).count() > 1 {
+                return Err(sql_err(format!("multiple references to recursive table: {}", cte.name)));
+            }
+        }
+        for (_, core) in &s.rest[k..] {
+            let Core::Select { cols, group, having, .. } = core else { continue };
+            if !group.is_empty() || having.as_ref().is_some_and(has_agg) || cols.iter().any(|c| matches!(c, ResultCol::Expr(e, ..) if has_agg(e))) {
+                return Err(sql_err("recursive aggregate queries not supported"));
+            }
+        }
         let init_sel = Select { with: s.with.clone(), first: s.first.clone(), rest: s.rest[..k].to_vec(), order: Vec::new(), limit: None, offset: None };
         let init = self.select(&init_sel, None)?;
         if !cte.columns.is_empty() && cte.columns.len() != init.names.len() {
@@ -626,7 +641,9 @@ impl<'d> Compiler<'d> {
             // A CTE sees the CTEs before it, not itself.
             let pos = self.ctes.iter().rposition(|c| Rc::ptr_eq(c, &cte)).expect("found");
             let saved = self.ctes.split_off(pos);
-            if cte.recursive && (reads_table(&cte.sel.first, &cte.name) || cte.sel.rest.iter().any(|(_, c)| reads_table(c, &cte.name))) {
+            // A CTE that reads itself is recursive with or without the RECURSIVE keyword (SQLite
+            // takes it as optional).
+            if reads_table(&cte.sel.first, &cte.name) || cte.sel.rest.iter().any(|(_, c)| reads_table(c, &cte.name)) {
                 let r = self.recursive_cte(&cte);
                 self.ctes.extend(saved);
                 let (rp, cols) = r?;
@@ -655,6 +672,9 @@ impl<'d> Compiler<'d> {
             let (vcols, sel) = super::parser::parse_view(&v.sql)?;
             let _ = parent;
             let plan = self.select(&sel, None)?;
+            if !vcols.is_empty() && vcols.len() != plan.names.len() {
+                return Err(sql_err(format!("expected {} columns for '{}' but got {}", vcols.len(), v.name, plan.names.len())));
+            }
             let cols = (0..plan.names.len())
                 .map(|i| ColInfo { name: vcols.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: false })
                 .collect();
@@ -745,8 +765,15 @@ impl<'d> Compiler<'d> {
                     _ => None,
                 };
                 let (s, mut cols, rowid, alias) = match src {
-                    Source::Table { name, alias } => {
+                    Source::Table { name, alias, indexed } => {
                         let (s, cols, rowid) = self.named_source(name, parent)?;
+                        // INDEXED BY must name one of the table's indexes (sqlite3IndexedByLookup).
+                        if let Some(ix) = indexed {
+                            let known = matches!(&s, Src::Table(t) if self.db.schema_for(t.temp).indexes.iter().any(|i| i.name.eq_ignore_ascii_case(ix) && i.table.eq_ignore_ascii_case(&t.name)));
+                            if !known {
+                                return Err(sql_err(if matches!(&s, Src::Table(_)) { format!("no such index: {ix}") } else { format!("no such index: \"{ix}\"") }));
+                            }
+                        }
                         (s, cols, rowid, alias.clone().unwrap_or_else(|| name.clone()))
                     }
                     Source::Sub { sel, alias } => {
@@ -823,7 +850,7 @@ impl<'d> Compiler<'d> {
                         let lsrc = scope.srcs.iter().find(|s| s.cols.iter().any(|x| !x.hidden && x.name.eq_ignore_ascii_case(u))).ok_or_else(|| sql_err(format!("cannot join using column {u} - column not present in both tables")))?;
                         let ci = cols.iter().position(|x| x.name.eq_ignore_ascii_case(u)).ok_or_else(|| sql_err(format!("cannot join using column {u} - column not present in both tables")))?;
                         cols[ci].hidden = true;
-                        on.push(Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(lsrc.name.clone()), name: u.clone() }), Box::new(Expr::Col { table: Some(alias.clone()), name: u.clone() })));
+                        on.push(Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(lsrc.name.clone()), name: u.clone(), dq: false }), Box::new(Expr::Col { table: Some(alias.clone()), name: u.clone(), dq: false })));
                     }
                     if let Some(e) = &j.on {
                         split_and(e.clone(), &mut on);
@@ -866,7 +893,7 @@ impl<'d> Compiler<'d> {
                             if col.hidden && only.is_none() {
                                 continue;
                             }
-                            items.push((Expr::Col { table: Some(s.name.clone()), name: col.name.clone() }, None, col.name.clone()));
+                            items.push((Expr::Col { table: Some(s.name.clone()), name: col.name.clone(), dq: false }, None, col.name.clone()));
                         }
                     }
                     if !any {
@@ -958,7 +985,7 @@ impl<'d> Compiler<'d> {
                     }
                     Some(*k as usize - 1)
                 }
-                Expr::Col { table: None, name } => items.iter().position(|(_, a, _)| a.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(name))),
+                Expr::Col { table: None, name, .. } => items.iter().position(|(_, a, _)| a.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(name))),
                 _ => None,
             };
             let (ce, coll) = match target {
@@ -1341,7 +1368,7 @@ impl<'d> Compiler<'d> {
             }
             Expr::Lit(v) => typed(CE::Lit(v.clone())),
             Expr::Param(n) => typed(CE::Param(*n)),
-            Expr::Col { table, name } => match self.resolve(table.as_deref(), name, cx)? {
+            Expr::Col { table, name, dq } => match self.resolve(table.as_deref(), name, cx)? {
                 Res::Found(t) => t,
                 Res::Alias(a, ae) => {
                     cx.expanding.borrow_mut().push(a);
@@ -1349,6 +1376,9 @@ impl<'d> Compiler<'d> {
                     cx.expanding.borrow_mut().pop();
                     r?
                 }
+                // A bare "name" that names no column is a string (SQLite's lookupName, with
+                // double-quoted strings on, as they are by default).
+                Res::Missing if *dq && table.is_none() => typed(CE::Lit(Value::Text(name.clone()))),
                 Res::Missing => return Err(sql_err(format!("no such column: {}", table.as_ref().map_or(name.clone(), |t| format!("{t}.{name}"))))),
             },
             Expr::Unary(op, a) => {
@@ -1360,8 +1390,11 @@ impl<'d> Compiler<'d> {
                 Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll, name: None }
             }
             Expr::Bin(op, a, b) => {
-                let ta = self.expr(a, cx)?;
-                let tb = self.expr(b, cx)?;
+                // A subquery of several columns compared with one value is a misused row value.
+                let cmp_op = matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
+                let misused = |x: &Expr, e: Error| if cmp_op && matches!(x, Expr::Subquery(_)) && e.to_string().contains("sub-select returns") { sql_err("row value misused") } else { e };
+                let ta = self.expr(a, cx).map_err(|e| misused(a, e))?;
+                let tb = self.expr(b, cx).map_err(|e| misused(b, e))?;
                 let coll = pick_coll(&ta, &tb);
                 let mut cmp = cmp_for(ta.aff, tb.aff, coll);
                 // A written COLLATE in either operand carries through (left first); a column's
@@ -1529,6 +1562,11 @@ impl<'d> Compiler<'d> {
             }
             Expr::Subquery(sel) => {
                 let plan = self.select(sel, Some(cx.scope))?;
+                // A row value of several columns where one value goes (comparisons of rows were
+                // taken apart by the parser).
+                if plan.names.len() != 1 {
+                    return Err(sql_err(format!("sub-select returns {} columns - expected 1", plan.names.len())));
+                }
                 let aff = plan.affs.first().copied().flatten();
                 let coll = plan.colls.first().copied().flatten().map(|c| (c, false));
                 Typed { e: CE::Scalar(plan, RefCell::new(None)), aff, coll, name: None }

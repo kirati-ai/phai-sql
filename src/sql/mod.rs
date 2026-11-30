@@ -19,5 +19,6 @@ pub(crate) mod parser;
 pub(crate) mod pragma;
 pub(crate) mod printf;
 pub(crate) mod spill;
+pub(crate) mod tablecheck;
 pub(crate) mod trigger;
 pub(crate) mod window;

@@ -180,7 +180,7 @@ fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
 impl Check<'_> {
     fn sources(&mut self, src: &Source) -> Result<()> {
         match src {
-            Source::Table { name, alias } => {
+            Source::Table { name, alias, .. } => {
                 let lc = name.to_ascii_lowercase();
                 if self.scope.ctes.contains(&lc) {
                     return Ok(());
@@ -225,7 +225,7 @@ impl Check<'_> {
     fn expr(&self, e: &Expr) -> Result<()> {
         let mut bad = None;
         self.walk(e, &mut |x| {
-            if let Expr::Col { table, name } = x {
+            if let Expr::Col { table, name, .. } = x {
                 if let Some((full, _)) = self.labelled(table, name) {
                     bad.get_or_insert(full);
                 }
@@ -299,7 +299,7 @@ impl Check<'_> {
     fn lookup(&self, e: &Expr) -> Option<(String, u32)> {
         let Expr::Bin(crate::sql::ast::BinOp::Eq, a, b) = e else { return None };
         let (col, other) = match (&**a, &**b) {
-            (Expr::Col { table, name }, o) | (o, Expr::Col { table, name }) => ((table, name), o),
+            (Expr::Col { table, name, .. }, o) | (o, Expr::Col { table, name, .. }) => ((table, name), o),
             _ => return None,
         };
         if !matches!(other, Expr::Lit(v) if !matches!(v, crate::value::Value::Null)) && !matches!(other, Expr::Param(_)) {
@@ -344,7 +344,7 @@ impl Check<'_> {
                         self.expr(on)?;
                     }
                     for u in &j.using {
-                        self.expr(&Expr::Col { table: None, name: u.clone() })?;
+                        self.expr(&Expr::Col { table: None, name: u.clone(), dq: false })?;
                     }
                 }
             }
@@ -372,7 +372,7 @@ impl Check<'_> {
             let bare_ok = top && !compound && !distinct && k == 0;
             for c in cols {
                 match c {
-                    ResultCol::Expr(Expr::Col { table, name }, ..) if bare_ok => masks.push(self.labelled(table, name).map(|(_, m)| m.clone())),
+                    ResultCol::Expr(Expr::Col { table, name, .. }, ..) if bare_ok => masks.push(self.labelled(table, name).map(|(_, m)| m.clone())),
                     ResultCol::Expr(e, ..) => {
                         self.expr(e)?;
                         masks.push(None);
@@ -402,7 +402,7 @@ impl Check<'_> {
                 for o in &sel.order {
                     let pos = match &o.e {
                         Expr::Lit(Value::Integer(n)) if *n >= 1 => Some(*n as usize - 1),
-                        Expr::Col { table: None, name } => cols.iter().position(|c| matches!(c, ResultCol::Expr(_, Some(a), _) if a.eq_ignore_ascii_case(name))),
+                        Expr::Col { table: None, name, .. } => cols.iter().position(|c| matches!(c, ResultCol::Expr(_, Some(a), _) if a.eq_ignore_ascii_case(name))),
                         _ => None,
                     };
                     if pos.is_some_and(|p| masks.get(p).is_some_and(Option::is_some)) {

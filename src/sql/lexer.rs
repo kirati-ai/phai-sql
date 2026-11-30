@@ -59,7 +59,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
             *i += 1;
             loop {
                 match b.get(*i) {
-                    None => return Err(err(start, "unterminated quote")),
+                    None => return Err(err(start, &format!("unrecognized token: \"{}\"", &sql[start..]))),
                     Some(&ch) if ch == close => {
                         if close != b']' && b.get(*i + 1) == Some(&close) {
                             v.push(close);
@@ -85,7 +85,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 1;
                 let hex = quoted(&mut i, b'\'')?;
                 if hex.len() % 2 != 0 || !hex.bytes().all(|h| h.is_ascii_hexdigit()) {
-                    return Err(err(start, "malformed blob literal"));
+                    return Err(err(start, &format!("unrecognized token: \"{}\"", &sql[start..i])));
                 }
                 let bytes = (0..hex.len()).step_by(2).map(|k| u8::from_str_radix(&hex[k..k + 2], 16).expect("hex")).collect();
                 (K::Blob(bytes), hex)
@@ -117,7 +117,11 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                     }
                 }
                 if i < b.len() && (b[i].is_ascii_alphabetic() || b[i] == b'_') {
-                    return Err(err(start, "unrecognized token"));
+                    // The number and the name characters after it, as SQLite's tokenizer takes them.
+                    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$' || b[i] >= 0x80) {
+                        i += 1;
+                    }
+                    return Err(err(start, &format!("unrecognized token: \"{}\"", &sql[start..i])));
                 }
                 (K::Num, sql[start..i].replace('_', ""))
             }
@@ -142,7 +146,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 (K::Word, sql[start..i].to_string())
             }
             _ => {
-                let op = OPS.iter().find(|op| sql[i..].starts_with(**op)).ok_or_else(|| err(start, &format!("unrecognized token \"{}\"", c as char)))?;
+                let op = OPS.iter().find(|op| sql[i..].starts_with(**op)).ok_or_else(|| err(start, &format!("unrecognized token: \"{}\"", c as char)))?;
                 i += op.len();
                 (K::Op, op.to_string())
             }

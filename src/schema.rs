@@ -79,6 +79,11 @@ pub struct Table {
     pub primary_key: Vec<String>,
     /// Which of them are DESC (a WITHOUT ROWID table is ordered so).
     pub pk_desc: Vec<bool>,
+    /// Their collations as written (None: BINARY).
+    pub pk_collations: Vec<Option<String>>,
+    /// SQLite's own indexes for the UNIQUE and PRIMARY KEY constraints, as it makes them; a
+    /// WITHOUT ROWID table's key's is the table itself and has no row in sqlite_schema.
+    pub autoindexes: Vec<AutoIndex>,
     /// A TEMP table: in the connection's temporary database, not in the file.
     pub temp: bool,
     /// The table's foreign keys, in the order written.
@@ -136,6 +141,28 @@ pub struct Index {
     pub columns: Option<Vec<IndexColumn>>,
     /// A partial index (with WHERE): it holds only some rows.
     pub partial: bool,
+}
+
+/// One of SQLite's own indexes, `sqlite_autoindex_<table>_<n>`.
+#[derive(Clone, Debug)]
+pub struct AutoIndex {
+    pub n: usize,
+    /// Each column with its collation as written, or the column's (None: BINARY), and DESC.
+    pub columns: Vec<IndexColumn>,
+    /// The PRIMARY KEY's.
+    pub pk: bool,
+}
+
+impl Table {
+    /// SQLite's own index of this name.
+    pub fn autoindex(&self, name: &str) -> Option<&AutoIndex> {
+        let n: usize = name.rsplit('_').next()?.parse().ok()?;
+        let prefix = format!("sqlite_autoindex_{}_", self.name);
+        if !name.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix)) {
+            return None;
+        }
+        self.autoindexes.iter().find(|a| a.n == n)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -434,8 +461,9 @@ pub(crate) struct Parsed {
     pub without_rowid: bool,
     pub strict: bool,
     /// PRIMARY KEY (true) and UNIQUE constraints in the order written: SQLite makes its own
-    /// indexes for them, numbered in that order.
-    pub uniques: Vec<(Vec<String>, bool)>,
+    /// indexes for them, numbered in that order. Each column with its COLLATE (None: the
+    /// column's own) and DESC.
+    pub uniques: Vec<(Vec<IndexColumn>, bool)>,
     pub foreign_keys: Vec<ForeignKey>,
 }
 
@@ -448,7 +476,7 @@ fn references(item: &[Tok], mut k: usize, columns: Vec<String>) -> Result<(Forei
     k += 1;
     let mut parent_columns = Vec::new();
     if item.get(k) == Some(&Tok::P('(')) {
-        parent_columns = name_list(item, k + 1)?.into_iter().map(|(n, _)| n).collect();
+        parent_columns = name_list(item, k + 1)?.into_iter().map(|c| c.name).collect();
         while k < item.len() && item[k] != Tok::P(')') {
             k += 1;
         }
@@ -503,19 +531,22 @@ fn references(item: &[Tok], mut k: usize, columns: Vec<String>) -> Result<(Forei
 }
 
 /// The column names in `( a COLLATE x DESC, b ... )` starting at `item[k]` (just after '(').
-fn name_list(item: &[Tok], mut k: usize) -> Result<Vec<(String, bool)>, String> {
+fn name_list(item: &[Tok], mut k: usize) -> Result<Vec<IndexColumn>, String> {
     let mut out = Vec::new();
     loop {
         let name = ident(item.get(k)).ok_or("a constraint names no column")?;
         k += 1;
-        let mut desc = false;
+        let (mut desc, mut collation) = (false, None);
         while k < item.len() && item[k] != Tok::P(',') && item[k] != Tok::P(')') {
             if is(item.get(k), "DESC") {
                 desc = true;
+            } else if is(item.get(k), "COLLATE") {
+                collation = ident(item.get(k + 1));
+                k += 1;
             }
             k += 1;
         }
-        out.push((name, desc));
+        out.push(IndexColumn { name, collation, desc });
         if item.get(k) == Some(&Tok::P(',')) {
             k += 1;
         } else {
@@ -587,7 +618,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     let mut columns: Vec<Column> = Vec::new();
     let mut column_pk: Vec<(usize, bool)> = Vec::new();
     let mut table_pk: Vec<(String, bool)> = Vec::new();
-    let mut uniques: Vec<(Vec<String>, bool)> = Vec::new();
+    let mut uniques: Vec<(Vec<IndexColumn>, bool)> = Vec::new();
     let mut foreign_keys: Vec<ForeignKey> = Vec::new();
     for item in &items {
         if item.is_empty() {
@@ -601,13 +632,12 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             }
             if is(item.get(k), "PRIMARY") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
                 let names = name_list(item, k + 3)?;
-                uniques.push((names.iter().map(|(n, _)| n.clone()).collect(), true));
-                table_pk.extend(names);
+                table_pk.extend(names.iter().map(|c| (c.name.clone(), c.desc)));
+                uniques.push((names, true));
             } else if is(item.get(k), "UNIQUE") && item.get(k + 1) == Some(&Tok::P('(')) {
-                let names = name_list(item, k + 2)?;
-                uniques.push((names.into_iter().map(|(n, _)| n).collect(), false));
+                uniques.push((name_list(item, k + 2)?, false));
             } else if is(item.get(k), "FOREIGN") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
-                let names: Vec<String> = name_list(item, k + 3)?.into_iter().map(|(n, _)| n).collect();
+                let names: Vec<String> = name_list(item, k + 3)?.into_iter().map(|c| c.name).collect();
                 let at = item.iter().position(|t| is(Some(t), "REFERENCES")).ok_or("has FOREIGN KEY without REFERENCES")?;
                 let mut fk = references(item, at, names)?.0;
                 if is(item.first(), "CONSTRAINT") {
@@ -656,10 +686,10 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
                 let desc = is(item.get(k), "DESC");
                 col.primary_key = true;
                 column_pk.push((columns.len(), desc));
-                uniques.push((vec![col.name.clone()], true));
+                uniques.push((vec![IndexColumn { name: col.name.clone(), collation: None, desc }], true));
             } else if is(item.get(k), "UNIQUE") {
                 k += 1;
-                uniques.push((vec![col.name.clone()], false));
+                uniques.push((vec![IndexColumn { name: col.name.clone(), collation: None, desc: false }], false));
             } else if is(item.get(k), "DEFAULT") {
                 k += 1;
                 match default_value(item, &mut k) {
@@ -725,6 +755,8 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         uniques: Vec::new(),
         primary_key: Vec::new(),
         pk_desc: Vec::new(),
+        pk_collations: Vec::new(),
+        autoindexes: Vec::new(),
         temp: false,
         foreign_keys: Vec::new(),
         sql: sql.clone(),
@@ -771,9 +803,65 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         }
         t.storage = (0..p.columns.len()).filter(|&c| p.columns[c].generated != Some(Generated::Virtual)).collect();
     }
-    t.uniques = p.uniques.into_iter().filter(|(_, pk)| !(*pk && (t.rowid_alias.is_some() || t.without_rowid))).map(|(c, _)| c).collect();
+    // SQLite's own indexes, as sqlite3CreateIndex makes them while the CREATE TABLE is read:
+    // each column's collation the one written or else the column's, an index the same as one
+    // before it (the same columns and collations) not made again (a PRIMARY KEY's makes the
+    // earlier one the key's), and each numbered by how many the table has so far. A key that
+    // would be the rowid gets no index; in a WITHOUT ROWID table it gets one at the end
+    // (convertToWithoutRowidTable), on the bare column.
+    let ipk = match p.pk[..] {
+        [(c, desc)] => p.columns[c].decl_type.eq_ignore_ascii_case("INTEGER") && !(p.pk_on_column && desc),
+        _ => false,
+    };
+    let resolve = |cols: Vec<IndexColumn>, columns: &[Column]| -> Vec<IndexColumn> {
+        cols.into_iter()
+            .map(|mut c| {
+                if c.collation.is_none() {
+                    c.collation = columns.iter().find(|x| x.name.eq_ignore_ascii_case(&c.name)).and_then(|x| x.collation.clone());
+                }
+                c
+            })
+            .collect()
+    };
+    let mut autos: Vec<AutoIndex> = Vec::new();
+    let mut add = |columns: Vec<IndexColumn>, pk: bool| {
+        let same = |a: &AutoIndex| {
+            a.columns.len() == columns.len()
+                && a.columns.iter().zip(&columns).all(|(x, y)| x.name.eq_ignore_ascii_case(&y.name) && x.collation.as_deref().unwrap_or("BINARY").eq_ignore_ascii_case(y.collation.as_deref().unwrap_or("BINARY")))
+        };
+        if let Some(a) = autos.iter_mut().find(|a| same(a)) {
+            a.pk |= pk;
+            return;
+        }
+        let n = autos.len() + 1;
+        autos.push(AutoIndex { n, columns, pk });
+    };
+    let mut late_pk = None;
+    for (cols, pk) in p.uniques {
+        if pk && ipk {
+            if p.without_rowid {
+                late_pk = Some(cols.into_iter().map(|c| IndexColumn { collation: None, ..c }).collect::<Vec<_>>());
+            }
+            continue;
+        }
+        add(resolve(cols, &p.columns), pk);
+    }
+    if let Some(cols) = late_pk {
+        add(resolve(cols, &p.columns), true);
+    }
+    t.uniques = autos.iter().filter(|a| !(a.pk && t.without_rowid)).map(|a| a.columns.iter().map(|c| c.name.clone()).collect()).collect();
     t.primary_key = p.pk.iter().map(|&(c, _)| p.columns[c].name.clone()).collect();
     t.pk_desc = p.pk.iter().map(|&(_, d)| d).collect();
+    t.pk_collations = p.pk.iter().map(|&(c, _)| p.columns[c].collation.clone()).collect();
+    // A WITHOUT ROWID table is ordered by its key's index: its columns' DESC and collations.
+    if let Some(a) = autos.iter().find(|a| a.pk) {
+        if t.without_rowid && a.columns.len() == t.primary_key.len() {
+            t.primary_key = a.columns.iter().map(|c| c.name.clone()).collect();
+            t.pk_desc = a.columns.iter().map(|c| c.desc).collect();
+            t.pk_collations = a.columns.iter().map(|c| c.collation.clone()).collect();
+        }
+    }
+    t.autoindexes = autos;
     t.foreign_keys = p.foreign_keys;
     t.columns = p.columns;
     t

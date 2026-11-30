@@ -193,19 +193,26 @@ impl W<'_> {
     /// CREATE TRIGGER: checked as SQLite checks it, then kept in sqlite_schema.
     pub(super) fn create_trigger(&self, def: &TriggerDef, if_not_exists: bool, sql: &str) -> Result<usize> {
         let s = self.own_schema();
-        if s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&def.name)) {
-            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("trigger {} already exists", def.name))) };
-        }
-        if def.table.to_ascii_lowercase().starts_with("sqlite_") {
-            return Err(sql_err("cannot create trigger on system table"));
-        }
+        let system = def.table.to_ascii_lowercase().starts_with("sqlite_");
         let table = self.db.cached_table(&def.table);
         let view = self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)));
+        // sqlite3BeginTrigger's order: the table, the trigger's name (sqlite3CheckObjectName),
+        // a trigger of that name, a system table.
         let name = match (&table, view) {
             (Some(t), _) => t.name.clone(),
             (None, true) => def.table.clone(),
+            (None, false) if system => def.table.clone(),
             (None, false) => return Err(sql_err(format!("no such table: main.{}", def.table))),
         };
+        if def.name.to_ascii_lowercase().starts_with("sqlite_") {
+            return Err(sql_err(format!("object name reserved for internal use: {}", def.name)));
+        }
+        if s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&def.name)) {
+            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("trigger {} already exists", def.name))) };
+        }
+        if system {
+            return Err(sql_err("cannot create trigger on system table"));
+        }
         if table.is_some() && def.timing == Timing::InsteadOf {
             return Err(sql_err(format!("cannot create INSTEAD OF trigger on table: {}", def.table)));
         }
@@ -248,7 +255,7 @@ impl W<'_> {
             first: Core::Select {
                 distinct: false,
                 cols: std::iter::once(ResultCol::Star).chain(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new()))).collect(),
-                from: Some(From { first: Source::Table { name: view.to_string(), alias: None }, joins: Vec::new() }),
+                from: Some(From { first: Source::Table { name: view.to_string(), alias: None, indexed: None }, joins: Vec::new() }),
                 filter,
                 group: Vec::new(),
                 having: None,

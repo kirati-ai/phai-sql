@@ -209,6 +209,7 @@ impl<'a> Parser<'a> {
         if self.eat_kw("UPDATE") {
             let conflict = self.conflict()?;
             let table = self.table_name()?;
+            self.no_dml_alias("UPDATE")?;
             self.expect_kw("SET")?;
             let sets = self.sets()?;
             let from = if self.eat_kw("FROM") { Some(self.from()?) } else { None };
@@ -219,6 +220,7 @@ impl<'a> Parser<'a> {
         if self.eat_kw("DELETE") {
             self.expect_kw("FROM")?;
             let table = self.table_name()?;
+            self.no_dml_alias("DELETE")?;
             let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
             let returning = self.returning();
             return Ok(Stmt::Delete { table, filter, returning });
@@ -551,7 +553,13 @@ impl<'a> Parser<'a> {
             temp = true;
             self.pos += 2;
         }
-        let start = self.peek().start;
+        // `main.name`: sqlite_schema keeps the text from the name on, without the schema
+        // (SQLite's sNameToken). A TEMP table or view can't be put in main.
+        let qualified = matches!(self.peek().k, K::Word | K::Quoted | K::Str) && self.is_op_at(1, ".");
+        if qualified && temp && what != "INDEX" && self.peek().text.eq_ignore_ascii_case("main") {
+            return Err(Error::Sql("temporary table name must be unqualified".into()));
+        }
+        let start = if qualified { self.peek_at(2).start } else { self.peek().start };
         let name = self.table_name()?;
         match what {
             "TABLE" => {
@@ -570,7 +578,12 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::CreateIndex { name, table, unique, if_not_exists, sql: format!("CREATE {u}INDEX {}", &self.sql[start..end]) })
             }
             _ => {
+                let from = self.pos;
                 let end = self.skip_statement();
+                // sqlite3CreateView: a view holds no parameter.
+                if self.toks[from..self.pos].iter().any(|t| t.k == K::Param) {
+                    return Err(Error::Sql("parameters are not allowed in views".into()));
+                }
                 let sql = format!("CREATE VIEW {}", &self.sql[start..end]);
                 parse_view(&sql)?;
                 Ok(Stmt::CreateView { name, if_not_exists, sql, temp })
@@ -588,8 +601,13 @@ impl<'a> Parser<'a> {
         if self.peek().k == K::Word && self.peek().text.eq_ignore_ascii_case("temp") && self.is_op_at(1, ".") {
             temp = true;
         }
-        // Kept as SQLite keeps it: "CREATE TRIGGER " and the text from the name to END.
-        let start = self.peek().start;
+        let qualified = matches!(self.peek().k, K::Word | K::Quoted | K::Str) && self.is_op_at(1, ".");
+        if qualified && temp && self.peek().text.eq_ignore_ascii_case("main") {
+            return Err(Error::Sql("temporary trigger may not have qualified name".into()));
+        }
+        // Kept as SQLite keeps it: "CREATE TRIGGER " and the text from the name (after any
+        // schema) to END.
+        let start = if qualified { self.peek_at(2).start } else { self.peek().start };
         let def = self.trigger_rest()?;
         let end = self.toks[self.pos - 1].end;
         Ok(Stmt::CreateTrigger { def, if_not_exists, sql: format!("CREATE TRIGGER {}", &self.sql[start..end]), temp })
@@ -648,7 +666,16 @@ impl<'a> Parser<'a> {
                 break;
             }
             let s = self.pos;
+            self.trigger_cmd_check()?;
             let st = self.statement()?;
+            // An INSERT's RETURNING is in trigger_cmd's grammar (refused by sqlite3AddReturning);
+            // an UPDATE's or DELETE's is not.
+            if matches!(&st, Stmt::Insert { returning: Some(_), .. }) {
+                return Err(Error::Sql("cannot use RETURNING in a trigger".into()));
+            }
+            if matches!(&st, Stmt::Update { returning: Some(_), .. } | Stmt::Delete { returning: Some(_), .. }) {
+                return Err(Error::Sql("near \"RETURNING\": syntax error".into()));
+            }
             if !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. } | Stmt::Select(_)) {
                 return Err(Error::Sql(format!("near \"{}\": syntax error", &self.sql[self.toks[s].start..self.toks[s].end])));
             }
@@ -656,6 +683,54 @@ impl<'a> Parser<'a> {
             self.expect_op(";")?;
         }
         Ok(TriggerDef { name, table, timing, event, when, body })
+    }
+
+    /// `UPDATE t AS x` / `DELETE FROM t AS x` (or INDEXED BY): SQLite takes them; refused here
+    /// rather than read without the alias.
+    fn no_dml_alias(&self, what: &str) -> Result<()> {
+        let alias = self.is_kw("AS") || (matches!(self.peek().k, K::Word | K::Quoted) && !self.reserved() && !self.is_kw("SET") && !self.is_kw("RETURNING"));
+        if alias || self.is_kw("INDEXED") || (self.is_kw("NOT") && self.is_kw_at(1, "INDEXED")) {
+            return Err(Error::Unsupported(format!("an alias or INDEXED BY on {what}'s table (SQLite takes it; a later stage here)")));
+        }
+        Ok(())
+    }
+
+    /// What parse.y's trigger_cmd doesn't take, ahead of a statement in a trigger's body: a
+    /// table named with its schema (trnm), INSERT ... DEFAULT VALUES.
+    fn trigger_cmd_check(&self) -> Result<()> {
+        let at = |k: usize| self.peek_at(k);
+        let word = |k: usize, w: &str| at(k).k == K::Word && at(k).text.eq_ignore_ascii_case(w);
+        let mut k = 0;
+        let table_at = if word(0, "INSERT") || word(0, "REPLACE") {
+            while at(k).k != K::End && !word(k, "INTO") {
+                k += 1;
+            }
+            k + 1
+        } else if word(0, "UPDATE") {
+            if word(1, "OR") { 3 } else { 1 }
+        } else if word(0, "DELETE") && word(1, "FROM") {
+            2
+        } else {
+            return Ok(());
+        };
+        if matches!(at(table_at).k, K::Word | K::Quoted | K::Str) && self.is_op_at(table_at + 1, ".") {
+            return Err(Error::Sql("qualified table names are not allowed on INSERT, UPDATE, and DELETE statements within triggers".into()));
+        }
+        if word(0, "INSERT") || word(0, "REPLACE") {
+            // INSERT INTO t [(cols)] DEFAULT VALUES
+            let mut j = table_at + 1;
+            if self.is_op_at(j, "(") {
+                while at(j).k != K::End && !self.is_op_at(j, ")") {
+                    j += 1;
+                }
+                j += 1;
+            }
+            if word(j, "DEFAULT") {
+                let t = at(j);
+                return Err(Error::Sql(format!("near \"{}\": syntax error", &self.sql[t.start..t.end])));
+            }
+        }
+        Ok(())
     }
 
     /// The text of tokens s..e, with each NEW.x and OLD.x taken out as a reference.
@@ -703,6 +778,10 @@ impl<'a> Parser<'a> {
                 self.expect_op("(")?;
                 let sel = self.select()?;
                 self.expect_op(")")?;
+                // sqlite3WithAdd: one name once.
+                if with.iter().any(|c: &Cte| c.name.eq_ignore_ascii_case(&name)) {
+                    return Err(Error::Sql(format!("duplicate WITH table name: {name}")));
+                }
                 with.push(Cte { name, columns, sel, recursive });
                 if !self.eat_op(",") {
                     break;
@@ -978,13 +1057,14 @@ impl<'a> Parser<'a> {
             return Ok(Source::Func { name: name.to_ascii_lowercase(), args, alias });
         }
         let alias = self.alias()?;
+        let mut indexed = None;
         if self.eat_kw("INDEXED") {
             self.expect_kw("BY")?;
-            self.name()?;
+            indexed = Some(self.name()?);
         } else if self.is_kw("NOT") && self.is_kw_at(1, "INDEXED") {
             self.pos += 2;
         }
-        Ok(Source::Table { name, alias })
+        Ok(Source::Table { name, alias, indexed })
     }
 
     fn alias(&mut self) -> Result<Option<String>> {
@@ -1076,6 +1156,9 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.expect_op(")")?;
+            }
+            if natural && (on.is_some() || !using.is_empty()) {
+                return Err(Error::Sql("a NATURAL join may not have an ON or USING clause".into()));
             }
             if inside.is_empty() {
                 joins.push(Join { kind, natural, src, on, using });
@@ -1273,7 +1356,7 @@ impl<'a> Parser<'a> {
                         first: Core::Select {
                             distinct: false,
                             cols: vec![ResultCol::Star],
-                            from: Some(From { first: Source::Table { name, alias: None }, joins: Vec::new() }),
+                            from: Some(From { first: Source::Table { name, alias: None, indexed: None }, joins: Vec::new() }),
                             filter: None,
                             group: Vec::new(),
                             having: None,
@@ -1610,6 +1693,10 @@ impl<'a> Parser<'a> {
                         if args.is_empty() {
                             return Err(Error::Sql(format!("FILTER clause may only be used with aggregate window functions")));
                         }
+                        // As SQLite's resolver says it of a function that isn't an aggregate.
+                        if !super::func::is_aggregate(&name, 1, true) && !super::func::is_aggregate(&name, 2, false) {
+                            return Err(Error::Sql(if super::func::exists(&name) { format!("FILTER may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
+                        }
                         let a0 = args.remove(0);
                         args.insert(0, Expr::Case { base: None, whens: vec![(*f, a0)], otherwise: None });
                         return Ok(Expr::Func { name, args, star: false, distinct });
@@ -1627,17 +1714,376 @@ impl<'a> Parser<'a> {
     }
 
     fn column(&mut self) -> Result<Expr> {
-        let first = self.next().text;
+        let t = self.next();
+        let dq = t.k == K::Quoted && self.sql.as_bytes().get(t.start) == Some(&b'"');
+        let first = t.text;
         if self.eat_op(".") {
             let second = self.name()?;
             if self.eat_op(".") {
-                // schema.table.column
+                // schema.table.column: a schema other than main or temp names no column (the
+                // whole name in the message, as SQLite gives it).
                 let third = self.name()?;
-                return Ok(Expr::Col { table: Some(second), name: third });
+                if !first.eq_ignore_ascii_case("main") && !first.eq_ignore_ascii_case("temp") {
+                    return Ok(Expr::Col { table: Some(format!("{first}.{second}")), name: third, dq: false });
+                }
+                return Ok(Expr::Col { table: Some(second), name: third, dq: false });
             }
-            return Ok(Expr::Col { table: Some(first), name: second });
+            return Ok(Expr::Col { table: Some(first), name: second, dq: false });
         }
-        Ok(Expr::Col { table: None, name: first })
+        Ok(Expr::Col { table: None, name: first, dq })
+    }
+}
+
+/// A CREATE TABLE's definition, read by parse.y's grammar (create_table_args): its columns
+/// with their constraints, then the table constraints and options. A word the grammar doesn't
+/// take there is SQLite's syntax error.
+pub(crate) fn table_def(sql: &str) -> Result<TableDef> {
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    p.expect_kw("CREATE")?;
+    if !p.eat_kw("TEMP") {
+        p.eat_kw("TEMPORARY");
+    }
+    p.expect_kw("TABLE")?;
+    if p.eat_kw("IF") {
+        p.expect_kw("NOT")?;
+        p.expect_kw("EXISTS")?;
+    }
+    let mut name = p.name()?;
+    if p.eat_op(".") {
+        name = p.name()?;
+    }
+    p.expect_op("(")?;
+    let mut def = TableDef { name, columns: Vec::new(), constraints: Vec::new(), without_rowid: false, strict: false };
+    // The columns, until a table constraint or the closing parenthesis.
+    loop {
+        if !def.columns.is_empty() && TABLE_CONS.iter().any(|k| p.is_kw(k)) {
+            break;
+        }
+        let col = p.column_def()?;
+        def.columns.push(col);
+        if !p.eat_op(",") {
+            break;
+        }
+    }
+    // conslist: table constraints, the commas between them optional.
+    if !p.is_op(")") {
+        loop {
+            p.table_cons(&mut def.constraints)?;
+            if p.is_op(")") {
+                break;
+            }
+            p.eat_op(",");
+        }
+    }
+    p.expect_op(")")?;
+    // table_option_set
+    loop {
+        let t = p.peek().clone();
+        if t.k == K::End || p.is_op(";") {
+            break;
+        }
+        if p.eat_kw("WITHOUT") {
+            let w = p.next();
+            if !matches!(w.k, K::Word | K::Quoted | K::Str) || !w.text.eq_ignore_ascii_case("rowid") {
+                return Err(Error::Sql(format!("unknown table option: {}", &sql[w.start..w.end])));
+            }
+            def.without_rowid = true;
+        } else if matches!(t.k, K::Word | K::Quoted | K::Str) {
+            p.pos += 1;
+            if !t.text.eq_ignore_ascii_case("strict") {
+                return Err(Error::Sql(format!("unknown table option: {}", &sql[t.start..t.end])));
+            }
+            def.strict = true;
+        } else {
+            return Err(p.syntax());
+        }
+        if !p.eat_op(",") {
+            break;
+        }
+    }
+    while p.eat_op(";") {}
+    if p.peek().k != K::End {
+        return Err(p.syntax());
+    }
+    Ok(def)
+}
+
+/// The words that start a table constraint (tcons).
+const TABLE_CONS: &[&str] = &["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"];
+/// The words that end a column's type (they start a column constraint).
+const TYPE_ENDS: &[&str] = &["CONSTRAINT", "PRIMARY", "NOT", "NULL", "UNIQUE", "CHECK", "DEFAULT", "COLLATE", "REFERENCES", "GENERATED", "AS", "DEFERRABLE"];
+
+impl Parser<'_> {
+    /// A name in a table's definition: any word (SQLite's keywords that fall back to names are
+    /// many), a quoted name or a string.
+    fn def_name(&mut self) -> Result<String> {
+        if matches!(self.peek().k, K::Word | K::Quoted | K::Str) {
+            Ok(self.next().text)
+        } else {
+            Err(self.syntax())
+        }
+    }
+
+    /// columnname carglist.
+    fn column_def(&mut self) -> Result<ColumnDef> {
+        let name = self.def_name()?;
+        // typetoken: names, then perhaps ( signed [, signed] ).
+        let mut type_name = None;
+        let first = self.pos;
+        while matches!(self.peek().k, K::Word | K::Quoted | K::Str) && !TYPE_ENDS.iter().any(|k| self.is_kw(k)) {
+            self.pos += 1;
+        }
+        if self.pos > first {
+            if self.eat_op("(") {
+                self.signed()?;
+                if self.eat_op(",") {
+                    self.signed()?;
+                }
+                self.expect_op(")")?;
+            }
+            let text = &self.sql[self.toks[first].start..self.toks[self.pos - 1].end];
+            type_name = Some(if self.pos == first + 1 && matches!(self.toks[first].k, K::Quoted | K::Str) { self.toks[first].text.clone() } else { text.to_string() });
+        }
+        let mut cons = Vec::new();
+        loop {
+            if self.eat_kw("CONSTRAINT") {
+                self.name()?;
+            } else if self.eat_kw("DEFAULT") {
+                let t = self.peek().clone();
+                let word = |w: &str| t.k == K::Word && t.text.eq_ignore_ascii_case(w);
+                if self.eat_op("(") {
+                    let expr = self.expr()?;
+                    self.expect_op(")")?;
+                    cons.push(ColCons::Default { expr, literal: false });
+                } else if self.is_op("+") || self.is_op("-") {
+                    let neg = self.next().text == "-";
+                    let n = self.peek().clone();
+                    if n.k != K::Num {
+                        return Err(self.syntax());
+                    }
+                    self.pos += 1;
+                    let v = number(&n.text)?;
+                    let expr = if neg { Expr::Unary(UnOp::Neg, Box::new(Expr::Lit(v))) } else { Expr::Lit(v) };
+                    cons.push(ColCons::Default { expr, literal: true });
+                } else if matches!(t.k, K::Num | K::Str | K::Blob(_)) || ["NULL", "CURRENT_TIME", "CURRENT_DATE", "CURRENT_TIMESTAMP", "TRUE", "FALSE"].iter().any(|w| word(w)) {
+                    let expr = self.primary()?;
+                    cons.push(ColCons::Default { expr, literal: true });
+                } else if t.k == K::Quoted || (t.k == K::Word && !TYPE_ENDS.iter().any(|w| word(w))) {
+                    // DEFAULT id: the name is a string.
+                    self.pos += 1;
+                    cons.push(ColCons::Default { expr: Expr::Lit(Value::Text(t.text)), literal: true });
+                } else {
+                    return Err(self.syntax());
+                }
+            } else if self.eat_kw("NULL") {
+                self.onconf()?;
+            } else if self.eat_kw("NOT") {
+                if self.eat_kw("NULL") {
+                    self.onconf()?;
+                } else if self.eat_kw("DEFERRABLE") {
+                    self.deferred()?;
+                } else {
+                    return Err(self.syntax());
+                }
+            } else if self.eat_kw("PRIMARY") {
+                self.expect_kw("KEY")?;
+                let desc = self.eat_kw("DESC");
+                if !desc {
+                    self.eat_kw("ASC");
+                }
+                self.onconf()?;
+                let autoinc = self.eat_kw("AUTOINCREMENT");
+                cons.push(ColCons::PrimaryKey { desc, autoinc });
+            } else if self.eat_kw("UNIQUE") {
+                self.onconf()?;
+                cons.push(ColCons::Unique);
+            } else if self.eat_kw("CHECK") {
+                let (expr, text) = self.paren_expr()?;
+                cons.push(ColCons::Check(expr, text));
+            } else if self.eat_kw("REFERENCES") {
+                let parent = self.peek().clone();
+                self.name()?;
+                let parent_cols = self.eidlist_opt()?;
+                self.refargs()?;
+                cons.push(ColCons::References { parent: self.sql[parent.start..parent.end].to_string(), parent_cols });
+            } else if self.eat_kw("DEFERRABLE") {
+                self.deferred()?;
+            } else if self.eat_kw("COLLATE") {
+                let t = self.peek().clone();
+                if !matches!(t.k, K::Word | K::Quoted | K::Str) {
+                    return Err(self.syntax());
+                }
+                self.pos += 1;
+                cons.push(ColCons::Collate(t.text));
+            } else if self.is_kw("GENERATED") || self.is_kw("AS") {
+                if self.eat_kw("GENERATED") {
+                    self.expect_kw("ALWAYS")?;
+                }
+                self.expect_kw("AS")?;
+                let (expr, text) = self.paren_expr()?;
+                let kind = if self.peek().k == K::Word && !TYPE_ENDS.iter().any(|k| self.is_kw(k)) { Some(self.next().text) } else { None };
+                cons.push(ColCons::Generated { expr, text, kind });
+            } else {
+                break;
+            }
+        }
+        if !(self.is_op(",") || self.is_op(")")) {
+            return Err(self.syntax());
+        }
+        Ok(ColumnDef { name, type_name, cons })
+    }
+
+    /// One table constraint (tcons).
+    fn table_cons(&mut self, out: &mut Vec<TableCons>) -> Result<()> {
+        if self.eat_kw("CONSTRAINT") {
+            self.name()?;
+            return Ok(());
+        }
+        if self.eat_kw("PRIMARY") {
+            self.expect_kw("KEY")?;
+            self.expect_op("(")?;
+            let terms = self.sortlist()?;
+            let autoinc = self.eat_kw("AUTOINCREMENT");
+            self.expect_op(")")?;
+            self.onconf()?;
+            out.push(TableCons::PrimaryKey { terms, autoinc });
+        } else if self.eat_kw("UNIQUE") {
+            self.expect_op("(")?;
+            let terms = self.sortlist()?;
+            self.expect_op(")")?;
+            self.onconf()?;
+            out.push(TableCons::Unique { terms });
+        } else if self.eat_kw("CHECK") {
+            let (expr, text) = self.paren_expr()?;
+            self.onconf()?;
+            out.push(TableCons::Check(expr, text));
+        } else if self.eat_kw("FOREIGN") {
+            self.expect_kw("KEY")?;
+            self.expect_op("(")?;
+            let cols = self.eidlist()?;
+            self.expect_op(")")?;
+            self.expect_kw("REFERENCES")?;
+            self.name()?;
+            let parent_cols = self.eidlist_opt()?;
+            self.refargs()?;
+            if self.is_kw("NOT") && self.is_kw_at(1, "DEFERRABLE") {
+                self.pos += 2;
+                self.deferred()?;
+            } else if self.eat_kw("DEFERRABLE") {
+                self.deferred()?;
+            }
+            out.push(TableCons::ForeignKey { cols, parent_cols });
+        } else {
+            return Err(self.syntax());
+        }
+        Ok(())
+    }
+
+    /// `( expr )` and the expression's text.
+    fn paren_expr(&mut self) -> Result<(Expr, String)> {
+        self.expect_op("(")?;
+        let start = self.peek().start;
+        let expr = self.expr()?;
+        let end = self.toks[self.pos - 1].end;
+        self.expect_op(")")?;
+        Ok((expr, self.sql[start..end].to_string()))
+    }
+
+    /// signed: [+|-] number.
+    fn signed(&mut self) -> Result<()> {
+        if !self.eat_op("+") {
+            self.eat_op("-");
+        }
+        if self.peek().k != K::Num {
+            return Err(self.syntax());
+        }
+        self.pos += 1;
+        Ok(())
+    }
+
+    /// onconf: [ON CONFLICT ROLLBACK | ABORT | FAIL | IGNORE | REPLACE].
+    fn onconf(&mut self) -> Result<()> {
+        if self.eat_kw("ON") {
+            self.expect_kw("CONFLICT")?;
+            if !["ROLLBACK", "ABORT", "FAIL", "IGNORE", "REPLACE"].iter().any(|k| self.eat_kw(k)) {
+                return Err(self.syntax());
+            }
+        }
+        Ok(())
+    }
+
+    /// init_deferred_pred_opt: [INITIALLY DEFERRED | INITIALLY IMMEDIATE].
+    fn deferred(&mut self) -> Result<()> {
+        if self.eat_kw("INITIALLY") && !self.eat_kw("DEFERRED") {
+            self.expect_kw("IMMEDIATE")?;
+        }
+        Ok(())
+    }
+
+    /// refargs: MATCH nm, ON DELETE | UPDATE | INSERT refact, any number.
+    fn refargs(&mut self) -> Result<()> {
+        loop {
+            if self.eat_kw("MATCH") {
+                self.name()?;
+            } else if self.is_kw("ON") && !self.is_kw_at(1, "CONFLICT") {
+                self.pos += 1;
+                if !["DELETE", "UPDATE", "INSERT"].iter().any(|k| self.eat_kw(k)) {
+                    return Err(self.syntax());
+                }
+                if self.eat_kw("SET") {
+                    if !self.eat_kw("NULL") {
+                        self.expect_kw("DEFAULT")?;
+                    }
+                } else if self.eat_kw("NO") {
+                    self.expect_kw("ACTION")?;
+                } else if !self.eat_kw("CASCADE") {
+                    self.expect_kw("RESTRICT")?;
+                }
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    /// eidlist_opt: [( nm [COLLATE ids] [ASC | DESC], ... )].
+    fn eidlist_opt(&mut self) -> Result<Vec<String>> {
+        if !self.eat_op("(") {
+            return Ok(Vec::new());
+        }
+        let l = self.eidlist()?;
+        self.expect_op(")")?;
+        Ok(l)
+    }
+
+    fn eidlist(&mut self) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        loop {
+            out.push(self.def_name()?);
+            if self.eat_kw("COLLATE") {
+                self.next();
+            }
+            if !self.eat_kw("ASC") {
+                self.eat_kw("DESC");
+            }
+            if !self.eat_op(",") {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// sortlist: expr [ASC | DESC], ...
+    fn sortlist(&mut self) -> Result<Vec<IndexedTerm>> {
+        let mut out = Vec::new();
+        loop {
+            let expr = self.expr()?;
+            if !self.eat_kw("DESC") {
+                self.eat_kw("ASC");
+            }
+            out.push(IndexedTerm { expr });
+            if !self.eat_op(",") {
+                return Ok(out);
+            }
+        }
     }
 }
 
@@ -1799,7 +2245,7 @@ fn pick_column(sel: Select, i: usize) -> Select {
         with: Vec::new(),
         first: Core::Select {
             distinct: false,
-            cols: vec![ResultCol::Expr(Expr::Col { table: None, name: format!("_rv{i}") }, None, String::new())],
+            cols: vec![ResultCol::Expr(Expr::Col { table: None, name: format!("_rv{i}"), dq: false }, None, String::new())],
             from: Some(From { first: Source::Sub { sel: Box::new(sel), alias: Some("_rv".into()) }, joins: Vec::new() }),
             filter: None,
             group: Vec::new(),
@@ -1867,7 +2313,7 @@ fn row_in_select(parts: Vec<Expr>, sel: Select, not: bool) -> Result<Expr> {
     let cond = parts
         .iter()
         .enumerate()
-        .map(|(i, p)| Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some("_rv".into()), name: format!("_rv{i}") }), Box::new(p.clone())))
+        .map(|(i, p)| Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some("_rv".into()), name: format!("_rv{i}"), dq: false }), Box::new(p.clone())))
         .reduce(and)
         .ok_or_else(misused)?;
     let exists = Select {

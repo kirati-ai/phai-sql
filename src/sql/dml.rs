@@ -858,6 +858,12 @@ fn checks_of(table_sql: &str) -> Vec<(String, String)> {
     out
 }
 
+/// tableMayNotBeDropped's exceptions among the sqlite_ tables.
+fn may_drop(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("sqlite_stat") || n.starts_with("sqlite_parameters")
+}
+
 fn has_word(sql: &str, word: &str) -> bool {
     tokenize(sql).is_ok_and(|t| t.iter().any(|t| t.k == K::Word && t.text.eq_ignore_ascii_case(word)))
 }
@@ -1053,19 +1059,19 @@ impl<'d> W<'d> {
         // excluded.x: the value the row would have had; the table's own name (or alias): the row
         // in the way, as an UPDATE of it sees it.
         let fix = |e: &Expr| -> Option<Expr> {
-            let Expr::Col { table: Some(q), name } = e else { return None };
+            let Expr::Col { table: Some(q), name, .. } = e else { return None };
             if q.eq_ignore_ascii_case("excluded") {
                 let v = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)).map(|i| vals[i].clone()).or_else(|| super::exec::is_rowid_name_pub(name).then_some(Value::Integer(rowid)))?;
                 return Some(Expr::Lit(v));
             }
             if q.eq_ignore_ascii_case(&t.name) || alias.as_deref().is_some_and(|a| q.eq_ignore_ascii_case(a)) {
-                return Some(Expr::Col { table: None, name: name.clone() });
+                return Some(Expr::Col { table: None, name: name.clone(), dq: false });
             }
             None
         };
         let sets: Vec<(String, Expr)> = set_list.iter().map(|(c, e)| (c.clone(), map_expr(e, &fix))).collect();
         let rid = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
-        let mut cond = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: None, name: rid }), Box::new(Expr::Lit(Value::Integer(victim))));
+        let mut cond = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: None, name: rid, dq: false }), Box::new(Expr::Lit(Value::Integer(victim))));
         if let Some(f) = filter {
             cond = Expr::Bin(BinOp::And, Box::new(cond), Box::new(map_expr(f, &fix)));
         }
@@ -1192,8 +1198,12 @@ impl<'d> W<'d> {
             Stmt::CreateTableAs { name, if_not_exists, select, .. } => self.create_table_as(name, *if_not_exists, select, params),
             Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
             Stmt::CreateView { name, if_not_exists, sql, .. } => {
+                if name.to_ascii_lowercase().starts_with("sqlite_") {
+                    return Err(sql_err(format!("object name reserved for internal use: {name}")));
+                }
+                self.name_free(name, *if_not_exists)?;
                 if self.exists(name) {
-                    return if *if_not_exists { Ok(0) } else { Err(sql_err(format!("view {name} already exists"))) };
+                    return Ok(0);
                 }
                 self.insert_schema_row("view", name, name, 0, Some(sql))?;
                 self.schema_changed()?;
@@ -1214,6 +1224,26 @@ impl<'d> W<'d> {
     /// A table of the database being changed only (sqlite_sequence is each database's own).
     fn own_table(&self, name: &str) -> Option<Table> {
         self.own_schema().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| (**t).clone())
+    }
+
+    /// sqlite3StartTable's checks of a new table's or view's name: a table or view of that name
+    /// (IF NOT EXISTS: none, and nothing is made), an index of that name.
+    fn name_free(&self, name: &str, if_not_exists: bool) -> Result<()> {
+        let s = self.own_schema();
+        if !if_not_exists {
+            if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) {
+                return Err(sql_err(format!("table {name} already exists")));
+            }
+            if s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+                return Err(sql_err(format!("view {name} already exists")));
+            }
+        } else if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+            return Ok(());
+        }
+        if s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) {
+            return Err(sql_err(format!("there is already an index named {name}")));
+        }
+        Ok(())
     }
 
     fn exists(&self, name: &str) -> bool {
@@ -1308,12 +1338,15 @@ impl<'d> W<'d> {
     }
 
     fn create_table(&self, name: &str, if_not_exists: bool, sql: &str) -> Result<usize> {
-        if self.exists(name) {
-            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("table {name} already exists"))) };
-        }
         if name.to_ascii_lowercase().starts_with("sqlite_") {
             return Err(sql_err(format!("object name reserved for internal use: {name}")));
         }
+        self.name_free(name, if_not_exists)?;
+        if self.exists(name) {
+            return Ok(0);
+        }
+        let def = super::parser::table_def(sql)?;
+        super::tablecheck::create_table(self.db, &def)?;
         let parsed = schema::table(name.to_string(), 0, sql.to_string());
         if let Some(why) = &parsed.unsupported {
             if parsed.columns.is_empty() {
@@ -1323,10 +1356,10 @@ impl<'d> W<'d> {
         let root = self.alloc_root()?;
         self.tree(root, parsed.without_rowid).init_root(root)?;
         self.insert_schema_row("table", name, name, root, Some(sql))?;
-        for n in 1..=parsed.uniques.len() {
+        for a in parsed.autoindexes.iter().filter(|a| !(a.pk && parsed.without_rowid)) {
             let iroot = self.alloc_root()?;
             self.tree(iroot, true).init_root(iroot)?;
-            self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{n}"), name, iroot, None)?;
+            self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{}", a.n), name, iroot, None)?;
         }
         if has_word(sql, "AUTOINCREMENT") && self.own_table("sqlite_sequence").is_none() {
             let sroot = self.alloc_root()?;
@@ -1338,10 +1371,36 @@ impl<'d> W<'d> {
     }
 
     fn create_index(&self, name: &str, table: &str, unique: bool, if_not_exists: bool, sql: &str) -> Result<usize> {
+        if name.to_ascii_lowercase().starts_with("sqlite_") {
+            return Err(sql_err(format!("object name reserved for internal use: {name}")));
+        }
+        // sqlite3CreateIndex: a table or view of the name first, whatever IF NOT EXISTS says.
+        let s = self.own_schema();
+        if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+            return Err(sql_err(format!("there is already a table named {name}")));
+        }
         if self.exists(name) {
             return if if_not_exists { Ok(0) } else { Err(sql_err(format!("index {name} already exists"))) };
         }
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
+        // What resolve.c refuses in an index's terms and its WHERE.
+        let (terms, filter) = index_parts(sql)?;
+        let parsed = |text: &str| -> Result<Option<Expr>> {
+            let Stmt::Select(s) = super::parser::parse(&format!("SELECT {text}"))? else { return Ok(None) };
+            let Core::Select { cols, .. } = &s.first else { return Ok(None) };
+            Ok(match cols.first() {
+                Some(ResultCol::Expr(e, ..)) => Some(e.clone()),
+                _ => None,
+            })
+        };
+        for (text, _, _) in &terms {
+            if let Some(e) = parsed(text)? {
+                super::tablecheck::prohibited(&e, super::tablecheck::Ctx::IndexExpr)?;
+            }
+        }
+        if let Some(e) = filter.as_deref().map(parsed).transpose()?.flatten() {
+            super::tablecheck::prohibited(&e, super::tablecheck::Ctx::PartialWhere)?;
+        }
         if t.without_rowid {
             return self.wr_create_index(&t, name, unique, sql);
         }
@@ -1508,8 +1567,9 @@ impl<'d> W<'d> {
         let missing = |what: &str| if if_exists { Ok(0) } else { Err(sql_err(format!("no such {what}: {name}"))) };
         match kind {
             DropKind::Table => {
+                self.drop_refused(name, false)?;
                 let Some(t) = self.db.cached_table(name) else { return missing("table") };
-                if t.name.to_ascii_lowercase().starts_with("sqlite_") {
+                if t.name.to_ascii_lowercase().starts_with("sqlite_") && !may_drop(&t.name) {
                     return Err(sql_err(format!("table {} may not be dropped", t.name)));
                 }
                 self.fk_before_drop(&t.name)?;
@@ -1552,6 +1612,9 @@ impl<'d> W<'d> {
                 self.roots_freed(vec![ix.root])?;
             }
             DropKind::View | DropKind::Trigger => {
+                if kind == DropKind::View {
+                    self.drop_refused(name, true)?;
+                }
                 let k = if kind == DropKind::View { "view" } else { "trigger" };
                 let found = self.schema_rows()?.iter().any(|(_, v)| matches!(v.first(), Some(Value::Text(x)) if x == k) && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(name)));
                 if !found {
@@ -1568,7 +1631,36 @@ impl<'d> W<'d> {
         Ok(0)
     }
 
+    /// sqlite3DropTable's refusals: the schema table (or another sqlite_ table but the stat
+    /// ones), DROP VIEW of a table, DROP TABLE of a view - also under IF EXISTS.
+    fn drop_refused(&self, name: &str, view: bool) -> Result<()> {
+        let n = name.to_ascii_lowercase();
+        if matches!(n.as_str(), "sqlite_master" | "sqlite_schema") {
+            return Err(sql_err("table sqlite_master may not be dropped"));
+        }
+        if matches!(n.as_str(), "sqlite_temp_master" | "sqlite_temp_schema") {
+            return Err(sql_err("table sqlite_temp_master may not be dropped"));
+        }
+        let table = self.db.cached_table(name);
+        if let Some(t) = &table {
+            if t.name.to_ascii_lowercase().starts_with("sqlite_") && !may_drop(&t.name) {
+                return Err(sql_err(format!("table {} may not be dropped", t.name)));
+            }
+            if view {
+                return Err(sql_err(format!("use DROP TABLE to delete table {}", t.name)));
+            }
+            return Ok(());
+        }
+        if !view {
+            if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
+                return Err(sql_err(format!("use DROP VIEW to delete view {}", v.name)));
+            }
+        }
+        Ok(())
+    }
+
     fn add_column(&self, table: &str, column: &str) -> Result<usize> {
+        self.alter_refused(table, "add column")?;
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
         let toks = tokenize(&t.sql)?;
         let open = toks.iter().position(|x| x.k == K::Op && x.text == "(").ok_or_else(|| sql_err("the table's CREATE TABLE has no column list"))?;
@@ -1691,10 +1783,8 @@ impl<'d> W<'d> {
             let (names, descs, colls_named): (Vec<String>, Vec<bool>, Vec<Option<String>>) = match &ix.columns {
                 Some(cs) => (cs.iter().map(|c| c.name.clone()).collect(), cs.iter().map(|c| c.desc).collect(), cs.iter().map(|c| c.collation.clone()).collect()),
                 None if ix.sql.is_none() => {
-                    let n: usize = ix.name.rsplit('_').next().and_then(|n| n.parse().ok()).ok_or_else(|| Error::Unsupported(format!("index {}", ix.name)))?;
-                    let cols = t.uniques.get(n - 1).cloned().ok_or_else(|| Error::Unsupported(format!("index {}: its columns aren't known", ix.name)))?;
-                    let k = cols.len();
-                    (cols, vec![false; k], vec![None; k])
+                    let a = t.autoindex(&ix.name).ok_or_else(|| Error::Unsupported(format!("index {}: its columns aren't known", ix.name)))?;
+                    (a.columns.iter().map(|c| c.name.clone()).collect(), a.columns.iter().map(|c| c.desc).collect(), a.columns.iter().map(|c| c.collation.clone()).collect())
                 }
                 None => return Err(Error::Unsupported(format!("table {} has an index on an expression ({}), which this stage doesn't keep", t.name, ix.name))),
             };
@@ -3062,10 +3152,10 @@ impl<'d> W<'d> {
 
     fn pick_select(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, whole: bool) -> Select {
         let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
-        let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into() }, None, rid.into())];
+        let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into(), dq: false }, None, rid.into())];
         cols.extend(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())));
         if whole {
-            cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
+            cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         }
         let mut joins = Vec::new();
         if let Some(f) = from {
@@ -3074,7 +3164,7 @@ impl<'d> W<'d> {
         }
         Select {
             with: Vec::new(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -3616,7 +3706,7 @@ struct Wr {
 impl W<'_> {
     fn wr(&self, t: &Table) -> Result<Wr> {
         let pk: Vec<usize> = t.primary_key.iter().map(|n| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(n))).collect::<Option<_>>().ok_or_else(|| sql_err(format!("table {}: its PRIMARY KEY names no column", t.name)))?;
-        let colls = pk.iter().map(|&c| Coll::from_name(t.columns[c].collation.as_deref().unwrap_or("BINARY")).unwrap_or(Coll::Binary)).collect();
+        let colls = (0..pk.len()).map(|i| Coll::from_name(t.pk_collations.get(i).cloned().flatten().or_else(|| t.columns[pk[i]].collation.clone()).as_deref().unwrap_or("BINARY")).unwrap_or(Coll::Binary)).collect();
         let descs = (0..pk.len()).map(|i| t.pk_desc.get(i).copied().unwrap_or(false)).collect();
         let reals = t.storage.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
         Ok(Wr { pk, colls, descs, reals })
@@ -3842,10 +3932,10 @@ impl W<'_> {
     /// the row.
     fn wr_pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
         let mut cols: Vec<ResultCol> = extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())).collect();
-        cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
+        cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         let sel = Select {
             with: Vec::new(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,

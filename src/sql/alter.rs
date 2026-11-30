@@ -164,7 +164,180 @@ fn view_table_refs(toks: &[Token], table: &str) -> Vec<usize> {
     out
 }
 
+/// The tokens of a view's text that are column `col` of table `table`, found as SQLite's
+/// resolver finds them: each SELECT is a scope with the tables of its FROM (by name or alias);
+/// `x.col` is the table's when `x` is the table there, a bare `col` when the nearest scope that
+/// has a table with such a column has it from this table. `cols_of` gives a table's columns.
+fn view_column_refs(toks: &[Token], table: &str, col: &str, cols_of: &dyn Fn(&str) -> Option<Vec<String>>) -> Vec<usize> {
+    // A scope: its parent, the paren depth of its SELECT, its sources (table name if a table,
+    // alias or name).
+    struct Scope {
+        parent: Option<usize>,
+        depth: i32,
+        sources: Vec<(Option<String>, String)>,
+    }
+    let mut scopes: Vec<Scope> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut scope_of = vec![None; toks.len()];
+    let mut not_column = vec![false; toks.len()];
+    let mut depth = 0i32;
+    // Where in the current scope's FROM the next source starts.
+    let mut in_from = false;
+    let mut source_next = false;
+    let clause_end = ["WHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "WINDOW", "UNION", "EXCEPT", "INTERSECT", "RETURNING"];
+    let join_words = ["JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "NATURAL", "ON", "USING"];
+    let mut i = 0;
+    while i < toks.len() {
+        let t = &toks[i];
+        if op(Some(t), "(") {
+            depth += 1;
+        } else if op(Some(t), ")") {
+            depth -= 1;
+            while open.last().is_some_and(|&s| scopes[s].depth > depth) {
+                open.pop();
+                in_from = false;
+            }
+        } else if kw(Some(t), "SELECT") {
+            let parent = match open.last() {
+                Some(&s) if scopes[s].depth == depth => {
+                    open.pop();
+                    scopes[s].parent
+                }
+                other => other.copied(),
+            };
+            scopes.push(Scope { parent, depth, sources: Vec::new() });
+            open.push(scopes.len() - 1);
+            in_from = false;
+        }
+        let cur = open.last().copied();
+        scope_of[i] = cur;
+        let at_scope = cur.is_some_and(|s| scopes[s].depth == depth);
+        if at_scope && kw(Some(t), "FROM") {
+            in_from = true;
+            source_next = true;
+            i += 1;
+            continue;
+        }
+        if at_scope && clause_end.iter().any(|w| kw(Some(t), w)) {
+            in_from = false;
+        }
+        if in_from && at_scope {
+            if op(Some(t), ",") || kw(Some(t), "JOIN") {
+                source_next = true;
+            } else if kw(Some(t), "ON") || kw(Some(t), "USING") {
+                source_next = false;
+            } else if source_next && is_name(t) && !join_words.iter().any(|w| kw(Some(t), w)) {
+                // name [. name] [[AS] alias]
+                let mut name_at = i;
+                if op(toks.get(i + 1), ".") && toks.get(i + 2).is_some_and(is_name) {
+                    not_column[i] = true;
+                    name_at = i + 2;
+                }
+                not_column[name_at] = true;
+                let mut j = name_at + 1;
+                if kw(toks.get(j), "AS") {
+                    j += 1;
+                }
+                let alias = match toks.get(j) {
+                    Some(a) if is_name(a) && !join_words.iter().any(|w| kw(Some(a), w)) && !clause_end.iter().any(|w| kw(Some(a), w)) && !kw(Some(a), "INDEXED") && !kw(Some(a), "NOT") => {
+                        not_column[j] = true;
+                        Some(a.text.clone())
+                    }
+                    _ => None,
+                };
+                let name = toks[name_at].text.clone();
+                if let Some(s) = cur {
+                    scopes[s].sources.push((Some(name.clone()), alias.unwrap_or(name)));
+                }
+                for k in i..=j.min(toks.len() - 1) {
+                    scope_of[k] = cur;
+                }
+                i = if not_column.get(j).copied().unwrap_or(false) { j + 1 } else { name_at + 1 };
+                source_next = false;
+                continue;
+            } else if source_next && op(Some(t), "(") {
+                // A subquery or table-valued source: its alias, after the matching parenthesis.
+                let close = close_of(toks, i);
+                let mut j = close;
+                if kw(toks.get(j), "AS") {
+                    j += 1;
+                }
+                if let (Some(s), Some(a)) = (cur, toks.get(j).filter(|a| is_name(a) && !join_words.iter().any(|w| kw(Some(a), w)) && !clause_end.iter().any(|w| kw(Some(a), w)))) {
+                    scopes[s].sources.push((None, a.text.clone()));
+                }
+                source_next = false;
+            }
+        }
+        i += 1;
+    }
+    let src_table = |s: &(Option<String>, String)| s.0.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(table));
+    let mut out = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if !is_name(t) || !t.text.eq_ignore_ascii_case(col) || not_column[i] || op(toks.get(i + 1), ".") || op(toks.get(i + 1), "(") || kw(i.checked_sub(1).and_then(|p| toks.get(p)), "AS") {
+            continue;
+        }
+        let Some(mut s) = scope_of[i] else { continue };
+        if i >= 2 && op(toks.get(i - 1), ".") && is_name(&toks[i - 2]) {
+            // x.col: x the alias or name of a source in this scope or an outer one.
+            let q = &toks[i - 2].text;
+            loop {
+                if let Some(src) = scopes[s].sources.iter().find(|x| x.1.eq_ignore_ascii_case(q)) {
+                    if src_table(src) {
+                        out.push(i);
+                    }
+                    break;
+                }
+                match scopes[s].parent {
+                    Some(p) => s = p,
+                    None => break,
+                }
+            }
+            continue;
+        }
+        // A bare name: the nearest scope with a table that has the column.
+        loop {
+            let has: Vec<&(Option<String>, String)> = scopes[s].sources.iter().filter(|x| x.0.as_deref().and_then(cols_of).is_some_and(|cs| cs.iter().any(|c| c.eq_ignore_ascii_case(col)))).collect();
+            if !has.is_empty() {
+                if has.iter().any(|x| src_table(x)) {
+                    out.push(i);
+                }
+                break;
+            }
+            match scopes[s].parent {
+                Some(p) => s = p,
+                None => break,
+            }
+        }
+    }
+    out
+}
+
 impl W<'_> {
+    /// What ALTER TABLE refuses before it looks at the table: the schema table, a view (each
+    /// form with its own message, as alter.c words it).
+    pub(super) fn alter_refused(&self, name: &str, form: &str) -> Result<()> {
+        let n = name.to_ascii_lowercase();
+        if matches!(n.as_str(), "sqlite_master" | "sqlite_schema") {
+            return Err(sql_err("table sqlite_master may not be altered"));
+        }
+        if matches!(n.as_str(), "sqlite_temp_master" | "sqlite_temp_schema") {
+            return Err(sql_err("table sqlite_temp_master may not be altered"));
+        }
+        if self.db.cached_table(name).is_some() {
+            return Ok(());
+        }
+        let view = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)).map(|v| v.name.clone());
+        if let Some(v) = view {
+            return Err(sql_err(match form {
+                "rename" => format!("view {v} may not be altered"),
+                "rename column" => format!("cannot rename columns of view \"{v}\""),
+                "add column" => "Cannot add a column to a view".to_string(),
+                _ => format!("cannot drop column from view \"{v}\""),
+            }));
+        }
+        Ok(())
+    }
+
     fn table_for_alter(&self, name: &str) -> Result<Table> {
         let t = self.db.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
         if t.name.to_ascii_lowercase().starts_with("sqlite_") {
@@ -204,6 +377,7 @@ impl W<'_> {
 
     /// ALTER TABLE old RENAME TO new.
     pub(super) fn rename_table(&self, old: &str, new: &str) -> Result<usize> {
+        self.alter_refused(old, "rename")?;
         let t = self.table_for_alter(old)?;
         if new.to_ascii_lowercase().starts_with("sqlite_") {
             return Err(sql_err(format!("object name reserved for internal use: {new}")));
@@ -280,6 +454,7 @@ impl W<'_> {
 
     /// ALTER TABLE t RENAME [COLUMN] old TO new.
     pub(super) fn rename_column(&self, table: &str, old: &str, new: &str, new_quoted: bool) -> Result<usize> {
+        self.alter_refused(table, "rename column")?;
         let t = self.table_for_alter(table)?;
         let col = t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(old)).ok_or_else(|| sql_err(format!("no such column: \"{old}\"")))?;
         let old = col.name.clone();
@@ -341,11 +516,8 @@ impl W<'_> {
                     }
                 }
                 "view" if !view_table_refs(&toks, &tname).is_empty() => {
-                    for i in 0..toks.len() {
-                        if named(i) && !kw(toks.get(i.wrapping_sub(1)), "AS") {
-                            at.push(i);
-                        }
-                    }
+                    let cols_of = |n: &str| self.db.table_rc(n).map(|t| t.columns.iter().map(|c| c.name.clone()).collect());
+                    at.extend(view_column_refs(&toks, &tname, &old, &cols_of));
                 }
                 _ => {}
             }
@@ -360,6 +532,7 @@ impl W<'_> {
 
     /// ALTER TABLE t DROP [COLUMN] c.
     pub(super) fn drop_column(&self, table: &str, column: &str) -> Result<usize> {
+        self.alter_refused(table, "drop column")?;
         let t = self.table_for_alter(table)?;
         if t.without_rowid {
             return Err(Error::Unsupported(format!("DROP COLUMN on WITHOUT ROWID table {} (a later stage)", t.name)));
@@ -402,8 +575,15 @@ impl W<'_> {
                 }));
             }
             if !constraint && is_name(&toks[a]) && toks[a].text.eq_ignore_ascii_case(&c) {
-                // Its text and the comma before it (or after, for the first item).
-                cut = Some(if k == 0 { (toks[a].start, its.get(1).map_or(toks[b - 1].end, |&(n, _)| toks[n].start)) } else { (toks[its[k - 1].1].start, toks[b - 1].end) });
+                // As SQLite's dropColumnFunc cuts it: from the column's name to the next column's
+                // name; the last column from the comma before it to the end of the columns (the
+                // comma before the table's constraints, or the closing parenthesis).
+                let next_column = its.get(k + 1).filter(|&&(n, _)| !["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN"].iter().any(|w| kw(toks.get(n), w)));
+                cut = Some(match next_column {
+                    Some(&(n, _)) => (toks[a].start, toks[n].start),
+                    None if k > 0 => (toks[its[k - 1].1].start, toks[b].start),
+                    None => (toks[a].start, toks[b].start),
+                });
             } else if !constraint && (a + 1..b).any(|i| is_name(&toks[i]) && toks[i].text.eq_ignore_ascii_case(&c) && (a..i).any(|k| op(toks.get(k), "("))) {
                 // Another column's CHECK or generated value names it.
                 return Err(sql_err(format!("error in table {} after drop column: no such column: {c}", t.name)));

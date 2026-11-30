@@ -169,7 +169,7 @@ impl Rw {
 
     /// A column of the window stage (named by its source: hidden columns must be).
     fn col(n: String) -> Expr {
-        Expr::Col { table: Some(STAGE.into()), name: n }
+        Expr::Col { table: Some(STAGE.into()), name: n, dq: false }
     }
 
     fn rw(&mut self, e: &Expr) -> Result<Expr> {
@@ -181,6 +181,10 @@ impl Rw {
             Expr::Window { func, filter, over } => {
                 let Expr::Func { name, args, distinct, .. } = &**func else { return Err(sql_err("a window function")) };
                 let WindowOver::Spec(spec) = over else { return Err(sql_err("an unresolved window")) };
+                // Only an aggregate or a window function has a window (SQLite's resolver).
+                if !window_only(name) && !super::func::is_aggregate(name, 1, true) && !super::func::is_aggregate(name, 2, false) {
+                    return Err(sql_err(if super::func::exists(name) { format!("{name}() may not be used as a window function") } else { format!("no such function: {name}") }));
+                }
                 if *distinct {
                     return Err(sql_err("DISTINCT is not supported for window functions"));
                 }
@@ -272,7 +276,7 @@ pub(crate) fn rewrite(s: &Select) -> Result<Option<Select>> {
         // A result column's alias, or its number: the outer SELECT has them.
         let keep = match &t.e {
             Expr::Lit(Value::Integer(_)) => true,
-            Expr::Col { table: None, name } => aliases.iter().any(|a| a.eq_ignore_ascii_case(name)),
+            Expr::Col { table: None, name, .. } => aliases.iter().any(|a| a.eq_ignore_ascii_case(name)),
             _ => false,
         };
         order.push(OrderTerm { e: if keep { t.e.clone() } else { rw.rw(&t.e)? }, desc: t.desc, nulls_first: t.nulls_first });

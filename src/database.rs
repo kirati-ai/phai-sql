@@ -2248,7 +2248,7 @@ impl Database {
             "user_version" | "application_id" => {
                 let off = if name == "user_version" { 60 } else { 68 };
                 if let Some(v) = value.as_deref() {
-                    let n = number(v)? as i32 as u32;
+                    let n = atoi32(v) as u32;
                     self.write_header_u32(off, n)?;
                     return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
                 }
@@ -2268,7 +2268,11 @@ impl Database {
                 if value.is_some() && name != "page_size" {
                     return Err(Error::Unsupported(format!("setting PRAGMA {name}")));
                 }
-                // PRAGMA page_size = n changes nothing in a file that has pages (as in SQLite).
+                // PRAGMA page_size = n changes nothing in a file that has pages (as in SQLite),
+                // and gives no row.
+                if value.is_some() {
+                    return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
+                }
                 Ok(one(name, Value::Integer(n)))
             }
             // 0 none, 1 FULL, 2 INCREMENTAL. Set only while the file has no table yet (SQLite
@@ -2314,11 +2318,7 @@ impl Database {
                 // As in SQLite: changed only outside a transaction (inside one it does nothing).
                 if let Some(v) = value.as_deref() {
                     if !self.explicit.get() {
-                        match v {
-                            "1" | "on" | "true" | "yes" => self.fk_on.set(true),
-                            "0" | "off" | "false" | "no" => self.fk_on.set(false),
-                            _ => {}
-                        }
+                        self.fk_on.set(pragma_boolean(v));
                     }
                     return Ok(QueryResult { columns: Vec::new(), rows: Vec::new() });
                 }
@@ -2554,4 +2554,54 @@ impl Iterator for IndexEntries<'_> {
     fn next(&mut self) -> Option<Result<Vec<Value>>> {
         Some(self.scan.next()?.and_then(|e| record::decode(&e.payload, self.enc)))
     }
+}
+
+/// A pragma's number as SQLite's sqlite3Atoi reads it (sqlite3GetInt32): an optional sign, decimal
+/// digits up to the first other character, or 0x and up to 8 hex digits; 0 when there is no
+/// number or it doesn't fit in 32 bits.
+fn atoi32(z: &str) -> i32 {
+    let b = z.as_bytes();
+    let (neg, mut i) = match b.first() {
+        Some(b'-') => (true, 1),
+        Some(b'+') => (false, 1),
+        _ => (false, 0),
+    };
+    if i == 0 && b.len() > 2 && b[0] == b'0' && (b[1] | 0x20) == b'x' && b[2].is_ascii_hexdigit() {
+        let mut j = 2;
+        while b.get(j) == Some(&b'0') {
+            j += 1;
+        }
+        let mut u: u32 = 0;
+        let mut k = 0;
+        while k < 8 && b.get(j + k).is_some_and(|c| c.is_ascii_hexdigit()) {
+            u = u * 16 + (b[j + k] as char).to_digit(16).unwrap_or(0);
+            k += 1;
+        }
+        return if u & 0x8000_0000 == 0 && !b.get(j + k).is_some_and(|c| c.is_ascii_hexdigit()) { u as i32 } else { 0 };
+    }
+    if !b.get(i).is_some_and(|c| c.is_ascii_digit()) {
+        return 0;
+    }
+    while b.get(i) == Some(&b'0') {
+        i += 1;
+    }
+    let mut v: i64 = 0;
+    let mut k = 0;
+    while k < 11 && b.get(i + k).is_some_and(|c| c.is_ascii_digit()) {
+        v = v * 10 + i64::from(b[i + k] - b'0');
+        k += 1;
+    }
+    if k > 10 || v - i64::from(neg) > 2_147_483_647 {
+        return 0;
+    }
+    (if neg { -v } else { v }) as i32
+}
+
+/// A pragma's yes or no as SQLite's sqlite3GetBoolean reads it (getSafetyLevel): a number is
+/// yes when its sqlite3Atoi isn't 0, else on / yes / true, off / no / false; anything else is no.
+fn pragma_boolean(z: &str) -> bool {
+    if z.as_bytes().first().is_some_and(|c| c.is_ascii_digit()) {
+        return atoi32(z) != 0;
+    }
+    ["on", "yes", "true"].iter().any(|w| w.eq_ignore_ascii_case(z))
 }
