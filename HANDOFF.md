@@ -4107,3 +4107,70 @@ window tests ok, clippy clean.
 Items 1-7 of "Next, as SSMS" are done (1-4 this morning, 5-7 this afternoon). What waits on the
 engine is in phai-dbstudio/ENGINE-NEEDS.md: the query plan (a patch, still applying to d2ca29b),
 a restore into an open file.
+
+## 2026-11-30, afternoon: review step 1 (Fable 5.2 on Gemini's fast paths) and its fixes
+
+The owner wants the source reviewed a step at a time, to spare the weekly limit. Step 1: one
+Fable 5.2 reviewer, read-only, over `git diff f71c836 cfaff8d -- src/sql/dml.rs src/sql/exec.rs
+src/sql/func.rs src/file/btree.rs`, each finding confirmed with examples/ask.exe or the server.
+It cost 282k tokens (weekly all models 12% -> 14%, Fable 0% -> 3%). Every finding below was
+shown by a test first (tests/review_fixes.rs, each statement run alone so the kept plans and fast
+paths are the ones taken), then fixed.
+
+### Fixed
+
+- **File corruption: AppendHint stale inside a transaction** (src/file/write.rs,
+  `max_rowid_hinted`, `append_row_hinted`). A kept INSERT plan remembered the table's last rowid
+  while `pager.shape()` held; other statements change the last leaf in place without moving the
+  shape (another INSERT's plan, a multi-row INSERT, INSERT ... SELECT, a DELETE, ROLLBACK TO), so
+  `I; I; INSERT ... rowid 100; I` wrote rowid 3 after 100 (integrity_check: out of order) or
+  duplicates. Now the last key is read from the leaf (resident: cheap) every time, and the in-place
+  append checks the rowid against the leaf's real last key; the shape still says the leaf is the
+  last one.
+- **File corruption: one-pass DELETE left index entries** (src/sql/exec.rs, `eval_delete_row`).
+  With an index holding the INTEGER PRIMARY KEY column and a WHERE that reads only the rowid (or
+  is constant), the early return came before the rowid slots were set, so the index keys were the
+  previous row's. The slots are set first now.
+- **GROUP BY values from the group's first row**, as SQLite gives bare columns (measured: `(1,'x'),
+  (1.0,'y')` grouped by a gives `1 | 'x'`; typeof, ORDER BY and expressions over the key alike),
+  the min()/max() row when there is one. phai-sql kept the last row (`rep_now`). Pre-existing.
+- `SELECT b, count(*) FROM t` gave NULL for b: the count-only shortcuts (`count_only`,
+  `count_seek`) read no row. They are skipped when the result reads a bare column.
+- `sum()` of text that isn't all a number, or of a blob, is a real (`sum('x')` 0.0), as
+  sqlite3_value_numeric_type makes it; text that is a number still sums as that number.
+- `substr()` as SQLite 3.54.1's substrFunc, in all three copies (func::substr, func::call_ref, the
+  flat VM's FlatOp::Substr): the old arithmetic (a negated length) gave '' for
+  `substr('hello', -9223372036854775808)` (SQLite: 'hell'). A grid test of 12 starts x 10 lengths
+  over text, Thai, a blob and '' runs every path.
+- LIKE and GLOB end both strings at a NUL character, as SQLite's C strings do (`func::until_nul`;
+  the raw LIKE too).
+- `INSERT INTO t(rowid, oid, ...)`: the last rowid name gives the rowid (SQLite sets ipkColumn
+  each time); an ordinary column named twice keeps its first value, as before.
+- `UPDATE ... SET rowid = ...` on a table without an INTEGER PRIMARY KEY said "no such column:
+  rowid"; it is refused clearly now (Unsupported). SQLite does it; doing it here needs UPDATE to
+  move a row to a new rowid without an alias column. Not done.
+
+### Found, not done
+
+- SQLite moves HAVING terms that read only GROUP BY columns into WHERE (havingToWhere), which
+  shows in odd cases: `GROUP BY a HAVING typeof(a) = 'integer'` over 1 and 1.0 gives two groups
+  of 1 in SQLite, one group of 2 here.
+- `PRAGMA integrity_check` inside an open transaction after overflow pages were freed says "Page
+  N: never used"; SQLite says ok; ok after COMMIT.
+- Fable's unconfirmed suspicions (not run): an UPDATE moving a rowid in the last leaf inside a
+  transaction (covered by the fix above, which no longer trusts the remembered key); parameters
+  missing from FastInsertPlan read as NULL; STRICT checks' order on the fast INSERT; NOCASE/RTRIM
+  unique indexes on the fast path.
+- Fable's speed ideas, not measured: key single-row INSERT plans by table and columns rather than
+  SQL text (literal SQL and imports compile a plan per row and wipe the map at 256); hash GROUP BY
+  on plain columns without copying keys into slots; LIKE '%x%' scanning for the first byte first.
+
+### Tests
+
+tests/review_fixes.rs (5 tests; the first four were run and failed before the fixes); the whole suite (41 test
+binaries) ok; sqllogictest 622/622 clean; the 10-minute soak ok (rollback and WAL, integrity_check ok).
+
+### Next review steps (the owner decides each, by the weekly limit)
+
+2. The storage code Gemini changed (pager, wal, write, btree: ~800 lines). 3. The server
+(security). 4-5. General SQL and encryption.

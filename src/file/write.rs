@@ -1318,7 +1318,23 @@ impl<'a> Tree<'a> {
     pub(crate) fn max_rowid_hinted(&self, hint: &std::cell::Cell<AppendHint>) -> Result<Option<i64>> {
         let h = hint.get();
         if h.valid && h.root == self.root && h.shape == self.pager.shape() {
-            return Ok(if h.empty { None } else { Some(h.last_rowid) });
+            // The leaf is still the table's last one (the shape hasn't moved), but other statements
+            // may have changed it in place (another INSERT's plan, a DELETE, a savepoint rolled
+            // back): its last key is read from the page, never taken from memory.
+            let got = self.pager.with_resident_page(h.leaf, |page| -> Result<Option<Option<i64>>> {
+                let (hdr, leaf, n, hsize) = Self::head(page, h.leaf)?;
+                if !leaf {
+                    return Ok(None);
+                }
+                if n == 0 {
+                    return Ok((h.leaf == self.root).then_some(None));
+                }
+                Ok(Some(Some(Self::key_at(page, Self::cell_at(page, hdr, hsize, n - 1)?, true)?)))
+            })?;
+            if let Some(Some(last)) = got.transpose()? {
+                hint.set(AppendHint { empty: last.is_none(), last_rowid: last.unwrap_or(0), ..h });
+                return Ok(last);
+            }
         }
         let mut pg = self.root;
         for _ in 0..64 {
@@ -1395,6 +1411,11 @@ impl<'a> Tree<'a> {
                     0 => 65536,
                     c => c,
                 };
+                // The rowid must still be past the leaf's last key: another statement may have
+                // added rows here in place since the hint was taken.
+                if n > 0 && rowid <= Self::key_at(b, Self::cell_at(b, hdr, 8, n - 1)?, true)? {
+                    return Ok(false);
+                }
                 let ptr_end = hdr + 8 + 2 * n;
                 let space = cell.len().max(4);
                 if content > usable || content < ptr_end + 2 + space {
