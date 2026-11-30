@@ -52,7 +52,10 @@ pub const TEXTS: &[&str] = &[
     "Import",
     "Operations",
     "Filter rows on this page",
-    "Save",
+    "Execute",
+    "Runs the SQL shown under the grids",
+    "Cancel",
+    "Throws the changes away: the table as the database has it",
     "Add Column",
     "Remove Column",
     "Move up",
@@ -136,6 +139,7 @@ pub const TEXTS: &[&str] = &[
     "None",
     "Allow nulls (NULL)",
     "Auto number (AUTO_INCREMENT)",
+    "Save",
     "Drop Column...",
 ];
 
@@ -164,47 +168,48 @@ const ID_PANES_MOVED: i32 = 1021;
 const ID_EXPLORER_SELECTED: i32 = 1022;
 const ID_DETAIL_PAGE_CHANGED: i32 = 1023;
 const ID_FILTER_CHANGED: i32 = 1024;
-const ID_STRUCTURE_SAVE_CLICKED: i32 = 1025;
-const ID_STRUCTURE_ADD_COLUMN: i32 = 1026;
-const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1027;
-const ID_STRUCTURE_UP: i32 = 1028;
-const ID_STRUCTURE_DOWN: i32 = 1029;
-const ID_STRUCTURE_CHANGED: i32 = 1030;
-const ID_STRUCTURE_ADD_INDEX: i32 = 1031;
-const ID_STRUCTURE_REMOVE_INDEX: i32 = 1032;
-const ID_STRUCTURE_ADD_FKEY: i32 = 1033;
-const ID_STRUCTURE_REMOVE_FKEY: i32 = 1034;
-const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1035;
-const ID_SQL_SELECT_ALL_CLICKED: i32 = 1036;
-const ID_SQL_SELECT_CLICKED: i32 = 1037;
-const ID_SQL_INSERT_CLICKED: i32 = 1038;
-const ID_SQL_UPDATE_CLICKED: i32 = 1039;
-const ID_SQL_DELETE_CLICKED: i32 = 1040;
-const ID_SQL_CLEAR_CLICKED: i32 = 1041;
-const ID_SQL_FORMAT_CLICKED: i32 = 1042;
-const ID_RUN_SQL_CLICKED: i32 = 1043;
-const ID_SEARCH_FORM_CHANGED: i32 = 1044;
-const ID_RUN_SEARCH_CLICKED: i32 = 1045;
-const ID_CLEAR_SEARCH_CLICKED: i32 = 1046;
-const ID_INSERT_ROW_CLICKED: i32 = 1047;
-const ID_EXPORT_CLICKED: i32 = 1048;
-const ID_IMPORT_CSV_CLICKED: i32 = 1049;
-const ID_RENAME_CLICKED: i32 = 1050;
-const ID_COPY_CLICKED: i32 = 1051;
-const ID_CHECK_CLICKED: i32 = 1052;
-const ID_VACUUM_CLICKED: i32 = 1053;
-const ID_EMPTY_CLICKED: i32 = 1054;
-const ID_DB_PAGE_CHANGED: i32 = 1055;
-const ID_DB_RUN_SQL_CLICKED: i32 = 1056;
-const ID_ADD_USER_CLICKED: i32 = 1057;
-const ID_EDIT_USER_CLICKED: i32 = 1058;
-const ID_DROP_USER_CLICKED: i32 = 1059;
-const ID_ENCRYPT_CLICKED: i32 = 1060;
-const ID_DECRYPT_CLICKED: i32 = 1061;
-const ID_FIELD_PAGE_CHANGED: i32 = 1062;
-const ID_FIELD_FORM_CHANGED: i32 = 1063;
-const ID_FIELD_SAVE_CLICKED: i32 = 1064;
-const ID_FIELD_DROP_CLICKED: i32 = 1065;
+const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1025;
+const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1026;
+const ID_STRUCTURE_ADD_COLUMN: i32 = 1027;
+const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1028;
+const ID_STRUCTURE_UP: i32 = 1029;
+const ID_STRUCTURE_DOWN: i32 = 1030;
+const ID_STRUCTURE_CHANGED: i32 = 1031;
+const ID_STRUCTURE_ADD_INDEX: i32 = 1032;
+const ID_STRUCTURE_REMOVE_INDEX: i32 = 1033;
+const ID_STRUCTURE_ADD_FKEY: i32 = 1034;
+const ID_STRUCTURE_REMOVE_FKEY: i32 = 1035;
+const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1036;
+const ID_SQL_SELECT_ALL_CLICKED: i32 = 1037;
+const ID_SQL_SELECT_CLICKED: i32 = 1038;
+const ID_SQL_INSERT_CLICKED: i32 = 1039;
+const ID_SQL_UPDATE_CLICKED: i32 = 1040;
+const ID_SQL_DELETE_CLICKED: i32 = 1041;
+const ID_SQL_CLEAR_CLICKED: i32 = 1042;
+const ID_SQL_FORMAT_CLICKED: i32 = 1043;
+const ID_RUN_SQL_CLICKED: i32 = 1044;
+const ID_SEARCH_FORM_CHANGED: i32 = 1045;
+const ID_RUN_SEARCH_CLICKED: i32 = 1046;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1047;
+const ID_INSERT_ROW_CLICKED: i32 = 1048;
+const ID_EXPORT_CLICKED: i32 = 1049;
+const ID_IMPORT_CSV_CLICKED: i32 = 1050;
+const ID_RENAME_CLICKED: i32 = 1051;
+const ID_COPY_CLICKED: i32 = 1052;
+const ID_CHECK_CLICKED: i32 = 1053;
+const ID_VACUUM_CLICKED: i32 = 1054;
+const ID_EMPTY_CLICKED: i32 = 1055;
+const ID_DB_PAGE_CHANGED: i32 = 1056;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1057;
+const ID_ADD_USER_CLICKED: i32 = 1058;
+const ID_EDIT_USER_CLICKED: i32 = 1059;
+const ID_DROP_USER_CLICKED: i32 = 1060;
+const ID_ENCRYPT_CLICKED: i32 = 1061;
+const ID_DECRYPT_CLICKED: i32 = 1062;
+const ID_FIELD_PAGE_CHANGED: i32 = 1063;
+const ID_FIELD_FORM_CHANGED: i32 = 1064;
+const ID_FIELD_SAVE_CLICKED: i32 = 1065;
+const ID_FIELD_DROP_CLICKED: i32 = 1066;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER_MENU: i32 = 2001;
@@ -222,119 +227,120 @@ const CONTROL_DETAILS_LINE: i32 = 2012;
 const CONTROL_DETAIL_TABS: i32 = 2013;
 const CONTROL_FILTER: i32 = 2014;
 const CONTROL_BROWSE: i32 = 2015;
-const CONTROL_S_SAVE: i32 = 2016;
-const CONTROL_S_ADD_COLUMN: i32 = 2017;
-const CONTROL_S_REMOVE_COLUMN: i32 = 2018;
-const CONTROL_S_UP: i32 = 2019;
-const CONTROL_S_DOWN: i32 = 2020;
-const CONTROL_S_STATUS: i32 = 2021;
-const CONTROL_FIELDS: i32 = 2022;
-const CONTROL_INDEXES_LABEL: i32 = 2023;
-const CONTROL_S_ADD_INDEX: i32 = 2024;
-const CONTROL_S_REMOVE_INDEX: i32 = 2025;
-const CONTROL_INDEXES: i32 = 2026;
-const CONTROL_FKEYS_LABEL: i32 = 2027;
-const CONTROL_S_ADD_FKEY: i32 = 2028;
-const CONTROL_S_REMOVE_FKEY: i32 = 2029;
-const CONTROL_FKEYS: i32 = 2030;
-const CONTROL_S_SQL_LABEL: i32 = 2031;
-const CONTROL_S_SQL: i32 = 2032;
-const CONTROL_SQL_TITLE: i32 = 2033;
-const CONTROL_SQL: i32 = 2034;
-const CONTROL_SQL_FIELDS_LABEL: i32 = 2035;
-const CONTROL_SQL_FIELDS: i32 = 2036;
-const CONTROL_SQL_PUT_FIELDS: i32 = 2037;
-const CONTROL_SQL_SELECT_ALL: i32 = 2038;
-const CONTROL_SQL_SELECT: i32 = 2039;
-const CONTROL_SQL_INSERT: i32 = 2040;
-const CONTROL_SQL_UPDATE: i32 = 2041;
-const CONTROL_SQL_DELETE: i32 = 2042;
-const CONTROL_SQL_CLEAR: i32 = 2043;
-const CONTROL_SQL_FORMAT: i32 = 2044;
-const CONTROL_RUN_SQL: i32 = 2045;
-const CONTROL_SQL_RESULT: i32 = 2046;
-const CONTROL_SQL_RESULTS: i32 = 2047;
-const CONTROL_SEARCH_INTRO: i32 = 2048;
-const CONTROL_SEARCH_FORM: i32 = 2049;
-const CONTROL_RUN_SEARCH: i32 = 2050;
-const CONTROL_CLEAR_SEARCH: i32 = 2051;
-const CONTROL_SEARCH_RESULT: i32 = 2052;
-const CONTROL_SEARCH_RESULTS: i32 = 2053;
-const CONTROL_INSERT_FORM: i32 = 2054;
-const CONTROL_INSERT_ROW: i32 = 2055;
-const CONTROL_INSERT_AGAIN: i32 = 2056;
-const CONTROL_INSERT_RESULT: i32 = 2057;
-const CONTROL_EXPORT_INTRO: i32 = 2058;
-const CONTROL_EXPORT_AS_SQL: i32 = 2059;
-const CONTROL_EXPORT_AS_CSV: i32 = 2060;
-const CONTROL_EXPORT_GO: i32 = 2061;
-const CONTROL_EXPORT_RESULT: i32 = 2062;
-const CONTROL_IMPORT_INTRO: i32 = 2063;
-const CONTROL_IMPORT_CSV: i32 = 2064;
-const CONTROL_IMPORT_SQL: i32 = 2065;
-const CONTROL_IMPORT_RESULT: i32 = 2066;
-const CONTROL_RENAME_LABEL: i32 = 2067;
-const CONTROL_RENAME_TO: i32 = 2068;
-const CONTROL_RENAME_GO: i32 = 2069;
-const CONTROL_COPY_LABEL: i32 = 2070;
-const CONTROL_COPY_TO: i32 = 2071;
-const CONTROL_COPY_ROWS: i32 = 2072;
-const CONTROL_COPY_GO: i32 = 2073;
-const CONTROL_MAINTENANCE_LABEL: i32 = 2074;
-const CONTROL_CHECK_DB: i32 = 2075;
-const CONTROL_VACUUM_DB: i32 = 2076;
-const CONTROL_EMPTY_TABLE: i32 = 2077;
-const CONTROL_DROP_TABLE_BUTTON: i32 = 2078;
-const CONTROL_OPERATIONS_RESULT: i32 = 2079;
-const CONTROL_DB_TABS: i32 = 2080;
-const CONTROL_DB_NEW_TABLE: i32 = 2081;
-const CONTROL_DB_TABLES_HINT: i32 = 2082;
-const CONTROL_DB_TABLES: i32 = 2083;
-const CONTROL_DB_SQL: i32 = 2084;
-const CONTROL_DB_RUN_SQL: i32 = 2085;
-const CONTROL_DB_SQL_RESULT: i32 = 2086;
-const CONTROL_DB_SQL_RESULTS: i32 = 2087;
-const CONTROL_DB_EXPORT_INTRO: i32 = 2088;
-const CONTROL_DB_EXPORT: i32 = 2089;
-const CONTROL_DB_EXPORT_RESULT: i32 = 2090;
-const CONTROL_DB_IMPORT_INTRO: i32 = 2091;
-const CONTROL_DB_IMPORT: i32 = 2092;
-const CONTROL_DB_IMPORT_RESULT: i32 = 2093;
-const CONTROL_USERS_NOTE: i32 = 2094;
-const CONTROL_ADD_USER: i32 = 2095;
-const CONTROL_EDIT_USER: i32 = 2096;
-const CONTROL_DROP_USER: i32 = 2097;
-const CONTROL_USERS: i32 = 2098;
-const CONTROL_ENC_STATE: i32 = 2099;
-const CONTROL_ENC_NOTE: i32 = 2100;
-const CONTROL_ENC_KEY_LABEL: i32 = 2101;
-const CONTROL_ENC_KEY: i32 = 2102;
-const CONTROL_ENC_AGAIN_LABEL: i32 = 2103;
-const CONTROL_ENC_AGAIN: i32 = 2104;
-const CONTROL_ENC_GO: i32 = 2105;
-const CONTROL_ENC_REMOVE: i32 = 2106;
-const CONTROL_ENC_SLOTS: i32 = 2107;
-const CONTROL_ENC_RESULT: i32 = 2108;
-const CONTROL_DB_CHECK: i32 = 2109;
-const CONTROL_DB_VACUUM: i32 = 2110;
-const CONTROL_DB_KEYS: i32 = 2111;
-const CONTROL_DB_OPERATIONS_RESULT: i32 = 2112;
-const CONTROL_FIELD_TABS: i32 = 2113;
-const CONTROL_FC_NAME_LABEL: i32 = 2114;
-const CONTROL_FC_NAME: i32 = 2115;
-const CONTROL_FC_TYPE_LABEL: i32 = 2116;
-const CONTROL_FC_TYPE: i32 = 2117;
-const CONTROL_FC_DEFAULT_LABEL: i32 = 2118;
-const CONTROL_FC_DEFAULT: i32 = 2119;
-const CONTROL_FC_NULL: i32 = 2120;
-const CONTROL_FC_PK: i32 = 2121;
-const CONTROL_FC_AUTO: i32 = 2122;
-const CONTROL_FC_SAVE: i32 = 2123;
-const CONTROL_FC_DROP: i32 = 2124;
-const CONTROL_FC_RESULT: i32 = 2125;
-const CONTROL_FC_SQL_LABEL: i32 = 2126;
-const CONTROL_FC_SQL: i32 = 2127;
-const CONTROL_FC_VALUES: i32 = 2128;
+const CONTROL_S_EXECUTE: i32 = 2016;
+const CONTROL_S_CANCEL: i32 = 2017;
+const CONTROL_S_ADD_COLUMN: i32 = 2018;
+const CONTROL_S_REMOVE_COLUMN: i32 = 2019;
+const CONTROL_S_UP: i32 = 2020;
+const CONTROL_S_DOWN: i32 = 2021;
+const CONTROL_S_STATUS: i32 = 2022;
+const CONTROL_FIELDS: i32 = 2023;
+const CONTROL_INDEXES_LABEL: i32 = 2024;
+const CONTROL_S_ADD_INDEX: i32 = 2025;
+const CONTROL_S_REMOVE_INDEX: i32 = 2026;
+const CONTROL_INDEXES: i32 = 2027;
+const CONTROL_FKEYS_LABEL: i32 = 2028;
+const CONTROL_S_ADD_FKEY: i32 = 2029;
+const CONTROL_S_REMOVE_FKEY: i32 = 2030;
+const CONTROL_FKEYS: i32 = 2031;
+const CONTROL_S_SQL_LABEL: i32 = 2032;
+const CONTROL_S_SQL: i32 = 2033;
+const CONTROL_SQL_TITLE: i32 = 2034;
+const CONTROL_SQL: i32 = 2035;
+const CONTROL_SQL_FIELDS_LABEL: i32 = 2036;
+const CONTROL_SQL_FIELDS: i32 = 2037;
+const CONTROL_SQL_PUT_FIELDS: i32 = 2038;
+const CONTROL_SQL_SELECT_ALL: i32 = 2039;
+const CONTROL_SQL_SELECT: i32 = 2040;
+const CONTROL_SQL_INSERT: i32 = 2041;
+const CONTROL_SQL_UPDATE: i32 = 2042;
+const CONTROL_SQL_DELETE: i32 = 2043;
+const CONTROL_SQL_CLEAR: i32 = 2044;
+const CONTROL_SQL_FORMAT: i32 = 2045;
+const CONTROL_RUN_SQL: i32 = 2046;
+const CONTROL_SQL_RESULT: i32 = 2047;
+const CONTROL_SQL_RESULTS: i32 = 2048;
+const CONTROL_SEARCH_INTRO: i32 = 2049;
+const CONTROL_SEARCH_FORM: i32 = 2050;
+const CONTROL_RUN_SEARCH: i32 = 2051;
+const CONTROL_CLEAR_SEARCH: i32 = 2052;
+const CONTROL_SEARCH_RESULT: i32 = 2053;
+const CONTROL_SEARCH_RESULTS: i32 = 2054;
+const CONTROL_INSERT_FORM: i32 = 2055;
+const CONTROL_INSERT_ROW: i32 = 2056;
+const CONTROL_INSERT_AGAIN: i32 = 2057;
+const CONTROL_INSERT_RESULT: i32 = 2058;
+const CONTROL_EXPORT_INTRO: i32 = 2059;
+const CONTROL_EXPORT_AS_SQL: i32 = 2060;
+const CONTROL_EXPORT_AS_CSV: i32 = 2061;
+const CONTROL_EXPORT_GO: i32 = 2062;
+const CONTROL_EXPORT_RESULT: i32 = 2063;
+const CONTROL_IMPORT_INTRO: i32 = 2064;
+const CONTROL_IMPORT_CSV: i32 = 2065;
+const CONTROL_IMPORT_SQL: i32 = 2066;
+const CONTROL_IMPORT_RESULT: i32 = 2067;
+const CONTROL_RENAME_LABEL: i32 = 2068;
+const CONTROL_RENAME_TO: i32 = 2069;
+const CONTROL_RENAME_GO: i32 = 2070;
+const CONTROL_COPY_LABEL: i32 = 2071;
+const CONTROL_COPY_TO: i32 = 2072;
+const CONTROL_COPY_ROWS: i32 = 2073;
+const CONTROL_COPY_GO: i32 = 2074;
+const CONTROL_MAINTENANCE_LABEL: i32 = 2075;
+const CONTROL_CHECK_DB: i32 = 2076;
+const CONTROL_VACUUM_DB: i32 = 2077;
+const CONTROL_EMPTY_TABLE: i32 = 2078;
+const CONTROL_DROP_TABLE_BUTTON: i32 = 2079;
+const CONTROL_OPERATIONS_RESULT: i32 = 2080;
+const CONTROL_DB_TABS: i32 = 2081;
+const CONTROL_DB_NEW_TABLE: i32 = 2082;
+const CONTROL_DB_TABLES_HINT: i32 = 2083;
+const CONTROL_DB_TABLES: i32 = 2084;
+const CONTROL_DB_SQL: i32 = 2085;
+const CONTROL_DB_RUN_SQL: i32 = 2086;
+const CONTROL_DB_SQL_RESULT: i32 = 2087;
+const CONTROL_DB_SQL_RESULTS: i32 = 2088;
+const CONTROL_DB_EXPORT_INTRO: i32 = 2089;
+const CONTROL_DB_EXPORT: i32 = 2090;
+const CONTROL_DB_EXPORT_RESULT: i32 = 2091;
+const CONTROL_DB_IMPORT_INTRO: i32 = 2092;
+const CONTROL_DB_IMPORT: i32 = 2093;
+const CONTROL_DB_IMPORT_RESULT: i32 = 2094;
+const CONTROL_USERS_NOTE: i32 = 2095;
+const CONTROL_ADD_USER: i32 = 2096;
+const CONTROL_EDIT_USER: i32 = 2097;
+const CONTROL_DROP_USER: i32 = 2098;
+const CONTROL_USERS: i32 = 2099;
+const CONTROL_ENC_STATE: i32 = 2100;
+const CONTROL_ENC_NOTE: i32 = 2101;
+const CONTROL_ENC_KEY_LABEL: i32 = 2102;
+const CONTROL_ENC_KEY: i32 = 2103;
+const CONTROL_ENC_AGAIN_LABEL: i32 = 2104;
+const CONTROL_ENC_AGAIN: i32 = 2105;
+const CONTROL_ENC_GO: i32 = 2106;
+const CONTROL_ENC_REMOVE: i32 = 2107;
+const CONTROL_ENC_SLOTS: i32 = 2108;
+const CONTROL_ENC_RESULT: i32 = 2109;
+const CONTROL_DB_CHECK: i32 = 2110;
+const CONTROL_DB_VACUUM: i32 = 2111;
+const CONTROL_DB_KEYS: i32 = 2112;
+const CONTROL_DB_OPERATIONS_RESULT: i32 = 2113;
+const CONTROL_FIELD_TABS: i32 = 2114;
+const CONTROL_FC_NAME_LABEL: i32 = 2115;
+const CONTROL_FC_NAME: i32 = 2116;
+const CONTROL_FC_TYPE_LABEL: i32 = 2117;
+const CONTROL_FC_TYPE: i32 = 2118;
+const CONTROL_FC_DEFAULT_LABEL: i32 = 2119;
+const CONTROL_FC_DEFAULT: i32 = 2120;
+const CONTROL_FC_NULL: i32 = 2121;
+const CONTROL_FC_PK: i32 = 2122;
+const CONTROL_FC_AUTO: i32 = 2123;
+const CONTROL_FC_SAVE: i32 = 2124;
+const CONTROL_FC_DROP: i32 = 2125;
+const CONTROL_FC_RESULT: i32 = 2126;
+const CONTROL_FC_SQL_LABEL: i32 = 2127;
+const CONTROL_FC_SQL: i32 = 2128;
+const CONTROL_FC_VALUES: i32 = 2129;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct MainWindowUi {
@@ -389,9 +395,12 @@ pub struct MainWindowUi {
     /// The Grid `browse` on this window: `ui.browse.` lists what it can do.
     /// ไทย: Grid ชื่อ browse บนหน้าต่างนี้ - พิมพ์ ui.browse. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub browse: phai_ui::ctl::Grid,
-    /// The Button `s_save` on this window: `ui.s_save.` lists what it can do.
-    /// ไทย: Button ชื่อ s_save บนหน้าต่างนี้ - พิมพ์ ui.s_save. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
-    pub s_save: phai_ui::ctl::Button,
+    /// The Button `s_execute` on this window: `ui.s_execute.` lists what it can do.
+    /// ไทย: Button ชื่อ s_execute บนหน้าต่างนี้ - พิมพ์ ui.s_execute. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub s_execute: phai_ui::ctl::Button,
+    /// The Button `s_cancel` on this window: `ui.s_cancel.` lists what it can do.
+    /// ไทย: Button ชื่อ s_cancel บนหน้าต่างนี้ - พิมพ์ ui.s_cancel. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub s_cancel: phai_ui::ctl::Button,
     /// The Button `s_add_column` on this window: `ui.s_add_column.` lists what it can do.
     /// ไทย: Button ชื่อ s_add_column บนหน้าต่างนี้ - พิมพ์ ui.s_add_column. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub s_add_column: phai_ui::ctl::Button,
@@ -760,7 +769,8 @@ pub trait MainWindowEvents {
     fn explorer_selected(&mut self, ui: &MainWindowUi) {}
     fn detail_page_changed(&mut self, ui: &MainWindowUi) {}
     fn filter_changed(&mut self, ui: &MainWindowUi) {}
-    fn structure_save_clicked(&mut self, ui: &MainWindowUi) {}
+    fn structure_execute_clicked(&mut self, ui: &MainWindowUi) {}
+    fn structure_cancel_clicked(&mut self, ui: &MainWindowUi) {}
     fn structure_add_column(&mut self, ui: &MainWindowUi) {}
     fn structure_remove_column(&mut self, ui: &MainWindowUi) {}
     fn structure_up(&mut self, ui: &MainWindowUi) {}
@@ -1035,30 +1045,36 @@ impl MainWindowUi {
         phai_ui::props::header_back_color(browse, "#fbeeee");
         phai_ui::props::page_size(browse, 25);
         layout.add(browse, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
-        let s_save = win::button(hwnd, t("Save"), CONTROL_S_SAVE, font, false);
-        win::set_css(s_save, "primary", "s_save");
-        win::show(s_save, false);
-        layout.add(s_save, Item { bounds: Rect::new(284, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let s_execute = win::button(hwnd, t("Execute"), CONTROL_S_EXECUTE, font, false);
+        win::set_css(s_execute, "primary", "s_execute");
+        phai_ui::props::tooltip(s_execute, t("Runs the SQL shown under the grids"));
+        win::show(s_execute, false);
+        layout.add(s_execute, Item { bounds: Rect::new(284, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let s_cancel = win::button(hwnd, t("Cancel"), CONTROL_S_CANCEL, font, false);
+        win::set_css(s_cancel, "", "s_cancel");
+        phai_ui::props::tooltip(s_cancel, t("Throws the changes away: the table as the database has it"));
+        win::show(s_cancel, false);
+        layout.add(s_cancel, Item { bounds: Rect::new(368, 72, 72, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_add_column = win::button(hwnd, t("Add Column"), CONTROL_S_ADD_COLUMN, font, false);
         win::set_css(s_add_column, "", "s_add_column");
         win::show(s_add_column, false);
-        layout.add(s_add_column, Item { bounds: Rect::new(370, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(s_add_column, Item { bounds: Rect::new(450, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_remove_column = win::button(hwnd, t("Remove Column"), CONTROL_S_REMOVE_COLUMN, font, false);
         win::set_css(s_remove_column, "", "s_remove_column");
         win::show(s_remove_column, false);
-        layout.add(s_remove_column, Item { bounds: Rect::new(486, 72, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(s_remove_column, Item { bounds: Rect::new(564, 72, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_up = win::button(hwnd, t("Move up"), CONTROL_S_UP, font, false);
         win::set_css(s_up, "", "s_up");
         win::show(s_up, false);
-        layout.add(s_up, Item { bounds: Rect::new(612, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(s_up, Item { bounds: Rect::new(688, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_down = win::button(hwnd, t("Move down"), CONTROL_S_DOWN, font, false);
         win::set_css(s_down, "", "s_down");
         win::show(s_down, false);
-        layout.add(s_down, Item { bounds: Rect::new(698, 72, 90, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(s_down, Item { bounds: Rect::new(772, 72, 90, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_status = win::label(hwnd, t(""), CONTROL_S_STATUS, font);
         win::set_css(s_status, "muted", "s_status");
         win::show(s_status, false);
-        layout.add(s_status, Item { bounds: Rect::new(798, 75, 202, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        layout.add(s_status, Item { bounds: Rect::new(872, 75, 128, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let fields = phai_ui::grid::grid(hwnd, CONTROL_FIELDS, font, &[(t("Name"), 160), (t("Data type"), 130), (t("Allow nulls"), 90), (t("Primary key"), 90), (t("Auto number"), 100), (t("Default"), 140)]);
         win::set_css(fields, "", "fields");
         phai_ui::props::allow_add_rows(fields, false);
@@ -1568,10 +1584,10 @@ impl MainWindowUi {
         win::show(fc_values, false);
         layout.add(fc_values, Item { bounds: Rect::new(284, 72, 716, 488), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         phai_ui::events::hook(browse, hwnd, 2015, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
-        phai_ui::events::hook(sql_fields, hwnd, 2036, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(db_tables, hwnd, 2083, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(fc_values, hwnd, 2128, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
-        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_save, s_add_column, s_remove_column, s_up, s_down, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
+        phai_ui::events::hook(sql_fields, hwnd, 2037, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
+        phai_ui::events::hook(db_tables, hwnd, 2084, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
+        phai_ui::events::hook(fc_values, hwnd, 2129, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
+        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_execute, s_cancel, s_add_column, s_remove_column, s_up, s_down, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
         MainWindowUi {
             hwnd,
             font,
@@ -1592,7 +1608,8 @@ impl MainWindowUi {
             detail_tabs: phai_ui::ctl::TabControl(detail_tabs),
             filter: phai_ui::ctl::TextBox(filter),
             browse: phai_ui::ctl::Grid(browse),
-            s_save: phai_ui::ctl::Button(s_save),
+            s_execute: phai_ui::ctl::Button(s_execute),
+            s_cancel: phai_ui::ctl::Button(s_cancel),
             s_add_column: phai_ui::ctl::Button(s_add_column),
             s_remove_column: phai_ui::ctl::Button(s_remove_column),
             s_up: phai_ui::ctl::Button(s_up),
@@ -1925,7 +1942,10 @@ impl MainWindowUi {
         win::set_text(self.details_info, t(""));
         controls::tabs_relabel(self.detail_tabs.hwnd(), &[t("Browse"), t("Structure"), t("SQL"), t("Search"), t("Insert"), t("Export"), t("Import"), t("Operations")]);
         phai_ui::props::placeholder(self.filter.hwnd(), t("Filter rows on this page"));
-        win::set_text(self.s_save, t("Save"));
+        win::set_text(self.s_execute, t("Execute"));
+        phai_ui::props::tooltip(self.s_execute.hwnd(), t("Runs the SQL shown under the grids"));
+        win::set_text(self.s_cancel, t("Cancel"));
+        phai_ui::props::tooltip(self.s_cancel.hwnd(), t("Throws the changes away: the table as the database has it"));
         win::set_text(self.s_add_column, t("Add Column"));
         win::set_text(self.s_remove_column, t("Remove Column"));
         win::set_text(self.s_up, t("Move up"));
@@ -2031,7 +2051,8 @@ impl MainWindowUi {
         win::without_flicker(self.hwnd, || {
             win::show(self.filter, page == 0);
             win::show(self.browse, page == 0);
-            win::show(self.s_save, page == 1);
+            win::show(self.s_execute, page == 1);
+            win::show(self.s_cancel, page == 1);
             win::show(self.s_add_column, page == 1);
             win::show(self.s_remove_column, page == 1);
             win::show(self.s_up, page == 1);
@@ -2106,7 +2127,8 @@ impl MainWindowUi {
             let page = if on { self.detail_tabs.selected_index() } else { usize::MAX };
             win::show(self.filter, page == 0);
             win::show(self.browse, page == 0);
-            win::show(self.s_save, page == 1);
+            win::show(self.s_execute, page == 1);
+            win::show(self.s_cancel, page == 1);
             win::show(self.s_add_column, page == 1);
             win::show(self.s_remove_column, page == 1);
             win::show(self.s_up, page == 1);
@@ -2336,7 +2358,8 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_EXPORT_PAGE_CSV => events.export_page_csv(ui),
                 CONTROL_DETAIL_TABS => { ui.show_page(code as usize); events.detail_page_changed(ui); }
                 CONTROL_FILTER if code == 0x0300 => events.filter_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
-                CONTROL_S_SAVE if code == 0 => events.structure_save_clicked(ui),
+                CONTROL_S_EXECUTE if code == 0 => events.structure_execute_clicked(ui),
+                CONTROL_S_CANCEL if code == 0 => events.structure_cancel_clicked(ui),
                 CONTROL_S_ADD_COLUMN if code == 0 => events.structure_add_column(ui),
                 CONTROL_S_REMOVE_COLUMN if code == 0 => events.structure_remove_column(ui),
                 CONTROL_S_UP if code == 0 => events.structure_up(ui),

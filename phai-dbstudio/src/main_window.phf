@@ -230,19 +230,30 @@ page_changed = "browse_page_changed"
 
 [[control]]
 kind = "button"
-id = "s_save"
-text = "Save"
+id = "s_execute"
+text = "Execute"
 bounds = [284, 72, 80, 25]
 class = "primary"
 anchor = "left top"
-on_click = "structure_save_clicked"
+tooltip = "Runs the SQL shown under the grids"
+on_click = "structure_execute_clicked"
+page = 1
+
+[[control]]
+kind = "button"
+id = "s_cancel"
+text = "Cancel"
+bounds = [368, 72, 72, 25]
+anchor = "left top"
+tooltip = "Throws the changes away: the table as the database has it"
+on_click = "structure_cancel_clicked"
 page = 1
 
 [[control]]
 kind = "button"
 id = "s_add_column"
 text = "Add Column"
-bounds = [370, 72, 110, 25]
+bounds = [450, 72, 110, 25]
 anchor = "left top"
 on_click = "structure_add_column"
 page = 1
@@ -251,7 +262,7 @@ page = 1
 kind = "button"
 id = "s_remove_column"
 text = "Remove Column"
-bounds = [486, 72, 120, 25]
+bounds = [564, 72, 120, 25]
 anchor = "left top"
 on_click = "structure_remove_column"
 page = 1
@@ -260,7 +271,7 @@ page = 1
 kind = "button"
 id = "s_up"
 text = "Move up"
-bounds = [612, 72, 80, 25]
+bounds = [688, 72, 80, 25]
 anchor = "left top"
 on_click = "structure_up"
 page = 1
@@ -269,7 +280,7 @@ page = 1
 kind = "button"
 id = "s_down"
 text = "Move down"
-bounds = [698, 72, 90, 25]
+bounds = [772, 72, 90, 25]
 anchor = "left top"
 on_click = "structure_down"
 page = 1
@@ -277,7 +288,7 @@ page = 1
 [[control]]
 kind = "label"
 id = "s_status"
-bounds = [798, 75, 202, 20]
+bounds = [872, 75, 128, 20]
 anchor = "left top right"
 class = "muted"
 page = 1

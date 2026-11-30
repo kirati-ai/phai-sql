@@ -834,10 +834,10 @@ fn question_boxes() -> Vec<(HWND, String)> {
         .collect()
 }
 
-/// The Structure tab's Save, answering Yes if it asks to make the table anew; done when the status
-/// line says it saved.
+/// The Structure tab's Execute, answering Yes if it asks to make the table anew; done when the
+/// status line says it saved.
 fn structure_save(w: HWND) -> Result<(), String> {
-    click(w, "s_save")?;
+    click(w, "s_execute")?;
     let status = ctl(w, "s_status")?;
     wait_until("Saved customer", || {
         for (b, words) in question_boxes() {
@@ -851,7 +851,7 @@ fn structure_save(w: HWND) -> Result<(), String> {
     })
     .map_err(|e| format!("{e} (it says \"{}\")", win::text_of(status)))?;
     if tabs_shown(w)? != "detail" || phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).selected_index() != 1 {
-        return Err("not on the Structure tab after Save".into());
+        return Err("not on the Structure tab after Execute".into());
     }
     Ok(())
 }
@@ -859,8 +859,28 @@ fn structure_save(w: HWND) -> Result<(), String> {
 fn structure() -> Result<(), String> {
     let w = main_window()?;
     wait_until("the fields", || (rows_in(w, "fields").ok() == Some(3)).then_some(()))?;
-    if enabled(w, "s_save")? {
-        return Err("Save clickable with nothing changed".into());
+    if enabled(w, "s_execute")? || enabled(w, "s_cancel")? {
+        return Err("Execute or Cancel clickable with nothing changed".into());
+    }
+    // A mistake (a foreign key with no columns of its own), then Cancel: Execute stays greyed
+    // while it is wrong, Cancel takes the edits away and the grids are the table again.
+    click(w, "s_add_fkey")?;
+    wait_until("the new foreign key's row", || (rows_in(w, "fkeys").ok() == Some(1)).then_some(()))?;
+    edit_cell(w, "fkeys", 0, 2, "customer")?;
+    edit_cell(w, "fkeys", 0, 3, "id")?;
+    wait_text(w, "s_status", "needs as many referenced columns as columns")?;
+    if enabled(w, "s_execute")? || !enabled(w, "s_cancel")? {
+        return Err("with a mistake: Execute should be greyed, Cancel clickable".into());
+    }
+    edit_cell(w, "fields", 2, 0, "mobile2")?;
+    click(w, "s_cancel")?;
+    wait_text(w, "s_status", "Changes thrown away")?;
+    wait_until("the foreign key gone", || (rows_in(w, "fkeys").ok() == Some(0)).then_some(()))?;
+    if cell(w, "fields", 2, 0)? != "phone" {
+        return Err(format!("the renamed field not put back: {:?}", cell(w, "fields", 2, 0)));
+    }
+    if enabled(w, "s_execute")? || enabled(w, "s_cancel")? {
+        return Err("Execute or Cancel clickable after Cancel".into());
     }
     // A column renamed.
     edit_cell(w, "fields", 2, 0, "mobile")?;

@@ -606,19 +606,24 @@ impl MainWindow {
         Some((s, d))
     }
 
-    /// What the Structure tab's edits would run: the line beside Save, the SQL under the grids.
+    /// What the Structure tab's edits would run: the line beside Execute, the SQL under the
+    /// grids. Execute when there is something to run; Cancel when anything was changed (a
+    /// mistake too: Cancel is the way out of it).
     fn structure_say(&self, ui: &MainWindowUi) {
         let Some((s, d)) = self.structure_design(ui) else { return };
         if s.view {
             ui.s_status.set_text(t("A view's fields come from its query: change it on the view's SQL tab"));
             ui.s_sql.set_text("");
-            ui.s_save.set_enabled(false);
+            ui.s_execute.set_enabled(false);
+            ui.s_cancel.set_enabled(false);
             return;
         }
         let script = crate::design::script(&self.connections[s.i], &s.db, Some(&s.def), &d);
         ui.s_status.set_text(&crate::design::script_summary(&script));
         ui.s_sql.set_text(&crate::design::script_text(&script));
-        ui.s_save.set_enabled(script.is_ok_and(|x| !x.is_empty()));
+        let unchanged = matches!(&script, Ok(x) if x.is_empty());
+        ui.s_execute.set_enabled(script.is_ok() && !unchanged);
+        ui.s_cancel.set_enabled(!unchanged);
     }
 
     /// Table `name` of database `db` on connection `i` chosen in the explorer, its tab `tab` shown.
@@ -1388,9 +1393,20 @@ impl MainWindowEvents for MainWindow {
         }
     }
 
-    /// Save: the Structure tab's edits run - ALTER TABLE where it can, the table made anew (its
+    /// Cancel: the Structure tab's edits thrown away - the design as the database has it, back in
+    /// the grids.
+    fn structure_cancel_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(s) = self.shown.clone() else { return };
+        self.filling = true;
+        crate::design::fill(ui.fields, ui.indexes, ui.fkeys, &s.def);
+        self.filling = false;
+        self.structure_say(ui);
+        ui.s_status.set_text(t("Changes thrown away"));
+    }
+
+    /// Execute: the Structure tab's edits run - ALTER TABLE where it can, the table made anew (its
     /// rows kept, asked first) where a file's can't - and the table read back.
-    fn structure_save_clicked(&mut self, ui: &MainWindowUi) {
+    fn structure_execute_clicked(&mut self, ui: &MainWindowUi) {
         let Some((s, d)) = self.structure_design(ui) else { return };
         let c = self.connections[s.i].clone();
         let script = match crate::design::script(&c, &s.db, Some(&s.def), &d) {

@@ -3662,3 +3662,27 @@ too: Data > Format Query lays out the query file in front (one undo step).
 - dbstudio `the_sql_tab_writes_with_the_tables_fields` (selftest `sql_tab`): the title, the
   first query, the fields listed; each button's statement exactly; Clear; two fields chosen and
   `<<` between SELECT and FROM; a double-click at the end; Format; Go runs the formatted query.
+
+## 2026-11-30: a bamboo icon; the Structure tab's Execute and Cancel
+
+### The icon
+
+The owner chose it from drawings shown here: the white drum with the table overlapping its lower
+right (as before), and in place of the sprout on top a bamboo sprig coming out of the drum's side
+(a stem with a node, three long narrow leaves), on the red tile. `phai-dbstudio.ico` holds 15
+sizes (16-256, PNG each, as before); 16-40 px are drawn simpler so they stay clear (no rings or
+leaf midribs, a thicker stem, two wider leaves, bigger table cells). `art/make_icon.py` draws it
+(Pillow, 8x then scaled down): `python art/make_icon.py phai-dbstudio.ico sheet.png` - the sheet
+shows every size on white and on a dark taskbar.
+
+### Execute and Cancel
+
+The owner, stuck with a foreign key typed half-way (Save greyed, "needs as many referenced
+columns as columns"): there should be Execute, or Cancel. Save is now **Execute** (it runs the
+SQL shown under the grids; greyed while there is a mistake or nothing to run), and **Cancel**
+throws the edits away - the design as the database has it, back in the grids - clickable whenever
+anything was changed, a mistake too.
+
+Tests: the structure scenario adds a foreign key with no columns of its own, checks Execute
+greyed and Cancel clickable, renames a field, Cancel, and finds the foreign key gone, the field's
+name back and both buttons greyed.
