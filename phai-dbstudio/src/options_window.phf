@@ -67,6 +67,21 @@ bounds = [224, 134, 484, 40]
 class = "muted"
 page = 0
 
+[[control]]
+kind = "label"
+id = "theme_label"
+text = "Color theme:"
+bounds = [224, 190, 140, 23]
+page = 0
+
+[[control]]
+kind = "combo"
+id = "theme"
+bounds = [370, 188, 240, 23]
+items = ["Use the Windows setting", "Light", "Dark"]
+page = 0
+on_change = "theme_changed"
+
 # Environment > Fonts and Colors
 [[control]]
 kind = "label"
@@ -129,6 +144,58 @@ text = "AaBbCcXxYyZz 0123 ภาษาไทย"
 bounds = [224, 180, 484, 70]
 border = "fixed"
 page = 1
+
+[[control]]
+kind = "label"
+id = "color_items_label"
+text = "Display items:"
+bounds = [224, 266, 200, 23]
+page = 1
+
+[[control]]
+kind = "listbox"
+id = "color_items"
+bounds = [224, 290, 200, 130]
+items = ["Keyword", "Type", "String", "Number", "Comment", "Accent"]
+page = 1
+on_select = "color_item_chosen"
+
+[[control]]
+kind = "label"
+id = "item_color_label"
+text = "Item color:"
+bounds = [440, 290, 120, 23]
+page = 1
+
+[[control]]
+kind = "label"
+id = "color_swatch"
+bounds = [440, 316, 60, 25]
+border = "fixed"
+page = 1
+
+[[control]]
+kind = "label"
+id = "color_value"
+bounds = [508, 318, 100, 23]
+class = "muted"
+page = 1
+
+[[control]]
+kind = "button"
+id = "choose_color"
+text = "Choose..."
+bounds = [440, 352, 100, 28]
+page = 1
+on_click = "choose_color_clicked"
+
+[[control]]
+kind = "button"
+id = "default_color"
+text = "Default"
+bounds = [548, 352, 100, 28]
+page = 1
+on_click = "default_color_clicked"
 
 # Text Editor > SQL
 [[control]]

@@ -125,7 +125,7 @@ impl TableDataUi {
     fn make<E: TableDataEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.TableData", Some(proc_::<E>), None);
         let title = wide(t("Rows"));
@@ -224,7 +224,7 @@ impl TableDataUi {
         layout.add(status, Item { bounds: Rect::new(0, 0, 0, unscale(controls::status_height(status), dpi)), dock: Dock::Bottom, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let rows = phai_ui::grid::grid(hwnd, CONTROL_ROWS, font, &[(t("Column"), 120)]);
         win::set_css(rows, "", "rows");
-        phai_ui::props::alternate_row_color(rows, "#fdf6f6");
+        phai_ui::props::alternate_row_color(rows, "var(--grid-alt, #fdf6f6)");
         layout.add(rows, Item { bounds: Rect::new(0, 0, 0, 0), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         TableDataUi {
             hwnd,

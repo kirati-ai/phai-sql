@@ -65,12 +65,25 @@ impl DiagramWindowEvents for DiagramWindow {
         self.diagram.arrange();
         self.say_all(ui);
         ui.status.set_part_text(1, t("Drag a table to move it, or the space around to look along"));
+        // Options changed while it is open: its words and colours at once.
+        let inv = ui.invoker();
+        crate::options::on_change(move || {
+            DiagramWindowUi::begin_invoke::<DiagramWindow>(inv, |w, ui| {
+                ui.relabel();
+                phai_ui::win::retheme(ui.hwnd);
+                ui.set_title(&format!("{} - {}", t("Database Diagram"), w.place));
+                w.say_all(ui);
+                ui.status.set_part_text(1, t("Drag a table to move it, or the space around to look along"));
+                ui.canvas.invalidate();
+            })
+        });
     }
 
     fn canvas_paint(&mut self, _ui: &DiagramWindowUi, e: &PaintEventArgs) {
-        e.clear("#ffffff");
+        let p = crate::diagram::Palette::now();
+        e.clear(&p.back);
         if self.diagram.tables.is_empty() {
-            e.draw_text_centered(t("No tables"), "#8a7474");
+            e.draw_text_centered(t("No tables"), &p.ty);
             return;
         }
         self.diagram.draw(e, -self.scroll.0, -self.scroll.1, self.chosen);
@@ -151,7 +164,7 @@ impl DiagramWindowEvents for DiagramWindow {
         }
         let Some(p) = ui.save_file("PNG pictures|*.png", "diagram.png") else { return };
         let d = &self.diagram;
-        let px = phai_ui::paint::picture(Some(ui.canvas.hwnd()), w, h, "#ffffff", |e| d.draw(e, 0, 0, None));
+        let px = phai_ui::paint::picture(Some(ui.canvas.hwnd()), w, h, &crate::diagram::Palette::now().back, |e| d.draw(e, 0, 0, None));
         match phai_ui::shot::save_png(&p, &px, w as u32, h as u32) {
             Ok(()) => ui.status.set_part_text(0, &tf("Saved {0}", &[&p.display()])),
             Err(e) => ui.alert(&e.to_string()),

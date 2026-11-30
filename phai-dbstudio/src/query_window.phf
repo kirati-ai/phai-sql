@@ -85,7 +85,7 @@ on_change = "set_chosen"
 kind = "checkbox"
 id = "as_text"
 text = "As text"
-bounds = [234, 228, 90, 22]
+bounds = [234, 228, 140, 22]
 anchor = "left top"
 on_click = "as_text_clicked"
 

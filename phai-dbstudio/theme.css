@@ -50,6 +50,27 @@
   --disabled-border: #e5e5e5;
   --disabled-text: #a0a0a0;
   --icon: #3c3c3c;                /* the colour Windows draws its toolbar glyphs in */
+  /* The SQL boxes' colours (Tools > Options > Fonts and Colors can change each). */
+  --code-keyword: #004fa8;
+  --code-type: #12855f;
+  --code-string: #a31515;
+  --code-number: #098658;
+  --code-comment: #6a737d;
+  /* The database diagram. */
+  /* Grids' headings and every other row, and the strip over each pane (the forms name these). */
+  --grid-header: #fbeeee;
+  --grid-alt: #fdf6f6;
+  --pane-back: #fbeeee;
+  --pane-line: #efc7cb;
+  --diagram-back: #ffffff;
+  --diagram-box: #ffffff;
+  --diagram-shadow: #ecdfe0;
+  --diagram-head: #fbeeee;
+  --diagram-edge: #d9a0a6;
+  --diagram-line: #b4445a;
+  --diagram-name: #4a1c22;
+  --diagram-type: #8a7474;
+  --diagram-key: #e08a00;
 }
 
 /* The window itself, and everything that sits on it. */

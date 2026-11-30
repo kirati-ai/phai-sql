@@ -151,7 +151,7 @@ impl KeySlotsWindowUi {
     fn make<E: KeySlotsWindowEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.KeySlotsWindow", Some(proc_::<E>), None);
         let title = wide(t("Key Slots"));

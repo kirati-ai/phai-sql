@@ -1215,13 +1215,23 @@ impl MainWindowEvents for MainWindow {
         let (_, w) = crate::options_window_ui::OptionsWindowUi::show_dialog_for(ui.hwnd, crate::options_window::OptionsWindow::new(was.clone()));
         let Some(o) = w.and_then(|w| w.chosen) else { return };
         crate::options::set(o.clone());
-        if o.thai != was.thai {
+        // The menus made again in the new language or theme, the window repainted in it.
+        if o.thai != was.thai || o.dark() != was.dark() || o.colors != was.colors {
             ui.relabel();
+            phai_ui::win::retheme(ui.hwnd);
+        }
+        if o.thai != was.thai {
             let keep = self.chosen(ui);
             self.fill(ui, keep.as_ref());
         }
         self.apply_options(ui, o.to_text != was.to_text);
         ui.status.set_part_text(0, t("Options saved"));
+    }
+
+    /// Help > About, as PhaiDesk's: a Windows message box with the program, its version, what
+    /// it is, who makes it.
+    fn about(&mut self, ui: &MainWindowUi) {
+        phai_ui::form::message_box(ui.hwnd, &about_text(), t("About Phai Database Studio"), phai_ui::form::MessageBoxButtons::Ok, phai_ui::form::MessageBoxIcon::Information);
     }
 
     fn database_diagram(&mut self, ui: &MainWindowUi) {
@@ -2092,4 +2102,15 @@ impl MainWindowEvents for MainWindow {
 /// A control greyed or not, whatever its kind.
 fn win_enable(h: windows::Win32::Foundation::HWND, on: bool) {
     phai_ui::win::enable(h, on);
+}
+
+/// What Help > About says, in the language the program shows.
+pub fn about_text() -> String {
+    format!(
+        "Phai Database Studio {}\n{}\n\n{}\n\nMonrak Net\nhttps://phai-sql.monrak.net\n\n\u{a9} 2026 Monrak Net\n{}",
+        env!("CARGO_PKG_VERSION"),
+        t("Design and look into phai-sql files and MySQL / PostgreSQL servers."),
+        t("Its files are SQLite 3 files, read and written by phai-sql - encrypted as SQLCipher 4 does when they have a password."),
+        t("Made with Phai Studio."),
+    )
 }

@@ -38,6 +38,8 @@ pub const TEXTS: &[&str] = &[
     "Refresh",
     "T&ools",
     "Options...",
+    "&Help",
+    "About Phai Database Studio",
     "Connect",
     "SQL Query",
     "New Table",
@@ -182,77 +184,78 @@ const ID_DROP_TABLE: i32 = 1014;
 const ID_DATABASE_DIAGRAM: i32 = 1015;
 const ID_REFRESH: i32 = 1016;
 const ID_OPTIONS: i32 = 1017;
-const ID_BROWSE_TABLE: i32 = 1018;
-const ID_SCRIPT_CREATE: i32 = 1019;
-const ID_SCRIPT_DROP: i32 = 1020;
-const ID_SCRIPT_DROP_CREATE: i32 = 1021;
-const ID_SCRIPT_SELECT: i32 = 1022;
-const ID_SCRIPT_INSERT: i32 = 1023;
-const ID_SCRIPT_UPDATE: i32 = 1024;
-const ID_SCRIPT_DELETE: i32 = 1025;
-const ID_SCRIPT_PART: i32 = 1026;
-const ID_DROP_PART: i32 = 1027;
-const ID_DB_TABLE_BROWSE: i32 = 1028;
-const ID_DB_TABLE_STRUCTURE: i32 = 1029;
-const ID_DB_TABLE_SEARCH: i32 = 1030;
-const ID_DB_TABLE_INSERT: i32 = 1031;
-const ID_DB_TABLE_EMPTY: i32 = 1032;
-const ID_DB_TABLE_DROP: i32 = 1033;
-const ID_EXPORT_PAGE_CSV: i32 = 1034;
-const ID_PANES_MOVED: i32 = 1035;
-const ID_EXPLORER_SELECTED: i32 = 1036;
-const ID_DETAIL_PAGE_CHANGED: i32 = 1037;
-const ID_FILTER_CHANGED: i32 = 1038;
-const ID_STRUCTURE_ADD_COLUMN: i32 = 1039;
-const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1040;
-const ID_STRUCTURE_UP: i32 = 1041;
-const ID_STRUCTURE_DOWN: i32 = 1042;
-const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1043;
-const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1044;
-const ID_STRUCTURE_CHANGED: i32 = 1045;
-const ID_STRUCTURE_ADD_INDEX: i32 = 1046;
-const ID_STRUCTURE_REMOVE_INDEX: i32 = 1047;
-const ID_STRUCTURE_ADD_FKEY: i32 = 1048;
-const ID_STRUCTURE_REMOVE_FKEY: i32 = 1049;
-const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1050;
-const ID_SQL_SELECT_ALL_CLICKED: i32 = 1051;
-const ID_SQL_SELECT_CLICKED: i32 = 1052;
-const ID_SQL_INSERT_CLICKED: i32 = 1053;
-const ID_SQL_UPDATE_CLICKED: i32 = 1054;
-const ID_SQL_DELETE_CLICKED: i32 = 1055;
-const ID_SQL_CLEAR_CLICKED: i32 = 1056;
-const ID_SQL_FORMAT_CLICKED: i32 = 1057;
-const ID_RUN_SQL_CLICKED: i32 = 1058;
-const ID_SQL_PLAN_CLICKED: i32 = 1059;
-const ID_SQL_HISTORY_CLICKED: i32 = 1060;
-const ID_SQL_SET_CHOSEN: i32 = 1061;
-const ID_SQL_AS_TEXT_CLICKED: i32 = 1062;
-const ID_SEARCH_FORM_CHANGED: i32 = 1063;
-const ID_RUN_SEARCH_CLICKED: i32 = 1064;
-const ID_CLEAR_SEARCH_CLICKED: i32 = 1065;
-const ID_INSERT_ROW_CLICKED: i32 = 1066;
-const ID_EXPORT_CLICKED: i32 = 1067;
-const ID_IMPORT_CSV_CLICKED: i32 = 1068;
-const ID_RENAME_CLICKED: i32 = 1069;
-const ID_COPY_CLICKED: i32 = 1070;
-const ID_CHECK_CLICKED: i32 = 1071;
-const ID_VACUUM_CLICKED: i32 = 1072;
-const ID_EMPTY_CLICKED: i32 = 1073;
-const ID_DB_PAGE_CHANGED: i32 = 1074;
-const ID_DB_RUN_SQL_CLICKED: i32 = 1075;
-const ID_DB_SQL_PLAN_CLICKED: i32 = 1076;
-const ID_DB_SQL_HISTORY_CLICKED: i32 = 1077;
-const ID_DB_SQL_SET_CHOSEN: i32 = 1078;
-const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1079;
-const ID_ADD_USER_CLICKED: i32 = 1080;
-const ID_EDIT_USER_CLICKED: i32 = 1081;
-const ID_DROP_USER_CLICKED: i32 = 1082;
-const ID_ENCRYPT_CLICKED: i32 = 1083;
-const ID_DECRYPT_CLICKED: i32 = 1084;
-const ID_FIELD_PAGE_CHANGED: i32 = 1085;
-const ID_FIELD_FORM_CHANGED: i32 = 1086;
-const ID_FIELD_SAVE_CLICKED: i32 = 1087;
-const ID_FIELD_DROP_CLICKED: i32 = 1088;
+const ID_ABOUT: i32 = 1018;
+const ID_BROWSE_TABLE: i32 = 1019;
+const ID_SCRIPT_CREATE: i32 = 1020;
+const ID_SCRIPT_DROP: i32 = 1021;
+const ID_SCRIPT_DROP_CREATE: i32 = 1022;
+const ID_SCRIPT_SELECT: i32 = 1023;
+const ID_SCRIPT_INSERT: i32 = 1024;
+const ID_SCRIPT_UPDATE: i32 = 1025;
+const ID_SCRIPT_DELETE: i32 = 1026;
+const ID_SCRIPT_PART: i32 = 1027;
+const ID_DROP_PART: i32 = 1028;
+const ID_DB_TABLE_BROWSE: i32 = 1029;
+const ID_DB_TABLE_STRUCTURE: i32 = 1030;
+const ID_DB_TABLE_SEARCH: i32 = 1031;
+const ID_DB_TABLE_INSERT: i32 = 1032;
+const ID_DB_TABLE_EMPTY: i32 = 1033;
+const ID_DB_TABLE_DROP: i32 = 1034;
+const ID_EXPORT_PAGE_CSV: i32 = 1035;
+const ID_PANES_MOVED: i32 = 1036;
+const ID_EXPLORER_SELECTED: i32 = 1037;
+const ID_DETAIL_PAGE_CHANGED: i32 = 1038;
+const ID_FILTER_CHANGED: i32 = 1039;
+const ID_STRUCTURE_ADD_COLUMN: i32 = 1040;
+const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1041;
+const ID_STRUCTURE_UP: i32 = 1042;
+const ID_STRUCTURE_DOWN: i32 = 1043;
+const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1044;
+const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1045;
+const ID_STRUCTURE_CHANGED: i32 = 1046;
+const ID_STRUCTURE_ADD_INDEX: i32 = 1047;
+const ID_STRUCTURE_REMOVE_INDEX: i32 = 1048;
+const ID_STRUCTURE_ADD_FKEY: i32 = 1049;
+const ID_STRUCTURE_REMOVE_FKEY: i32 = 1050;
+const ID_SQL_PUT_FIELDS_CLICKED: i32 = 1051;
+const ID_SQL_SELECT_ALL_CLICKED: i32 = 1052;
+const ID_SQL_SELECT_CLICKED: i32 = 1053;
+const ID_SQL_INSERT_CLICKED: i32 = 1054;
+const ID_SQL_UPDATE_CLICKED: i32 = 1055;
+const ID_SQL_DELETE_CLICKED: i32 = 1056;
+const ID_SQL_CLEAR_CLICKED: i32 = 1057;
+const ID_SQL_FORMAT_CLICKED: i32 = 1058;
+const ID_RUN_SQL_CLICKED: i32 = 1059;
+const ID_SQL_PLAN_CLICKED: i32 = 1060;
+const ID_SQL_HISTORY_CLICKED: i32 = 1061;
+const ID_SQL_SET_CHOSEN: i32 = 1062;
+const ID_SQL_AS_TEXT_CLICKED: i32 = 1063;
+const ID_SEARCH_FORM_CHANGED: i32 = 1064;
+const ID_RUN_SEARCH_CLICKED: i32 = 1065;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1066;
+const ID_INSERT_ROW_CLICKED: i32 = 1067;
+const ID_EXPORT_CLICKED: i32 = 1068;
+const ID_IMPORT_CSV_CLICKED: i32 = 1069;
+const ID_RENAME_CLICKED: i32 = 1070;
+const ID_COPY_CLICKED: i32 = 1071;
+const ID_CHECK_CLICKED: i32 = 1072;
+const ID_VACUUM_CLICKED: i32 = 1073;
+const ID_EMPTY_CLICKED: i32 = 1074;
+const ID_DB_PAGE_CHANGED: i32 = 1075;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1076;
+const ID_DB_SQL_PLAN_CLICKED: i32 = 1077;
+const ID_DB_SQL_HISTORY_CLICKED: i32 = 1078;
+const ID_DB_SQL_SET_CHOSEN: i32 = 1079;
+const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1080;
+const ID_ADD_USER_CLICKED: i32 = 1081;
+const ID_EDIT_USER_CLICKED: i32 = 1082;
+const ID_DROP_USER_CLICKED: i32 = 1083;
+const ID_ENCRYPT_CLICKED: i32 = 1084;
+const ID_DECRYPT_CLICKED: i32 = 1085;
+const ID_FIELD_PAGE_CHANGED: i32 = 1086;
+const ID_FIELD_FORM_CHANGED: i32 = 1087;
+const ID_FIELD_SAVE_CLICKED: i32 = 1088;
+const ID_FIELD_DROP_CLICKED: i32 = 1089;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER_MENU: i32 = 2001;
@@ -861,6 +864,7 @@ pub trait MainWindowEvents {
     fn database_diagram(&mut self, ui: &MainWindowUi) {}
     fn refresh(&mut self, ui: &MainWindowUi) {}
     fn options(&mut self, ui: &MainWindowUi) {}
+    fn about(&mut self, ui: &MainWindowUi) {}
     fn browse_table(&mut self, ui: &MainWindowUi) {}
     fn script_create(&mut self, ui: &MainWindowUi) {}
     fn script_drop(&mut self, ui: &MainWindowUi) {}
@@ -993,7 +997,7 @@ impl MainWindowUi {
     fn make<E: MainWindowEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.MainWindow", Some(proc_::<E>), None);
         let title = wide(t("Phai Database Studio"));
@@ -1102,6 +1106,11 @@ impl MainWindowUi {
             let _ = wm::AppendMenuW(m4, wm::MF_STRING, ID_OPTIONS as usize, PCWSTR(s.as_ptr()));
             let s = wide(t("T&ools"));
             let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m4.0 as usize, PCWSTR(s.as_ptr()));
+            let m5 = wm::CreatePopupMenu().unwrap_or_default();
+            let s = wide(t("About Phai Database Studio"));
+            let _ = wm::AppendMenuW(m5, wm::MF_STRING, ID_ABOUT as usize, PCWSTR(s.as_ptr()));
+            let s = wide(t("&Help"));
+            let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m5.0 as usize, PCWSTR(s.as_ptr()));
             bar
         }
     }
@@ -1138,14 +1147,14 @@ impl MainWindowUi {
         layout.add(panes, Item { bounds: Rect::new(0, 0, 1000, 560), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let explorer_head = win::panel(hwnd, CONTROL_EXPLORER_HEAD, false);
         win::set_css(explorer_head, "", "explorer_head");
-        let _ = win::set_own_style(explorer_head, "background: #fbeeee");
+        let _ = win::set_own_style(explorer_head, "background: var(--pane-back, #fbeeee)");
         layout.add(explorer_head, Item { bounds: Rect::new(0, 0, 276, 32), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let explorer_title = win::label(hwnd, t("Explorer"), CONTROL_EXPLORER_TITLE, font);
         win::set_css(explorer_title, "pane-title", "explorer_title");
         layout.add(explorer_title, Item { bounds: Rect::new(10, 7, 256, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let explorer_line = win::panel(hwnd, CONTROL_EXPLORER_LINE, false);
         win::set_css(explorer_line, "", "explorer_line");
-        let _ = win::set_own_style(explorer_line, "background: #efc7cb");
+        let _ = win::set_own_style(explorer_line, "background: var(--pane-line, #efc7cb)");
         layout.add(explorer_line, Item { bounds: Rect::new(0, 32, 276, 1), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let explorer = { let h = win::tree(hwnd, CONTROL_EXPLORER, font); win::tree_items(h, &[]); h };
         win::set_css(explorer, "", "explorer");
@@ -1153,7 +1162,7 @@ impl MainWindowUi {
         layout.add(explorer, Item { bounds: Rect::new(0, 33, 276, 527), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let details_head = win::panel(hwnd, CONTROL_DETAILS_HEAD, false);
         win::set_css(details_head, "", "details_head");
-        let _ = win::set_own_style(details_head, "background: #fbeeee");
+        let _ = win::set_own_style(details_head, "background: var(--pane-back, #fbeeee)");
         layout.add(details_head, Item { bounds: Rect::new(284, 0, 716, 32), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let details_title = win::label(hwnd, t("Choose a table on the left"), CONTROL_DETAILS_TITLE, font);
         win::set_css(details_title, "pane-title", "details_title");
@@ -1164,7 +1173,7 @@ impl MainWindowUi {
         layout.add(details_info, Item { bounds: Rect::new(700, 7, 290, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let details_line = win::panel(hwnd, CONTROL_DETAILS_LINE, false);
         win::set_css(details_line, "", "details_line");
-        let _ = win::set_own_style(details_line, "background: #efc7cb");
+        let _ = win::set_own_style(details_line, "background: var(--pane-line, #efc7cb)");
         layout.add(details_line, Item { bounds: Rect::new(284, 32, 716, 1), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let detail_tabs = controls::tabs(hwnd, CONTROL_DETAIL_TABS, font, &[t("Browse"), t("Structure"), t("SQL"), t("Search"), t("Insert"), t("Export"), t("Import"), t("Operations")]);
         win::set_css(detail_tabs, "", "detail_tabs");
@@ -1178,8 +1187,8 @@ impl MainWindowUi {
         phai_ui::props::read_only(browse, true);
         phai_ui::props::allow_add_rows(browse, false);
         phai_ui::props::allow_delete_rows(browse, false);
-        phai_ui::props::alternate_row_color(browse, "#fdf6f6");
-        phai_ui::props::header_back_color(browse, "#fbeeee");
+        phai_ui::props::alternate_row_color(browse, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(browse, "var(--grid-header, #fbeeee)");
         phai_ui::props::page_size(browse, 25);
         layout.add(browse, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let s_add_column = win::button(hwnd, t("Add Column"), CONTROL_S_ADD_COLUMN, font, false);
@@ -1216,8 +1225,8 @@ impl MainWindowUi {
         win::set_css(fields, "", "fields");
         phai_ui::props::allow_add_rows(fields, false);
         phai_ui::props::allow_delete_rows(fields, false);
-        phai_ui::props::alternate_row_color(fields, "#fdf6f6");
-        phai_ui::props::header_back_color(fields, "#fbeeee");
+        phai_ui::props::alternate_row_color(fields, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(fields, "var(--grid-header, #fbeeee)");
         phai_ui::props::allow_filter(fields, false);
         phai_ui::props::header_menu(fields, false);
         phai_ui::grid::set_column(fields, 0, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
@@ -1245,8 +1254,8 @@ impl MainWindowUi {
         win::set_css(indexes, "", "indexes");
         phai_ui::props::allow_add_rows(indexes, false);
         phai_ui::props::allow_delete_rows(indexes, false);
-        phai_ui::props::alternate_row_color(indexes, "#fdf6f6");
-        phai_ui::props::header_back_color(indexes, "#fbeeee");
+        phai_ui::props::alternate_row_color(indexes, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(indexes, "var(--grid-header, #fbeeee)");
         phai_ui::props::allow_filter(indexes, false);
         phai_ui::props::header_menu(indexes, false);
         phai_ui::grid::set_column(indexes, 0, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
@@ -1271,8 +1280,8 @@ impl MainWindowUi {
         win::set_css(fkeys, "", "fkeys");
         phai_ui::props::allow_add_rows(fkeys, false);
         phai_ui::props::allow_delete_rows(fkeys, false);
-        phai_ui::props::alternate_row_color(fkeys, "#fdf6f6");
-        phai_ui::props::header_back_color(fkeys, "#fbeeee");
+        phai_ui::props::alternate_row_color(fkeys, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(fkeys, "var(--grid-header, #fbeeee)");
         phai_ui::props::allow_filter(fkeys, false);
         phai_ui::props::header_menu(fkeys, false);
         phai_ui::grid::set_column(fkeys, 0, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
@@ -1367,18 +1376,18 @@ impl MainWindowUi {
         let sql_sets = win::combo_with(hwnd, CONTROL_SQL_SETS, font, &[], false);
         win::set_css(sql_sets, "", "sql_sets");
         win::show_on_page(sql_sets, false);
-        layout.add(sql_sets, Item { bounds: Rect::new(720, 290, 190, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        layout.add(sql_sets, Item { bounds: Rect::new(720, 290, 152, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let sql_as_text = win::checkbox(hwnd, t("As text"), CONTROL_SQL_AS_TEXT, font, false);
         win::set_css(sql_as_text, "", "sql_as_text");
         win::show_on_page(sql_as_text, false);
-        layout.add(sql_as_text, Item { bounds: Rect::new(918, 292, 82, 22), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        layout.add(sql_as_text, Item { bounds: Rect::new(880, 292, 120, 22), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let sql_results = phai_ui::grid::grid(hwnd, CONTROL_SQL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(sql_results, "", "sql_results");
         phai_ui::props::read_only(sql_results, true);
         phai_ui::props::allow_add_rows(sql_results, false);
         phai_ui::props::allow_delete_rows(sql_results, false);
-        phai_ui::props::alternate_row_color(sql_results, "#fdf6f6");
-        phai_ui::props::header_back_color(sql_results, "#fbeeee");
+        phai_ui::props::alternate_row_color(sql_results, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(sql_results, "var(--grid-header, #fbeeee)");
         win::show_on_page(sql_results, false);
         layout.add(sql_results, Item { bounds: Rect::new(284, 322, 716, 148), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let sql_text = win::textarea_with(hwnd, "", CONTROL_SQL_TEXT, font, false, "both");
@@ -1408,8 +1417,8 @@ impl MainWindowUi {
         phai_ui::props::allow_add_rows(search_form, false);
         phai_ui::props::allow_delete_rows(search_form, false);
         phai_ui::props::editor_show_mode(search_form, "click");
-        phai_ui::props::alternate_row_color(search_form, "#fdf6f6");
-        phai_ui::props::header_back_color(search_form, "#fbeeee");
+        phai_ui::props::alternate_row_color(search_form, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(search_form, "var(--grid-header, #fbeeee)");
         phai_ui::props::allow_filter(search_form, false);
         win::show_on_page(search_form, false);
         layout.add(search_form, Item { bounds: Rect::new(284, 98, 716, 180), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
@@ -1430,8 +1439,8 @@ impl MainWindowUi {
         phai_ui::props::read_only(search_results, true);
         phai_ui::props::allow_add_rows(search_results, false);
         phai_ui::props::allow_delete_rows(search_results, false);
-        phai_ui::props::alternate_row_color(search_results, "#fdf6f6");
-        phai_ui::props::header_back_color(search_results, "#fbeeee");
+        phai_ui::props::alternate_row_color(search_results, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(search_results, "var(--grid-header, #fbeeee)");
         win::show_on_page(search_results, false);
         layout.add(search_results, Item { bounds: Rect::new(284, 316, 716, 244), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let insert_form = phai_ui::grid::grid(hwnd, CONTROL_INSERT_FORM, font, &[(t("Column"), 180), (t("Type"), 120), (t("Null"), 60), (t("Value"), 330)]);
@@ -1439,8 +1448,8 @@ impl MainWindowUi {
         phai_ui::props::allow_add_rows(insert_form, false);
         phai_ui::props::allow_delete_rows(insert_form, false);
         phai_ui::props::editor_show_mode(insert_form, "click");
-        phai_ui::props::alternate_row_color(insert_form, "#fdf6f6");
-        phai_ui::props::header_back_color(insert_form, "#fbeeee");
+        phai_ui::props::alternate_row_color(insert_form, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(insert_form, "var(--grid-header, #fbeeee)");
         phai_ui::props::allow_filter(insert_form, false);
         win::show_on_page(insert_form, false);
         layout.add(insert_form, Item { bounds: Rect::new(284, 72, 716, 300), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
@@ -1562,8 +1571,8 @@ impl MainWindowUi {
         phai_ui::props::read_only(db_tables, true);
         phai_ui::props::allow_add_rows(db_tables, false);
         phai_ui::props::allow_delete_rows(db_tables, false);
-        phai_ui::props::alternate_row_color(db_tables, "#fdf6f6");
-        phai_ui::props::header_back_color(db_tables, "#fbeeee");
+        phai_ui::props::alternate_row_color(db_tables, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(db_tables, "var(--grid-header, #fbeeee)");
         layout.add(db_tables, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let db_sql = { let e = phai_editor::view::create(hwnd, CONTROL_DB_SQL, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(db_sql, "", "db_sql");
@@ -1591,18 +1600,18 @@ impl MainWindowUi {
         let db_sql_sets = win::combo_with(hwnd, CONTROL_DB_SQL_SETS, font, &[], false);
         win::set_css(db_sql_sets, "", "db_sql_sets");
         win::show_on_page(db_sql_sets, false);
-        layout.add(db_sql_sets, Item { bounds: Rect::new(720, 218, 190, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        layout.add(db_sql_sets, Item { bounds: Rect::new(720, 218, 152, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let db_sql_as_text = win::checkbox(hwnd, t("As text"), CONTROL_DB_SQL_AS_TEXT, font, false);
         win::set_css(db_sql_as_text, "", "db_sql_as_text");
         win::show_on_page(db_sql_as_text, false);
-        layout.add(db_sql_as_text, Item { bounds: Rect::new(918, 220, 82, 22), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        layout.add(db_sql_as_text, Item { bounds: Rect::new(880, 220, 120, 22), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let db_sql_results = phai_ui::grid::grid(hwnd, CONTROL_DB_SQL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(db_sql_results, "", "db_sql_results");
         phai_ui::props::read_only(db_sql_results, true);
         phai_ui::props::allow_add_rows(db_sql_results, false);
         phai_ui::props::allow_delete_rows(db_sql_results, false);
-        phai_ui::props::alternate_row_color(db_sql_results, "#fdf6f6");
-        phai_ui::props::header_back_color(db_sql_results, "#fbeeee");
+        phai_ui::props::alternate_row_color(db_sql_results, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(db_sql_results, "var(--grid-header, #fbeeee)");
         win::show_on_page(db_sql_results, false);
         layout.add(db_sql_results, Item { bounds: Rect::new(284, 250, 716, 220), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let db_sql_text = win::textarea_with(hwnd, "", CONTROL_DB_SQL_TEXT, font, false, "both");
@@ -1668,8 +1677,8 @@ impl MainWindowUi {
         phai_ui::props::read_only(users, true);
         phai_ui::props::allow_add_rows(users, false);
         phai_ui::props::allow_delete_rows(users, false);
-        phai_ui::props::alternate_row_color(users, "#fdf6f6");
-        phai_ui::props::header_back_color(users, "#fbeeee");
+        phai_ui::props::alternate_row_color(users, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(users, "var(--grid-header, #fbeeee)");
         win::show_on_page(users, false);
         layout.add(users, Item { bounds: Rect::new(284, 134, 716, 426), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let enc_state = win::label(hwnd, t(""), CONTROL_ENC_STATE, font);
@@ -1787,8 +1796,8 @@ impl MainWindowUi {
         phai_ui::props::read_only(fc_values, true);
         phai_ui::props::allow_add_rows(fc_values, false);
         phai_ui::props::allow_delete_rows(fc_values, false);
-        phai_ui::props::alternate_row_color(fc_values, "#fdf6f6");
-        phai_ui::props::header_back_color(fc_values, "#fbeeee");
+        phai_ui::props::alternate_row_color(fc_values, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(fc_values, "var(--grid-header, #fbeeee)");
         phai_ui::props::page_size(fc_values, 25);
         win::show_on_page(fc_values, false);
         layout.add(fc_values, Item { bounds: Rect::new(284, 72, 716, 488), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
@@ -1960,7 +1969,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "key_slots" => ID_KEY_SLOTS, "new_query" => ID_NEW_QUERY, "run_sql_file" => ID_RUN_SQL_FILE, "export_sql" => ID_EXPORT_SQL, "back_up" => ID_BACK_UP, "restore_database" => ID_RESTORE_DATABASE, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "display_plan" => ID_DISPLAY_PLAN, "drop_table" => ID_DROP_TABLE, "database_diagram" => ID_DATABASE_DIAGRAM, "refresh" => ID_REFRESH, "options" => ID_OPTIONS, _ => 0 }
+        match item { "add_connection" => ID_ADD_CONNECTION, "remove_connection" => ID_REMOVE_CONNECTION, "key_slots" => ID_KEY_SLOTS, "new_query" => ID_NEW_QUERY, "run_sql_file" => ID_RUN_SQL_FILE, "export_sql" => ID_EXPORT_SQL, "back_up" => ID_BACK_UP, "restore_database" => ID_RESTORE_DATABASE, "exit" => ID_EXIT, "new_table" => ID_NEW_TABLE, "design_table" => ID_DESIGN_TABLE, "edit_rows" => ID_EDIT_ROWS, "select_rows" => ID_SELECT_ROWS, "display_plan" => ID_DISPLAY_PLAN, "drop_table" => ID_DROP_TABLE, "database_diagram" => ID_DATABASE_DIAGRAM, "refresh" => ID_REFRESH, "options" => ID_OPTIONS, "about" => ID_ABOUT, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -2622,6 +2631,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_DATABASE_DIAGRAM => events.database_diagram(ui),
                 ID_REFRESH => events.refresh(ui),
                 ID_OPTIONS => events.options(ui),
+                ID_ABOUT => events.about(ui),
                 ID_BROWSE_TABLE => events.browse_table(ui),
                 ID_SCRIPT_CREATE => events.script_create(ui),
                 ID_SCRIPT_DROP => events.script_drop(ui),

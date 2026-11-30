@@ -4,7 +4,7 @@
 //! as they were; Reset All puts every page back as Phai Database Studio starts. The window itself
 //! is in options_window_ui.rs, which Phai Studio writes from options_window.phf.
 
-use crate::options::{Options, TextFormat};
+use crate::options::{Options, TextFormat, COLOR_ITEMS};
 use crate::options_window_ui::{OptionsWindowEvents, OptionsWindowUi};
 use phai_ui::ctl::Node;
 use phai_ui::form::{close_with, DialogResult};
@@ -36,6 +36,8 @@ pub struct OptionsWindow {
     font_for: usize,
     /// Filling the boxes: their changes are not choices.
     filling: bool,
+    /// The colour item Fonts and Colors shows now (COLOR_ITEMS).
+    color_item: usize,
 }
 
 impl OptionsWindow {
@@ -84,12 +86,25 @@ impl OptionsWindow {
         let _ = phai_ui::win::set_own_style(ui.sample.hwnd(), &format!("font-family: \"{}\"; font-size: {}pt", face.replace('"', ""), pt));
     }
 
+    /// The colour item shown: its swatch and its value - the one chosen, else the theme's.
+    fn show_color(&mut self, ui: &OptionsWindowUi) {
+        let (_, var) = COLOR_ITEMS[self.color_item];
+        let mut o = self.work.clone();
+        o.theme = ui.theme.selected_index().unwrap_or(o.theme);
+        let c = o.theme_color(var);
+        let _ = phai_ui::win::set_own_style(ui.color_swatch.hwnd(), &format!("background: {c}"));
+        let chosen = self.work.color(var).is_some();
+        ui.color_value.set_text(&if chosen { c } else { format!("{c} ({})", t("Default")) });
+        ui.default_color.set_enabled(chosen);
+    }
+
     /// Every page's boxes as `o` has them.
     fn fill(&mut self, ui: &OptionsWindowUi, o: &Options) {
         self.work = o.clone();
         self.filling = true;
         ui.thai.set_checked(o.thai);
         ui.english.set_checked(!o.thai);
+        ui.theme.set_selected_index(Some(o.theme));
         ui.line_numbers.set_checked(o.line_numbers);
         ui.braces.set_checked(o.braces);
         ui.tab_size.set_value(o.tab_size as i32);
@@ -108,6 +123,8 @@ impl OptionsWindow {
         ui.browse_page.set_value(o.browse_page as i32);
         self.filling = false;
         self.show_font(ui, self.font_for);
+        ui.color_items.set_selected_index(Some(self.color_item));
+        self.show_color(ui);
     }
 
     /// The settings as the boxes say (the fonts as they were chosen).
@@ -115,6 +132,7 @@ impl OptionsWindow {
         let n = |v: i32| v.max(0) as usize;
         Options {
             thai: ui.thai.checked(),
+            theme: ui.theme.selected_index().unwrap_or(crate::options::THEME_LIGHT),
             line_numbers: ui.line_numbers.checked(),
             braces: ui.braces.checked(),
             tab_size: n(ui.tab_size.value()),
@@ -187,6 +205,38 @@ impl OptionsWindowEvents for OptionsWindow {
         }
         *p = pt;
         self.sample(ui);
+    }
+
+    /// Light or dark chosen: the colours shown are that theme's.
+    fn theme_changed(&mut self, ui: &OptionsWindowUi) {
+        if !self.filling {
+            self.show_color(ui);
+        }
+    }
+
+    fn color_item_chosen(&mut self, ui: &OptionsWindowUi) {
+        if let Some(i) = ui.color_items.selected_index() {
+            self.color_item = i.min(COLOR_ITEMS.len() - 1);
+            self.show_color(ui);
+        }
+    }
+
+    /// Windows' colour box, starting at the item's colour now; the colour chosen kept for it.
+    fn choose_color_clicked(&mut self, ui: &OptionsWindowUi) {
+        let (_, var) = COLOR_ITEMS[self.color_item];
+        let mut o = self.work.clone();
+        o.theme = ui.theme.selected_index().unwrap_or(o.theme);
+        let Some(c) = phai_ui::ctl::ColorDialog::new(ui.hwnd).show_dialog(&o.theme_color(var)) else { return };
+        self.work.colors.retain(|(v, _)| v != var);
+        self.work.colors.push((var.to_string(), c));
+        self.show_color(ui);
+    }
+
+    /// The item back to the theme's own colour.
+    fn default_color_clicked(&mut self, ui: &OptionsWindowUi) {
+        let (_, var) = COLOR_ITEMS[self.color_item];
+        self.work.colors.retain(|(v, _)| v != var);
+        self.show_color(ui);
     }
 
     fn reset_clicked(&mut self, ui: &OptionsWindowUi) {

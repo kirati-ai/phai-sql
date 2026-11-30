@@ -28,6 +28,10 @@ pub const TEXTS: &[&str] = &[
     "English",
     "Thai",
     "Menus and windows change at once; words the program writes as it works change as they are written next.",
+    "Color theme:",
+    "Use the Windows setting",
+    "Light",
+    "Dark",
     "Show settings for:",
     "Text Editor",
     "Grid Results",
@@ -36,6 +40,16 @@ pub const TEXTS: &[&str] = &[
     "Size:",
     "Sample",
     "AaBbCcXxYyZz 0123 ภาษาไทย",
+    "Display items:",
+    "Keyword",
+    "Type",
+    "String",
+    "Number",
+    "Comment",
+    "Accent",
+    "Item color:",
+    "Choose...",
+    "Default",
     "Line numbers",
     "Highlight the matching bracket",
     "Tab size:",
@@ -65,11 +79,15 @@ pub const TEXTS: &[&str] = &[
 ];
 
 const ID_PAGE_CHOSEN: i32 = 1000;
-const ID_FONT_FOR_CHANGED: i32 = 1001;
-const ID_FONT_CHANGED: i32 = 1002;
-const ID_RESET_CLICKED: i32 = 1003;
-const ID_OK_CLICKED: i32 = 1004;
-const ID_CANCEL_CLICKED: i32 = 1005;
+const ID_THEME_CHANGED: i32 = 1001;
+const ID_FONT_FOR_CHANGED: i32 = 1002;
+const ID_FONT_CHANGED: i32 = 1003;
+const ID_COLOR_ITEM_CHOSEN: i32 = 1004;
+const ID_CHOOSE_COLOR_CLICKED: i32 = 1005;
+const ID_DEFAULT_COLOR_CLICKED: i32 = 1006;
+const ID_RESET_CLICKED: i32 = 1007;
+const ID_OK_CLICKED: i32 = 1008;
+const ID_CANCEL_CLICKED: i32 = 1009;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_PAGES: i32 = 2000;
 const CONTROL_PAGE_TABS: i32 = 2001;
@@ -78,43 +96,52 @@ const CONTROL_LANGUAGE_LABEL: i32 = 2003;
 const CONTROL_ENGLISH: i32 = 2004;
 const CONTROL_THAI: i32 = 2005;
 const CONTROL_LANGUAGE_NOTE: i32 = 2006;
-const CONTROL_FONT_FOR_LABEL: i32 = 2007;
-const CONTROL_FONT_FOR: i32 = 2008;
-const CONTROL_FONT_NAME_LABEL: i32 = 2009;
-const CONTROL_FONT_NAME: i32 = 2010;
-const CONTROL_FONT_SIZE_LABEL: i32 = 2011;
-const CONTROL_FONT_SIZE: i32 = 2012;
-const CONTROL_SAMPLE_LABEL: i32 = 2013;
-const CONTROL_SAMPLE: i32 = 2014;
-const CONTROL_LINE_NUMBERS: i32 = 2015;
-const CONTROL_BRACES: i32 = 2016;
-const CONTROL_TAB_SIZE_LABEL: i32 = 2017;
-const CONTROL_TAB_SIZE: i32 = 2018;
-const CONTROL_SPACES: i32 = 2019;
-const CONTROL_KEEP_TABS: i32 = 2020;
-const CONTROL_RESULT_ROWS_LABEL: i32 = 2021;
-const CONTROL_RESULT_ROWS: i32 = 2022;
-const CONTROL_TIMEOUT_LABEL: i32 = 2023;
-const CONTROL_TIMEOUT: i32 = 2024;
-const CONTROL_TIMEOUT_NOTE: i32 = 2025;
-const CONTROL_DESTINATION_LABEL: i32 = 2026;
-const CONTROL_DESTINATION: i32 = 2027;
-const CONTROL_BEEP: i32 = 2028;
-const CONTROL_COPY_HEADERS: i32 = 2029;
-const CONTROL_TEXT_FORMAT_LABEL: i32 = 2030;
-const CONTROL_TEXT_FORMAT: i32 = 2031;
-const CONTROL_TEXT_HEADERS: i32 = 2032;
-const CONTROL_TEXT_WIDTH_LABEL: i32 = 2033;
-const CONTROL_TEXT_WIDTH: i32 = 2034;
-const CONTROL_SELECT_TOP_LABEL: i32 = 2035;
-const CONTROL_SELECT_TOP: i32 = 2036;
-const CONTROL_EDIT_TOP_LABEL: i32 = 2037;
-const CONTROL_EDIT_TOP: i32 = 2038;
-const CONTROL_BROWSE_PAGE_LABEL: i32 = 2039;
-const CONTROL_BROWSE_PAGE: i32 = 2040;
-const CONTROL_RESET: i32 = 2041;
-const CONTROL_OK: i32 = 2042;
-const CONTROL_CANCEL: i32 = 2043;
+const CONTROL_THEME_LABEL: i32 = 2007;
+const CONTROL_THEME: i32 = 2008;
+const CONTROL_FONT_FOR_LABEL: i32 = 2009;
+const CONTROL_FONT_FOR: i32 = 2010;
+const CONTROL_FONT_NAME_LABEL: i32 = 2011;
+const CONTROL_FONT_NAME: i32 = 2012;
+const CONTROL_FONT_SIZE_LABEL: i32 = 2013;
+const CONTROL_FONT_SIZE: i32 = 2014;
+const CONTROL_SAMPLE_LABEL: i32 = 2015;
+const CONTROL_SAMPLE: i32 = 2016;
+const CONTROL_COLOR_ITEMS_LABEL: i32 = 2017;
+const CONTROL_COLOR_ITEMS: i32 = 2018;
+const CONTROL_ITEM_COLOR_LABEL: i32 = 2019;
+const CONTROL_COLOR_SWATCH: i32 = 2020;
+const CONTROL_COLOR_VALUE: i32 = 2021;
+const CONTROL_CHOOSE_COLOR: i32 = 2022;
+const CONTROL_DEFAULT_COLOR: i32 = 2023;
+const CONTROL_LINE_NUMBERS: i32 = 2024;
+const CONTROL_BRACES: i32 = 2025;
+const CONTROL_TAB_SIZE_LABEL: i32 = 2026;
+const CONTROL_TAB_SIZE: i32 = 2027;
+const CONTROL_SPACES: i32 = 2028;
+const CONTROL_KEEP_TABS: i32 = 2029;
+const CONTROL_RESULT_ROWS_LABEL: i32 = 2030;
+const CONTROL_RESULT_ROWS: i32 = 2031;
+const CONTROL_TIMEOUT_LABEL: i32 = 2032;
+const CONTROL_TIMEOUT: i32 = 2033;
+const CONTROL_TIMEOUT_NOTE: i32 = 2034;
+const CONTROL_DESTINATION_LABEL: i32 = 2035;
+const CONTROL_DESTINATION: i32 = 2036;
+const CONTROL_BEEP: i32 = 2037;
+const CONTROL_COPY_HEADERS: i32 = 2038;
+const CONTROL_TEXT_FORMAT_LABEL: i32 = 2039;
+const CONTROL_TEXT_FORMAT: i32 = 2040;
+const CONTROL_TEXT_HEADERS: i32 = 2041;
+const CONTROL_TEXT_WIDTH_LABEL: i32 = 2042;
+const CONTROL_TEXT_WIDTH: i32 = 2043;
+const CONTROL_SELECT_TOP_LABEL: i32 = 2044;
+const CONTROL_SELECT_TOP: i32 = 2045;
+const CONTROL_EDIT_TOP_LABEL: i32 = 2046;
+const CONTROL_EDIT_TOP: i32 = 2047;
+const CONTROL_BROWSE_PAGE_LABEL: i32 = 2048;
+const CONTROL_BROWSE_PAGE: i32 = 2049;
+const CONTROL_RESET: i32 = 2050;
+const CONTROL_OK: i32 = 2051;
+const CONTROL_CANCEL: i32 = 2052;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct OptionsWindowUi {
@@ -141,6 +168,12 @@ pub struct OptionsWindowUi {
     /// The Label `language_note` on this window: `ui.language_note.` lists what it can do.
     /// ไทย: Label ชื่อ language_note บนหน้าต่างนี้ - พิมพ์ ui.language_note. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub language_note: phai_ui::ctl::Label,
+    /// The Label `theme_label` on this window: `ui.theme_label.` lists what it can do.
+    /// ไทย: Label ชื่อ theme_label บนหน้าต่างนี้ - พิมพ์ ui.theme_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub theme_label: phai_ui::ctl::Label,
+    /// The ComboBox `theme` on this window: `ui.theme.` lists what it can do.
+    /// ไทย: ComboBox ชื่อ theme บนหน้าต่างนี้ - พิมพ์ ui.theme. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub theme: phai_ui::ctl::ComboBox,
     /// The Label `font_for_label` on this window: `ui.font_for_label.` lists what it can do.
     /// ไทย: Label ชื่อ font_for_label บนหน้าต่างนี้ - พิมพ์ ui.font_for_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub font_for_label: phai_ui::ctl::Label,
@@ -165,6 +198,27 @@ pub struct OptionsWindowUi {
     /// The Label `sample` on this window: `ui.sample.` lists what it can do.
     /// ไทย: Label ชื่อ sample บนหน้าต่างนี้ - พิมพ์ ui.sample. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub sample: phai_ui::ctl::Label,
+    /// The Label `color_items_label` on this window: `ui.color_items_label.` lists what it can do.
+    /// ไทย: Label ชื่อ color_items_label บนหน้าต่างนี้ - พิมพ์ ui.color_items_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub color_items_label: phai_ui::ctl::Label,
+    /// The ListBox `color_items` on this window: `ui.color_items.` lists what it can do.
+    /// ไทย: ListBox ชื่อ color_items บนหน้าต่างนี้ - พิมพ์ ui.color_items. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub color_items: phai_ui::ctl::ListBox,
+    /// The Label `item_color_label` on this window: `ui.item_color_label.` lists what it can do.
+    /// ไทย: Label ชื่อ item_color_label บนหน้าต่างนี้ - พิมพ์ ui.item_color_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub item_color_label: phai_ui::ctl::Label,
+    /// The Label `color_swatch` on this window: `ui.color_swatch.` lists what it can do.
+    /// ไทย: Label ชื่อ color_swatch บนหน้าต่างนี้ - พิมพ์ ui.color_swatch. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub color_swatch: phai_ui::ctl::Label,
+    /// The Label `color_value` on this window: `ui.color_value.` lists what it can do.
+    /// ไทย: Label ชื่อ color_value บนหน้าต่างนี้ - พิมพ์ ui.color_value. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub color_value: phai_ui::ctl::Label,
+    /// The Button `choose_color` on this window: `ui.choose_color.` lists what it can do.
+    /// ไทย: Button ชื่อ choose_color บนหน้าต่างนี้ - พิมพ์ ui.choose_color. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub choose_color: phai_ui::ctl::Button,
+    /// The Button `default_color` on this window: `ui.default_color.` lists what it can do.
+    /// ไทย: Button ชื่อ default_color บนหน้าต่างนี้ - พิมพ์ ui.default_color. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub default_color: phai_ui::ctl::Button,
     /// The CheckBox `line_numbers` on this window: `ui.line_numbers.` lists what it can do.
     /// ไทย: CheckBox ชื่อ line_numbers บนหน้าต่างนี้ - พิมพ์ ui.line_numbers. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub line_numbers: phai_ui::ctl::CheckBox,
@@ -260,8 +314,12 @@ pub trait OptionsWindowEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &OptionsWindowUi) {}
     fn page_chosen(&mut self, ui: &OptionsWindowUi) {}
+    fn theme_changed(&mut self, ui: &OptionsWindowUi) {}
     fn font_for_changed(&mut self, ui: &OptionsWindowUi) {}
     fn font_changed(&mut self, ui: &OptionsWindowUi) {}
+    fn color_item_chosen(&mut self, ui: &OptionsWindowUi) {}
+    fn choose_color_clicked(&mut self, ui: &OptionsWindowUi) {}
+    fn default_color_clicked(&mut self, ui: &OptionsWindowUi) {}
     fn reset_clicked(&mut self, ui: &OptionsWindowUi) {}
     fn ok_clicked(&mut self, ui: &OptionsWindowUi) {}
     fn cancel_clicked(&mut self, ui: &OptionsWindowUi) {}
@@ -321,7 +379,7 @@ impl OptionsWindowUi {
     fn make<E: OptionsWindowEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.OptionsWindow", Some(proc_::<E>), None);
         let title = wide(t("Options"));
@@ -398,6 +456,12 @@ impl OptionsWindowUi {
         let language_note = win::label(hwnd, t("Menus and windows change at once; words the program writes as it works change as they are written next."), CONTROL_LANGUAGE_NOTE, font);
         win::set_css(language_note, "muted", "language_note");
         layout.add(language_note, Item { bounds: Rect::new(224, 134, 484, 40), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let theme_label = win::label(hwnd, t("Color theme:"), CONTROL_THEME_LABEL, font);
+        win::set_css(theme_label, "", "theme_label");
+        layout.add(theme_label, Item { bounds: Rect::new(224, 190, 140, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let theme = win::combo_with(hwnd, CONTROL_THEME, font, &[t("Use the Windows setting"), t("Light"), t("Dark")], false);
+        win::set_css(theme, "", "theme");
+        layout.add(theme, Item { bounds: Rect::new(370, 188, 240, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let font_for_label = win::label(hwnd, t("Show settings for:"), CONTROL_FONT_FOR_LABEL, font);
         win::set_css(font_for_label, "", "font_for_label");
         win::show_on_page(font_for_label, false);
@@ -432,6 +496,35 @@ impl OptionsWindowUi {
         phai_ui::props::border(sample, "fixed");
         win::show_on_page(sample, false);
         layout.add(sample, Item { bounds: Rect::new(224, 180, 484, 70), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let color_items_label = win::label(hwnd, t("Display items:"), CONTROL_COLOR_ITEMS_LABEL, font);
+        win::set_css(color_items_label, "", "color_items_label");
+        win::show_on_page(color_items_label, false);
+        layout.add(color_items_label, Item { bounds: Rect::new(224, 266, 200, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let color_items = phai_ui::extra::list_box(hwnd, CONTROL_COLOR_ITEMS, font, &[t("Keyword"), t("Type"), t("String"), t("Number"), t("Comment"), t("Accent")], false, false);
+        win::set_css(color_items, "", "color_items");
+        win::show_on_page(color_items, false);
+        layout.add(color_items, Item { bounds: Rect::new(224, 290, 200, 130), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let item_color_label = win::label(hwnd, t("Item color:"), CONTROL_ITEM_COLOR_LABEL, font);
+        win::set_css(item_color_label, "", "item_color_label");
+        win::show_on_page(item_color_label, false);
+        layout.add(item_color_label, Item { bounds: Rect::new(440, 290, 120, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let color_swatch = win::label(hwnd, t(""), CONTROL_COLOR_SWATCH, font);
+        win::set_css(color_swatch, "", "color_swatch");
+        phai_ui::props::border(color_swatch, "fixed");
+        win::show_on_page(color_swatch, false);
+        layout.add(color_swatch, Item { bounds: Rect::new(440, 316, 60, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let color_value = win::label(hwnd, t(""), CONTROL_COLOR_VALUE, font);
+        win::set_css(color_value, "muted", "color_value");
+        win::show_on_page(color_value, false);
+        layout.add(color_value, Item { bounds: Rect::new(508, 318, 100, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let choose_color = win::button(hwnd, t("Choose..."), CONTROL_CHOOSE_COLOR, font, false);
+        win::set_css(choose_color, "", "choose_color");
+        win::show_on_page(choose_color, false);
+        layout.add(choose_color, Item { bounds: Rect::new(440, 352, 100, 28), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let default_color = win::button(hwnd, t("Default"), CONTROL_DEFAULT_COLOR, font, false);
+        win::set_css(default_color, "", "default_color");
+        win::show_on_page(default_color, false);
+        layout.add(default_color, Item { bounds: Rect::new(548, 352, 100, 28), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let line_numbers = win::checkbox(hwnd, t("Line numbers"), CONTROL_LINE_NUMBERS, font, false);
         win::set_css(line_numbers, "", "line_numbers");
         win::show_on_page(line_numbers, false);
@@ -555,6 +648,8 @@ impl OptionsWindowUi {
             english: phai_ui::ctl::RadioButton(english),
             thai: phai_ui::ctl::RadioButton(thai),
             language_note: phai_ui::ctl::Label(language_note),
+            theme_label: phai_ui::ctl::Label(theme_label),
+            theme: phai_ui::ctl::ComboBox(theme),
             font_for_label: phai_ui::ctl::Label(font_for_label),
             font_for: phai_ui::ctl::ComboBox(font_for),
             font_name_label: phai_ui::ctl::Label(font_name_label),
@@ -563,6 +658,13 @@ impl OptionsWindowUi {
             font_size: phai_ui::ctl::NumericUpDown(font_size),
             sample_label: phai_ui::ctl::Label(sample_label),
             sample: phai_ui::ctl::Label(sample),
+            color_items_label: phai_ui::ctl::Label(color_items_label),
+            color_items: phai_ui::ctl::ListBox(color_items),
+            item_color_label: phai_ui::ctl::Label(item_color_label),
+            color_swatch: phai_ui::ctl::Label(color_swatch),
+            color_value: phai_ui::ctl::Label(color_value),
+            choose_color: phai_ui::ctl::Button(choose_color),
+            default_color: phai_ui::ctl::Button(default_color),
             line_numbers: phai_ui::ctl::CheckBox(line_numbers),
             braces: phai_ui::ctl::CheckBox(braces),
             tab_size_label: phai_ui::ctl::Label(tab_size_label),
@@ -752,11 +854,18 @@ impl OptionsWindowUi {
         win::set_text(self.english, t("English"));
         win::set_text(self.thai, t("Thai"));
         win::set_text(self.language_note, t("Menus and windows change at once; words the program writes as it works change as they are written next."));
+        win::set_text(self.theme_label, t("Color theme:"));
         win::set_text(self.font_for_label, t("Show settings for:"));
         win::set_text(self.font_name_label, t("Font:"));
         win::set_text(self.font_size_label, t("Size:"));
         win::set_text(self.sample_label, t("Sample"));
         win::set_text(self.sample, t("AaBbCcXxYyZz 0123 ภาษาไทย"));
+        win::set_text(self.color_items_label, t("Display items:"));
+        win::set_text(self.item_color_label, t("Item color:"));
+        win::set_text(self.color_swatch, t(""));
+        win::set_text(self.color_value, t(""));
+        win::set_text(self.choose_color, t("Choose..."));
+        win::set_text(self.default_color, t("Default"));
         win::set_text(self.line_numbers, t("Line numbers"));
         win::set_text(self.braces, t("Highlight the matching bracket"));
         win::set_text(self.tab_size_label, t("Tab size:"));
@@ -787,6 +896,8 @@ impl OptionsWindowUi {
             win::show_on_page(self.english, page == 0);
             win::show_on_page(self.thai, page == 0);
             win::show_on_page(self.language_note, page == 0);
+            win::show_on_page(self.theme_label, page == 0);
+            win::show_on_page(self.theme, page == 0);
             win::show_on_page(self.font_for_label, page == 1);
             win::show_on_page(self.font_for, page == 1);
             win::show_on_page(self.font_name_label, page == 1);
@@ -795,6 +906,13 @@ impl OptionsWindowUi {
             win::show_on_page(self.font_size, page == 1);
             win::show_on_page(self.sample_label, page == 1);
             win::show_on_page(self.sample, page == 1);
+            win::show_on_page(self.color_items_label, page == 1);
+            win::show_on_page(self.color_items, page == 1);
+            win::show_on_page(self.item_color_label, page == 1);
+            win::show_on_page(self.color_swatch, page == 1);
+            win::show_on_page(self.color_value, page == 1);
+            win::show_on_page(self.choose_color, page == 1);
+            win::show_on_page(self.default_color, page == 1);
             win::show_on_page(self.line_numbers, page == 2);
             win::show_on_page(self.braces, page == 2);
             win::show_on_page(self.tab_size_label, page == 2);
@@ -839,9 +957,13 @@ extern "system" fn proc_<E: OptionsWindowEvents + 'static>(hwnd: HWND, msg: u32,
                 1 => phai_ui::form::click(ui.ok.hwnd()), // Enter: AcceptButton
                 2 => phai_ui::form::click(ui.cancel.hwnd()), // Escape: CancelButton
                 CONTROL_PAGE_TABS => { ui.show_page(code as usize); }
+                CONTROL_THEME if code == 1 => events.theme_changed(ui), // CBN_SELCHANGE
                 CONTROL_FONT_FOR if code == 1 => events.font_for_changed(ui), // CBN_SELCHANGE
                 CONTROL_FONT_NAME if code == 1 => events.font_changed(ui), // CBN_SELCHANGE
                 CONTROL_FONT_SIZE if code == 0x0300 => events.font_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
+                CONTROL_COLOR_ITEMS if code == phai_ui::extra::LBN_SELCHANGE => events.color_item_chosen(ui),
+                CONTROL_CHOOSE_COLOR if code == 0 => events.choose_color_clicked(ui),
+                CONTROL_DEFAULT_COLOR if code == 0 => events.default_color_clicked(ui),
                 CONTROL_RESET if code == 0 => events.reset_clicked(ui),
                 CONTROL_OK if code == 0 => events.ok_clicked(ui),
                 CONTROL_CANCEL if code == 0 => events.cancel_clicked(ui),

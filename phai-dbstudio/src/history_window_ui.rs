@@ -151,7 +151,7 @@ impl HistoryWindowUi {
     fn make<E: HistoryWindowEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.HistoryWindow", Some(proc_::<E>), None);
         let title = wide(t("Query History"));
@@ -218,8 +218,8 @@ impl HistoryWindowUi {
         phai_ui::props::read_only(entries, true);
         phai_ui::props::allow_add_rows(entries, false);
         phai_ui::props::allow_delete_rows(entries, false);
-        phai_ui::props::alternate_row_color(entries, "#fdf6f6");
-        phai_ui::props::header_back_color(entries, "#fbeeee");
+        phai_ui::props::alternate_row_color(entries, "var(--grid-alt, #fdf6f6)");
+        phai_ui::props::header_back_color(entries, "var(--grid-header, #fbeeee)");
         layout.add(entries, Item { bounds: Rect::new(12, 44, 796, 268), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let preview = { let e = phai_editor::view::create(hwnd, CONTROL_PREVIEW, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(preview, "", "preview");

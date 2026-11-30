@@ -150,7 +150,7 @@ impl QueryWindowUi {
     fn make<E: QueryWindowEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.QueryWindow", Some(proc_::<E>), None);
         let title = wide(t("Query"));
@@ -258,7 +258,7 @@ impl QueryWindowUi {
         layout.add(sets, Item { bounds: Rect::new(4, 226, 220, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let as_text = win::checkbox(hwnd, t("As text"), CONTROL_AS_TEXT, font, false);
         win::set_css(as_text, "", "as_text");
-        layout.add(as_text, Item { bounds: Rect::new(234, 228, 90, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(as_text, Item { bounds: Rect::new(234, 228, 140, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let results = phai_ui::grid::grid(hwnd, CONTROL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(results, "", "results");
         phai_ui::props::read_only(results, true);

@@ -435,6 +435,24 @@ pub static THAI: &[(&str, &str)] = &[
     ("Value for Edit Top <n> Rows command:", "จำนวนแถวของคำสั่ง แก้ไขแถว (<n> แถวแรก):"),
     ("Rows on a page of Browse:", "จำนวนแถวต่อหน้าในแท็บเรียกดู:"),
     ("Reset All", "คืนค่าเริ่มต้นทั้งหมด"),
+    ("Color theme:", "ธีมสี:"),
+    ("Use the Windows setting", "ตามที่ตั้งใน Windows"),
+    ("Light", "สว่าง"),
+    ("Dark", "มืด"),
+    ("Display items:", "รายการที่แสดง:"),
+    ("Keyword", "คีย์เวิร์ด"),
+    ("String", "ข้อความในเครื่องหมายคำพูด"),
+    ("Number", "ตัวเลข"),
+    ("Comment", "คอมเมนต์"),
+    ("Accent", "สีหลักของโปรแกรม"),
+    ("Item color:", "สีของรายการ:"),
+    ("Choose...", "เลือก..."),
+    // Help
+    ("&Help", "&ช่วยเหลือ"),
+    ("About Phai Database Studio", "เกี่ยวกับ Phai Database Studio"),
+    ("Design and look into phai-sql files and MySQL / PostgreSQL servers.", "ออกแบบและดูข้อมูลในไฟล์ phai-sql และเซิร์ฟเวอร์ MySQL / PostgreSQL"),
+    ("Its files are SQLite 3 files, read and written by phai-sql - encrypted as SQLCipher 4 does when they have a password.", "ไฟล์เป็นไฟล์ SQLite 3 ที่ phai-sql อ่านและเขียนเอง และเข้ารหัสแบบ SQLCipher 4 เมื่อตั้งรหัสผ่าน"),
+    ("Made with Phai Studio.", "สร้างด้วย Phai Studio"),
 ];
 
 /// Names, the same in Thai.

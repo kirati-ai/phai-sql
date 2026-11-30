@@ -389,3 +389,16 @@ fn options_are_chosen_taken_and_kept() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Help > About, and Tools > Options' colour theme and colours: dark, a keyword's colour from the
+/// colour box, Thai - taken by the windows open, kept by one opened afterwards and in settings.txt.
+#[test]
+fn the_dark_theme_and_a_colour_are_taken_by_every_window() {
+    let (dir, db) = scratch("theme");
+    run_with(&dir, &db, &["--select", "customer", "--selftest", "theme"], &[("PHAI_COLOR_ANSWERS", "#FF8800")]);
+    let kept = std::fs::read_to_string(dir.join("settings.txt")).unwrap();
+    for line in ["option.theme = 2", "option.color.code-keyword = #ff8800", "option.color.accent = ", "option.thai = true"] {
+        assert!(kept.lines().any(|l| l.trim_end() == line.trim_end()), "{line} not in {kept:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

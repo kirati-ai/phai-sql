@@ -112,7 +112,7 @@ impl DiagramWindowUi {
     fn make<E: DiagramWindowEvents + 'static>(owner: Option<HWND>, events: E) -> HWND {
         win::init();
         if let Ok(sheet) = theme::Theme::parse(include_str!("../theme.css")) {
-            theme::set(sheet);
+            theme::set_from_form(sheet);
         }
         let class = win::register("Phai.DiagramWindow", Some(proc_::<E>), None);
         let title = wide(t("Database Diagram"));
@@ -197,7 +197,7 @@ impl DiagramWindowUi {
         layout.add(status, Item { bounds: Rect::new(0, 0, 0, unscale(controls::status_height(status), dpi)), dock: Dock::Bottom, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let canvas = win::panel(hwnd, CONTROL_CANVAS, false);
         win::set_css(canvas, "", "canvas");
-        let _ = win::set_own_style(canvas, "background: #ffffff");
+        let _ = win::set_own_style(canvas, "background: var(--diagram-back, #ffffff)");
         layout.add(canvas, Item { bounds: Rect::new(0, 34, 1000, 620), dock: Dock::Fill, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         phai_ui::events::hook(canvas, hwnd, 2001, phai_ui::events::bit(phai_ui::events::MOUSE_DOWN) | phai_ui::events::bit(phai_ui::events::MOUSE_MOVE) | phai_ui::events::bit(phai_ui::events::MOUSE_UP) | phai_ui::events::bit(phai_ui::events::MOUSE_WHEEL) | phai_ui::events::bit(phai_ui::events::PAINT), false);
         DiagramWindowUi {

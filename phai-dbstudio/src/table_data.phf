@@ -72,5 +72,5 @@ id = "rows"
 columns = [["Column", 120]]
 bounds = [0, 0, 0, 0]
 dock = "fill"
-alternate_row_color = "#fdf6f6"
+alternate_row_color = "var(--grid-alt, #fdf6f6)"
 on_change = "rows_changed"

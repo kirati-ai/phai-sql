@@ -106,8 +106,17 @@ impl TableData {
 
 impl TableDataEvents for TableData {
     fn loaded(&mut self, ui: &TableDataUi) {
-        // Tools > Options: the grid's font, its copy with the headings.
+        // Tools > Options: the grid's font, its copy with the headings - now and when it changes.
         crate::options::apply_to_results(&[ui.rows], &[]);
+        let inv = ui.invoker();
+        crate::options::on_change(move || {
+            TableDataUi::begin_invoke::<TableData>(inv, |w, ui| {
+                ui.relabel();
+                phai_ui::win::retheme(ui.hwnd);
+                crate::options::apply_to_results(&[ui.rows], &[]);
+                w.say_title(ui);
+            })
+        });
         let headings: Vec<(&str, i32)> = self.b().columns.iter().map(|c| (c.as_str(), 140)).collect();
         ui.rows.set_columns(&headings);
         if self.rowid {

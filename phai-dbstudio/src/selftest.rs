@@ -82,6 +82,7 @@ pub fn start() {
             "diagram" => diagram(),
             "backup" => backup(),
             "options" => options(),
+            "theme" => theme(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -305,6 +306,11 @@ fn field() -> Result<(), String> {
 
 /// The question box (a message box of this program) whose words have `words`, answered Yes or No.
 fn answer(words: &str, yes: bool) -> Result<(), String> {
+    answer_with(words, if yes { wm::IDYES } else { wm::IDNO })
+}
+
+/// A message box saying `words` answered with the button `id` (IDCANCEL for one with OK alone).
+fn answer_with(words: &str, id: wm::MESSAGEBOX_RESULT) -> Result<(), String> {
     fn boxes() -> Vec<HWND> {
         unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
             let all = unsafe { &mut *(l.0 as *mut Vec<HWND>) };
@@ -339,7 +345,6 @@ fn answer(words: &str, yes: bool) -> Result<(), String> {
         text
     }
     let b = wait_until(&format!("a question saying \"{words}\""), || boxes().into_iter().find(|h| words_of(*h).contains(words)))?;
-    let id = if yes { wm::IDYES } else { wm::IDNO };
     unsafe { wm::PostMessageW(Some(b), wm::WM_COMMAND, WPARAM(id.0 as usize), LPARAM(0)) }.map_err(|e| e.to_string())?;
     wait_until("the question to close", || (!unsafe { wm::IsWindow(Some(b)) }.as_bool()).then_some(()))
 }
@@ -653,8 +658,8 @@ fn sql_tab() -> Result<(), String> {
     phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).select_tab(2);
     wait_text(w, "sql_title", "table customer:")?;
     wait_text(w, "sql", "SELECT * FROM \"customer\" WHERE 1")?;
-    // PHAI_SHOT=<png>: the SQL tab as it looks here kept, to be looked at.
-    if let Ok(p) = std::env::var("PHAI_SHOT") {
+    // PHAI_SELFTEST_SHOT=<png> (not PHAI_SHOT: phai-ui photographs a window with that and ends): the SQL tab as it looks here kept, to be looked at.
+    if let Ok(p) = std::env::var("PHAI_SELFTEST_SHOT") {
         phai_ui::shot::save(w, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
     }
     let list = ctl(w, "sql_fields")?;
@@ -1298,6 +1303,82 @@ fn options() -> Result<(), String> {
     gone("ตัวเลือก")?;
     if win::menu_command(w, "เลือก 7 แถวแรก").is_none() {
         return Err("Cancel changed the settings".into());
+    }
+    Ok(())
+}
+
+/// A choice in a list box, as a person makes it: chosen, and its window told (LBN_SELCHANGE).
+fn pick(form: HWND, id: &str, i: usize) -> Result<(), String> {
+    let h = ctl(form, id)?;
+    phai_ui::ctl::ListBox(h).set_selected_index(Some(i));
+    let cid = unsafe { wm::GetDlgCtrlID(h) } as usize;
+    let parent = unsafe { wm::GetParent(h) }.map_err(|e| e.to_string())?;
+    unsafe { wm::SendMessageW(parent, wm::WM_COMMAND, Some(WPARAM(cid | (1 << 16))), Some(LPARAM(h.0 as isize))) };
+    Ok(())
+}
+
+/// How many shown windows of this program have `words` in their titles.
+fn windows_titled(words: &str) -> usize {
+    struct Count<'a>(&'a str, usize);
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let c = unsafe { &mut *(l.0 as *mut Count) };
+        let mut pid = 0u32;
+        unsafe {
+            wm::GetWindowThreadProcessId(h, Some(&mut pid));
+        }
+        if pid == std::process::id() && unsafe { wm::IsWindowVisible(h) }.as_bool() && win::text_of(h).contains(c.0) {
+            c.1 += 1;
+        }
+        true.into()
+    }
+    let mut c = Count(words, 0);
+    unsafe {
+        let _ = wm::EnumWindows(Some(each), LPARAM(&mut c as *mut Count as isize));
+    }
+    c.1
+}
+
+/// Help > About says the program and its version; then Tools > Options with a Query window open:
+/// the dark theme and a keyword colour (PHAI_COLOR_ANSWERS) chosen, the language Thai. The program
+/// draws in them at once, the open Query window's menus are in Thai at once, and a window opened
+/// afterwards keeps the dark theme (its form's light sheet is not put back).
+fn theme() -> Result<(), String> {
+    let w = main_window()?;
+    menu(w, "About Phai Database Studio")?;
+    // A box with OK alone: its button is IDCANCEL (so Esc closes it too).
+    answer_with(&format!("Phai Database Studio {}", env!("CARGO_PKG_VERSION")), wm::IDCANCEL)?;
+    menu(w, "New Query")?;
+    let q = window("Query")?;
+    menu(w, "Options...")?;
+    let o = window("Options")?;
+    choose(o, "theme", 2)?;
+    let tree = ctl(o, "pages")?;
+    let page = tree_nodes(tree).into_iter().find(|(_, s)| s == "Fonts and Colors").map(|(n, _)| n).ok_or("no Fonts and Colors page")?;
+    phai_ui::ctl::TreeView(tree).select(page);
+    pick(o, "color_items", 0)?;
+    // The dark theme's own keyword colour first, then the one chosen.
+    wait_text(o, "color_value", "#569cd6")?;
+    click(o, "choose_color")?;
+    wait_text(o, "color_value", "#ff8800")?;
+    phai_ui::ctl::RadioButton(ctl(o, "english")?).set_checked(false);
+    phai_ui::ctl::RadioButton(ctl(o, "thai")?).set_checked(true);
+    click(o, "ok")?;
+    gone("Options")?;
+    let keyword = || phai_ui::theme::current().var_color("--code-keyword").map(|c| c.hex());
+    wait_until("the dark theme with the keyword's colour", || (phai_ui::theme::current().is_dark() && keyword().as_deref() == Some("#ff8800")).then_some(()))?;
+    wait_until("the open Query window's menus in Thai", || win::menu_command(q, "รัน"))?;
+    menu(w, "Query ใหม่")?;
+    wait_until("a second Query window", || (windows_titled("Query") >= 2).then_some(()))?;
+    if !phai_ui::theme::current().is_dark() {
+        return Err("a window opened afterwards put the light theme back".into());
+    }
+    // PHAI_SELFTEST_SHOT=<png> (not PHAI_SHOT: phai-ui photographs a window with that and ends): the main window kept as a picture, the first Query window beside it
+    // (<png>.query.png).
+    if let Ok(p) = std::env::var("PHAI_SELFTEST_SHOT") {
+        phai_ui::win::retheme(w);
+        std::thread::sleep(Duration::from_millis(300));
+        phai_ui::shot::save(w, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+        phai_ui::shot::save(q, std::path::Path::new(&format!("{p}.query.png"))).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

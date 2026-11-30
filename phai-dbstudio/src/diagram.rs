@@ -27,13 +27,39 @@ pub const MARGIN: i32 = 24;
 /// A layer higher than this goes on in another column.
 const TALLEST: i32 = 1400;
 
-/// Colours, the program's (theme.css).
-const LINE: &str = "#b4445a";
-const EDGE: &str = "#d9a0a6";
-const CHOSEN: &str = "#d42a3c";
-const HEAD_BACK: &str = "#fbeeee";
-const NAME: &str = "#4a1c22";
-const TYPE: &str = "#8a7474";
+/// The diagram's colours, from the theme's `--diagram-*` (theme.css, theme-dark.css; the light
+/// ones when a theme has none).
+pub struct Palette {
+    pub back: String,
+    pub box_: String,
+    pub shadow: String,
+    pub head: String,
+    pub edge: String,
+    pub line: String,
+    pub name: String,
+    pub ty: String,
+    pub key: String,
+    pub chosen: String,
+}
+
+impl Palette {
+    pub fn now() -> Palette {
+        let th = phai_ui::theme::current();
+        let c = |name: &str, light: &str| th.var_color(name).map(|c| c.hex()).unwrap_or_else(|| light.to_string());
+        Palette {
+            back: c("--diagram-back", "#ffffff"),
+            box_: c("--diagram-box", "#ffffff"),
+            shadow: c("--diagram-shadow", "#ecdfe0"),
+            head: c("--diagram-head", "#fbeeee"),
+            edge: c("--diagram-edge", "#d9a0a6"),
+            line: c("--diagram-line", "#b4445a"),
+            name: c("--diagram-name", "#4a1c22"),
+            ty: c("--diagram-type", "#8a7474"),
+            key: c("--diagram-key", "#e08a00"),
+            chosen: c("--accent", "#d42a3c"),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Col {
@@ -239,19 +265,21 @@ impl Diagram {
     /// The diagram drawn, `dx, dy` added to every place (the view scrolled), box `chosen` edged
     /// in the program's red.
     pub fn draw(&self, e: &PaintEventArgs, dx: i32, dy: i32, chosen: Option<usize>) {
+        let p = Palette::now();
+        let (line, edge, name, ty) = (p.line.as_str(), p.edge.as_str(), p.name.as_str(), p.ty.as_str());
         for k in &self.links {
             let p: Vec<(i32, i32)> = self.route(k).into_iter().map(|(x, y)| (x + dx, y + dy)).collect();
             for w in p.windows(2) {
-                e.draw_line(w[0].0, w[0].1, w[1].0, w[1].1, LINE);
+                e.draw_line(w[0].0, w[0].1, w[1].0, w[1].1, line);
             }
             // Many at the referring end: a crow's foot; one at the other: a bar across.
             let ((x0, y0), (x1, _)) = (p[0], p[1]);
             let s = if x1 >= x0 { 1 } else { -1 };
-            e.draw_line(x0, y0 - 5, x0 + 9 * s, y0, LINE);
-            e.draw_line(x0, y0 + 5, x0 + 9 * s, y0, LINE);
+            e.draw_line(x0, y0 - 5, x0 + 9 * s, y0, line);
+            e.draw_line(x0, y0 + 5, x0 + 9 * s, y0, line);
             let ((xn, yn), (xm, _)) = (p[p.len() - 1], p[p.len() - 2]);
             let s = if xm >= xn { 1 } else { -1 };
-            e.draw_line(xn + 7 * s, yn - 5, xn + 7 * s, yn + 6, LINE);
+            e.draw_line(xn + 7 * s, yn - 5, xn + 7 * s, yn + 6, line);
         }
         for &i in &self.order {
             let t = &self.tables[i];
@@ -259,28 +287,28 @@ impl Diagram {
             if x > e.width || y > e.height || x + t.w < 0 || y + t.h < 0 {
                 continue;
             }
-            e.fill_rect(x + 3, y + 3, t.w, t.h, "#ecdfe0");
-            e.fill_rect(x, y, t.w, t.h, "#ffffff");
-            e.fill_rect(x, y, t.w, HEAD, HEAD_BACK);
-            e.fill_rect(x, y + HEAD - 1, t.w, 1, EDGE);
-            e.draw_text_bold(&t.name, x + PAD, y + (HEAD - e.text_size_bold(&t.name).1) / 2, NAME);
+            e.fill_rect(x + 3, y + 3, t.w, t.h, &p.shadow);
+            e.fill_rect(x, y, t.w, t.h, &p.box_);
+            e.fill_rect(x, y, t.w, HEAD, &p.head);
+            e.fill_rect(x, y + HEAD - 1, t.w, 1, edge);
+            e.draw_text_bold(&t.name, x + PAD, y + (HEAD - e.text_size_bold(&t.name).1) / 2, name);
             for (r, c) in t.cols.iter().enumerate() {
                 let ry = y + HEAD + r as i32 * ROW;
                 let th = e.text_size(&c.name).1;
                 if c.pk {
-                    e.draw_glyph(glyph::KEY, x + PAD, ry + (ROW - ICON) / 2, ICON, "#e08a00");
+                    e.draw_glyph(glyph::KEY, x + PAD, ry + (ROW - ICON) / 2, ICON, &p.key);
                 } else if c.fk {
-                    e.draw_glyph(glyph::LINK, x + PAD, ry + (ROW - ICON) / 2, ICON, LINE);
+                    e.draw_glyph(glyph::LINK, x + PAD, ry + (ROW - ICON) / 2, ICON, line);
                 }
-                e.draw_text(&c.name, x + PAD + ICON + 6, ry + (ROW - th) / 2, NAME);
+                e.draw_text(&c.name, x + PAD + ICON + 6, ry + (ROW - th) / 2, name);
                 let tw = e.text_size(&c.ty).0;
-                e.draw_text(&c.ty, x + t.w - PAD - tw, ry + (ROW - th) / 2, TYPE);
+                e.draw_text(&c.ty, x + t.w - PAD - tw, ry + (ROW - th) / 2, ty);
             }
             if chosen == Some(i) {
-                e.draw_rect(x, y, t.w, t.h, CHOSEN);
-                e.draw_rect(x + 1, y + 1, t.w - 2, t.h - 2, CHOSEN);
+                e.draw_rect(x, y, t.w, t.h, &p.chosen);
+                e.draw_rect(x + 1, y + 1, t.w - 2, t.h - 2, &p.chosen);
             } else {
-                e.draw_rect(x, y, t.w, t.h, EDGE);
+                e.draw_rect(x, y, t.w, t.h, edge);
             }
         }
     }

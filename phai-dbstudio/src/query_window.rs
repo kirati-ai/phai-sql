@@ -78,6 +78,17 @@ impl QueryWindow {
     }
 }
 
+impl QueryWindow {
+    /// Tools > Options changed: its words in the language now, the results' fonts, its title.
+    fn options_changed(&mut self, ui: &QueryWindowUi) {
+        ui.relabel();
+        phai_ui::win::retheme(ui.hwnd);
+        crate::options::apply_to_results(&[ui.results], &[ui.text, ui.messages]);
+        self.say_title(ui);
+        ui.status.set_part_text(1, &self.place());
+    }
+}
+
 impl QueryWindowEvents for QueryWindow {
     fn loaded(&mut self, ui: &QueryWindowUi) {
         ui.sql.set_text(&self.initial.replace("\r\n", "\n").replace('\n', "\r\n"));
@@ -89,6 +100,9 @@ impl QueryWindowEvents for QueryWindow {
         crate::options::apply_to_results(&[ui.results], &[ui.text, ui.messages]);
         ui.as_text.set_checked(crate::options::get().to_text);
         self.area(ui).mode();
+        // Options changed while it is open: taken at once.
+        let inv = ui.invoker();
+        crate::options::on_change(move || QueryWindowUi::begin_invoke::<QueryWindow>(inv, |w, ui| w.options_changed(ui)));
     }
 
     /// The SQL run, waiting with a Cancel; its result shown.

@@ -1,6 +1,6 @@
 [package]
 name = "phai-dbstudio"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 
 # Made with Phai Studio (New Project), and every window designed in it: the .phf files in src/ are

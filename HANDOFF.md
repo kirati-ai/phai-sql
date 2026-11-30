@@ -4384,11 +4384,11 @@ Phai Studio gained for it (a8a679f): tabs `tab_strip = false`, `ui.set_item_text
 SQL box's font follows at once); colours (SSMS's Fonts and Colors also sets them) and a dark theme;
 SSMS's batch separator, script options and designer options (nothing here acts on them yet).
 
-**Found**: phai-ui's `shot::save` on a modal dialog in quiet mode ends the program (exit 0) right
-after the picture. A scenario that took one never reached its end, and its test still passed,
-because the window tests only checked the exit code. Now every scenario says
-"selftest <name>: done" at its end and tests/windows.rs requires it; all 24 scenarios do. The
-shot bug itself is noted in Phai Studio's HANDOFF, not fixed.
+**Found**: the window tests checked only the program's exit code, so a program that ended before
+its scenario finished still passed. Every scenario now prints "selftest <name>: done" at its end,
+and tests/windows.rs requires it; all 24 scenarios do. (I first blamed phai-ui's shot::save for
+the early exit. That was wrong, and it is corrected in the next section: the scenario's picture
+used PHAI_SHOT, a variable phai-ui already uses.)
 
 **Tests**: options::tests::kept_and_read_back; results::tests::results_as_text_as_options_say;
 window test options_are_chosen_taken_and_kept (a page found by the tree; Thai, results to comma
@@ -4396,3 +4396,57 @@ text, 2 rows kept, Select Top 7, the grid in Consolas: the Thai menus, "เล�
 font, the query's text with 2 rows of 3, settings.txt; Options again shows them, Reset All then
 Cancel changes nothing); phai-data a_tables_first_rows_as_many_as_asked. dbstudio: 36 unit and 24
 window tests, clippy clean; phai-ui 84, phai-form 57, phai-editor 54, phai-data 27.
+
+## 2026-11-30, night: Phai Database Studio 1.0.0 - a dark theme, colours, Help > About; open windows take Options at once
+
+The owner asked for colours and a dark theme, version 1.0.0, and a Help menu with an About like
+PhaiDesk's. Open Query windows should take new settings at once, not when they are next opened.
+
+**Dark theme** (theme-dark.css beside theme.css): Phai's dark sheet with the program's red lifted
+for a dark grey; the pane strips, paging buttons, tree and grids follow. Environment > General >
+Color theme: Use the Windows setting (AppsUseLightTheme), Light, Dark. The choice holds for every
+window, including one opened later, because Phai Studio gained `theme::set_program` (c3db6cd). A
+form's own sheet and the debug-build theme watcher no longer replace it.
+
+**Colours** (Fonts and Colors > Display items): Keyword, Type, String, Number, Comment (the SQL
+boxes, `--code-*`) and Accent (the program's red; its hover and pressed shades follow). Choose...
+opens Windows' colour box; Default returns to the theme's own colour. The swatch shows the colour
+the chosen theme would use. Colours are kept as `option.color.<name>`. The program's sheet is
+light or dark, plus `:root { ... }` with the chosen colours.
+
+**Colours in the forms follow the theme**: the forms' fixed colours are now theme variables
+(`var(--grid-header, #fbeeee)`, `--grid-alt`, `--pane-back`, `--pane-line`, `--diagram-back`).
+Phai Studio gained `var(--name)` for form colours, read again when the theme changes. The database
+diagram takes its colours from `--diagram-*` too, in both themes.
+
+**Open windows take Options at once**: `options::on_change` holds a callback for each open Query,
+Edit Rows and Diagram window. It sends each one its own work (begin_invoke): words in the new
+language (relabel), the theme, the results' fonts, its title. A callback is dropped once its
+window is gone. The main window relabels when the language, theme or colours change.
+
+**Version 1.0.0** (Cargo.toml). **Help > About Phai Database Studio**: a Windows message box, as
+PhaiDesk's. It gives the name and version (from CARGO_PKG_VERSION), what the program is, its files
+(SQLite 3, SQLCipher 4 when encrypted), Monrak Net, https://phai-sql.monrak.net, © 2026 Monrak Net,
+and "Made with Phai Studio.". Everything is in Thai too.
+
+**Also**: the As text boxes are wider (the Thai words were cut off). The scenarios' pictures now use
+PHAI_SELFTEST_SHOT: PHAI_SHOT is phai-ui's own variable, which photographs the first window after
+800 ms and ends the program. That was the "shot::save ends the program" I wrongly reported before.
+
+**Not done**: in the dark theme the grids' lines stay light, because Windows draws a ListView's
+grid lines in a colour that can't be changed. Two kinds of words don't change language until they
+are next written, both made when the window was: a grid's column headings set from the form, and
+the paging bar's "Rows per page".
+
+**Tests**: options::tests::the_theme_with_the_colours_chosen. Window test
+the_dark_theme_and_a_colour_are_taken_by_every_window covers:
+- Help > About shows "Phai Database Studio 1.0.0".
+- With a Query window open, Options sets Dark, the keyword colour #ff8800 (from the colour box,
+  PHAI_COLOR_ANSWERS) and Thai.
+- The program's theme is then dark with that colour, and the open Query window's menu is in Thai
+  ("รัน").
+- A second Query window opened afterwards keeps the dark theme.
+- settings.txt keeps all of it.
+
+Pictures of the dark main window and Query window were checked. dbstudio: 37 unit and 25 window
+tests pass, and clippy is clean. Phai Studio's library tests pass.
