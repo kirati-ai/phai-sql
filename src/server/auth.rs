@@ -462,7 +462,9 @@ mod tests {
         assert_eq!(fast(&dir, "u", &kept, &s, &client("ลับมาก", &s)), None);
         assert!(full(&dir, "u", &kept, "ลับมาก"));
         assert_eq!(fast(&dir, "u", &kept, &s, &client("ลับมาก", &s)), Some(true));
-        assert_eq!(fast(&dir, "u", &kept, &s, &client("ผิด", &s)), Some(false));
+        // A wrong answer goes on to the full authentication, as an unknown user's does: how a login
+        // fails doesn't tell whether the user exists or has logged in since the start.
+        assert_eq!(fast(&dir, "u", &kept, &s, &client("ผิด", &s)), None);
         // A new password: the cached verifier is stale.
         set_password(&dir, "u", "ใหม่").unwrap();
         let (kept2, _) = lookup(&dir, "u").unwrap().unwrap();
@@ -482,7 +484,7 @@ mod tests {
         let (kept, _) = lookup(&dir, "old").unwrap().unwrap();
         let s = scramble().unwrap();
         assert_eq!(fast(&dir, "old", &kept, &s, &client("pw-เดิม", &s)), None);
-        assert_eq!(fast(&dir, "old", &kept, &s, &client("no", &s)), Some(false));
+        assert_eq!(fast(&dir, "old", &kept, &s, &client("no", &s)), None);
         assert!(full(&dir, "old", &kept, "pw-เดิม"));
         let (now, _) = lookup(&dir, "old").unwrap().unwrap();
         assert!(now.starts_with(b"$argon2id$"));
