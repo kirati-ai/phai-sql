@@ -286,6 +286,13 @@ impl Storage for FileStorage {
             return Ok(());
         }
         crate::testing::before_other()?;
+        // Linux: fdatasync, as SQLite's unixSync calls it (os_unix.c full_fsync; an fsync only in a
+        // build without HAVE_FDATASYNC). It flushes the data and the size, all that is needed to
+        // read the file back; it leaves out the timestamps, which on ext4 cost a journal commit of
+        // their own at every commit into a WAL already of its size (measured: 10 ms against 4.6).
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        return self.file.sync_data();
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         self.file.sync_all()
     }
 

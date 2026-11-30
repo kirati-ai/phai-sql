@@ -28,9 +28,13 @@ const COM_RESET_CONNECTION: u8 = 0x1f;
 
 type C = Conn<Stream>;
 
-/// The connection: plain TCP, or inside TLS after the client's SSLRequest.
+/// The connection: plain TCP, inside TLS after the client's SSLRequest, or a unix socket.
 pub(crate) enum Stream {
     Plain(TcpStream),
+    /// A unix socket (`--socket`): only programs on this computer reach it, so it counts as a
+    /// secure transport, as MySQL counts its own.
+    #[cfg(unix)]
+    Unix(std::os::unix::net::UnixStream),
     #[cfg(windows)]
     Tls(Box<super::tls::TlsStream<TcpStream>>),
     /// Only while the one becomes the other.
@@ -38,13 +42,38 @@ pub(crate) enum Stream {
 }
 
 impl Stream {
-    fn tcp(&self) -> io::Result<&TcpStream> {
+    fn set_read_timeout(&self, d: std::time::Duration) -> io::Result<()> {
         match self {
-            Stream::Plain(s) => Ok(s),
+            Stream::Plain(s) => s.set_read_timeout(Some(d)),
+            #[cfg(unix)]
+            Stream::Unix(s) => s.set_read_timeout(Some(d)),
             #[cfg(windows)]
-            Stream::Tls(t) => Ok(t.get_ref()),
+            Stream::Tls(t) => t.get_ref().set_read_timeout(Some(d)),
             Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
         }
+    }
+
+    /// Before the first packet: no waiting to fill a TCP segment, and the time allowed to log in
+    /// and to take what is written.
+    fn prepare(&self, login: std::time::Duration) -> io::Result<()> {
+        let write = Some(std::time::Duration::from_secs(60));
+        match self {
+            Stream::Plain(s) => {
+                s.set_nodelay(true)?;
+                s.set_write_timeout(write)?;
+            }
+            #[cfg(unix)]
+            Stream::Unix(s) => s.set_write_timeout(write)?,
+            _ => {}
+        }
+        self.set_read_timeout(login)
+    }
+
+    fn is_socket(&self) -> bool {
+        #[cfg(unix)]
+        return matches!(self, Stream::Unix(_));
+        #[cfg(not(unix))]
+        false
     }
 }
 
@@ -52,6 +81,8 @@ impl io::Read for Stream {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         match self {
             Stream::Plain(s) => s.read(b),
+            #[cfg(unix)]
+            Stream::Unix(s) => s.read(b),
             #[cfg(windows)]
             Stream::Tls(t) => t.read(b),
             Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
@@ -63,6 +94,8 @@ impl io::Write for Stream {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         match self {
             Stream::Plain(s) => s.write(b),
+            #[cfg(unix)]
+            Stream::Unix(s) => s.write(b),
             #[cfg(windows)]
             Stream::Tls(t) => t.write(b),
             Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
@@ -72,6 +105,8 @@ impl io::Write for Stream {
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Stream::Plain(s) => s.flush(),
+            #[cfg(unix)]
+            Stream::Unix(s) => s.flush(),
             #[cfg(windows)]
             Stream::Tls(t) => t.flush(),
             Stream::Gone => Ok(()),
@@ -197,6 +232,10 @@ struct Session<'a> {
     open: Option<super::stats::OpenFile>,
     /// How deep `one` is (it calls itself for `db`.`table` with no database selected).
     depth: u32,
+    /// Where the columns of a SELECT on `db` come from (`with_origins`), kept by its text with
+    /// the schema cookie they were worked out under, as the engine keeps its plans: a statement
+    /// run again and again (a prepared one) doesn't read the schema for them each time.
+    origins: std::cell::RefCell<HashMap<String, (u32, Option<Vec<Option<origin::Origin>>>)>>,
 }
 
 /// How many files the operating system lets this process open: Windows' limit on a process's
@@ -228,14 +267,16 @@ fn loggable(sql: &str) -> String {
 /// slow query log).
 const LONG_QUERY_TIME: f64 = 10.0;
 
-pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> {
+pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
     // Where the client is: a user made for this computer only ('u'@'localhost') may not log in
-    // from another.
-    let peer = stream.peer_addr().ok().map(|a| a.ip());
-    stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(cfg.login_timeout))?;
-    stream.set_write_timeout(Some(std::time::Duration::from_secs(60)))?;
-    let mut c = Conn::new(Stream::Plain(stream));
+    // from another. A unix socket has no address: it is this computer.
+    let peer = match &stream {
+        Stream::Plain(s) => s.peer_addr().ok().map(|a| a.ip()),
+        _ => None,
+    };
+    stream.prepare(cfg.login_timeout)?;
+    let socket = stream.is_socket();
+    let mut c = Conn::new(stream);
     let scramble = auth::scramble().map_err(|e| io::Error::other(e.to_string()))?;
     let offered = if tls_offered(cfg) { SERVER_CAPS | CLIENT_SSL } else { SERVER_CAPS };
     c.write(&handshake(id, &scramble, offered))?;
@@ -304,7 +345,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
             kept.is_some()
         }
         Some(false) => false,
-        None => full_auth(&mut c, cfg, &user, k, &scramble, tls.is_some())? && kept.is_some(),
+        None => full_auth(&mut c, cfg, &user, k, &scramble, tls.is_some(), socket)? && kept.is_some(),
     };
     let role = kept.map_or(auth::UserRole::Guest, |(_, r)| r);
     // From another computer, as a user who may connect only from this one: no such account for
@@ -319,7 +360,7 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
-    let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0 };
+    let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -329,7 +370,8 @@ pub(super) fn serve(stream: TcpStream, cfg: &Config, id: u32) -> io::Result<()> 
     c.write(&ok_packet(0, 0, s.status(false), 0, false))?;
     c.flush()?;
     c.max = MAX_PACKET;
-    c.io.tcp()?.set_read_timeout(Some(cfg.idle_timeout))?;
+    c.read_ahead();
+    c.io.set_read_timeout(cfg.idle_timeout)?;
     loop {
         let p = match c.read() {
             Ok(p) => p,
@@ -431,11 +473,14 @@ fn io_err(e: io::Error) -> MyErr {
 /// a NUL after it); outside TLS encrypted with the server's RSA key, which the client asks for
 /// with the byte 2 unless it has it already. A password sent plain outside TLS can't be decrypted
 /// and is refused.
-fn full_auth(c: &mut C, cfg: &Config, user: &str, kept: &[u8], scramble: &[u8; 20], tls: bool) -> io::Result<bool> {
+fn full_auth(c: &mut C, cfg: &Config, user: &str, kept: &[u8], scramble: &[u8; 20], tls: bool, socket: bool) -> io::Result<bool> {
     c.write(&[0x01, 0x04])?;
     c.flush()?;
     let mut p = c.read()?;
-    let password = if tls {
+    // Over a unix socket MySQL's clients send the password as they do inside TLS (the transport
+    // is secure: it never leaves this computer); one that asks for the public key instead (a
+    // single 0x02) gets it.
+    let password = if tls || (socket && p != [0x02]) {
         if p.last() == Some(&0) {
             p.pop();
         }
@@ -626,6 +671,7 @@ impl Session<'_> {
     fn use_db(&mut self, name: &str) -> R<()> {
         if name.eq_ignore_ascii_case("information_schema") {
             self.db = None;
+            self.origins.borrow_mut().clear();
             self.open = None;
             self.db_name = Some("information_schema".into());
             return Ok(());
@@ -636,6 +682,7 @@ impl Session<'_> {
                 return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}'@'localhost' to database 'mysql'", self.user)));
             }
             self.db = None;
+            self.origins.borrow_mut().clear();
             self.open = None;
             self.db_name = Some("mysql".into());
             return Ok(());
@@ -668,6 +715,7 @@ impl Session<'_> {
             }
         }
         self.db = Some(db);
+        self.origins.borrow_mut().clear();
         self.open = Some(super::stats::OpenFile::new());
         self.db_name = Some(name.to_string());
         Ok(())
@@ -704,7 +752,24 @@ impl Session<'_> {
     /// The columns' tables, own names and key flags, where they come straight from a table
     /// (origin.rs).
     fn with_origins(&self, db: &Database, sql: &str, mut defs: Vec<ColDef>) -> Vec<ColDef> {
-        if let Some(o) = origin::origins(db, sql, defs.len()) {
+        // Only for the database in use (the one in memory and information_schema's come and go),
+        // and only while the schema is the one they were worked out under. The cookie is read
+        // where the statement's own read is open, so it is the file's.
+        let kept = self.db.as_ref().is_some_and(|d| std::ptr::eq(d, db));
+        let cookie = db.schema_cookie();
+        let known = if kept { self.origins.borrow().get(sql).filter(|(c, o)| *c == cookie && o.as_ref().is_none_or(|o| o.len() == defs.len())).map(|(_, o)| o.clone()) } else { None };
+        let found = known.unwrap_or_else(|| {
+            let o = origin::origins(db, sql, defs.len());
+            if kept {
+                let mut m = self.origins.borrow_mut();
+                if m.len() >= 256 {
+                    m.clear();
+                }
+                m.insert(sql.to_string(), (cookie, o.clone()));
+            }
+            o
+        });
+        if let Some(o) = found {
             for (d, o) in defs.iter_mut().zip(o) {
                 if let Some(o) = o {
                     d.table = o.table;
@@ -803,6 +868,7 @@ impl Session<'_> {
                 self.use_db(&n)?;
                 let r = self.one(c, st, more, binary);
                 self.db = None;
+                self.origins.borrow_mut().clear();
                 self.open = None;
                 self.db_name = None;
                 return r;
@@ -890,7 +956,9 @@ impl Session<'_> {
         let first = sqls[0].split_whitespace().next().unwrap_or("").to_ascii_uppercase();
         // A SELECT that reads no table (SELECT DATABASE(), SELECT 1): worked out in memory, so
         // it never waits on the file's locks.
-        let tableless = first == "SELECT" && sqls.len() == 1 && matches!(crate::sql::parser::parse(&sqls[0]), Ok(crate::sql::ast::Stmt::Select(ref s)) if s.rest.is_empty() && s.with.is_empty() && matches!(&s.first, crate::sql::ast::Core::Select { from: None, .. }) && !sqls[0].to_ascii_uppercase()[6..].contains("SELECT"));
+        // Parsed once here, for this and for ONLY_FULL_GROUP_BY's check below.
+        let parsed = if matches!(first.as_str(), "SELECT" | "WITH") && sqls.len() == 1 { crate::sql::parser::parse(&sqls[0]).ok() } else { None };
+        let tableless = first == "SELECT" && matches!(parsed, Some(crate::sql::ast::Stmt::Select(ref s)) if s.rest.is_empty() && s.with.is_empty() && matches!(&s.first, crate::sql::ast::Core::Select { from: None, .. }) && !sqls[0].to_ascii_uppercase()[6..].contains("SELECT"));
         if (self.db.is_none() || tableless) && first == "SELECT" && self.scratch.is_none() {
             self.scratch = Some(Database::in_memory().map_err(|e| mysql_error(&e, None))?);
         }
@@ -920,8 +988,8 @@ impl Session<'_> {
         let rows = matches!(first.as_str(), "SELECT" | "WITH" | "VALUES" | "PRAGMA" | "EXPLAIN") || sqls[0].to_ascii_uppercase().contains("RETURNING");
         if sqls.len() == 1 && rows {
             if matches!(first.as_str(), "SELECT" | "WITH") && self.full_group_by() {
-                if let Ok(crate::sql::ast::Stmt::Select(sel)) = crate::sql::parser::parse(&sqls[0]) {
-                    if let Some((code, msg)) = groupby::check(db, dbname.as_deref().unwrap_or(""), &sel) {
+                if let Some(crate::sql::ast::Stmt::Select(sel)) = &parsed {
+                    if let Some((code, msg)) = groupby::check(db, dbname.as_deref().unwrap_or(""), sel) {
                         return Err(MyErr::new(code, "42000", msg));
                     }
                 }
@@ -950,8 +1018,9 @@ impl Session<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn rows(&self, c: &mut C, db: &Database, sql: &str, params: &[Value], more: bool, binary: bool, dbname: Option<&str>) -> R<()> {
-        let described = db.describe(sql).map_err(|e| mysql_error(&e, dbname))?;
-        let Some(cols) = described else {
+        let described = db.describe_reading(sql).map_err(|e| mysql_error(&e, dbname))?;
+        // A SELECT runs inside the read its columns were described under.
+        let Some((cols, _read)) = described else {
             // Not a SELECT (PRAGMA, RETURNING): all its rows, then sent.
             let r = db.query(sql, params).map_err(|e| mysql_error(&e, dbname))?;
             let cols: Vec<(String, Option<Affinity>)> = r.columns.iter().map(|n| (n.clone(), None)).collect();

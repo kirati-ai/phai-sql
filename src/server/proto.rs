@@ -79,11 +79,48 @@ pub(crate) struct Conn<S: Read + Write> {
     pub(crate) seq: u8,
     out: Vec<u8>,
     pub(crate) max: usize,
+    /// What was read ahead of the packet being taken (`read_ahead`): `ahead[at..end]`.
+    ahead: Vec<u8>,
+    at: usize,
+    end: usize,
 }
 
 impl<S: Read + Write> Conn<S> {
     pub(crate) fn new(io: S) -> Conn<S> {
-        Conn { io, seq: 0, out: Vec::with_capacity(1 << 16), max: MAX_LOGIN_PACKET }
+        Conn { io, seq: 0, out: Vec::with_capacity(1 << 16), max: MAX_LOGIN_PACKET, ahead: Vec::new(), at: 0, end: 0 }
+    }
+
+    /// From here on a packet's header and its payload come in one read of the connection, not
+    /// two (a command is a small packet, and each read is a call into the system). Only once
+    /// logged in: before that the connection may still become TLS, whose first bytes must not be
+    /// taken here.
+    pub(crate) fn read_ahead(&mut self) {
+        self.ahead = vec![0; 16 << 10];
+    }
+
+    fn take(&mut self, dst: &mut [u8]) -> io::Result<()> {
+        let mut done = 0;
+        while done < dst.len() {
+            if self.at == self.end {
+                if dst.len() - done >= self.ahead.len() {
+                    // More than is kept ahead (or nothing is): straight to where it goes.
+                    return self.io.read_exact(&mut dst[done..]);
+                }
+                let n = match self.io.read(&mut self.ahead) {
+                    Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                self.at = 0;
+                self.end = n;
+            }
+            let n = (self.end - self.at).min(dst.len() - done);
+            dst[done..done + n].copy_from_slice(&self.ahead[self.at..self.at + n]);
+            self.at += n;
+            done += n;
+        }
+        Ok(())
     }
 
     /// One whole payload (a packet of 16 MB - 1 bytes is followed by more of the same payload).
@@ -91,7 +128,7 @@ impl<S: Read + Write> Conn<S> {
         let mut payload = Vec::new();
         loop {
             let mut head = [0u8; 4];
-            self.io.read_exact(&mut head)?;
+            self.take(&mut head)?;
             let len = usize::from(head[0]) | usize::from(head[1]) << 8 | usize::from(head[2]) << 16;
             self.seq = head[3].wrapping_add(1);
             if payload.len() + len > self.max {
@@ -99,7 +136,7 @@ impl<S: Read + Write> Conn<S> {
             }
             let at = payload.len();
             payload.resize(at + len, 0);
-            self.io.read_exact(&mut payload[at..])?;
+            self.take(&mut payload[at..])?;
             super::stats::add(&super::stats::BYTES_RECEIVED, len as u64 + 4);
             if len < 0xff_ffff {
                 return Ok(payload);
