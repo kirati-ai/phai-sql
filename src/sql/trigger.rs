@@ -112,6 +112,15 @@ impl W<'_> {
     /// names; `changed`: for UPDATE, the columns its SET names. False: RAISE(IGNORE) - the row is
     /// to be left as it is, and no later trigger runs on it.
     pub(super) fn fire(&self, table: &str, cols: &[String], timing: Timing, ev: Ev, old: RowVals, new: RowVals, changed: &[usize]) -> Result<bool> {
+        let names: Vec<&str> = changed.iter().filter_map(|&i| cols.get(i).map(String::as_str)).collect();
+        self.fire_names(table, cols, timing, ev, old, new, &names)
+    }
+
+    /// As `fire`, with the UPDATE's SET given by the names it is written with: SQLite matches
+    /// `UPDATE OF` columns against those names (checkColumnOverlap), so `SET rowid = 9` fires no
+    /// `UPDATE OF a` trigger even when a is the rowid's alias.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fire_names(&self, table: &str, cols: &[String], timing: Timing, ev: Ev, old: RowVals, new: RowVals, changed: &[&str]) -> Result<bool> {
         let defs = self.triggers_on(table)?;
         let n = cols.len();
         let mut params: Option<Vec<Value>> = None;
@@ -121,7 +130,7 @@ impl W<'_> {
             }
             let applies = match (&d.event, ev) {
                 (TriggerEvent::Insert, Ev::Insert) | (TriggerEvent::Delete, Ev::Delete) => true,
-                (TriggerEvent::Update(of), Ev::Update) => of.is_empty() || of.iter().any(|c| changed.iter().any(|&i| cols.get(i).is_some_and(|x| x.eq_ignore_ascii_case(c)))),
+                (TriggerEvent::Update(of), Ev::Update) => of.is_empty() || of.iter().any(|c| changed.iter().any(|x| x.eq_ignore_ascii_case(c))),
                 _ => false,
             };
             // Not again while it is running (recursive_triggers off).
