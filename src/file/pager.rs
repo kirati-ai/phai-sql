@@ -912,9 +912,10 @@ impl Pager {
         Ok(())
     }
 
-    /// Page `n`, counting from 1.
+    /// The connection's time limit, checked every 64th call (page() checks it as it reads; a
+    /// statement working in memory, a recursive CTE making rows, checks it here).
     #[inline]
-    pub(crate) fn page(&self, n: u32) -> Result<Rc<[u8]>> {
+    pub(crate) fn tick(&self) -> Result<()> {
         if let Some(d) = self.deadline.get() {
             let t = self.ticks.get().wrapping_add(1);
             self.ticks.set(t);
@@ -922,6 +923,13 @@ impl Pager {
                 return Err(Error::Sql("interrupted: the statement ran past this connection's time limit".into()));
             }
         }
+        Ok(())
+    }
+
+    /// Page `n`, counting from 1.
+    #[inline]
+    pub(crate) fn page(&self, n: u32) -> Result<Rc<[u8]>> {
+        self.tick()?;
         let count = self.page_count.get();
         if n == 0 || n > count {
             return Err(corrupt(format!("page {n} is outside the file's {count} pages")));

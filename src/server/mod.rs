@@ -229,6 +229,11 @@ impl Server {
     }
 }
 
+/// Each session's stack: deep enough for the nesting SQLite takes (an expression tree of 1000
+/// levels, parentheses well beyond), where a statement deeper than the stack would be refused
+/// (stack::check). Reserved, not used: only what a session reaches is ever committed.
+pub const SESSION_STACK: usize = 64 << 20;
+
 impl Doors {
     /// One connection accepted: served on a thread of its own, or refused when there are too many.
     fn admit(&self, stream: session::Stream) {
@@ -244,14 +249,25 @@ impl Doors {
         stats::OPEN.store(now, Ordering::Relaxed);
         stats::MAX_OPEN.fetch_max(now, Ordering::Relaxed);
         let asked = std::time::Instant::now();
-        std::thread::spawn(move || {
+        // The slot is given back when the thread ends, however it ends (a panic too): a guard,
+        // not a line after serve().
+        struct Slot(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl Drop for Slot {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+                stats::OPEN.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let slot = Slot(open);
+        let spawned = std::thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
+            let _slot = slot;
             if asked.elapsed().as_secs() >= stats::SLOW_LAUNCH_SECS {
                 stats::add(&stats::SLOW_LAUNCHES, 1);
             }
             let _ = session::serve(stream, &cfg, id);
-            open.fetch_sub(1, Ordering::SeqCst);
-            stats::OPEN.fetch_sub(1, Ordering::Relaxed);
         });
+        // A thread that couldn't be made: its closure (and the slot in it) is dropped with the error.
+        drop(spawned);
     }
 }
 

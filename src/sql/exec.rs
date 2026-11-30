@@ -1326,6 +1326,7 @@ impl<'d> Compiler<'d> {
     }
 
     fn expr(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        crate::stack::check()?;
         Ok(match e {
             Expr::Row(_) => return Err(sql_err("row value misused")),
             Expr::Raise(k, m) => {
@@ -1691,6 +1692,7 @@ impl<'d> Runner<'d> {
     }
 
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
+        crate::stack::check()?;
         Ok(match e {
             CE::Lit(v) => v.clone(),
             CE::Raise(k, m) => {
@@ -2107,6 +2109,8 @@ impl<'d> Runner<'d> {
             return Ok(out);
         }
         while let Some(row) = queue.pop_front() {
+            // Rows made in memory read no page: the time limit is checked here too.
+            self.db.pager().tick()?;
             if skip > 0 {
                 skip -= 1;
             } else {

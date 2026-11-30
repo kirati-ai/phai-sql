@@ -90,16 +90,19 @@ fn cache() -> std::sync::MutexGuard<'static, Cache> {
 /// The fast path: whether `response` to `scramble` proves the password, from what is known
 /// without the slow hash. None: the full authentication is needed.
 pub(crate) fn fast(dir: &Path, user: &str, kept: &[u8], scramble: &[u8], response: &[u8]) -> Option<bool> {
+    // Only a right answer ends here: a wrong one goes on to the full authentication like an
+    // unknown user's, so that how a login fails doesn't tell whether the user exists or has
+    // logged in since the server started.
     if response.is_empty() {
         // An empty answer is an empty password (MySQL's clients send nothing for one).
-        return Some(password_matches(kept, ""));
+        return password_matches(kept, "").then_some(true);
     }
     if is_legacy(kept) {
         // Checked from disk, but the full authentication is asked for, to keep the slow hash.
-        return if check(kept, scramble, response) { None } else { Some(false) };
+        return None;
     }
     let known = cache().get(&(dir.to_path_buf(), user.to_string())).filter(|(_, k)| k.as_slice() == kept).map(|(v, _)| *v);
-    known.map(|v| check(&v, scramble, response))
+    known.filter(|v| check(v, scramble, response)).map(|_| true)
 }
 
 /// The full authentication: the password itself. On success the fast path knows the user until
@@ -402,10 +405,12 @@ pub fn set_user(dir: &Path, user: &str, password: &str, role: Option<UserRole>) 
     if !db.table("users").is_some_and(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case("role"))) {
         db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'", &[])?;
     }
-    db.execute("INSERT INTO users(name, auth) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET auth = excluded.auth", &[Value::Text(user.to_string()), Value::Blob(slow_hash(password)?)])?;
-    if let Some(r) = role {
-        db.execute("UPDATE users SET role = ?1 WHERE name = ?2", &[Value::Text(r.name().to_string()), Value::Text(user.to_string())])?;
-    }
+    // The row and its role in one statement: a stop between two would leave the default role,
+    // the owner's.
+    match role {
+        Some(r) => db.execute("INSERT INTO users(name, auth, role) VALUES (?1, ?2, ?3) ON CONFLICT(name) DO UPDATE SET auth = excluded.auth, role = excluded.role", &[Value::Text(user.to_string()), Value::Blob(slow_hash(password)?), Value::Text(r.name().to_string())])?,
+        None => db.execute("INSERT INTO users(name, auth) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET auth = excluded.auth", &[Value::Text(user.to_string()), Value::Blob(slow_hash(password)?)])?,
+    };
     Ok(())
 }
 

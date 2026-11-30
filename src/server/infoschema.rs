@@ -64,14 +64,17 @@ fn text(s: &str) -> Value {
 }
 
 /// Fills the tables for one served database.
-fn add_schema(info: &Database, name: &str, db: &Database) -> Result<()> {
+/// `only`: an AI's or a guest's view, the tables granted to it (its other tables, views and their
+/// columns, keys and definitions left out, as MySQL shows only what a user has a privilege on).
+fn add_schema(info: &Database, name: &str, db: &Database, only: Option<&[String]>) -> Result<()> {
+    let shown = |t: &str| only.is_none_or(|g| g.iter().any(|x| x.eq_ignore_ascii_case(t)));
     let ins = |table: &str, vals: Vec<Value>| -> Result<()> {
         let marks = vec!["?"; vals.len()].join(", ");
         info.execute(&format!("INSERT INTO {table} VALUES ({marks})"), &vals).map(|_| ())
     };
     ins("SCHEMATA", vec![text("def"), text(name), text("utf8mb4"), text("utf8mb4_bin"), Value::Null, text("NO")])?;
     let indexes = db.indexes();
-    for t in db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")) {
+    for t in db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_") && shown(&t.name)) {
         let auto = t.sql.to_ascii_uppercase().contains("AUTOINCREMENT");
         ins("TABLES", vec![text("def"), text(name), text(&t.name), text("BASE TABLE"), text("InnoDB"), Value::Integer(10), text("Dynamic"), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, text("utf8mb4_bin"), Value::Null, text(""), text("")])?;
         let own: Vec<_> = indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name)).collect();
@@ -158,7 +161,7 @@ fn add_schema(info: &Database, name: &str, db: &Database) -> Result<()> {
             ins("REFERENTIAL_CONSTRAINTS", vec![text("def"), text(name), text(&cname), text("def"), text(name), text("PRIMARY"), text("NONE"), text(&rule(&fk.on_update)), text(&rule(&fk.on_delete)), text(&t.name), text(&fk.parent)])?;
         }
     }
-    for v in db.views() {
+    for v in db.views().into_iter().filter(|v| shown(&v.name)) {
         ins("TABLES", vec![text("def"), text(name), text(&v.name), text("VIEW"), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, text("VIEW")])?;
         ins("VIEWS", vec![text("def"), text(name), text(&v.name), text(&v.sql), text("NONE"), text("NO"), text("root@%"), text("DEFINER"), text("utf8mb4"), text("utf8mb4_bin")])?;
     }
@@ -232,9 +235,15 @@ pub(crate) fn build(dir: &Path, user: &str, owner: bool) -> Result<Database> {
     names.sort();
     info.execute("INSERT INTO SCHEMATA VALUES ('def', 'information_schema', 'utf8mb3', 'utf8mb3_general_ci', NULL, 'NO')", &[])?;
     for n in names {
+        // An AI or a guest sees a database only if a table of it is granted, and only those
+        // tables in it.
+        let only = if owner { None } else { Some(super::auth::granted(dir, user, &n)?) };
+        if only.as_ref().is_some_and(Vec::is_empty) {
+            continue;
+        }
         // A file that can't be read (encrypted, damaged) is left out rather than failing the query.
         if let Ok(db) = Database::open(dir.join(format!("{n}.phdb"))) {
-            add_schema(&info, &n, &db)?;
+            add_schema(&info, &n, &db, only.as_deref())?;
         }
     }
     if owner {

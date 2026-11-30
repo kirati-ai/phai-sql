@@ -14,7 +14,7 @@ const RESERVED: &[&str] = &[
 ];
 
 pub fn parse(sql: &str) -> Result<Stmt> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
     let stmt = p.statement()?;
     while p.eat_op(";") {}
     if p.peek().k != K::End {
@@ -25,7 +25,7 @@ pub fn parse(sql: &str) -> Result<Stmt> {
 
 /// A trigger's definition from its CREATE TRIGGER text (as sqlite_schema keeps it).
 pub(crate) fn trigger_def(sql: &str) -> Result<TriggerDef> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
     p.expect_kw("CREATE")?;
     if !p.eat_kw("TEMP") {
         p.eat_kw("TEMPORARY");
@@ -40,7 +40,7 @@ pub(crate) fn trigger_def(sql: &str) -> Result<TriggerDef> {
 
 /// Every statement in `sql`, separated by `;`.
 pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
     let mut out = Vec::new();
     loop {
         while p.eat_op(";") {}
@@ -58,7 +58,7 @@ pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
 /// at the `;` that end statements, not at those in a string or a trigger's `BEGIN ... END`. The
 /// whole script is parsed first, so a syntax error anywhere fails it all.
 pub fn statement_texts(sql: &str) -> Result<Vec<&str>> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
     let mut out = Vec::new();
     loop {
         while p.eat_op(";") {}
@@ -84,6 +84,11 @@ struct Parser<'a> {
     /// Parameters numbered so far.
     params: usize,
     named: Vec<(String, usize)>,
+    /// How many expressions are being parsed one inside another: the tree's height is checked at
+    /// the outermost, against the stack left there.
+    nest: usize,
+    /// How many expressions deep the parser is now (parentheses, arguments, subqueries).
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -1101,7 +1106,44 @@ impl<'a> Parser<'a> {
         Ok(v)
     }
 
+    /// An expression, its tree no taller than SQLite allows (1000: "Expression tree is too large")
+    /// nor than this thread's stack can carry through the walks over it.
     pub fn expr(&mut self) -> Result<Expr> {
+        if self.nest > 0 {
+            return self.expr_any_height();
+        }
+        let limit = crate::stack::expr_depth_limit();
+        self.nest += 1;
+        let e = self.expr_any_height();
+        self.nest -= 1;
+        let e = e?;
+        let h = height(&e, 1001);
+        if h > 1000 {
+            return Err(Error::Sql("Expression tree is too large (maximum depth 1000)".into()));
+        }
+        if h > limit {
+            return Err(Error::Unsupported(format!("an expression {h} levels deep: this thread's stack carries {limit} (SQLite takes up to 1000: run it on a thread with a larger stack)")));
+        }
+        Ok(e)
+    }
+
+    fn expr_any_height(&mut self) -> Result<Expr> {
+        crate::stack::check()?;
+        // SQLite 3.54.1's parser has a stack of 2500 entries (SQLITE_MAX_PARSER_DEPTH) and says
+        // "Recursion limit" past it. A level of parentheses costs it 1 entry (2493 levels pass), a
+        // function's argument or a CASE about 5 (499 pass): where each level falls can't be told
+        // here as its grammar would, so every level counts as the dearest, 5. Then a statement
+        // SQLite refuses is never answered here: from 480 levels it is refused, clearly.
+        if self.depth + 5 > 2400 {
+            return Err(Error::Unsupported("an expression nested 480 levels deep or more (SQLite 3.54.1 stops between 499 and 2493 levels, by construct, with \"Recursion limit\")".into()));
+        }
+        self.depth += 5;
+        let r = self.expr_body();
+        self.depth -= 5;
+        r
+    }
+
+    fn expr_body(&mut self) -> Result<Expr> {
         self.or()
     }
 
@@ -1319,6 +1361,7 @@ impl<'a> Parser<'a> {
     }
 
     fn unary(&mut self) -> Result<Expr> {
+        crate::stack::check()?;
         let op = match self.peek() {
             t if t.k == K::Op && t.text == "-" => Some(UnOp::Neg),
             t if t.k == K::Op && t.text == "+" => Some(UnOp::Pos),
@@ -1347,6 +1390,7 @@ impl<'a> Parser<'a> {
     }
 
     fn primary(&mut self) -> Result<Expr> {
+        crate::stack::check()?;
         let t = self.peek().clone();
         match &t.k {
             K::Num => {
@@ -1568,7 +1612,7 @@ impl<'a> Parser<'a> {
 
 /// A view's column names (if given) and its SELECT, from `CREATE VIEW name [(cols)] AS select`.
 pub fn parse_view(sql: &str) -> Result<(Vec<String>, Select)> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new() };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
     p.expect_kw("CREATE")?;
     if !p.eat_kw("TEMP") {
         p.eat_kw("TEMPORARY");
@@ -1595,6 +1639,32 @@ pub fn parse_view(sql: &str) -> Result<(Vec<String>, Select)> {
     p.expect_kw("AS")?;
     let sel = p.select()?;
     Ok((cols, sel))
+}
+
+/// An expression tree's height as SQLite counts it (sqlite3ExprCheckHeight): a leaf is 1, a node
+/// one more than its tallest child; parentheses are no node; a subquery counts 1 here (its own
+/// expressions are measured as they are parsed). Counting stops `cap` levels down, so the walk is
+/// never deeper than that whatever the tree.
+fn height(e: &Expr, cap: usize) -> usize {
+    if cap <= 1 {
+        return 1;
+    }
+    let h = |x: &Expr| height(x, cap - 1);
+    let most = |xs: &[Expr]| xs.iter().map(h).max().unwrap_or(0);
+    1 + match e {
+        Expr::Unary(_, a) | Expr::Cast(a, _) | Expr::Collate(a, _) | Expr::InSelect { e: a, .. } => h(a),
+        Expr::Bin(_, a, b) | Expr::Is { l: a, r: b, .. } => h(a).max(h(b)),
+        Expr::Between { e, lo, hi, .. } => h(e).max(h(lo)).max(h(hi)),
+        Expr::InList { e, list, .. } => h(e).max(most(list)),
+        Expr::Like { e, pat, esc, .. } => h(e).max(h(pat)).max(esc.as_deref().map_or(0, h)),
+        Expr::Case { base, whens, otherwise } => {
+            let w = whens.iter().map(|(a, b)| h(a).max(h(b))).max().unwrap_or(0);
+            w.max(base.as_deref().map_or(0, h)).max(otherwise.as_deref().map_or(0, h))
+        }
+        Expr::Func { args, .. } | Expr::Row(args) => most(args),
+        Expr::Window { func, filter, .. } => h(func).max(filter.as_deref().map_or(0, h)),
+        _ => 0,
+    }
 }
 
 pub(crate) fn number(text: &str) -> Result<Value> {
