@@ -3687,3 +3687,16 @@ what it will do beside them (the owner: at the top they did not say what they ac
 Tests: the structure scenario adds a foreign key with no columns of its own, checks Execute
 greyed and Cancel clickable, renames a field, Cancel, and finds the foreign key gone, the field's
 name back and both buttons greyed.
+
+## 2026-11-30: Design off the toolbar; no flicker when a dialog closes (Phai Studio)
+
+- The toolbar's Design is gone: it opened the Structure tab, so on that tab it did nothing to
+  see (the owner). The Table menu's and right-click menus' item is "Structure" (Ctrl+D).
+- Every window flickered when a dialog closed (Cancel, OK, X). phai-ui's `modal_loop` enabled
+  the owner again only after the dialog was destroyed; DestroyWindow hides it first, Windows
+  looks for a window to make active, skips the disabled owner and activates another program's -
+  then the owner came to the front again. Now a subclass on the dialog enables the owner on the
+  WM_WINDOWPOSCHANGING that hides it (and disables it again if it is shown again), whichever way
+  it closes; print preview takes the same (`hold_owner`). The ask box and wait_for already
+  enabled the owner first. Phai Studio after e702108; its test
+  `a_modal_windows_owner_is_enabled_before_it_is_hidden` fails without the change.
