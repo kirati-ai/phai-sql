@@ -142,7 +142,7 @@ fn recover(storage: &dyn Storage, jpath: Option<&Path>) -> Result<Option<bool>> 
         if !journal::is_hot(&j) {
             return Ok(false);
         }
-        journal::play_back(&j, storage)?;
+        journal::play_back(&j, storage, true)?;
         drop(j);
         remove_journal(jpath)?;
         Ok(true)
@@ -1371,15 +1371,22 @@ impl Database {
     /// table), without running it: None for any other statement. The plan is kept, so running
     /// the same text next costs no planning.
     pub(crate) fn describe(&self, sql: &str) -> Result<Option<Vec<(String, Option<crate::schema::Affinity>)>>> {
+        Ok(self.describe_reading(sql)?.map(|(cols, _)| cols))
+    }
+
+    /// `describe`, handing over the read it was answered under: run inside it, the SELECT sees
+    /// the schema its columns were described from, and starts no second read of its own (the
+    /// server describes, then runs, every SELECT).
+    pub(crate) fn describe_reading(&self, sql: &str) -> Result<Option<(Vec<(String, Option<crate::schema::Affinity>)>, ReadGuard<'_>)>> {
         if let Some((cookie, plan)) = self.plans.borrow().get(sql).cloned() {
-            let _read = self.begin_read()?;
+            let read = self.begin_read()?;
             if cookie == self.header.borrow().schema_cookie {
-                return Ok(Some(plan.columns()));
+                return Ok(Some((plan.columns(), read)));
             }
         }
         let stmt = crate::sql::parser::parse(sql)?;
         let crate::sql::ast::Stmt::Select(s) = &stmt else { return Ok(None) };
-        let _read = self.begin_read()?;
+        let read = self.begin_read()?;
         let plan = crate::sql::exec::compile_select(self, s)?;
         let cols = plan.columns();
         let mut plans = self.plans.borrow_mut();
@@ -1387,7 +1394,7 @@ impl Database {
             plans.clear();
         }
         plans.insert(sql.to_string(), (self.header.borrow().schema_cookie, plan));
-        Ok(Some(cols))
+        Ok(Some((cols, read)))
     }
 
     /// Runs statements that change the database (CREATE, DROP, INSERT, UPDATE, DELETE, BEGIN,
@@ -1993,7 +2000,7 @@ impl Database {
         // playback would, and the file is cut to its old size.
         let mut undone = Ok(());
         if let Some(j) = self.pager.take_journal() {
-            undone = journal::play_back(j.storage(), self.pager.storage()).map(|_| ());
+            undone = journal::play_back(j.storage(), self.pager.storage(), false).map(|_| ());
             drop(j);
             if undone.is_ok() {
                 if let Some(jpath) = &self.journal {
@@ -2418,6 +2425,18 @@ impl Database {
             if let Some(p) = &self.path {
                 let _ = std::fs::remove_file(side(p, "-shm"));
             }
+            // Another program may have committed since this connection last read: its frames
+            // are in the file now. The header, the page count and the cached pages come from the
+            // file as it is before page 1 is changed, or the commit below would write an old page
+            // 1 and cut the file to an old size (SQLite reads again under the lock:
+            // sqlite3PagerSetJournalMode, sqlite3PagerSharedLock).
+            let h = self.file_header()?;
+            let now: [u8; 20] = h[24..44].try_into().expect("20 bytes");
+            let header = Header::parse(&h)?;
+            let on_disk = (s.len()? / self.pager.page_size() as u64) as u32;
+            self.pager.reset(if header.page_count_valid() { header.page_count } else { on_disk });
+            self.apply_header(header)?;
+            self.seen.set(now);
             self.pager.modify(1, |p| {
                 p[18] = 1;
                 p[19] = 1;
