@@ -44,7 +44,9 @@ item, and commit.
 ## Building and testing
 
 - `cargo test --offline --release`: the whole suite, about 10 minutes. Run it in the background.
-- **sqllogictest** (all 622 files pass; keep it so):
+- **sqllogictest** (all 622 files pass; keep it so). **Run it only when the owner asks** (the
+  owner's word, 2026-11-30); when a change touches what decides a query's result (parser, exec,
+  dml, func, convert, schema), say it wasn't run:
   `cargo run --release --example slt -- D:\Project.Rust\sqllogictest-dl\src\sqllogictest-master\test`
   The corpus is outside the repo.
 - **The soak:** copy `target/release/examples/soak.exe` (from `cargo build --release --example soak`)
