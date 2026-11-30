@@ -14,8 +14,49 @@ use std::path::{Path, PathBuf};
 use crate::lessons::{self, Words, LESSONS};
 use phai_data::Grid;
 
-/// Pictures of the program, kept beside the sources (`guide\*.png`), written beside the pages.
-const PICTURES: [(&str, &[u8]); 2] = [("lessons-window-en.png", include_bytes!("../guide/lessons-window-en.png")), ("lessons-window-th.png", include_bytes!("../guide/lessons-window-th.png"))];
+/// Pictures of the program's windows on the practice data, in English and Thai, kept beside the
+/// sources (`guide\*.png`, taken by selftest's `lessons_picture` and `guide_pictures`), written
+/// beside the pages.
+const PICTURES: [(&str, &[u8]); 16] = [
+    ("lessons-window-en.png", include_bytes!("../guide/lessons-window-en.png")),
+    ("lessons-window-th.png", include_bytes!("../guide/lessons-window-th.png")),
+    ("main-en.png", include_bytes!("../guide/main-en.png")),
+    ("main-th.png", include_bytes!("../guide/main-th.png")),
+    ("structure-en.png", include_bytes!("../guide/structure-en.png")),
+    ("structure-th.png", include_bytes!("../guide/structure-th.png")),
+    ("sql-tab-en.png", include_bytes!("../guide/sql-tab-en.png")),
+    ("sql-tab-th.png", include_bytes!("../guide/sql-tab-th.png")),
+    ("plan-en.png", include_bytes!("../guide/plan-en.png")),
+    ("plan-th.png", include_bytes!("../guide/plan-th.png")),
+    ("diagram-en.png", include_bytes!("../guide/diagram-en.png")),
+    ("diagram-th.png", include_bytes!("../guide/diagram-th.png")),
+    ("edit-rows-en.png", include_bytes!("../guide/edit-rows-en.png")),
+    ("edit-rows-th.png", include_bytes!("../guide/edit-rows-th.png")),
+    ("query-en.png", include_bytes!("../guide/query-en.png")),
+    ("query-th.png", include_bytes!("../guide/query-th.png")),
+];
+
+/// A picture of a window in the guide's language, with its caption.
+fn picture(thai: bool, name: &str, caption: Words) -> String {
+    format!("<img class=\"shot\" src=\"{name}-{}.png\" alt=\"\">\n<p class=\"caption\">{}</p>\n", if thai { "th" } else { "en" }, esc(caption.now_in(thai)))
+}
+
+/// The pictures a lesson shows after its example: the same thing done in the program's windows.
+fn lesson_pictures(i: usize) -> Vec<(&'static str, Words)> {
+    let w = |en, th| Words { en, th };
+    match i {
+        0 => vec![("main", w("The same tables in the main window: choose one in the Explorer and its Browse tab shows its rows, a page at a time - a SELECT * FROM it.", "ตารางเดียวกันในหน้าต่างหลัก: เลือกตารางใน Explorer แล้วแท็บ 'เรียกดู' จะแสดงแถวทีละหน้า ก็คือ SELECT * FROM ตารางนั้น"))],
+        8 => vec![
+            ("sql-tab", w("A JOIN in the main window's SQL tab: its fields listed beside the box, Go to run it, the rows and Messages under it.", "JOIN ในแท็บ SQL ของหน้าต่างหลัก: มีรายชื่อฟิลด์ข้างกล่อง กด 'รัน' แล้วผลลัพธ์และข้อความแสดงข้างล่าง")),
+            ("diagram", w("View > Database Diagram draws how the tables join: a line from a column that keeps another table's id to that table.", "มุมมอง > แผนภาพฐานข้อมูล วาดให้เห็นว่าตารางเชื่อมกันอย่างไร: เส้นจากคอลัมน์ที่เก็บรหัสของอีกตารางไปยังตารางนั้น")),
+        ],
+        9 => vec![("query", w("This lesson's example in a Query window (Open in a Query, or File > New Query): customers with no orders show 0.", "ตัวอย่างของบทนี้ในหน้าต่าง Query (ปุ่ม 'เปิดใน Query' หรือ ไฟล์ > Query ใหม่): ลูกค้าที่ไม่เคยสั่งได้ 0"))],
+        12 | 13 => vec![("edit-rows", w("Table > Edit Rows changes rows without writing SQL: type in a cell, add or delete rows, then Save - the program writes the INSERT, UPDATE and DELETE for you.", "ตาราง > แก้แถว ใช้แก้ข้อมูลโดยไม่ต้องเขียน SQL: พิมพ์ในช่อง เพิ่มหรือลบแถว แล้วกดบันทึก โปรแกรมเขียน INSERT, UPDATE, DELETE ให้เอง"))],
+        14 => vec![("structure", w("A table's Structure tab: its columns with their types and rules, its indexes and foreign keys - what CREATE TABLE said, and changed here without SQL.", "แท็บ 'โครงสร้าง' ของตาราง: คอลัมน์พร้อมชนิดและกฎ index และ foreign key ก็คือสิ่งที่ CREATE TABLE กำหนด และแก้ได้ที่นี่โดยไม่ต้องเขียน SQL"))],
+        15 => vec![("plan", w("Plan in the main window's SQL tab (or Table > Display Plan, Ctrl+L): SCAN order_item, before there is an index.", "ปุ่ม 'แผนการรัน' ในแท็บ SQL ของหน้าต่างหลัก (หรือ ตาราง > แสดงแผนการรัน, Ctrl+L): SCAN order_item ก่อนมี index"))],
+        _ => vec![],
+    }
+}
 
 /// At most this many rows of a result are shown in a page; the rest are counted.
 const SHOWN_ROWS: usize = 12;
@@ -242,14 +283,14 @@ fn story(thai: bool, practice: &Path) -> Vec<Page> {
 <p>There are many databases - SQLite, MySQL, PostgreSQL, SQL Server - and they all speak nearly the same SQL. These lessons run on <b>phai-sql</b>, which reads and writes the same files as <b>SQLite</b>, the database inside nearly every phone. What you learn here works on the others too.</p>
 <div class="tip">Nothing to install: the practice data is already on your computer. Make all the mistakes you like - Reset Practice Data puts it back as it was.</div>"#
     };
-    let picture = if thai { "lessons-window-th.png" } else { "lessons-window-en.png" };
+    let window_picture = if thai { "lessons-window-th.png" } else { "lessons-window-en.png" };
     let start = {
         if thai {
             format!(
                 r#"<h1>เริ่มจากตรงไหน</h1>
 <p class="lead">หน้าต่างบทเรียนทำงานอย่างไร และเรียนทีละขั้นแบบไหนให้ได้ผล</p>
 <h2>หน้าต่างบทเรียน</h2>
-<img class="shot" src="{picture}" alt="">
+<img class="shot" src="{window_picture}" alt="">
 <p class="caption">หน้าต่างบทเรียน SQL: รายชื่อบทอยู่ซ้าย เนื้อหาอยู่ขวา ข้างล่างคือกล่อง SQL ปุ่มต่าง ๆ และผลลัพธ์</p>
 <ol>
 <li><b>อ่านบทเรียน</b> ทางขวาบน ทุกบทมีตัวอย่าง กด <b>▶ ลองเลย</b> ที่ตัวอย่าง SQL จะลงไปในกล่องข้างล่างและรันให้ทันที</li>
@@ -266,14 +307,22 @@ fn story(thai: bool, practice: &Path) -> Vec<Page> {
 <tr><td>ทำข้อมูลฝึกหัดใหม่</td><td>ทำข้อมูลให้เหมือนตอนเริ่ม (สิ่งที่แก้ด้วยการรันจะหายไป)</td></tr></table>
 <h2>เรียนอย่างไรให้ได้ผล</h2>
 <ul><li>เรียนตามลำดับ แต่ละบทใช้ของบทก่อนหน้า</li><li>พิมพ์เองดีกว่าคัดลอก มือจะจำได้</li><li>ลองเปลี่ยนตัวเลข ชื่อคอลัมน์ เงื่อนไข แล้วเดาก่อนกดรันว่าจะได้อะไร</li><li>โปรแกรมจำว่าเรียนถึงบทไหน เปิดครั้งหน้าจะต่อจากที่ค้างไว้</li></ul>
-<div class="try-box"><b>เริ่มเลย:</b> ไปหน้าถัดไปเพื่อรู้จักข้อมูลร้านค้าฝึกหัดก่อน แล้วค่อยเข้าบทที่ 1</div>"#
+<h2>ข้อมูลฝึกหัดในหน้าต่างอื่นของโปรแกรม</h2>
+<p>ข้อมูลฝึกหัดเป็นไฟล์ฐานข้อมูลธรรมดา (<code>lessons\practice.phdb</code> ในโฟลเดอร์ตั้งค่า <code>%APPDATA%\Phai Database Studio</code>) เปิดในหน้าต่างหลักได้ด้วย ไฟล์ &gt; เพิ่มการเชื่อมต่อ แล้วเลือกไฟล์นั้น จะได้ใช้เครื่องมือทั้งหมดของ Phai Database Studio กับข้อมูลชุดเดียวกับบทเรียน</p>
+{main}
+{sql}
+{query}
+<div class="try-box"><b>เริ่มเลย:</b> ไปหน้าถัดไปเพื่อรู้จักข้อมูลร้านค้าฝึกหัดก่อน แล้วค่อยเข้าบทที่ 1</div>"#,
+                main = picture(true, "main", Words { en: "", th: "หน้าต่างหลัก: Explorer ทางซ้ายแสดงฐานข้อมูลและตาราง แท็บต่าง ๆ ทางขวา (เรียกดู โครงสร้าง SQL ค้นหา ...) ทำงานกับตารางที่เลือก" }),
+                sql = picture(true, "sql-tab", Words { en: "", th: "แท็บ SQL: เขียนคำสั่งเอง กด 'รัน' ผลลัพธ์อยู่ข้างล่าง ข้อความบอกว่าแต่ละคำสั่งทำอะไร" }),
+                query = picture(true, "query", Words { en: "", th: "หน้าต่าง Query (ไฟล์ > Query ใหม่, Ctrl+Q): เขียนคำสั่งยาว ๆ หลายคำสั่ง บันทึกเป็นไฟล์ .sql ได้" }),
             )
         } else {
             format!(
                 r#"<h1>Where to start</h1>
 <p class="lead">How the Lessons window works, and a way through the lessons that works.</p>
 <h2>The Lessons window</h2>
-<img class="shot" src="{picture}" alt="">
+<img class="shot" src="{window_picture}" alt="">
 <p class="caption">The SQL Lessons window: the lessons on the left, the lesson on the right, and below it the SQL box, the buttons and what came out.</p>
 <ol>
 <li><b>Read the lesson</b> at the top right. Every lesson has examples: press <b>▶ Try it</b> on one and its SQL goes into the box below and runs.</li>
@@ -290,7 +339,15 @@ fn story(thai: bool, practice: &Path) -> Vec<Page> {
 <tr><td>Reset Practice Data</td><td>The data as it starts again (what you changed with Run is gone)</td></tr></table>
 <h2>How to learn well</h2>
 <ul><li>Go in order: each lesson uses the ones before.</li><li>Type rather than copy: your hands remember.</li><li>Change a number, a column, a condition - and guess what will come out before you press Run.</li><li>The program remembers the lesson you reached and opens there next time.</li></ul>
-<div class="try-box"><b>Start:</b> the next page shows the practice shop's data; then lesson 1.</div>"#
+<h2>The practice data in the program's other windows</h2>
+<p>The practice data is an ordinary database file (<code>lessons\practice.phdb</code> in the settings folder, <code>%APPDATA%\Phai Database Studio</code>). Open it in the main window with File &gt; Add Connection and that file, and every tool of Phai Database Studio works on the same data as the lessons.</p>
+{main}
+{sql}
+{query}
+<div class="try-box"><b>Start:</b> the next page shows the practice shop's data; then lesson 1.</div>"#,
+                main = picture(false, "main", Words { en: "The main window: the Explorer on the left with the databases and their tables; the tabs on the right (Browse, Structure, SQL, Search ...) work on the table chosen.", th: "" }),
+                sql = picture(false, "sql-tab", Words { en: "The SQL tab: write a statement, press Go, the rows come under it and Messages say what each statement did.", th: "" }),
+                query = picture(false, "query", Words { en: "A Query window (File > New Query, Ctrl+Q): longer scripts of many statements, saved as .sql files.", th: "" }),
             )
         }
     };
@@ -351,6 +408,13 @@ pub fn build_in(dir: &Path, thai: bool) -> Result<PathBuf, String> {
         let _ = writeln!(body, "<h2>{}</h2>", tr(thai, "Example", "ตัวอย่าง"));
         body.push_str(&example(thai, l.example));
         body.push_str(&result_of(thai, &practice, l.example));
+        let shots = lesson_pictures(i);
+        if !shots.is_empty() {
+            let _ = writeln!(body, "<h2>{}</h2>", tr(thai, "In Phai Database Studio", "ใน Phai Database Studio"));
+            for (name, caption) in shots {
+                body.push_str(&picture(thai, name, caption));
+            }
+        }
         let _ = writeln!(
             body,
             "<div class=\"try-box\"><b>{}</b> {}<br><span class=\"more\">{}</span></div>",
@@ -428,7 +492,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             let first = build_in(&dir, thai).unwrap();
             assert!(first.ends_with("index.html"));
-            for f in ["start.html", "practice-data.html", "guide.css", "guide.js", "practice-diagram.png", "lessons-window-en.png", "lessons-window-th.png"] {
+            for f in ["start.html", "practice-data.html", "guide.css", "guide.js", "practice-diagram.png", "lessons-window-en.png", "lessons-window-th.png", "main-th.png", "plan-en.png", "edit-rows-th.png"] {
                 assert!(dir.join(f).is_file(), "{f}");
             }
             let one = std::fs::read_to_string(dir.join(lesson_file(0))).unwrap();
@@ -437,7 +501,14 @@ mod tests {
             assert!(one.contains(if thai { "ลองเลย" } else { "Try it" }));
             let data = std::fs::read_to_string(dir.join("practice-data.html")).unwrap();
             assert!(data.contains("<td>Cheesecake</td>") && data.contains("CREATE TABLE order_item"));
+            let lang = if thai { "th" } else { "en" };
+            let start = std::fs::read_to_string(dir.join("start.html")).unwrap();
+            for shot in ["lessons-window", "main", "sql-tab", "query"] {
+                assert!(start.contains(&format!("src=\"{shot}-{lang}.png\"")), "{shot} in Where to start");
+            }
+            assert!(std::fs::read_to_string(dir.join(lesson_file(15))).unwrap().contains(&format!("src=\"plan-{lang}.png\"")));
             let fifteen = std::fs::read_to_string(dir.join(lesson_file(14))).unwrap();
+            assert!(fifteen.contains(&format!("src=\"structure-{lang}.png\"")));
             assert!(fifteen.contains("UNIQUE constraint failed"), "lesson 15's example stops, and says why");
             assert!(std::fs::read_to_string(dir.join(lesson_file(17))).unwrap().contains("class=\"pager\""));
             let _ = std::fs::remove_dir_all(&dir);

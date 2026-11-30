@@ -85,6 +85,7 @@ pub fn start() {
             "theme" => theme(),
             "lessons" => lessons(),
             "lessons_picture" => lessons_picture(),
+            "guide_pictures" => guide_pictures(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -1469,5 +1470,56 @@ fn lessons_picture() -> Result<(), String> {
     let p = std::env::var("PHAI_SELFTEST_SHOT").map_err(|_| "PHAI_SELFTEST_SHOT names no file".to_string())?;
     phai_ui::shot::save(l, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
     post_close(l);
+    Ok(())
+}
+
+/// The guide's pictures of the other windows, in the language the program shows (`--thai`), the
+/// program started on the practice data with `--select product`: the main window (Browse), the
+/// Structure tab, the SQL tab with a JOIN run, a plan, the Database Diagram, a Query window, Edit
+/// Rows. Each kept as `<name>-<en|th>.png` in the folder PHAI_SELFTEST_SHOT_DIR names. The words
+/// it looks for are the program's own in that language (t()).
+fn guide_pictures() -> Result<(), String> {
+    use phai_ui::text::t;
+    let dir = std::path::PathBuf::from(std::env::var("PHAI_SELFTEST_SHOT_DIR").map_err(|_| "PHAI_SELFTEST_SHOT_DIR names no folder".to_string())?);
+    let lang = if phai_ui::text::is_thai() { "th" } else { "en" };
+    let shot = |h: HWND, name: &str| -> Result<(), String> {
+        phai_ui::win::retheme(h);
+        std::thread::sleep(Duration::from_millis(700));
+        phai_ui::shot::save(h, &dir.join(format!("{name}-{lang}.png"))).map_err(|e| e.to_string())
+    };
+    let w = main_window()?;
+    wait_until("product's rows in Browse", || cell(w, "browse", 0, 1).ok().filter(|s| !s.is_empty()))?;
+    shot(w, "main")?;
+    let tabs = phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?);
+    tabs.select_tab(1);
+    wait_until("product's fields", || cell(w, "fields", 0, 0).ok().filter(|s| !s.is_empty()))?;
+    shot(w, "structure")?;
+    tabs.select_tab(2);
+    type_into(w, "sql", "SELECT p.name, c.name AS category, p.price\r\nFROM product p JOIN category c ON c.id = p.category_id\r\nORDER BY p.price DESC;")?;
+    click(w, "run_sql")?;
+    wait_until("the JOIN's rows", || cell(w, "sql_results", 0, 0).ok().filter(|s| s == "Cashew Nuts"))?;
+    shot(w, "sql-tab")?;
+    type_into(w, "sql", "SELECT * FROM order_item WHERE product_id = 1;")?;
+    click(w, "sql_plan")?;
+    wait_until("the plan", || cell(w, "sql_results", 0, 1).ok().filter(|s| s.contains("SCAN order_item")))?;
+    shot(w, "plan")?;
+    menu(w, t("Database Diagram"))?;
+    let d = window(&format!("{} -", t("Database Diagram")))?;
+    shot(d, "diagram")?;
+    post_close(d);
+    gone(&format!("{} -", t("Database Diagram")))?;
+    menu(w, t("Edit Rows"))?;
+    let r = window("product -")?;
+    wait_until("the rows to edit", || cell(r, "rows", 0, 1).ok().filter(|s| !s.is_empty()))?;
+    shot(r, "edit-rows")?;
+    post_close(r);
+    gone("product -")?;
+    menu(w, t("New Query"))?;
+    let q = window(&format!("{} -", t("Query")))?;
+    type_into(q, "sql", "SELECT c.name, count(o.id) AS orders\r\nFROM customer c LEFT JOIN orders o ON o.customer_id = c.id\r\nGROUP BY c.id\r\nORDER BY orders DESC;")?;
+    menu(q, t("Run"))?;
+    wait_until("the query's rows", || cell(q, "results", 0, 0).ok().filter(|s| !s.is_empty()))?;
+    shot(q, "query")?;
+    post_close(q);
     Ok(())
 }

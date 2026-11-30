@@ -4542,3 +4542,49 @@ differ". There are no pictures of the other windows in the guide yet.
   page reached is remembered, and the guide's pages are there.
 
 dbstudio: 42 unit and 26 window tests pass, and clippy is clean. Phai Studio's libraries pass.
+
+## 2026-11-30, late night: the SQL guide shows the program's other windows
+
+The owner asked for pictures of the other windows in the guide.
+
+**What was done**: seven windows, each photographed on the practice data in English and in Thai
+(guide/*-en.png, *-th.png, shrunk to 1100 pixels wide, about 1.6 MB in all):
+- the main window (Explorer and Browse)
+- the Structure tab
+- the SQL tab with a JOIN run
+- a plan (SCAN order_item)
+- the Database Diagram
+- Edit Rows
+- a Query window with lesson 10's LEFT JOIN
+
+"Where to start" gained a section on opening the practice data in the main window (File > Add
+Connection, `%APPDATA%\Phai Database Studio\lessons\practice.phdb`), with the main window, the
+SQL tab and the Query window shown. Each lesson where a window does the same thing shows it under
+the example, as "In Phai Database Studio":
+
+| Lesson | Picture |
+|---|---|
+| 1 | Browse |
+| 9 | the SQL tab's JOIN, and the diagram |
+| 10 | the Query window |
+| 13, 14 | Edit Rows |
+| 15 | Structure |
+| 16 | the plan |
+
+**How they are made again**: guide/take_pictures.py (Pillow). It makes the practice file with
+sqlite3 from lessons.rs's PRACTICE_SQL. It starts the built program on it twice: as it is, then
+with `--thai`. Each run uses selftest `guide_pictures`, which finds every menu item and window
+title by the program's own words in that language (t()). Then it shrinks the pictures into guide/.
+
+The Lessons window's own pictures (lessons-window-en/th.png) come from selftest `lessons_picture`:
+
+```
+PHAI_SELFTEST_SHOT=<png> phai-dbstudio.exe <a .phdb> [--thai] --selftest lessons_picture
+```
+
+`PHAI_SELFTEST_PAGE=2` photographs the practice-data page instead.
+
+**Tests**: guide::tests checks the pictures are written and placed (Where to start, lessons 15 and
+16). dbstudio: 42 unit and 26 window tests pass, and clippy is clean.
+
+**Seen, not changed**: the Query window's menu "Query" has no Thai.
