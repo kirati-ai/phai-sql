@@ -142,7 +142,7 @@ fn recover(storage: &dyn Storage, jpath: Option<&Path>) -> Result<Option<bool>> 
         if !journal::is_hot(&j) {
             return Ok(false);
         }
-        journal::play_back(&j, storage)?;
+        journal::play_back(&j, storage, true)?;
         drop(j);
         remove_journal(jpath)?;
         Ok(true)
@@ -1993,7 +1993,7 @@ impl Database {
         // playback would, and the file is cut to its old size.
         let mut undone = Ok(());
         if let Some(j) = self.pager.take_journal() {
-            undone = journal::play_back(j.storage(), self.pager.storage()).map(|_| ());
+            undone = journal::play_back(j.storage(), self.pager.storage(), false).map(|_| ());
             drop(j);
             if undone.is_ok() {
                 if let Some(jpath) = &self.journal {
@@ -2418,6 +2418,18 @@ impl Database {
             if let Some(p) = &self.path {
                 let _ = std::fs::remove_file(side(p, "-shm"));
             }
+            // Another program may have committed since this connection last read: its frames
+            // are in the file now. The header, the page count and the cached pages come from the
+            // file as it is before page 1 is changed, or the commit below would write an old page
+            // 1 and cut the file to an old size (SQLite reads again under the lock:
+            // sqlite3PagerSetJournalMode, sqlite3PagerSharedLock).
+            let h = self.file_header()?;
+            let now: [u8; 20] = h[24..44].try_into().expect("20 bytes");
+            let header = Header::parse(&h)?;
+            let on_disk = (s.len()? / self.pager.page_size() as u64) as u32;
+            self.pager.reset(if header.page_count_valid() { header.page_count } else { on_disk });
+            self.apply_header(header)?;
+            self.seen.set(now);
             self.pager.modify(1, |p| {
                 p[18] = 1;
                 p[19] = 1;
