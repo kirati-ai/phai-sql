@@ -29,7 +29,7 @@ items = [
 label = "&Table"
 items = [
   { id = "new_table", label = "New Table...", key = "Ctrl+T" },
-  { id = "design_table", label = "Design Table...", key = "Ctrl+D" },
+  { id = "design_table", label = "Structure", key = "Ctrl+D" },
   { id = "edit_rows", label = "Edit Rows", key = "Ctrl+E" },
   { id = "select_rows", label = "Select Top 1000 Rows" },
   { separator = true },
@@ -58,11 +58,6 @@ label = "New Table"
 glyph = "NEW"
 
 [[toolbar]]
-id = "design_table"
-label = "Design"
-glyph = "TABLE"
-
-[[toolbar]]
 id = "edit_rows"
 label = "Edit Rows"
 glyph = "RENAME"
@@ -88,7 +83,7 @@ items = [
   "edit_rows | Edit Rows",
   "new_query | New Query",
   "-",
-  "design_table | Design Table...",
+  "design_table | Structure",
   "new_table | New Table...",
   "drop_table | Delete Table...",
   "-",

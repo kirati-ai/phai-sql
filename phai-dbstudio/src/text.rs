@@ -37,7 +37,6 @@ pub static THAI: &[(&str, &str)] = &[
     ("{0}: {1} column(s)", "{0}: {1} คอลัมน์"),
     ("&Table", "&ตาราง"),
     ("New Table...", "ตารางใหม่..."),
-    ("Design Table...", "ออกแบบตาราง..."),
     ("Delete Table...", "ลบตาราง..."),
     ("Choose a connection or a database first", "เลือกการเชื่อมต่อหรือฐานข้อมูลก่อน"),
     ("A view is not designed here: it is a query", "วิวออกแบบที่นี่ไม่ได้ เพราะวิวคือคำสั่ง query"),

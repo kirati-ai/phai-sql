@@ -26,7 +26,7 @@ pub const TEXTS: &[&str] = &[
     "Exit",
     "&Table",
     "New Table...",
-    "Design Table...",
+    "Structure",
     "Edit Rows",
     "Select Top 1000 Rows",
     "Delete Table...",
@@ -35,10 +35,8 @@ pub const TEXTS: &[&str] = &[
     "Connect",
     "SQL Query",
     "New Table",
-    "Design",
     "Ready",
     "Browse",
-    "Structure",
     "Search",
     "Insert",
     "Empty the Table...",
@@ -949,7 +947,7 @@ impl MainWindowUi {
             let m2 = wm::CreatePopupMenu().unwrap_or_default();
             let s = wide(&format!("{}{}", t("New Table..."), "\tCtrl+T"));
             let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_NEW_TABLE as usize, PCWSTR(s.as_ptr()));
-            let s = wide(&format!("{}{}", t("Design Table..."), "\tCtrl+D"));
+            let s = wide(&format!("{}{}", t("Structure"), "\tCtrl+D"));
             let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_DESIGN_TABLE as usize, PCWSTR(s.as_ptr()));
             let s = wide(&format!("{}{}", t("Edit Rows"), "\tCtrl+E"));
             let _ = wm::AppendMenuW(m2, wm::MF_STRING, ID_EDIT_ROWS as usize, PCWSTR(s.as_ptr()));
@@ -974,7 +972,6 @@ impl MainWindowUi {
             (ID_ADD_CONNECTION, t("Connect"), phai_ui::icon::glyph::LINK),
             (ID_NEW_QUERY, t("SQL Query"), phai_ui::icon::glyph::CODE),
             (ID_NEW_TABLE, t("New Table"), phai_ui::icon::glyph::NEW),
-            (ID_DESIGN_TABLE, t("Design"), phai_ui::icon::glyph::TABLE),
             (ID_EDIT_ROWS, t("Edit Rows"), phai_ui::icon::glyph::RENAME),
             (ID_REFRESH, t("Refresh"), phai_ui::icon::glyph::REFRESH),
         ]
@@ -2427,7 +2424,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 if (x, y) != (-1, -1) && host.ui.explorer.select_at(x, y).is_none() {
                     return LRESULT(0);
                 }
-                phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "browse_table", id: ID_BROWSE_TABLE, label: t("Browse"), ..Default::default() }, phai_ui::popup::Item { name: "edit_rows", id: ID_EDIT_ROWS, label: t("Edit Rows"), ..Default::default() }, phai_ui::popup::Item { name: "new_query", id: ID_NEW_QUERY, label: t("New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "design_table", id: ID_DESIGN_TABLE, label: t("Design Table..."), ..Default::default() }, phai_ui::popup::Item { name: "new_table", id: ID_NEW_TABLE, label: t("New Table..."), ..Default::default() }, phai_ui::popup::Item { name: "drop_table", id: ID_DROP_TABLE, label: t("Delete Table..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "run_sql_file", id: ID_RUN_SQL_FILE, label: t("Run SQL File..."), ..Default::default() }, phai_ui::popup::Item { name: "export_sql", id: ID_EXPORT_SQL, label: t("Export as SQL..."), ..Default::default() }, phai_ui::popup::Item { name: "key_slots", id: ID_KEY_SLOTS, label: t("Key Slots..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "refresh", id: ID_REFRESH, label: t("Refresh"), ..Default::default() }, phai_ui::popup::Item { name: "remove_connection", id: ID_REMOVE_CONNECTION, label: t("Remove Connection"), ..Default::default() }]);
+                phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "browse_table", id: ID_BROWSE_TABLE, label: t("Browse"), ..Default::default() }, phai_ui::popup::Item { name: "edit_rows", id: ID_EDIT_ROWS, label: t("Edit Rows"), ..Default::default() }, phai_ui::popup::Item { name: "new_query", id: ID_NEW_QUERY, label: t("New Query"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "design_table", id: ID_DESIGN_TABLE, label: t("Structure"), ..Default::default() }, phai_ui::popup::Item { name: "new_table", id: ID_NEW_TABLE, label: t("New Table..."), ..Default::default() }, phai_ui::popup::Item { name: "drop_table", id: ID_DROP_TABLE, label: t("Delete Table..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "run_sql_file", id: ID_RUN_SQL_FILE, label: t("Run SQL File..."), ..Default::default() }, phai_ui::popup::Item { name: "export_sql", id: ID_EXPORT_SQL, label: t("Export as SQL..."), ..Default::default() }, phai_ui::popup::Item { name: "key_slots", id: ID_KEY_SLOTS, label: t("Key Slots..."), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "refresh", id: ID_REFRESH, label: t("Refresh"), ..Default::default() }, phai_ui::popup::Item { name: "remove_connection", id: ID_REMOVE_CONNECTION, label: t("Remove Connection"), ..Default::default() }]);
                 return LRESULT(0);
             }
             if from == host.ui.browse.hwnd().0 as isize {
