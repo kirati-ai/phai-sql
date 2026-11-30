@@ -4310,3 +4310,38 @@ Gemini 4 Carbon's two speed rounds gave the large gains (UPDATE, DELETE, the rea
 three ways to corrupt a file and a test that never ran; Fable 5.2's two reviews found six real bugs
 (its own confirmed findings all failed as tests) and its Linux work found the true cause (fsync where
 SQLite calls fdatasync) and said what it had not tested. Use: one writes, Fable reviews before a merge.
+
+## 2026-11-30, night: a query's plan in the engine (Display Plan for a phai-sql file)
+
+The owner's word, once the engine was free again (1128652): dbstudio's ENGINE-NEEDS item 1 put in.
+
+**What was done**
+- `Database::query_plan(sql) -> Result<Vec<PlanStep { depth, detail }>>` (src/database.rs),
+  `pub use sql::exec::PlanStep` (src/lib.rs), and `describe` on `SelPlan` / `CorePlan` / `Level`
+  with `plan_of` (src/sql/exec.rs, beside `compile_select`): the compiled plan's choice for each
+  table in SQLite's EXPLAIN QUERY PLAN words - SCAN t; SEARCH t USING [COVERING] INDEX ix (a=? AND
+  b>?); SEARCH t USING INTEGER PRIMARY KEY (rowid=?); LEFT-JOIN; subqueries, recursive CTEs,
+  table-valued functions, compounds (COMPOUND QUERY, LEFT-MOST SUBQUERY, UNION USING TEMP
+  B-TREE...), VALUES (SCAN n CONSTANT ROWS), USE TEMP B-TREE FOR ORDER BY / GROUP BY / DISTINCT.
+- An AI's or a guest's connection: the SELECT goes through `guard::check_select` first, as
+  `query_each` does - what it may not run, it may not plan (the same error).
+- Phai Database Studio's Display Plan (SQL tab, Query window) shows it for a phai-sql file
+  (phai-dbstudio/src/engine.rs `plan`); before, it said "not supported yet".
+- The old engine-query-plan.patch is gone. It had stopped applying only because the engine's files
+  have CRLF line ends and the patch LF; the code it hooked into (Access, Level, CorePlan) had not
+  changed with the speed work.
+
+**As SQLite does it**: SQLite's EXPLAIN QUERY PLAN is a statement whose rows are numbered by its
+bytecode (`id`, `parent`). This engine has no bytecode, so the statement stays refused and the plan
+is an API - the words the same where they say the same thing.
+
+**Not done**: UPDATE / DELETE's plans (their WHERE uses the same access choice, by another path);
+subqueries inside expressions. The fast paths for count(*) and plain aggregates over one table
+read the rows the plan names (SCAN t), only faster, so the plan stays true for them.
+
+**Tests**: tests/plan.rs (4: each access, joins/sorts/compounds, only SELECT, a restricted
+connection). The whole suite ok (46 test binaries). Phai Database Studio: 34 unit and 23 window
+tests ok (the SQL tab's scenario checks `SEARCH customer USING INTEGER PRIMARY KEY (rowid=?)` and
+a DELETE refused with "SELECT only"); clippy clean. No soak: wal.rs, pager.rs and the B-tree writer
+are untouched. dbstudio never named the server `phai-dbserver`; only examples/bench_same_work.rs's
+comments and old HANDOFF sections still do.

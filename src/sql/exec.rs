@@ -4061,6 +4061,123 @@ pub(crate) fn compile_select(db: &Database, s: &Select) -> Result<Rc<SelPlan>> {
     Compiler::new(db).select(s, None)
 }
 
+/// One step of the plan the engine chose for a SELECT - how it will read each table, what it
+/// sorts - with its depth in the plan's tree. Phai-sql's own account: SQLite's EXPLAIN QUERY PLAN
+/// numbers its rows by its bytecode, which this engine does not have, so that statement is not
+/// offered; the words follow SQLite's where they say the same thing (SCAN, SEARCH ... USING
+/// INDEX ..., USE TEMP B-TREE FOR ORDER BY).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanStep {
+    pub depth: usize,
+    pub detail: String,
+}
+
+impl SelPlan {
+    /// The plan's steps, from depth `depth`.
+    fn describe(&self, db: &Database, depth: usize, out: &mut Vec<PlanStep>) {
+        let mut push = |d: usize, s: String| out.push(PlanStep { depth: d, detail: s });
+        let compound = self.cores.len() > 1;
+        if compound {
+            push(depth, "COMPOUND QUERY".into());
+        }
+        let mut steps: Vec<PlanStep> = Vec::new();
+        for (i, (op, core)) in self.cores.iter().enumerate() {
+            let at = if compound { depth + 1 } else { depth };
+            if compound {
+                let what = match (i, op) {
+                    (0, _) => "LEFT-MOST SUBQUERY",
+                    (_, Some(Compound::UnionAll)) => "UNION ALL",
+                    (_, Some(Compound::Union)) => "UNION USING TEMP B-TREE",
+                    (_, Some(Compound::Intersect)) => "INTERSECT USING TEMP B-TREE",
+                    (_, Some(Compound::Except)) => "EXCEPT USING TEMP B-TREE",
+                    (_, None) => "SUBQUERY",
+                };
+                steps.push(PlanStep { depth: at, detail: what.into() });
+            }
+            core.describe(db, if compound { at + 1 } else { at }, &mut steps);
+        }
+        out.extend(steps);
+        if !self.sort.is_empty() {
+            out.push(PlanStep { depth, detail: "USE TEMP B-TREE FOR ORDER BY".into() });
+        }
+    }
+}
+
+impl CorePlan {
+    fn describe(&self, db: &Database, depth: usize, out: &mut Vec<PlanStep>) {
+        if let Some(rows) = &self.values {
+            out.push(PlanStep { depth, detail: if rows.len() == 1 { "SCAN CONSTANT ROW".into() } else { format!("SCAN {} CONSTANT ROWS", rows.len()) } });
+        }
+        let indexes = db.indexes();
+        for lv in &self.levels {
+            lv.describe(db, &indexes, depth, out);
+        }
+        if self.is_agg && !self.group.is_empty() {
+            out.push(PlanStep { depth, detail: "USE TEMP B-TREE FOR GROUP BY".into() });
+        }
+        if self.distinct {
+            out.push(PlanStep { depth, detail: "USE TEMP B-TREE FOR DISTINCT".into() });
+        }
+    }
+}
+
+impl Level {
+    fn describe(&self, db: &Database, indexes: &[crate::schema::Index], depth: usize, out: &mut Vec<PlanStep>) {
+        let join = if self.left { " LEFT-JOIN" } else { "" };
+        match &self.src {
+            Src::Table(t) => {
+                let detail = match &self.access {
+                    Access::Scan => format!("SCAN {}", t.name),
+                    Access::Rowid { eq: Some(_), .. } | Access::RowidIn(_) => format!("SEARCH {} USING INTEGER PRIMARY KEY (rowid=?)", t.name),
+                    Access::Rowid { eq: None, lo, hi } => {
+                        let parts: Vec<&str> = [lo.as_ref().map(|_| "rowid>?"), hi.as_ref().map(|_| "rowid<?")].into_iter().flatten().collect();
+                        format!("SEARCH {} USING INTEGER PRIMARY KEY ({})", t.name, parts.join(" AND "))
+                    }
+                    Access::Index { root, eq, lo, hi, cols, covering, .. } => {
+                        let name = indexes.iter().find(|ix| ix.root == *root).map(|ix| ix.name.clone()).unwrap_or_else(|| "?".into());
+                        let col = |k: usize| cols.get(k).and_then(|c| t.columns.get(*c)).map(|c| c.name.clone()).unwrap_or_else(|| "?".into());
+                        let mut parts: Vec<String> = (0..eq.len()).map(|k| format!("{}=?", col(k))).collect();
+                        if lo.is_some() {
+                            parts.push(format!("{}>?", col(eq.len())));
+                        }
+                        if hi.is_some() {
+                            parts.push(format!("{}<?", col(eq.len())));
+                        }
+                        let kind = if *covering { "COVERING INDEX" } else { "INDEX" };
+                        if parts.is_empty() {
+                            format!("SCAN {} USING {kind} {name}", t.name)
+                        } else {
+                            format!("SEARCH {} USING {kind} {name} ({})", t.name, parts.join(" AND "))
+                        }
+                    }
+                };
+                out.push(PlanStep { depth, detail: detail + join });
+            }
+            Src::Sub(p) | Src::Win(p, _) => {
+                out.push(PlanStep { depth, detail: format!("SCAN (subquery){join}") });
+                p.describe(db, depth + 1, out);
+            }
+            Src::Rec(r) => {
+                out.push(PlanStep { depth, detail: format!("SCAN (recursive common table expression){join}") });
+                r.init.describe(db, depth + 1, out);
+                for s in &r.steps {
+                    s.describe(db, depth + 1, out);
+                }
+            }
+            Src::Queue(_) => out.push(PlanStep { depth, detail: "SCAN (the recursive row)".into() }),
+            Src::Tvf(name, _) => out.push(PlanStep { depth, detail: format!("SCAN {name} VIRTUAL TABLE{join}") }),
+        }
+    }
+}
+
+/// The plan the engine chose for SELECT `s`.
+pub(crate) fn plan_of(db: &Database, s: &Select) -> Result<Vec<PlanStep>> {
+    let plan = compile_select(db, s)?;
+    let mut out = Vec::new();
+    plan.describe(db, 0, &mut out);
+    Ok(out)
+}
+
 impl SelPlan {
     /// The result columns' names and affinities (CREATE TABLE ... AS takes its columns from
     /// them).

@@ -112,8 +112,10 @@ impl FileSession for Session {
     /// A query's plan: phai-sql has none to give yet (EXPLAIN QUERY PLAN is on the engine's list;
     /// engine-query-plan.patch beside this crate holds a way). Said so, not guessed - SQLite's
     /// plan would be another engine's.
-    fn plan(&mut self, _sql: &str) -> Result<Vec<(usize, String)>, String> {
-        Err("not supported yet: the phai-sql engine does not give a query's plan yet (a server's plan is shown)".into())
+    /// The plan phai-sql chose for a SELECT (`Database::query_plan`): how it reads each table,
+    /// what it sorts, in SQLite's EXPLAIN QUERY PLAN words; anything else is refused by it.
+    fn plan(&mut self, sql: &str) -> Result<Vec<(usize, String)>, String> {
+        Ok(self.0.query_plan(sql).map_err(|e| e.to_string())?.into_iter().map(|s| (s.depth, s.detail)).collect())
     }
 
     /// Statement by statement: what ran before one that failed is kept, with its error.

@@ -1250,6 +1250,26 @@ impl Database {
         Ok(QueryResult { columns, rows })
     }
 
+    /// The plan the engine chose for a SELECT - how it reads each table (SCAN, SEARCH ... USING
+    /// INDEX ...), what it sorts - a step a line with its depth in the plan's tree. The engine's
+    /// own account, asked for apart from SQL: SQLite's `EXPLAIN QUERY PLAN` numbers its rows by
+    /// bytecode this engine does not have, so that statement stays unsupported.
+    pub fn query_plan(&self, sql: &str) -> Result<Vec<crate::sql::exec::PlanStep>> {
+        match crate::sql::parser::parse(sql)? {
+            crate::sql::ast::Stmt::Select(sel) => {
+                let _read = self.begin_read()?;
+                // An AI's or a guest's connection: a statement it may not run is not planned
+                // either (its private columns' rule, as `query_each` checks it).
+                if self.restricted() {
+                    let labels = crate::sql::guard::Labels::load(self)?;
+                    crate::sql::guard::check_select(self, &labels, &sel)?;
+                }
+                crate::sql::exec::plan_of(self, &sel)
+            }
+            _ => Err(Error::Unsupported("a plan is shown for SELECT only".into())),
+        }
+    }
+
     /// Runs a SELECT and hands each row to `f` as it is made, until `f` returns false. Gives the
     /// columns' names.
     pub fn query_each(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {

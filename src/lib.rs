@@ -31,6 +31,7 @@ mod value;
 
 pub use database::{CheckpointMode, Database, Key, Role, IndexEntries, QueryResult, Row, Rows, DEFAULT_BUSY_TIMEOUT_MS, DEFAULT_CACHE_PAGES, DEFAULT_TEMP_MEMORY};
 pub use error::{Error, Result};
+pub use sql::exec::PlanStep;
 pub use keyslots::{KeySlots, SlotInfo, SlotKind};
 pub use file::header::{Header, TextEncoding, PHAI_APPLICATION_ID};
 pub use schema::{affinity_of, Affinity, Column, FkAction, ForeignKey, Generated, Index, IndexColumn, Table, View};

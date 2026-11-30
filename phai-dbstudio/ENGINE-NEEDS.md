@@ -1,31 +1,30 @@
 # What Phai Database Studio needs from the phai-sql engine
 
-The engine (`src/`, `tests/` at the repo root) is being worked on by another session (speed, not
-committed yet - the owner, 2026-11-30). Phai Database Studio's work leaves it alone: what a
-dbstudio feature needs from the engine is written here, and dbstudio says "not supported yet"
-for a phai-sql file until it is in. Each item: what dbstudio wants, why, and how far it got.
+What a Phai Database Studio feature needs from the phai-sql engine (`src/`, `tests/` at the repo
+root) is written here: what dbstudio wants, why, and how far it got. On 2026-11-30 the engine was
+held by another session (speed and reviews), so dbstudio left it alone; that work was merged and
+pushed at 1128652, and the engine is free again.
 
-## 1. A query's plan (Display Plan, as SSMS's) - written, kept as a patch
+## 1. A query's plan (Display Plan, as SSMS's) - in the engine (2026-11-30)
 
-- **Wanted**: the plan the engine chose for a SELECT, a step a line with its depth: how each
-  table is read (SCAN t; SEARCH t USING [COVERING] INDEX ix (a=? AND b>?); SEARCH t USING
-  INTEGER PRIMARY KEY (rowid=?); LEFT-JOIN), subqueries, compounds, VALUES, and what is sorted
-  (USE TEMP B-TREE FOR ORDER BY / GROUP BY / DISTINCT).
+- **What**: `Database::query_plan(sql) -> Result<Vec<PlanStep { depth, detail }>>`, the plan
+  the engine chose for a SELECT, a step a line with its depth: how each table is read (SCAN t;
+  SEARCH t USING [COVERING] INDEX ix (a=? AND b>?); SEARCH t USING INTEGER PRIMARY KEY
+  (rowid=?); LEFT-JOIN), subqueries, compounds, VALUES, and what is sorted (USE TEMP B-TREE FOR
+  ORDER BY / GROUP BY / DISTINCT). Taken from the compiled plan's `Access` of each level
+  (`describe` on `SelPlan` / `CorePlan` / `Level` in src/sql/exec.rs).
 - **Why an API, not EXPLAIN QUERY PLAN**: SQLite's statement numbers its rows by its bytecode
   (`id`, `parent`), which this engine does not have; answering it differently would break the
-  rule "what can't be done exactly as SQLite does is refused". So the statement stays an error
-  and the plan is `Database::query_plan(sql) -> Result<Vec<PlanStep { depth, detail }>>`.
-- **Done**: `engine-query-plan.patch` (beside this file): `PlanStep` and `describe` for
-  `SelPlan` / `CorePlan` / `Level` in src/sql/exec.rs (from the compiled plan's `Access` of each
-  level), `Database::query_plan` in src/database.rs, `pub use sql::exec::PlanStep` in src/lib.rs,
-  and tests/plan.rs (3 tests; they passed on 2150811). `git apply --check` passed on 2150811;
-  after the speed work, check it again.
-- **Then in dbstudio**: src/engine.rs `plan` becomes
-  `Ok(self.0.query_plan(sql).map_err(|e| e.to_string())?.into_iter().map(|s| (s.depth, s.detail)).collect())`,
-  and the SQL tab's window test (selftest `sql_tab`) checks
-  `SEARCH customer USING INTEGER PRIMARY KEY (rowid=?)` instead of "not supported yet".
-- **Not covered by the patch**: UPDATE / DELETE's plans (their WHERE uses the same access
-  choice, through another path); subqueries inside expressions.
+  rule "what can't be done exactly as SQLite does is refused". The statement stays an error.
+- **An AI's or a guest's connection**: the SELECT is checked by the private columns' rule
+  (`guard::check_select`) first, as `query_each` checks it: what it may not run, it may not plan.
+- **Tests**: tests/plan.rs (4). dbstudio's src/engine.rs `plan` uses it; the SQL tab's window
+  test checks `SEARCH customer USING INTEGER PRIMARY KEY (rowid=?)` and a DELETE refused.
+- **The patch** (engine-query-plan.patch) is gone: it had stopped applying only because the
+  engine's files have CRLF line ends and the patch LF; the code it hooked into had not changed.
+- **Not covered**: UPDATE / DELETE's plans (their WHERE uses the same access choice, through
+  another path); subqueries inside expressions. The engine's fast paths for count(*) and
+  aggregates over one table read the same rows the plan says (SCAN t), only faster.
 
 ## 2. A backup restored into an open file (Restore, as SSMS's) - not started
 
