@@ -3755,3 +3755,38 @@ Go) and passes unchanged.
 7. Backup and restore.
 What SSMS has that this engine has no part of (SQL Server Agent, replication, Always On, Profiler)
 is not on the list.
+
+## 2026-11-30: as SSMS (2): results statement by statement, Messages, results as text
+
+### What it does
+
+A script run on the table's SQL tab, the database's, or in the Query window shows what SSMS shows:
+- each statement its own result set: the first with rows in the grid; with several, a list
+  ("Result 2: 3 row(s) affected") chooses which;
+- **Messages** under it: a line for each statement - `(1 row(s))`, `(3 row(s) affected)` - the
+  error that stopped the script, and `Completed in 0.012 s`;
+- **As text**: every set lined up as SSMS's Results to Text (headings, dashes, the rows, each column
+  as wide as its widest value up to 60), in the grid's place;
+- a statement that fails stops the script; what ran before it is kept and shown (a file's - a
+  server's batch is all or nothing, as phai-data talks to it).
+
+### How
+
+- Phai Studio bdd6362: phai-data `Connection::query_sets` -> `Batch { sets, error }`; the file
+  engines (SQLite built in, and phai-sql in dbstudio's engine.rs) run statement by statement
+  (`FileSession::query_each`).
+- Phai Studio, same commit: a control the program hid (`set_visible(false)`, `hide`) stayed hidden
+  only until its tab page was shown again - the generated page code showed every control on it.
+  Now phai-ui keeps two flags as window properties, hidden by the program and its page away, and
+  shows a control only when neither holds (`set_held`, `show_on_page`; codegen uses them).
+- dbstudio `results.rs`: Messages, the text, the list's lines, which set first; `Area` drives the
+  controls. The forms got the list, "As text", the text box and Messages on both SQL tabs and in
+  the Query window (now in its split's lower pane).
+
+### Tests
+
+phai-data `a_scripts_results_statement_by_statement`; phai-ui
+`a_control_the_program_hid_stays_hidden_when_its_page_comes`; dbstudio `results` (Messages, text
+lined up with Thai); the SQL tab's window test runs a four-statement script with an error third:
+Messages exactly, two sets listed, the second chosen, As text with every set, another tab and back
+(the text stays, the grid stays hidden), the grid back.

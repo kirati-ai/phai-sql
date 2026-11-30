@@ -310,6 +310,14 @@ pub static THAI: &[(&str, &str)] = &[
     ("Runs the SQL shown above", "รันคำสั่ง SQL ที่แสดงอยู่ด้านบน"),
     ("Throws the changes away: the table as the database has it", "ยกเลิกสิ่งที่แก้: กลับไปเป็นตารางตามที่อยู่ในฐานข้อมูล"),
     ("Changes thrown away", "ยกเลิกสิ่งที่แก้แล้ว"),
+    ("As text", "แสดงเป็นข้อความ"),
+    ("Messages", "ข้อความ"),
+    ("({0} row(s) affected)", "(มีผล {0} แถว)"),
+    ("(the first {0} rows; more came)", "({0} แถวแรก ยังมีอีก)"),
+    ("({0} row(s))", "({0} แถว)"),
+    ("Completed in {0} s", "เสร็จใน {0} วินาที"),
+    ("{0} row(s) affected", "มีผล {0} แถว"),
+    ("Result {0}: {1}", "ผลลัพธ์ {0}: {1}"),
 ];
 
 /// Names, the same in Thai.

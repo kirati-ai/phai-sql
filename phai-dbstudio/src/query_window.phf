@@ -68,11 +68,45 @@ font_family = "Consolas"
 language = "sql"
 
 [[control]]
+kind = "combo"
+id = "sets"
+bounds = [4, 226, 220, 25]
+anchor = "left top"
+on_change = "set_chosen"
+
+[[control]]
+kind = "checkbox"
+id = "as_text"
+text = "As text"
+bounds = [234, 228, 90, 22]
+anchor = "left top"
+on_click = "as_text_clicked"
+
+[[control]]
 kind = "grid"
 id = "results"
 columns = [["Result", 200]]
-bounds = [0, 224, 900, 316]
+bounds = [0, 256, 900, 200]
 anchor = "all"
 read_only = true
 allow_add_rows = false
 allow_delete_rows = false
+
+[[control]]
+kind = "textarea"
+id = "text"
+bounds = [0, 256, 900, 200]
+anchor = "all"
+read_only = true
+word_wrap = false
+scroll_bars = "both"
+font_family = "Consolas"
+visible = false
+
+[[control]]
+kind = "textarea"
+id = "messages"
+bounds = [0, 460, 900, 80]
+anchor = "left bottom right"
+read_only = true
+font_family = "Consolas"

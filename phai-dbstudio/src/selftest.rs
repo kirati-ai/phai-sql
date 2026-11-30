@@ -694,6 +694,45 @@ fn sql_tab() -> Result<(), String> {
     // Go: the formatted query runs.
     click(w, "run_sql")?;
     wait_until("Narin found", || (cell(w, "sql_results", 0, 1).ok().as_deref() == Some("Narin")).then_some(())).map_err(|e| format!("{e} ({:?})", cell(w, "sql_results", 0, 1)))?;
+    // A script as SSMS runs it: each statement its own result set, what ran before an error
+    // kept, Messages saying each one's rows and the error.
+    type_into(w, "sql", "SELECT name FROM customer WHERE id = 1; UPDATE customer SET phone = phone; SELECT * FROM nowhere; SELECT 3")?;
+    click(w, "run_sql")?;
+    let messages = ctl(w, "sql_messages")?;
+    wait_until("Messages", || win::text_of(messages).contains("Error:").then_some(())).map_err(|e| format!("{e} ({:?})", win::text_of(messages)))?;
+    let m = win::text_of(messages);
+    if !m.starts_with("(1 row(s))\r\n(3 row(s) affected)\r\nError: ") || !m.contains("nowhere") {
+        return Err(format!("Messages: {m:?}"));
+    }
+    let sets = phai_ui::ctl::ComboBox(ctl(w, "sql_sets")?);
+    if sets.items_count() != 2 || !shown(ctl(w, "sql_sets")?) {
+        return Err(format!("{} result sets listed", sets.items_count()));
+    }
+    if cell(w, "sql_results", 0, 0)? != "a" {
+        return Err(format!("the first set shown: {:?}", cell(w, "sql_results", 0, 0)));
+    }
+    // The second set chosen, as a person chooses it.
+    sets.set_selected_index(Some(1));
+    let cid = unsafe { wm::GetDlgCtrlID(sets.hwnd()) } as usize;
+    unsafe { wm::PostMessageW(Some(w), wm::WM_COMMAND, WPARAM((1 << 16) | cid), LPARAM(sets.hwnd().0 as isize)) }.map_err(|e| e.to_string())?;
+    wait_until("the second set", || cell(w, "sql_results", 0, 0).ok().filter(|v| v.contains("3 row(s) changed")))?;
+    // As text: every set, lined up, in the grid's place.
+    tick(w, "sql_as_text", true)?;
+    click(w, "sql_as_text")?;
+    let text = ctl(w, "sql_text")?;
+    wait_until("the text shown", || (shown(text) && !shown(ctl(w, "sql_results").ok()?)).then_some(()))?;
+    let as_text = win::text_of(text);
+    if !as_text.starts_with("name\r\n----\r\na") || !as_text.contains("(3 row(s) affected)") {
+        return Err(format!("as text: {as_text:?}"));
+    }
+    // Another tab and back: the text stays, the grid stays hidden.
+    let tabs = phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?);
+    tabs.select_tab(0);
+    tabs.select_tab(2);
+    wait_until("the text still shown after another tab", || (shown(text) && !shown(ctl(w, "sql_results").ok()?)).then_some(()))?;
+    tick(w, "sql_as_text", false)?;
+    click(w, "sql_as_text")?;
+    wait_until("the grid back", || (!shown(text) && shown(ctl(w, "sql_results").ok()?)).then_some(()))?;
     Ok(())
 }
 

@@ -109,6 +109,22 @@ impl FileSession for Session {
         statements.iter().map(|s| self.run(s, &[], max)).collect()
     }
 
+    /// Statement by statement: what ran before one that failed is kept, with its error.
+    fn query_each(&mut self, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
+        let statements: Vec<String> = match phai_sql::split_statements(sql) {
+            Ok(v) => v.into_iter().map(str::to_string).collect(),
+            Err(e) => return (Vec::new(), Some(e.to_string())),
+        };
+        let mut out = Vec::new();
+        for s in &statements {
+            match self.run(s, &[], max) {
+                Ok(r) => out.push(r),
+                Err(e) => return (out, Some(e)),
+            }
+        }
+        (out, None)
+    }
+
     fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
         let values: Vec<Value> = params.iter().map(|p| p.map(|s| Value::Text(s.to_string())).unwrap_or(Value::Null)).collect();
         self.run(sql, &values, max)

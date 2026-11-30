@@ -318,15 +318,15 @@ impl TableDesignerUi {
         phai_ui::grid::set_column(indexes, 0, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(indexes, 1, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(indexes, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Center, editor: phai_ui::grid::Editor::Check, allow_sort: false, ..phai_ui::grid::Column::new() });
-        win::show(indexes, false);
+        win::show_on_page(indexes, false);
         layout.add(indexes, Item { bounds: Rect::new(12, 80, 728, 400), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let add_index = win::button(hwnd, t("Add"), CONTROL_ADD_INDEX, font, false);
         win::set_css(add_index, "", "add_index");
-        win::show(add_index, false);
+        win::show_on_page(add_index, false);
         layout.add(add_index, Item { bounds: Rect::new(752, 80, 96, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let remove_index = win::button(hwnd, t("Remove"), CONTROL_REMOVE_INDEX, font, false);
         win::set_css(remove_index, "", "remove_index");
-        win::show(remove_index, false);
+        win::show_on_page(remove_index, false);
         layout.add(remove_index, Item { bounds: Rect::new(752, 110, 96, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let fkeys = phai_ui::grid::grid(hwnd, CONTROL_FKEYS, font, &[(t("Name"), 130), (t("Columns"), 120), (t("References table"), 140), (t("Referenced columns"), 130), (t("On delete"), 95), (t("On update"), 95)]);
         win::set_css(fkeys, "", "fkeys");
@@ -340,21 +340,21 @@ impl TableDesignerUi {
         phai_ui::grid::set_column(fkeys, 3, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fkeys, 4, phai_ui::grid::Column { editor: phai_ui::grid::Editor::Combo(vec!["NO ACTION".to_string(), "RESTRICT".to_string(), "CASCADE".to_string(), "SET NULL".to_string(), "SET DEFAULT".to_string()]), allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fkeys, 5, phai_ui::grid::Column { editor: phai_ui::grid::Editor::Combo(vec!["NO ACTION".to_string(), "RESTRICT".to_string(), "CASCADE".to_string(), "SET NULL".to_string(), "SET DEFAULT".to_string()]), allow_sort: false, ..phai_ui::grid::Column::new() });
-        win::show(fkeys, false);
+        win::show_on_page(fkeys, false);
         layout.add(fkeys, Item { bounds: Rect::new(12, 80, 728, 400), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let add_fkey = win::button(hwnd, t("Add"), CONTROL_ADD_FKEY, font, false);
         win::set_css(add_fkey, "", "add_fkey");
-        win::show(add_fkey, false);
+        win::show_on_page(add_fkey, false);
         layout.add(add_fkey, Item { bounds: Rect::new(752, 80, 96, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let remove_fkey = win::button(hwnd, t("Remove"), CONTROL_REMOVE_FKEY, font, false);
         win::set_css(remove_fkey, "", "remove_fkey");
-        win::show(remove_fkey, false);
+        win::show_on_page(remove_fkey, false);
         layout.add(remove_fkey, Item { bounds: Rect::new(752, 110, 96, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let script = win::textarea_with(hwnd, "", CONTROL_SCRIPT, font, true, "vertical");
         win::set_css(script, "", "script");
         let _ = win::set_own_style(script, "font-family: Consolas");
         phai_ui::props::read_only(script, true);
-        win::show(script, false);
+        win::show_on_page(script, false);
         layout.add(script, Item { bounds: Rect::new(12, 80, 836, 400), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let hint = win::label(hwnd, t(""), CONTROL_HINT, font);
         win::set_css(hint, "muted", "hint");
@@ -563,18 +563,18 @@ impl TableDesignerUi {
     /// Drawn once when all have changed, so the page does not flicker.
     fn show_page(&self, page: usize) {
         win::without_flicker(self.hwnd, || {
-            win::show(self.columns, page == 0);
-            win::show(self.add_column, page == 0);
-            win::show(self.remove_column, page == 0);
-            win::show(self.column_up, page == 0);
-            win::show(self.column_down, page == 0);
-            win::show(self.indexes, page == 1);
-            win::show(self.add_index, page == 1);
-            win::show(self.remove_index, page == 1);
-            win::show(self.fkeys, page == 2);
-            win::show(self.add_fkey, page == 2);
-            win::show(self.remove_fkey, page == 2);
-            win::show(self.script, page == 3);
+            win::show_on_page(self.columns, page == 0);
+            win::show_on_page(self.add_column, page == 0);
+            win::show_on_page(self.remove_column, page == 0);
+            win::show_on_page(self.column_up, page == 0);
+            win::show_on_page(self.column_down, page == 0);
+            win::show_on_page(self.indexes, page == 1);
+            win::show_on_page(self.add_index, page == 1);
+            win::show_on_page(self.remove_index, page == 1);
+            win::show_on_page(self.fkeys, page == 2);
+            win::show_on_page(self.add_fkey, page == 2);
+            win::show_on_page(self.remove_fkey, page == 2);
+            win::show_on_page(self.script, page == 3);
         });
     }
 }

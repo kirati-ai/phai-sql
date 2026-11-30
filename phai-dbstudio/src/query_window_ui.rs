@@ -24,6 +24,7 @@ pub const TEXTS: &[&str] = &[
     "Close",
     "Run (F5)",
     "Ready",
+    "As text",
     "Result",
 ];
 
@@ -32,11 +33,17 @@ const ID_OPEN_SQL: i32 = 1001;
 const ID_SAVE_SQL: i32 = 1002;
 const ID_EXPORT_CSV: i32 = 1003;
 const ID_CLOSE_WINDOW: i32 = 1004;
+const ID_SET_CHOSEN: i32 = 1005;
+const ID_AS_TEXT_CLICKED: i32 = 1006;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_HALVES: i32 = 2001;
 const CONTROL_SQL: i32 = 2002;
-const CONTROL_RESULTS: i32 = 2003;
+const CONTROL_SETS: i32 = 2003;
+const CONTROL_AS_TEXT: i32 = 2004;
+const CONTROL_RESULTS: i32 = 2005;
+const CONTROL_TEXT: i32 = 2006;
+const CONTROL_MESSAGES: i32 = 2007;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct QueryWindowUi {
@@ -52,9 +59,21 @@ pub struct QueryWindowUi {
     /// The TextBox `sql` on this window: `ui.sql.` lists what it can do.
     /// ไทย: TextBox ชื่อ sql บนหน้าต่างนี้ - พิมพ์ ui.sql. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub sql: phai_ui::ctl::TextBox,
+    /// The ComboBox `sets` on this window: `ui.sets.` lists what it can do.
+    /// ไทย: ComboBox ชื่อ sets บนหน้าต่างนี้ - พิมพ์ ui.sets. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sets: phai_ui::ctl::ComboBox,
+    /// The CheckBox `as_text` on this window: `ui.as_text.` lists what it can do.
+    /// ไทย: CheckBox ชื่อ as_text บนหน้าต่างนี้ - พิมพ์ ui.as_text. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub as_text: phai_ui::ctl::CheckBox,
     /// The Grid `results` on this window: `ui.results.` lists what it can do.
     /// ไทย: Grid ชื่อ results บนหน้าต่างนี้ - พิมพ์ ui.results. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub results: phai_ui::ctl::Grid,
+    /// The TextBox `text` on this window: `ui.text.` lists what it can do.
+    /// ไทย: TextBox ชื่อ text บนหน้าต่างนี้ - พิมพ์ ui.text. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub text: phai_ui::ctl::TextBox,
+    /// The TextBox `messages` on this window: `ui.messages.` lists what it can do.
+    /// ไทย: TextBox ชื่อ messages บนหน้าต่างนี้ - พิมพ์ ui.messages. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub messages: phai_ui::ctl::TextBox,
     layout: Layout,
 }
 
@@ -67,6 +86,8 @@ pub trait QueryWindowEvents {
     fn save_sql(&mut self, ui: &QueryWindowUi) {}
     fn export_csv(&mut self, ui: &QueryWindowUi) {}
     fn close_window(&mut self, ui: &QueryWindowUi) {}
+    fn set_chosen(&mut self, ui: &QueryWindowUi) {}
+    fn as_text_clicked(&mut self, ui: &QueryWindowUi) {}
 }
 
 struct Host<E> {
@@ -221,13 +242,30 @@ impl QueryWindowUi {
         win::set_css(sql, "", "sql");
         let _ = win::set_own_style(sql, "font-family: Consolas");
         layout.add(sql, Item { bounds: Rect::new(0, 0, 900, 218), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let sets = win::combo_with(hwnd, CONTROL_SETS, font, &[], false);
+        win::set_css(sets, "", "sets");
+        layout.add(sets, Item { bounds: Rect::new(4, 226, 220, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let as_text = win::checkbox(hwnd, t("As text"), CONTROL_AS_TEXT, font, false);
+        win::set_css(as_text, "", "as_text");
+        layout.add(as_text, Item { bounds: Rect::new(234, 228, 90, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let results = phai_ui::grid::grid(hwnd, CONTROL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(results, "", "results");
         phai_ui::props::read_only(results, true);
         phai_ui::props::allow_add_rows(results, false);
         phai_ui::props::allow_delete_rows(results, false);
-        layout.add(results, Item { bounds: Rect::new(0, 224, 900, 316), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
-        layout.add_split(halves, &[sql], &[results]);
+        layout.add(results, Item { bounds: Rect::new(0, 256, 900, 200), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let text = win::textarea_with(hwnd, "", CONTROL_TEXT, font, false, "both");
+        win::set_css(text, "", "text");
+        let _ = win::set_own_style(text, "font-family: Consolas");
+        phai_ui::props::read_only(text, true);
+        win::set_held(text, true);
+        layout.add(text, Item { bounds: Rect::new(0, 256, 900, 200), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let messages = win::textarea_with(hwnd, "", CONTROL_MESSAGES, font, true, "vertical");
+        win::set_css(messages, "", "messages");
+        let _ = win::set_own_style(messages, "font-family: Consolas");
+        phai_ui::props::read_only(messages, true);
+        layout.add(messages, Item { bounds: Rect::new(0, 460, 900, 80), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
+        layout.add_split(halves, &[sql], &[sets, as_text, results, text, messages]);
         QueryWindowUi {
             hwnd,
             font,
@@ -235,7 +273,11 @@ impl QueryWindowUi {
             status: phai_ui::ctl::StatusBar(status),
             halves: phai_ui::ctl::SplitContainer(halves),
             sql: phai_ui::ctl::TextBox(sql),
+            sets: phai_ui::ctl::ComboBox(sets),
+            as_text: phai_ui::ctl::CheckBox(as_text),
             results: phai_ui::ctl::Grid(results),
+            text: phai_ui::ctl::TextBox(text),
+            messages: phai_ui::ctl::TextBox(messages),
             layout,
         }
     }
@@ -420,6 +462,7 @@ impl QueryWindowUi {
         }
         win::set_toolbar(self.toolbar, &Self::toolbar_items());
         controls::status_text(self.status, 0, t("Ready"));
+        win::set_text(self.as_text, t("As text"));
     }
 }
 
@@ -443,6 +486,8 @@ extern "system" fn proc_<E: QueryWindowEvents + 'static>(hwnd: HWND, msg: u32, w
                 ID_SAVE_SQL => events.save_sql(ui),
                 ID_EXPORT_CSV => events.export_csv(ui),
                 ID_CLOSE_WINDOW => events.close_window(ui),
+                CONTROL_SETS if code == 1 => events.set_chosen(ui), // CBN_SELCHANGE
+                CONTROL_AS_TEXT if code == 0 => events.as_text_clicked(ui),
                 _ => {}
             }
             LRESULT(0)

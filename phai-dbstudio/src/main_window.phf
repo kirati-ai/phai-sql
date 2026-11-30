@@ -589,22 +589,69 @@ page = 2
 [[control]]
 kind = "label"
 id = "sql_result"
-bounds = [368, 293, 632, 20]
+bounds = [368, 293, 342, 20]
 anchor = "left top right"
 class = "muted"
+page = 2
+
+[[control]]
+kind = "combo"
+id = "sql_sets"
+bounds = [720, 290, 190, 25]
+anchor = "top right"
+on_change = "sql_set_chosen"
+page = 2
+
+[[control]]
+kind = "checkbox"
+id = "sql_as_text"
+text = "As text"
+bounds = [918, 292, 82, 22]
+anchor = "top right"
+on_click = "sql_as_text_clicked"
 page = 2
 
 [[control]]
 kind = "grid"
 id = "sql_results"
 columns = [["Result", 200]]
-bounds = [284, 322, 716, 238]
+bounds = [284, 322, 716, 148]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false
 header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
 read_only = true
+page = 2
+
+[[control]]
+kind = "textarea"
+id = "sql_text"
+bounds = [284, 322, 716, 148]
+anchor = "all"
+read_only = true
+word_wrap = false
+scroll_bars = "both"
+font_family = "Consolas"
+visible = false
+page = 2
+
+[[control]]
+kind = "label"
+id = "sql_messages_label"
+text = "Messages"
+bounds = [284, 474, 200, 20]
+bold = true
+anchor = "left bottom"
+page = 2
+
+[[control]]
+kind = "textarea"
+id = "sql_messages"
+bounds = [284, 496, 716, 64]
+anchor = "left bottom right"
+read_only = true
+font_family = "Consolas"
 page = 2
 
 [[control]]
@@ -964,9 +1011,28 @@ page_of = "db_tabs"
 [[control]]
 kind = "label"
 id = "db_sql_result"
-bounds = [368, 221, 632, 20]
+bounds = [368, 221, 342, 20]
 anchor = "left top right"
 class = "muted"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "combo"
+id = "db_sql_sets"
+bounds = [720, 218, 190, 25]
+anchor = "top right"
+on_change = "db_sql_set_chosen"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "checkbox"
+id = "db_sql_as_text"
+text = "As text"
+bounds = [918, 220, 82, 22]
+anchor = "top right"
+on_click = "db_sql_as_text_clicked"
 page = 1
 page_of = "db_tabs"
 
@@ -974,13 +1040,46 @@ page_of = "db_tabs"
 kind = "grid"
 id = "db_sql_results"
 columns = [["Result", 200]]
-bounds = [284, 250, 716, 310]
+bounds = [284, 250, 716, 220]
 anchor = "all"
 allow_add_rows = false
 allow_delete_rows = false
 header_back_color = "#fbeeee"
 alternate_row_color = "#fdf6f6"
 read_only = true
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "textarea"
+id = "db_sql_text"
+bounds = [284, 250, 716, 220]
+anchor = "all"
+read_only = true
+word_wrap = false
+scroll_bars = "both"
+font_family = "Consolas"
+visible = false
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "label"
+id = "db_sql_messages_label"
+text = "Messages"
+bounds = [284, 474, 200, 20]
+bold = true
+anchor = "left bottom"
+page = 1
+page_of = "db_tabs"
+
+[[control]]
+kind = "textarea"
+id = "db_sql_messages"
+bounds = [284, 496, 716, 64]
+anchor = "left bottom right"
+read_only = true
+font_family = "Consolas"
 page = 1
 page_of = "db_tabs"
 

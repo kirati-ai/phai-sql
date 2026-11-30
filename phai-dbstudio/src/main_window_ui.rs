@@ -88,7 +88,9 @@ pub const TEXTS: &[&str] = &[
     "Clear",
     "Format",
     "Go",
+    "As text",
     "Result",
+    "Messages",
     "Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL.",
     "Column",
     "Type",
@@ -186,28 +188,32 @@ const ID_SQL_DELETE_CLICKED: i32 = 1041;
 const ID_SQL_CLEAR_CLICKED: i32 = 1042;
 const ID_SQL_FORMAT_CLICKED: i32 = 1043;
 const ID_RUN_SQL_CLICKED: i32 = 1044;
-const ID_SEARCH_FORM_CHANGED: i32 = 1045;
-const ID_RUN_SEARCH_CLICKED: i32 = 1046;
-const ID_CLEAR_SEARCH_CLICKED: i32 = 1047;
-const ID_INSERT_ROW_CLICKED: i32 = 1048;
-const ID_EXPORT_CLICKED: i32 = 1049;
-const ID_IMPORT_CSV_CLICKED: i32 = 1050;
-const ID_RENAME_CLICKED: i32 = 1051;
-const ID_COPY_CLICKED: i32 = 1052;
-const ID_CHECK_CLICKED: i32 = 1053;
-const ID_VACUUM_CLICKED: i32 = 1054;
-const ID_EMPTY_CLICKED: i32 = 1055;
-const ID_DB_PAGE_CHANGED: i32 = 1056;
-const ID_DB_RUN_SQL_CLICKED: i32 = 1057;
-const ID_ADD_USER_CLICKED: i32 = 1058;
-const ID_EDIT_USER_CLICKED: i32 = 1059;
-const ID_DROP_USER_CLICKED: i32 = 1060;
-const ID_ENCRYPT_CLICKED: i32 = 1061;
-const ID_DECRYPT_CLICKED: i32 = 1062;
-const ID_FIELD_PAGE_CHANGED: i32 = 1063;
-const ID_FIELD_FORM_CHANGED: i32 = 1064;
-const ID_FIELD_SAVE_CLICKED: i32 = 1065;
-const ID_FIELD_DROP_CLICKED: i32 = 1066;
+const ID_SQL_SET_CHOSEN: i32 = 1045;
+const ID_SQL_AS_TEXT_CLICKED: i32 = 1046;
+const ID_SEARCH_FORM_CHANGED: i32 = 1047;
+const ID_RUN_SEARCH_CLICKED: i32 = 1048;
+const ID_CLEAR_SEARCH_CLICKED: i32 = 1049;
+const ID_INSERT_ROW_CLICKED: i32 = 1050;
+const ID_EXPORT_CLICKED: i32 = 1051;
+const ID_IMPORT_CSV_CLICKED: i32 = 1052;
+const ID_RENAME_CLICKED: i32 = 1053;
+const ID_COPY_CLICKED: i32 = 1054;
+const ID_CHECK_CLICKED: i32 = 1055;
+const ID_VACUUM_CLICKED: i32 = 1056;
+const ID_EMPTY_CLICKED: i32 = 1057;
+const ID_DB_PAGE_CHANGED: i32 = 1058;
+const ID_DB_RUN_SQL_CLICKED: i32 = 1059;
+const ID_DB_SQL_SET_CHOSEN: i32 = 1060;
+const ID_DB_SQL_AS_TEXT_CLICKED: i32 = 1061;
+const ID_ADD_USER_CLICKED: i32 = 1062;
+const ID_EDIT_USER_CLICKED: i32 = 1063;
+const ID_DROP_USER_CLICKED: i32 = 1064;
+const ID_ENCRYPT_CLICKED: i32 = 1065;
+const ID_DECRYPT_CLICKED: i32 = 1066;
+const ID_FIELD_PAGE_CHANGED: i32 = 1067;
+const ID_FIELD_FORM_CHANGED: i32 = 1068;
+const ID_FIELD_SAVE_CLICKED: i32 = 1069;
+const ID_FIELD_DROP_CLICKED: i32 = 1070;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_STATUS: i32 = 2000;
 const CONTROL_EXPLORER_MENU: i32 = 2001;
@@ -257,88 +263,98 @@ const CONTROL_SQL_CLEAR: i32 = 2044;
 const CONTROL_SQL_FORMAT: i32 = 2045;
 const CONTROL_RUN_SQL: i32 = 2046;
 const CONTROL_SQL_RESULT: i32 = 2047;
-const CONTROL_SQL_RESULTS: i32 = 2048;
-const CONTROL_SEARCH_INTRO: i32 = 2049;
-const CONTROL_SEARCH_FORM: i32 = 2050;
-const CONTROL_RUN_SEARCH: i32 = 2051;
-const CONTROL_CLEAR_SEARCH: i32 = 2052;
-const CONTROL_SEARCH_RESULT: i32 = 2053;
-const CONTROL_SEARCH_RESULTS: i32 = 2054;
-const CONTROL_INSERT_FORM: i32 = 2055;
-const CONTROL_INSERT_ROW: i32 = 2056;
-const CONTROL_INSERT_AGAIN: i32 = 2057;
-const CONTROL_INSERT_RESULT: i32 = 2058;
-const CONTROL_EXPORT_INTRO: i32 = 2059;
-const CONTROL_EXPORT_AS_SQL: i32 = 2060;
-const CONTROL_EXPORT_AS_CSV: i32 = 2061;
-const CONTROL_EXPORT_GO: i32 = 2062;
-const CONTROL_EXPORT_RESULT: i32 = 2063;
-const CONTROL_IMPORT_INTRO: i32 = 2064;
-const CONTROL_IMPORT_CSV: i32 = 2065;
-const CONTROL_IMPORT_SQL: i32 = 2066;
-const CONTROL_IMPORT_RESULT: i32 = 2067;
-const CONTROL_RENAME_LABEL: i32 = 2068;
-const CONTROL_RENAME_TO: i32 = 2069;
-const CONTROL_RENAME_GO: i32 = 2070;
-const CONTROL_COPY_LABEL: i32 = 2071;
-const CONTROL_COPY_TO: i32 = 2072;
-const CONTROL_COPY_ROWS: i32 = 2073;
-const CONTROL_COPY_GO: i32 = 2074;
-const CONTROL_MAINTENANCE_LABEL: i32 = 2075;
-const CONTROL_CHECK_DB: i32 = 2076;
-const CONTROL_VACUUM_DB: i32 = 2077;
-const CONTROL_EMPTY_TABLE: i32 = 2078;
-const CONTROL_DROP_TABLE_BUTTON: i32 = 2079;
-const CONTROL_OPERATIONS_RESULT: i32 = 2080;
-const CONTROL_DB_TABS: i32 = 2081;
-const CONTROL_DB_NEW_TABLE: i32 = 2082;
-const CONTROL_DB_TABLES_HINT: i32 = 2083;
-const CONTROL_DB_TABLES: i32 = 2084;
-const CONTROL_DB_SQL: i32 = 2085;
-const CONTROL_DB_RUN_SQL: i32 = 2086;
-const CONTROL_DB_SQL_RESULT: i32 = 2087;
-const CONTROL_DB_SQL_RESULTS: i32 = 2088;
-const CONTROL_DB_EXPORT_INTRO: i32 = 2089;
-const CONTROL_DB_EXPORT: i32 = 2090;
-const CONTROL_DB_EXPORT_RESULT: i32 = 2091;
-const CONTROL_DB_IMPORT_INTRO: i32 = 2092;
-const CONTROL_DB_IMPORT: i32 = 2093;
-const CONTROL_DB_IMPORT_RESULT: i32 = 2094;
-const CONTROL_USERS_NOTE: i32 = 2095;
-const CONTROL_ADD_USER: i32 = 2096;
-const CONTROL_EDIT_USER: i32 = 2097;
-const CONTROL_DROP_USER: i32 = 2098;
-const CONTROL_USERS: i32 = 2099;
-const CONTROL_ENC_STATE: i32 = 2100;
-const CONTROL_ENC_NOTE: i32 = 2101;
-const CONTROL_ENC_KEY_LABEL: i32 = 2102;
-const CONTROL_ENC_KEY: i32 = 2103;
-const CONTROL_ENC_AGAIN_LABEL: i32 = 2104;
-const CONTROL_ENC_AGAIN: i32 = 2105;
-const CONTROL_ENC_GO: i32 = 2106;
-const CONTROL_ENC_REMOVE: i32 = 2107;
-const CONTROL_ENC_SLOTS: i32 = 2108;
-const CONTROL_ENC_RESULT: i32 = 2109;
-const CONTROL_DB_CHECK: i32 = 2110;
-const CONTROL_DB_VACUUM: i32 = 2111;
-const CONTROL_DB_KEYS: i32 = 2112;
-const CONTROL_DB_OPERATIONS_RESULT: i32 = 2113;
-const CONTROL_FIELD_TABS: i32 = 2114;
-const CONTROL_FC_NAME_LABEL: i32 = 2115;
-const CONTROL_FC_NAME: i32 = 2116;
-const CONTROL_FC_TYPE_LABEL: i32 = 2117;
-const CONTROL_FC_TYPE: i32 = 2118;
-const CONTROL_FC_DEFAULT_LABEL: i32 = 2119;
-const CONTROL_FC_DEFAULT: i32 = 2120;
-const CONTROL_FC_NULL: i32 = 2121;
-const CONTROL_FC_PK: i32 = 2122;
-const CONTROL_FC_AUTO: i32 = 2123;
-const CONTROL_FC_SAVE: i32 = 2124;
-const CONTROL_FC_DROP: i32 = 2125;
-const CONTROL_FC_RESULT: i32 = 2126;
-const CONTROL_FC_SQL_LABEL: i32 = 2127;
-const CONTROL_FC_SQL: i32 = 2128;
-const CONTROL_FC_VALUES: i32 = 2129;
+const CONTROL_SQL_SETS: i32 = 2048;
+const CONTROL_SQL_AS_TEXT: i32 = 2049;
+const CONTROL_SQL_RESULTS: i32 = 2050;
+const CONTROL_SQL_TEXT: i32 = 2051;
+const CONTROL_SQL_MESSAGES_LABEL: i32 = 2052;
+const CONTROL_SQL_MESSAGES: i32 = 2053;
+const CONTROL_SEARCH_INTRO: i32 = 2054;
+const CONTROL_SEARCH_FORM: i32 = 2055;
+const CONTROL_RUN_SEARCH: i32 = 2056;
+const CONTROL_CLEAR_SEARCH: i32 = 2057;
+const CONTROL_SEARCH_RESULT: i32 = 2058;
+const CONTROL_SEARCH_RESULTS: i32 = 2059;
+const CONTROL_INSERT_FORM: i32 = 2060;
+const CONTROL_INSERT_ROW: i32 = 2061;
+const CONTROL_INSERT_AGAIN: i32 = 2062;
+const CONTROL_INSERT_RESULT: i32 = 2063;
+const CONTROL_EXPORT_INTRO: i32 = 2064;
+const CONTROL_EXPORT_AS_SQL: i32 = 2065;
+const CONTROL_EXPORT_AS_CSV: i32 = 2066;
+const CONTROL_EXPORT_GO: i32 = 2067;
+const CONTROL_EXPORT_RESULT: i32 = 2068;
+const CONTROL_IMPORT_INTRO: i32 = 2069;
+const CONTROL_IMPORT_CSV: i32 = 2070;
+const CONTROL_IMPORT_SQL: i32 = 2071;
+const CONTROL_IMPORT_RESULT: i32 = 2072;
+const CONTROL_RENAME_LABEL: i32 = 2073;
+const CONTROL_RENAME_TO: i32 = 2074;
+const CONTROL_RENAME_GO: i32 = 2075;
+const CONTROL_COPY_LABEL: i32 = 2076;
+const CONTROL_COPY_TO: i32 = 2077;
+const CONTROL_COPY_ROWS: i32 = 2078;
+const CONTROL_COPY_GO: i32 = 2079;
+const CONTROL_MAINTENANCE_LABEL: i32 = 2080;
+const CONTROL_CHECK_DB: i32 = 2081;
+const CONTROL_VACUUM_DB: i32 = 2082;
+const CONTROL_EMPTY_TABLE: i32 = 2083;
+const CONTROL_DROP_TABLE_BUTTON: i32 = 2084;
+const CONTROL_OPERATIONS_RESULT: i32 = 2085;
+const CONTROL_DB_TABS: i32 = 2086;
+const CONTROL_DB_NEW_TABLE: i32 = 2087;
+const CONTROL_DB_TABLES_HINT: i32 = 2088;
+const CONTROL_DB_TABLES: i32 = 2089;
+const CONTROL_DB_SQL: i32 = 2090;
+const CONTROL_DB_RUN_SQL: i32 = 2091;
+const CONTROL_DB_SQL_RESULT: i32 = 2092;
+const CONTROL_DB_SQL_SETS: i32 = 2093;
+const CONTROL_DB_SQL_AS_TEXT: i32 = 2094;
+const CONTROL_DB_SQL_RESULTS: i32 = 2095;
+const CONTROL_DB_SQL_TEXT: i32 = 2096;
+const CONTROL_DB_SQL_MESSAGES_LABEL: i32 = 2097;
+const CONTROL_DB_SQL_MESSAGES: i32 = 2098;
+const CONTROL_DB_EXPORT_INTRO: i32 = 2099;
+const CONTROL_DB_EXPORT: i32 = 2100;
+const CONTROL_DB_EXPORT_RESULT: i32 = 2101;
+const CONTROL_DB_IMPORT_INTRO: i32 = 2102;
+const CONTROL_DB_IMPORT: i32 = 2103;
+const CONTROL_DB_IMPORT_RESULT: i32 = 2104;
+const CONTROL_USERS_NOTE: i32 = 2105;
+const CONTROL_ADD_USER: i32 = 2106;
+const CONTROL_EDIT_USER: i32 = 2107;
+const CONTROL_DROP_USER: i32 = 2108;
+const CONTROL_USERS: i32 = 2109;
+const CONTROL_ENC_STATE: i32 = 2110;
+const CONTROL_ENC_NOTE: i32 = 2111;
+const CONTROL_ENC_KEY_LABEL: i32 = 2112;
+const CONTROL_ENC_KEY: i32 = 2113;
+const CONTROL_ENC_AGAIN_LABEL: i32 = 2114;
+const CONTROL_ENC_AGAIN: i32 = 2115;
+const CONTROL_ENC_GO: i32 = 2116;
+const CONTROL_ENC_REMOVE: i32 = 2117;
+const CONTROL_ENC_SLOTS: i32 = 2118;
+const CONTROL_ENC_RESULT: i32 = 2119;
+const CONTROL_DB_CHECK: i32 = 2120;
+const CONTROL_DB_VACUUM: i32 = 2121;
+const CONTROL_DB_KEYS: i32 = 2122;
+const CONTROL_DB_OPERATIONS_RESULT: i32 = 2123;
+const CONTROL_FIELD_TABS: i32 = 2124;
+const CONTROL_FC_NAME_LABEL: i32 = 2125;
+const CONTROL_FC_NAME: i32 = 2126;
+const CONTROL_FC_TYPE_LABEL: i32 = 2127;
+const CONTROL_FC_TYPE: i32 = 2128;
+const CONTROL_FC_DEFAULT_LABEL: i32 = 2129;
+const CONTROL_FC_DEFAULT: i32 = 2130;
+const CONTROL_FC_NULL: i32 = 2131;
+const CONTROL_FC_PK: i32 = 2132;
+const CONTROL_FC_AUTO: i32 = 2133;
+const CONTROL_FC_SAVE: i32 = 2134;
+const CONTROL_FC_DROP: i32 = 2135;
+const CONTROL_FC_RESULT: i32 = 2136;
+const CONTROL_FC_SQL_LABEL: i32 = 2137;
+const CONTROL_FC_SQL: i32 = 2138;
+const CONTROL_FC_VALUES: i32 = 2139;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct MainWindowUi {
@@ -489,9 +505,24 @@ pub struct MainWindowUi {
     /// The Label `sql_result` on this window: `ui.sql_result.` lists what it can do.
     /// ไทย: Label ชื่อ sql_result บนหน้าต่างนี้ - พิมพ์ ui.sql_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub sql_result: phai_ui::ctl::Label,
+    /// The ComboBox `sql_sets` on this window: `ui.sql_sets.` lists what it can do.
+    /// ไทย: ComboBox ชื่อ sql_sets บนหน้าต่างนี้ - พิมพ์ ui.sql_sets. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_sets: phai_ui::ctl::ComboBox,
+    /// The CheckBox `sql_as_text` on this window: `ui.sql_as_text.` lists what it can do.
+    /// ไทย: CheckBox ชื่อ sql_as_text บนหน้าต่างนี้ - พิมพ์ ui.sql_as_text. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_as_text: phai_ui::ctl::CheckBox,
     /// The Grid `sql_results` on this window: `ui.sql_results.` lists what it can do.
     /// ไทย: Grid ชื่อ sql_results บนหน้าต่างนี้ - พิมพ์ ui.sql_results. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub sql_results: phai_ui::ctl::Grid,
+    /// The TextBox `sql_text` on this window: `ui.sql_text.` lists what it can do.
+    /// ไทย: TextBox ชื่อ sql_text บนหน้าต่างนี้ - พิมพ์ ui.sql_text. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_text: phai_ui::ctl::TextBox,
+    /// The Label `sql_messages_label` on this window: `ui.sql_messages_label.` lists what it can do.
+    /// ไทย: Label ชื่อ sql_messages_label บนหน้าต่างนี้ - พิมพ์ ui.sql_messages_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_messages_label: phai_ui::ctl::Label,
+    /// The TextBox `sql_messages` on this window: `ui.sql_messages.` lists what it can do.
+    /// ไทย: TextBox ชื่อ sql_messages บนหน้าต่างนี้ - พิมพ์ ui.sql_messages. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub sql_messages: phai_ui::ctl::TextBox,
     /// The Label `search_intro` on this window: `ui.search_intro.` lists what it can do.
     /// ไทย: Label ชื่อ search_intro บนหน้าต่างนี้ - พิมพ์ ui.search_intro. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub search_intro: phai_ui::ctl::Label,
@@ -609,9 +640,24 @@ pub struct MainWindowUi {
     /// The Label `db_sql_result` on this window: `ui.db_sql_result.` lists what it can do.
     /// ไทย: Label ชื่อ db_sql_result บนหน้าต่างนี้ - พิมพ์ ui.db_sql_result. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub db_sql_result: phai_ui::ctl::Label,
+    /// The ComboBox `db_sql_sets` on this window: `ui.db_sql_sets.` lists what it can do.
+    /// ไทย: ComboBox ชื่อ db_sql_sets บนหน้าต่างนี้ - พิมพ์ ui.db_sql_sets. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_sets: phai_ui::ctl::ComboBox,
+    /// The CheckBox `db_sql_as_text` on this window: `ui.db_sql_as_text.` lists what it can do.
+    /// ไทย: CheckBox ชื่อ db_sql_as_text บนหน้าต่างนี้ - พิมพ์ ui.db_sql_as_text. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_as_text: phai_ui::ctl::CheckBox,
     /// The Grid `db_sql_results` on this window: `ui.db_sql_results.` lists what it can do.
     /// ไทย: Grid ชื่อ db_sql_results บนหน้าต่างนี้ - พิมพ์ ui.db_sql_results. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub db_sql_results: phai_ui::ctl::Grid,
+    /// The TextBox `db_sql_text` on this window: `ui.db_sql_text.` lists what it can do.
+    /// ไทย: TextBox ชื่อ db_sql_text บนหน้าต่างนี้ - พิมพ์ ui.db_sql_text. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_text: phai_ui::ctl::TextBox,
+    /// The Label `db_sql_messages_label` on this window: `ui.db_sql_messages_label.` lists what it can do.
+    /// ไทย: Label ชื่อ db_sql_messages_label บนหน้าต่างนี้ - พิมพ์ ui.db_sql_messages_label. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_messages_label: phai_ui::ctl::Label,
+    /// The TextBox `db_sql_messages` on this window: `ui.db_sql_messages.` lists what it can do.
+    /// ไทย: TextBox ชื่อ db_sql_messages บนหน้าต่างนี้ - พิมพ์ ui.db_sql_messages. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub db_sql_messages: phai_ui::ctl::TextBox,
     /// The Label `db_export_intro` on this window: `ui.db_export_intro.` lists what it can do.
     /// ไทย: Label ชื่อ db_export_intro บนหน้าต่างนี้ - พิมพ์ ui.db_export_intro. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub db_export_intro: phai_ui::ctl::Label,
@@ -787,6 +833,8 @@ pub trait MainWindowEvents {
     fn sql_clear_clicked(&mut self, ui: &MainWindowUi) {}
     fn sql_format_clicked(&mut self, ui: &MainWindowUi) {}
     fn run_sql_clicked(&mut self, ui: &MainWindowUi) {}
+    fn sql_set_chosen(&mut self, ui: &MainWindowUi) {}
+    fn sql_as_text_clicked(&mut self, ui: &MainWindowUi) {}
     fn search_form_changed(&mut self, ui: &MainWindowUi) {}
     fn run_search_clicked(&mut self, ui: &MainWindowUi) {}
     fn clear_search_clicked(&mut self, ui: &MainWindowUi) {}
@@ -800,6 +848,8 @@ pub trait MainWindowEvents {
     fn empty_clicked(&mut self, ui: &MainWindowUi) {}
     fn db_page_changed(&mut self, ui: &MainWindowUi) {}
     fn db_run_sql_clicked(&mut self, ui: &MainWindowUi) {}
+    fn db_sql_set_chosen(&mut self, ui: &MainWindowUi) {}
+    fn db_sql_as_text_clicked(&mut self, ui: &MainWindowUi) {}
     fn add_user_clicked(&mut self, ui: &MainWindowUi) {}
     fn edit_user_clicked(&mut self, ui: &MainWindowUi) {}
     fn drop_user_clicked(&mut self, ui: &MainWindowUi) {}
@@ -1044,33 +1094,33 @@ impl MainWindowUi {
         layout.add(browse, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let s_add_column = win::button(hwnd, t("Add Column"), CONTROL_S_ADD_COLUMN, font, false);
         win::set_css(s_add_column, "", "s_add_column");
-        win::show(s_add_column, false);
+        win::show_on_page(s_add_column, false);
         layout.add(s_add_column, Item { bounds: Rect::new(284, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_remove_column = win::button(hwnd, t("Remove Column"), CONTROL_S_REMOVE_COLUMN, font, false);
         win::set_css(s_remove_column, "", "s_remove_column");
-        win::show(s_remove_column, false);
+        win::show_on_page(s_remove_column, false);
         layout.add(s_remove_column, Item { bounds: Rect::new(398, 72, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_up = win::button(hwnd, t("Move up"), CONTROL_S_UP, font, false);
         win::set_css(s_up, "", "s_up");
-        win::show(s_up, false);
+        win::show_on_page(s_up, false);
         layout.add(s_up, Item { bounds: Rect::new(522, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_down = win::button(hwnd, t("Move down"), CONTROL_S_DOWN, font, false);
         win::set_css(s_down, "", "s_down");
-        win::show(s_down, false);
+        win::show_on_page(s_down, false);
         layout.add(s_down, Item { bounds: Rect::new(606, 72, 90, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_execute = win::button(hwnd, t("Execute"), CONTROL_S_EXECUTE, font, false);
         win::set_css(s_execute, "primary", "s_execute");
         phai_ui::props::tooltip(s_execute, t("Runs the SQL shown above"));
-        win::show(s_execute, false);
+        win::show_on_page(s_execute, false);
         layout.add(s_execute, Item { bounds: Rect::new(284, 533, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_cancel = win::button(hwnd, t("Cancel"), CONTROL_S_CANCEL, font, false);
         win::set_css(s_cancel, "", "s_cancel");
         phai_ui::props::tooltip(s_cancel, t("Throws the changes away: the table as the database has it"));
-        win::show(s_cancel, false);
+        win::show_on_page(s_cancel, false);
         layout.add(s_cancel, Item { bounds: Rect::new(368, 533, 72, 25), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_status = win::label(hwnd, t(""), CONTROL_S_STATUS, font);
         win::set_css(s_status, "muted", "s_status");
-        win::show(s_status, false);
+        win::show_on_page(s_status, false);
         layout.add(s_status, Item { bounds: Rect::new(450, 536, 550, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let fields = phai_ui::grid::grid(hwnd, CONTROL_FIELDS, font, &[(t("Name"), 160), (t("Data type"), 130), (t("Allow nulls"), 90), (t("Primary key"), 90), (t("Auto number"), 100), (t("Default"), 140)]);
         win::set_css(fields, "", "fields");
@@ -1086,20 +1136,20 @@ impl MainWindowUi {
         phai_ui::grid::set_column(fields, 3, phai_ui::grid::Column { align: phai_ui::grid::Align::Center, editor: phai_ui::grid::Editor::Check, allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fields, 4, phai_ui::grid::Column { align: phai_ui::grid::Align::Center, editor: phai_ui::grid::Editor::Check, allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fields, 5, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
-        win::show(fields, false);
+        win::show_on_page(fields, false);
         layout.add(fields, Item { bounds: Rect::new(284, 102, 716, 101), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let indexes_label = win::label(hwnd, t("Indexes"), CONTROL_INDEXES_LABEL, font);
         win::set_css(indexes_label, "", "indexes_label");
         let _ = win::set_own_style(indexes_label, "font-weight: bold");
-        win::show(indexes_label, false);
+        win::show_on_page(indexes_label, false);
         layout.add(indexes_label, Item { bounds: Rect::new(284, 217, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_add_index = win::button(hwnd, t("Add"), CONTROL_S_ADD_INDEX, font, false);
         win::set_css(s_add_index, "", "s_add_index");
-        win::show(s_add_index, false);
+        win::show_on_page(s_add_index, false);
         layout.add(s_add_index, Item { bounds: Rect::new(834, 214, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let s_remove_index = win::button(hwnd, t("Remove"), CONTROL_S_REMOVE_INDEX, font, false);
         win::set_css(s_remove_index, "", "s_remove_index");
-        win::show(s_remove_index, false);
+        win::show_on_page(s_remove_index, false);
         layout.add(s_remove_index, Item { bounds: Rect::new(920, 214, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let indexes = phai_ui::grid::grid(hwnd, CONTROL_INDEXES, font, &[(t("Name"), 200), (t("Columns"), 380), (t("Unique"), 80)]);
         win::set_css(indexes, "", "indexes");
@@ -1112,20 +1162,20 @@ impl MainWindowUi {
         phai_ui::grid::set_column(indexes, 0, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(indexes, 1, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(indexes, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Center, editor: phai_ui::grid::Editor::Check, allow_sort: false, ..phai_ui::grid::Column::new() });
-        win::show(indexes, false);
+        win::show_on_page(indexes, false);
         layout.add(indexes, Item { bounds: Rect::new(284, 245, 716, 74), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let fkeys_label = win::label(hwnd, t("Foreign keys"), CONTROL_FKEYS_LABEL, font);
         win::set_css(fkeys_label, "", "fkeys_label");
         let _ = win::set_own_style(fkeys_label, "font-weight: bold");
-        win::show(fkeys_label, false);
+        win::show_on_page(fkeys_label, false);
         layout.add(fkeys_label, Item { bounds: Rect::new(284, 325, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_add_fkey = win::button(hwnd, t("Add"), CONTROL_S_ADD_FKEY, font, false);
         win::set_css(s_add_fkey, "", "s_add_fkey");
-        win::show(s_add_fkey, false);
+        win::show_on_page(s_add_fkey, false);
         layout.add(s_add_fkey, Item { bounds: Rect::new(834, 322, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let s_remove_fkey = win::button(hwnd, t("Remove"), CONTROL_S_REMOVE_FKEY, font, false);
         win::set_css(s_remove_fkey, "", "s_remove_fkey");
-        win::show(s_remove_fkey, false);
+        win::show_on_page(s_remove_fkey, false);
         layout.add(s_remove_fkey, Item { bounds: Rect::new(920, 322, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let fkeys = phai_ui::grid::grid(hwnd, CONTROL_FKEYS, font, &[(t("Name"), 130), (t("Columns"), 120), (t("References table"), 140), (t("Referenced columns"), 130), (t("On delete"), 95), (t("On update"), 95)]);
         win::set_css(fkeys, "", "fkeys");
@@ -1141,79 +1191,87 @@ impl MainWindowUi {
         phai_ui::grid::set_column(fkeys, 3, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fkeys, 4, phai_ui::grid::Column { editor: phai_ui::grid::Editor::Combo(vec!["NO ACTION".to_string(), "RESTRICT".to_string(), "CASCADE".to_string(), "SET NULL".to_string(), "SET DEFAULT".to_string()]), allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fkeys, 5, phai_ui::grid::Column { editor: phai_ui::grid::Editor::Combo(vec!["NO ACTION".to_string(), "RESTRICT".to_string(), "CASCADE".to_string(), "SET NULL".to_string(), "SET DEFAULT".to_string()]), allow_sort: false, ..phai_ui::grid::Column::new() });
-        win::show(fkeys, false);
+        win::show_on_page(fkeys, false);
         layout.add(fkeys, Item { bounds: Rect::new(284, 353, 716, 74), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let s_sql_label = win::label(hwnd, t("The SQL it runs"), CONTROL_S_SQL_LABEL, font);
         win::set_css(s_sql_label, "", "s_sql_label");
         let _ = win::set_own_style(s_sql_label, "font-weight: bold");
-        win::show(s_sql_label, false);
+        win::show_on_page(s_sql_label, false);
         layout.add(s_sql_label, Item { bounds: Rect::new(284, 433, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_sql = win::textarea_with(hwnd, "", CONTROL_S_SQL, font, true, "vertical");
         win::set_css(s_sql, "", "s_sql");
         let _ = win::set_own_style(s_sql, "font-family: Consolas");
         phai_ui::props::read_only(s_sql, true);
-        win::show(s_sql, false);
+        win::show_on_page(s_sql, false);
         layout.add(s_sql, Item { bounds: Rect::new(284, 457, 716, 70), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let sql_title = win::label(hwnd, t("Run SQL query/queries on the table:"), CONTROL_SQL_TITLE, font);
         win::set_css(sql_title, "", "sql_title");
         let _ = win::set_own_style(sql_title, "font-weight: bold");
-        win::show(sql_title, false);
+        win::show_on_page(sql_title, false);
         layout.add(sql_title, Item { bounds: Rect::new(284, 74, 540, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let sql = { let e = phai_editor::view::create(hwnd, CONTROL_SQL, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(sql, "", "sql");
         let _ = win::set_own_style(sql, "font-family: Consolas");
-        win::show(sql, false);
+        win::show_on_page(sql, false);
         layout.add(sql, Item { bounds: Rect::new(284, 98, 540, 150), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let sql_fields_label = win::label(hwnd, t("Fields"), CONTROL_SQL_FIELDS_LABEL, font);
         win::set_css(sql_fields_label, "muted", "sql_fields_label");
-        win::show(sql_fields_label, false);
+        win::show_on_page(sql_fields_label, false);
         layout.add(sql_fields_label, Item { bounds: Rect::new(832, 78, 168, 18), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let sql_fields = phai_ui::extra::list_box(hwnd, CONTROL_SQL_FIELDS, font, &[], true, false);
         win::set_css(sql_fields, "", "sql_fields");
         phai_ui::props::tooltip(sql_fields, t("Double-click, or choose and <<: the field's name in at the caret"));
-        win::show(sql_fields, false);
+        win::show_on_page(sql_fields, false);
         layout.add(sql_fields, Item { bounds: Rect::new(832, 98, 168, 150), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let sql_put_fields = win::button(hwnd, t("<<"), CONTROL_SQL_PUT_FIELDS, font, false);
         win::set_css(sql_put_fields, "", "sql_put_fields");
         phai_ui::props::tooltip(sql_put_fields, t("The chosen fields in at the caret"));
-        win::show(sql_put_fields, false);
+        win::show_on_page(sql_put_fields, false);
         layout.add(sql_put_fields, Item { bounds: Rect::new(832, 254, 44, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let sql_select_all = win::button(hwnd, t("SELECT *"), CONTROL_SQL_SELECT_ALL, font, false);
         win::set_css(sql_select_all, "", "sql_select_all");
-        win::show(sql_select_all, false);
+        win::show_on_page(sql_select_all, false);
         layout.add(sql_select_all, Item { bounds: Rect::new(284, 254, 76, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_select = win::button(hwnd, t("SELECT"), CONTROL_SQL_SELECT, font, false);
         win::set_css(sql_select, "", "sql_select");
-        win::show(sql_select, false);
+        win::show_on_page(sql_select, false);
         layout.add(sql_select, Item { bounds: Rect::new(362, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_insert = win::button(hwnd, t("INSERT"), CONTROL_SQL_INSERT, font, false);
         win::set_css(sql_insert, "", "sql_insert");
-        win::show(sql_insert, false);
+        win::show_on_page(sql_insert, false);
         layout.add(sql_insert, Item { bounds: Rect::new(432, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_update = win::button(hwnd, t("UPDATE"), CONTROL_SQL_UPDATE, font, false);
         win::set_css(sql_update, "", "sql_update");
-        win::show(sql_update, false);
+        win::show_on_page(sql_update, false);
         layout.add(sql_update, Item { bounds: Rect::new(502, 254, 72, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_delete = win::button(hwnd, t("DELETE"), CONTROL_SQL_DELETE, font, false);
         win::set_css(sql_delete, "", "sql_delete");
-        win::show(sql_delete, false);
+        win::show_on_page(sql_delete, false);
         layout.add(sql_delete, Item { bounds: Rect::new(576, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_clear = win::button(hwnd, t("Clear"), CONTROL_SQL_CLEAR, font, false);
         win::set_css(sql_clear, "", "sql_clear");
-        win::show(sql_clear, false);
+        win::show_on_page(sql_clear, false);
         layout.add(sql_clear, Item { bounds: Rect::new(656, 254, 64, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_format = win::button(hwnd, t("Format"), CONTROL_SQL_FORMAT, font, false);
         win::set_css(sql_format, "", "sql_format");
-        win::show(sql_format, false);
+        win::show_on_page(sql_format, false);
         layout.add(sql_format, Item { bounds: Rect::new(722, 254, 68, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let run_sql = win::button(hwnd, t("Go"), CONTROL_RUN_SQL, font, false);
         win::set_css(run_sql, "primary", "run_sql");
-        win::show(run_sql, false);
+        win::show_on_page(run_sql, false);
         layout.add(run_sql, Item { bounds: Rect::new(284, 290, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let sql_result = win::label(hwnd, t(""), CONTROL_SQL_RESULT, font);
         win::set_css(sql_result, "muted", "sql_result");
-        win::show(sql_result, false);
-        layout.add(sql_result, Item { bounds: Rect::new(368, 293, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        win::show_on_page(sql_result, false);
+        layout.add(sql_result, Item { bounds: Rect::new(368, 293, 342, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let sql_sets = win::combo_with(hwnd, CONTROL_SQL_SETS, font, &[], false);
+        win::set_css(sql_sets, "", "sql_sets");
+        win::show_on_page(sql_sets, false);
+        layout.add(sql_sets, Item { bounds: Rect::new(720, 290, 190, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        let sql_as_text = win::checkbox(hwnd, t("As text"), CONTROL_SQL_AS_TEXT, font, false);
+        win::set_css(sql_as_text, "", "sql_as_text");
+        win::show_on_page(sql_as_text, false);
+        layout.add(sql_as_text, Item { bounds: Rect::new(918, 292, 82, 22), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let sql_results = phai_ui::grid::grid(hwnd, CONTROL_SQL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(sql_results, "", "sql_results");
         phai_ui::props::read_only(sql_results, true);
@@ -1221,11 +1279,29 @@ impl MainWindowUi {
         phai_ui::props::allow_delete_rows(sql_results, false);
         phai_ui::props::alternate_row_color(sql_results, "#fdf6f6");
         phai_ui::props::header_back_color(sql_results, "#fbeeee");
-        win::show(sql_results, false);
-        layout.add(sql_results, Item { bounds: Rect::new(284, 322, 716, 238), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        win::show_on_page(sql_results, false);
+        layout.add(sql_results, Item { bounds: Rect::new(284, 322, 716, 148), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let sql_text = win::textarea_with(hwnd, "", CONTROL_SQL_TEXT, font, false, "both");
+        win::set_css(sql_text, "", "sql_text");
+        let _ = win::set_own_style(sql_text, "font-family: Consolas");
+        phai_ui::props::read_only(sql_text, true);
+        win::set_held(sql_text, true);
+        win::show_on_page(sql_text, false);
+        layout.add(sql_text, Item { bounds: Rect::new(284, 322, 716, 148), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let sql_messages_label = win::label(hwnd, t("Messages"), CONTROL_SQL_MESSAGES_LABEL, font);
+        win::set_css(sql_messages_label, "", "sql_messages_label");
+        let _ = win::set_own_style(sql_messages_label, "font-weight: bold");
+        win::show_on_page(sql_messages_label, false);
+        layout.add(sql_messages_label, Item { bounds: Rect::new(284, 474, 200, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        let sql_messages = win::textarea_with(hwnd, "", CONTROL_SQL_MESSAGES, font, true, "vertical");
+        win::set_css(sql_messages, "", "sql_messages");
+        let _ = win::set_own_style(sql_messages, "font-family: Consolas");
+        phai_ui::props::read_only(sql_messages, true);
+        win::show_on_page(sql_messages, false);
+        layout.add(sql_messages, Item { bounds: Rect::new(284, 496, 716, 64), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let search_intro = win::label(hwnd, t("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."), CONTROL_SEARCH_INTRO, font);
         win::set_css(search_intro, "muted", "search_intro");
-        win::show(search_intro, false);
+        win::show_on_page(search_intro, false);
         layout.add(search_intro, Item { bounds: Rect::new(284, 74, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let search_form = phai_ui::grid::grid(hwnd, CONTROL_SEARCH_FORM, font, &[(t("Column"), 180), (t("Type"), 120), (t("Operator"), 130), (t("Value"), 260)]);
         win::set_css(search_form, "", "search_form");
@@ -1235,19 +1311,19 @@ impl MainWindowUi {
         phai_ui::props::alternate_row_color(search_form, "#fdf6f6");
         phai_ui::props::header_back_color(search_form, "#fbeeee");
         phai_ui::props::allow_filter(search_form, false);
-        win::show(search_form, false);
+        win::show_on_page(search_form, false);
         layout.add(search_form, Item { bounds: Rect::new(284, 98, 716, 180), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let run_search = win::button(hwnd, t("Search"), CONTROL_RUN_SEARCH, font, false);
         win::set_css(run_search, "primary", "run_search");
-        win::show(run_search, false);
+        win::show_on_page(run_search, false);
         layout.add(run_search, Item { bounds: Rect::new(284, 284, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let clear_search = win::button(hwnd, t("Clear"), CONTROL_CLEAR_SEARCH, font, false);
         win::set_css(clear_search, "", "clear_search");
-        win::show(clear_search, false);
+        win::show_on_page(clear_search, false);
         layout.add(clear_search, Item { bounds: Rect::new(364, 284, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let search_result = win::label(hwnd, t(""), CONTROL_SEARCH_RESULT, font);
         win::set_css(search_result, "muted", "search_result");
-        win::show(search_result, false);
+        win::show_on_page(search_result, false);
         layout.add(search_result, Item { bounds: Rect::new(448, 287, 552, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let search_results = phai_ui::grid::grid(hwnd, CONTROL_SEARCH_RESULTS, font, &[(t(""), 100)]);
         win::set_css(search_results, "", "search_results");
@@ -1256,7 +1332,7 @@ impl MainWindowUi {
         phai_ui::props::allow_delete_rows(search_results, false);
         phai_ui::props::alternate_row_color(search_results, "#fdf6f6");
         phai_ui::props::header_back_color(search_results, "#fbeeee");
-        win::show(search_results, false);
+        win::show_on_page(search_results, false);
         layout.add(search_results, Item { bounds: Rect::new(284, 316, 716, 244), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let insert_form = phai_ui::grid::grid(hwnd, CONTROL_INSERT_FORM, font, &[(t("Column"), 180), (t("Type"), 120), (t("Null"), 60), (t("Value"), 330)]);
         win::set_css(insert_form, "", "insert_form");
@@ -1266,114 +1342,114 @@ impl MainWindowUi {
         phai_ui::props::alternate_row_color(insert_form, "#fdf6f6");
         phai_ui::props::header_back_color(insert_form, "#fbeeee");
         phai_ui::props::allow_filter(insert_form, false);
-        win::show(insert_form, false);
+        win::show_on_page(insert_form, false);
         layout.add(insert_form, Item { bounds: Rect::new(284, 72, 716, 300), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let insert_row = win::button(hwnd, t("Go"), CONTROL_INSERT_ROW, font, false);
         win::set_css(insert_row, "primary", "insert_row");
-        win::show(insert_row, false);
+        win::show_on_page(insert_row, false);
         layout.add(insert_row, Item { bounds: Rect::new(284, 378, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let insert_again = win::checkbox(hwnd, t("Then insert another row"), CONTROL_INSERT_AGAIN, font, false);
         win::set_css(insert_again, "", "insert_again");
-        win::show(insert_again, false);
+        win::show_on_page(insert_again, false);
         layout.add(insert_again, Item { bounds: Rect::new(368, 380, 220, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let insert_result = win::label(hwnd, t(""), CONTROL_INSERT_RESULT, font);
         win::set_css(insert_result, "muted", "insert_result");
-        win::show(insert_result, false);
+        win::show_on_page(insert_result, false);
         layout.add(insert_result, Item { bounds: Rect::new(594, 381, 406, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let export_intro = win::label(hwnd, t("Export the table - or, with a database chosen, the whole database."), CONTROL_EXPORT_INTRO, font);
         win::set_css(export_intro, "", "export_intro");
-        win::show(export_intro, false);
+        win::show_on_page(export_intro, false);
         layout.add(export_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let export_as_sql = win::radio(hwnd, t("SQL (makes it again: CREATE and INSERT)"), CONTROL_EXPORT_AS_SQL, font, 1, true);
         win::set_css(export_as_sql, "", "export_as_sql");
-        win::show(export_as_sql, false);
+        win::show_on_page(export_as_sql, false);
         layout.add(export_as_sql, Item { bounds: Rect::new(284, 108, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let export_as_csv = win::radio(hwnd, t("CSV (the rows, for Excel)"), CONTROL_EXPORT_AS_CSV, font, 1, false);
         win::set_css(export_as_csv, "", "export_as_csv");
-        win::show(export_as_csv, false);
+        win::show_on_page(export_as_csv, false);
         layout.add(export_as_csv, Item { bounds: Rect::new(284, 134, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let export_go = win::button(hwnd, t("Export"), CONTROL_EXPORT_GO, font, false);
         win::set_css(export_go, "primary", "export_go");
-        win::show(export_go, false);
+        win::show_on_page(export_go, false);
         layout.add(export_go, Item { bounds: Rect::new(284, 172, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let export_result = win::label(hwnd, t(""), CONTROL_EXPORT_RESULT, font);
         win::set_css(export_result, "muted", "export_result");
-        win::show(export_result, false);
+        win::show_on_page(export_result, false);
         layout.add(export_result, Item { bounds: Rect::new(368, 175, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let import_intro = win::label(hwnd, t("A CSV whose first line names the columns goes into this table; a SQL file runs on the database."), CONTROL_IMPORT_INTRO, font);
         win::set_css(import_intro, "", "import_intro");
-        win::show(import_intro, false);
+        win::show_on_page(import_intro, false);
         layout.add(import_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let import_csv = win::button(hwnd, t("Import a CSV..."), CONTROL_IMPORT_CSV, font, false);
         win::set_css(import_csv, "", "import_csv");
-        win::show(import_csv, false);
+        win::show_on_page(import_csv, false);
         layout.add(import_csv, Item { bounds: Rect::new(284, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let import_sql = win::button(hwnd, t("Run a SQL File..."), CONTROL_IMPORT_SQL, font, false);
         win::set_css(import_sql, "", "import_sql");
-        win::show(import_sql, false);
+        win::show_on_page(import_sql, false);
         layout.add(import_sql, Item { bounds: Rect::new(440, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let import_result = win::label(hwnd, t(""), CONTROL_IMPORT_RESULT, font);
         win::set_css(import_result, "muted", "import_result");
-        win::show(import_result, false);
+        win::show_on_page(import_result, false);
         layout.add(import_result, Item { bounds: Rect::new(284, 144, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let rename_label = win::label(hwnd, t("Rename table to"), CONTROL_RENAME_LABEL, font);
         win::set_css(rename_label, "", "rename_label");
-        win::show(rename_label, false);
+        win::show_on_page(rename_label, false);
         layout.add(rename_label, Item { bounds: Rect::new(284, 78, 160, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let rename_to = win::edit(hwnd, "", CONTROL_RENAME_TO, font, false);
         win::set_css(rename_to, "", "rename_to");
-        win::show(rename_to, false);
+        win::show_on_page(rename_to, false);
         layout.add(rename_to, Item { bounds: Rect::new(452, 76, 240, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let rename_go = win::button(hwnd, t("Rename"), CONTROL_RENAME_GO, font, false);
         win::set_css(rename_go, "", "rename_go");
-        win::show(rename_go, false);
+        win::show_on_page(rename_go, false);
         layout.add(rename_go, Item { bounds: Rect::new(698, 75, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let copy_label = win::label(hwnd, t("Copy table to"), CONTROL_COPY_LABEL, font);
         win::set_css(copy_label, "", "copy_label");
-        win::show(copy_label, false);
+        win::show_on_page(copy_label, false);
         layout.add(copy_label, Item { bounds: Rect::new(284, 112, 160, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let copy_to = win::edit(hwnd, "", CONTROL_COPY_TO, font, false);
         win::set_css(copy_to, "", "copy_to");
-        win::show(copy_to, false);
+        win::show_on_page(copy_to, false);
         layout.add(copy_to, Item { bounds: Rect::new(452, 110, 240, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let copy_rows = win::checkbox(hwnd, t("With its rows"), CONTROL_COPY_ROWS, font, true);
         win::set_css(copy_rows, "", "copy_rows");
-        win::show(copy_rows, false);
+        win::show_on_page(copy_rows, false);
         layout.add(copy_rows, Item { bounds: Rect::new(698, 110, 140, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let copy_go = win::button(hwnd, t("Copy"), CONTROL_COPY_GO, font, false);
         win::set_css(copy_go, "", "copy_go");
-        win::show(copy_go, false);
+        win::show_on_page(copy_go, false);
         layout.add(copy_go, Item { bounds: Rect::new(844, 109, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let maintenance_label = win::label(hwnd, t("Maintenance"), CONTROL_MAINTENANCE_LABEL, font);
         win::set_css(maintenance_label, "", "maintenance_label");
         let _ = win::set_own_style(maintenance_label, "font-weight: bold");
-        win::show(maintenance_label, false);
+        win::show_on_page(maintenance_label, false);
         layout.add(maintenance_label, Item { bounds: Rect::new(284, 154, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let check_db = win::button(hwnd, t("Check"), CONTROL_CHECK_DB, font, false);
         win::set_css(check_db, "", "check_db");
         phai_ui::props::tooltip(check_db, t("PRAGMA integrity_check"));
-        win::show(check_db, false);
+        win::show_on_page(check_db, false);
         layout.add(check_db, Item { bounds: Rect::new(284, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let vacuum_db = win::button(hwnd, t("Optimize"), CONTROL_VACUUM_DB, font, false);
         win::set_css(vacuum_db, "", "vacuum_db");
         phai_ui::props::tooltip(vacuum_db, t("VACUUM: the file written again, without its free pages"));
-        win::show(vacuum_db, false);
+        win::show_on_page(vacuum_db, false);
         layout.add(vacuum_db, Item { bounds: Rect::new(420, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let empty_table = win::button(hwnd, t("Empty the Table..."), CONTROL_EMPTY_TABLE, font, false);
         win::set_css(empty_table, "", "empty_table");
-        win::show(empty_table, false);
+        win::show_on_page(empty_table, false);
         layout.add(empty_table, Item { bounds: Rect::new(556, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let drop_table_button = win::button(hwnd, t("Delete the Table..."), CONTROL_DROP_TABLE_BUTTON, font, false);
         win::set_css(drop_table_button, "", "drop_table_button");
-        win::show(drop_table_button, false);
+        win::show_on_page(drop_table_button, false);
         layout.add(drop_table_button, Item { bounds: Rect::new(692, 178, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let operations_result = win::label(hwnd, t(""), CONTROL_OPERATIONS_RESULT, font);
         win::set_css(operations_result, "muted", "operations_result");
-        win::show(operations_result, false);
+        win::show_on_page(operations_result, false);
         layout.add(operations_result, Item { bounds: Rect::new(284, 214, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_tabs = controls::tabs(hwnd, CONTROL_DB_TABS, font, &[t("Structure"), t("SQL"), t("Export"), t("Import"), t("Users"), t("Encryption"), t("Operations")]);
         win::set_css(db_tabs, "", "db_tabs");
-        win::show(db_tabs, false);
+        win::set_held(db_tabs, true);
         layout.add(db_tabs, Item { bounds: Rect::new(284, 36, 716, 30), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_new_table = win::button(hwnd, t("New Table..."), CONTROL_DB_NEW_TABLE, font, false);
         win::set_css(db_new_table, "primary", "db_new_table");
@@ -1392,16 +1468,24 @@ impl MainWindowUi {
         let db_sql = { let e = phai_editor::view::create(hwnd, CONTROL_DB_SQL, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("sql")); phai_editor::view::set_framed(e, true); e };
         win::set_css(db_sql, "", "db_sql");
         let _ = win::set_own_style(db_sql, "font-family: Consolas");
-        win::show(db_sql, false);
+        win::show_on_page(db_sql, false);
         layout.add(db_sql, Item { bounds: Rect::new(284, 72, 716, 140), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_run_sql = win::button(hwnd, t("Go"), CONTROL_DB_RUN_SQL, font, false);
         win::set_css(db_run_sql, "primary", "db_run_sql");
-        win::show(db_run_sql, false);
+        win::show_on_page(db_run_sql, false);
         layout.add(db_run_sql, Item { bounds: Rect::new(284, 218, 75, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let db_sql_result = win::label(hwnd, t(""), CONTROL_DB_SQL_RESULT, font);
         win::set_css(db_sql_result, "muted", "db_sql_result");
-        win::show(db_sql_result, false);
-        layout.add(db_sql_result, Item { bounds: Rect::new(368, 221, 632, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        win::show_on_page(db_sql_result, false);
+        layout.add(db_sql_result, Item { bounds: Rect::new(368, 221, 342, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let db_sql_sets = win::combo_with(hwnd, CONTROL_DB_SQL_SETS, font, &[], false);
+        win::set_css(db_sql_sets, "", "db_sql_sets");
+        win::show_on_page(db_sql_sets, false);
+        layout.add(db_sql_sets, Item { bounds: Rect::new(720, 218, 190, 25), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
+        let db_sql_as_text = win::checkbox(hwnd, t("As text"), CONTROL_DB_SQL_AS_TEXT, font, false);
+        win::set_css(db_sql_as_text, "", "db_sql_as_text");
+        win::show_on_page(db_sql_as_text, false);
+        layout.add(db_sql_as_text, Item { bounds: Rect::new(918, 220, 82, 22), dock: Dock::None, anchor: Anchor { left: false, top: true, right: true, bottom: false } });
         let db_sql_results = phai_ui::grid::grid(hwnd, CONTROL_DB_SQL_RESULTS, font, &[(t("Result"), 200)]);
         win::set_css(db_sql_results, "", "db_sql_results");
         phai_ui::props::read_only(db_sql_results, true);
@@ -1409,47 +1493,65 @@ impl MainWindowUi {
         phai_ui::props::allow_delete_rows(db_sql_results, false);
         phai_ui::props::alternate_row_color(db_sql_results, "#fdf6f6");
         phai_ui::props::header_back_color(db_sql_results, "#fbeeee");
-        win::show(db_sql_results, false);
-        layout.add(db_sql_results, Item { bounds: Rect::new(284, 250, 716, 310), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        win::show_on_page(db_sql_results, false);
+        layout.add(db_sql_results, Item { bounds: Rect::new(284, 250, 716, 220), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let db_sql_text = win::textarea_with(hwnd, "", CONTROL_DB_SQL_TEXT, font, false, "both");
+        win::set_css(db_sql_text, "", "db_sql_text");
+        let _ = win::set_own_style(db_sql_text, "font-family: Consolas");
+        phai_ui::props::read_only(db_sql_text, true);
+        win::set_held(db_sql_text, true);
+        win::show_on_page(db_sql_text, false);
+        layout.add(db_sql_text, Item { bounds: Rect::new(284, 250, 716, 220), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let db_sql_messages_label = win::label(hwnd, t("Messages"), CONTROL_DB_SQL_MESSAGES_LABEL, font);
+        win::set_css(db_sql_messages_label, "", "db_sql_messages_label");
+        let _ = win::set_own_style(db_sql_messages_label, "font-weight: bold");
+        win::show_on_page(db_sql_messages_label, false);
+        layout.add(db_sql_messages_label, Item { bounds: Rect::new(284, 474, 200, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        let db_sql_messages = win::textarea_with(hwnd, "", CONTROL_DB_SQL_MESSAGES, font, true, "vertical");
+        win::set_css(db_sql_messages, "", "db_sql_messages");
+        let _ = win::set_own_style(db_sql_messages, "font-family: Consolas");
+        phai_ui::props::read_only(db_sql_messages, true);
+        win::show_on_page(db_sql_messages, false);
+        layout.add(db_sql_messages, Item { bounds: Rect::new(284, 496, 716, 64), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let db_export_intro = win::label(hwnd, t("The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers."), CONTROL_DB_EXPORT_INTRO, font);
         win::set_css(db_export_intro, "", "db_export_intro");
-        win::show(db_export_intro, false);
+        win::show_on_page(db_export_intro, false);
         layout.add(db_export_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_export = win::button(hwnd, t("Export as SQL..."), CONTROL_DB_EXPORT, font, false);
         win::set_css(db_export, "primary", "db_export");
-        win::show(db_export, false);
+        win::show_on_page(db_export, false);
         layout.add(db_export, Item { bounds: Rect::new(284, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let db_export_result = win::label(hwnd, t(""), CONTROL_DB_EXPORT_RESULT, font);
         win::set_css(db_export_result, "muted", "db_export_result");
-        win::show(db_export_result, false);
+        win::show_on_page(db_export_result, false);
         layout.add(db_export_result, Item { bounds: Rect::new(284, 144, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_import_intro = win::label(hwnd, t("A SQL file run on the database - one Export as SQL wrote, or another."), CONTROL_DB_IMPORT_INTRO, font);
         win::set_css(db_import_intro, "", "db_import_intro");
-        win::show(db_import_intro, false);
+        win::show_on_page(db_import_intro, false);
         layout.add(db_import_intro, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_import = win::button(hwnd, t("Run a SQL File..."), CONTROL_DB_IMPORT, font, false);
         win::set_css(db_import, "primary", "db_import");
-        win::show(db_import, false);
+        win::show_on_page(db_import, false);
         layout.add(db_import, Item { bounds: Rect::new(284, 108, 150, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let db_import_result = win::label(hwnd, t(""), CONTROL_DB_IMPORT_RESULT, font);
         win::set_css(db_import_result, "muted", "db_import_result");
-        win::show(db_import_result, false);
+        win::show_on_page(db_import_result, false);
         layout.add(db_import_result, Item { bounds: Rect::new(284, 144, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let users_note = win::label(hwnd, t(""), CONTROL_USERS_NOTE, font);
         win::set_css(users_note, "muted", "users_note");
-        win::show(users_note, false);
+        win::show_on_page(users_note, false);
         layout.add(users_note, Item { bounds: Rect::new(284, 76, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let add_user = win::button(hwnd, t("Add User..."), CONTROL_ADD_USER, font, false);
         win::set_css(add_user, "", "add_user");
-        win::show(add_user, false);
+        win::show_on_page(add_user, false);
         layout.add(add_user, Item { bounds: Rect::new(284, 102, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let edit_user = win::button(hwnd, t("Edit..."), CONTROL_EDIT_USER, font, false);
         win::set_css(edit_user, "", "edit_user");
-        win::show(edit_user, false);
+        win::show_on_page(edit_user, false);
         layout.add(edit_user, Item { bounds: Rect::new(410, 102, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let drop_user = win::button(hwnd, t("Remove..."), CONTROL_DROP_USER, font, false);
         win::set_css(drop_user, "", "drop_user");
-        win::show(drop_user, false);
+        win::show_on_page(drop_user, false);
         layout.add(drop_user, Item { bounds: Rect::new(536, 102, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let users = phai_ui::grid::grid(hwnd, CONTROL_USERS, font, &[(t("User"), 180), (t("Connects from"), 200), (t("Rights"), 320)]);
         win::set_css(users, "", "users");
@@ -1458,71 +1560,71 @@ impl MainWindowUi {
         phai_ui::props::allow_delete_rows(users, false);
         phai_ui::props::alternate_row_color(users, "#fdf6f6");
         phai_ui::props::header_back_color(users, "#fbeeee");
-        win::show(users, false);
+        win::show_on_page(users, false);
         layout.add(users, Item { bounds: Rect::new(284, 134, 716, 426), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let enc_state = win::label(hwnd, t(""), CONTROL_ENC_STATE, font);
         win::set_css(enc_state, "", "enc_state");
         let _ = win::set_own_style(enc_state, "font-weight: bold");
-        win::show(enc_state, false);
+        win::show_on_page(enc_state, false);
         layout.add(enc_state, Item { bounds: Rect::new(284, 78, 716, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let enc_note = win::label(hwnd, t("AES-256 as SQLCipher 4 encrypts: the file opens in SQLCipher with the same key. Without the key, nobody reads it - keep it safe."), CONTROL_ENC_NOTE, font);
         win::set_css(enc_note, "muted", "enc_note");
-        win::show(enc_note, false);
+        win::show_on_page(enc_note, false);
         layout.add(enc_note, Item { bounds: Rect::new(284, 104, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let enc_key_label = win::label(hwnd, t("New key"), CONTROL_ENC_KEY_LABEL, font);
         win::set_css(enc_key_label, "", "enc_key_label");
-        win::show(enc_key_label, false);
+        win::show_on_page(enc_key_label, false);
         layout.add(enc_key_label, Item { bounds: Rect::new(284, 142, 130, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_key = win::edit(hwnd, "", CONTROL_ENC_KEY, font, true);
         win::set_css(enc_key, "", "enc_key");
-        win::show(enc_key, false);
+        win::show_on_page(enc_key, false);
         layout.add(enc_key, Item { bounds: Rect::new(420, 140, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_again_label = win::label(hwnd, t("New key again"), CONTROL_ENC_AGAIN_LABEL, font);
         win::set_css(enc_again_label, "", "enc_again_label");
-        win::show(enc_again_label, false);
+        win::show_on_page(enc_again_label, false);
         layout.add(enc_again_label, Item { bounds: Rect::new(284, 172, 130, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_again = win::edit(hwnd, "", CONTROL_ENC_AGAIN, font, true);
         win::set_css(enc_again, "", "enc_again");
-        win::show(enc_again, false);
+        win::show_on_page(enc_again, false);
         layout.add(enc_again, Item { bounds: Rect::new(420, 170, 300, 23), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_go = win::button(hwnd, t("Encrypt"), CONTROL_ENC_GO, font, false);
         win::set_css(enc_go, "primary", "enc_go");
-        win::show(enc_go, false);
+        win::show_on_page(enc_go, false);
         layout.add(enc_go, Item { bounds: Rect::new(420, 202, 140, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_remove = win::button(hwnd, t("Remove Encryption..."), CONTROL_ENC_REMOVE, font, false);
         win::set_css(enc_remove, "", "enc_remove");
-        win::show(enc_remove, false);
+        win::show_on_page(enc_remove, false);
         layout.add(enc_remove, Item { bounds: Rect::new(566, 202, 154, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_slots = win::button(hwnd, t("Key Slots..."), CONTROL_ENC_SLOTS, font, false);
         win::set_css(enc_slots, "", "enc_slots");
         phai_ui::props::tooltip(enc_slots, t("A key for each person, a recovery key"));
-        win::show(enc_slots, false);
+        win::show_on_page(enc_slots, false);
         layout.add(enc_slots, Item { bounds: Rect::new(420, 236, 140, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let enc_result = win::label(hwnd, t(""), CONTROL_ENC_RESULT, font);
         win::set_css(enc_result, "muted", "enc_result");
-        win::show(enc_result, false);
+        win::show_on_page(enc_result, false);
         layout.add(enc_result, Item { bounds: Rect::new(284, 272, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let db_check = win::button(hwnd, t("Check"), CONTROL_DB_CHECK, font, false);
         win::set_css(db_check, "", "db_check");
         phai_ui::props::tooltip(db_check, t("PRAGMA integrity_check"));
-        win::show(db_check, false);
+        win::show_on_page(db_check, false);
         layout.add(db_check, Item { bounds: Rect::new(284, 76, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let db_vacuum = win::button(hwnd, t("Optimize"), CONTROL_DB_VACUUM, font, false);
         win::set_css(db_vacuum, "", "db_vacuum");
         phai_ui::props::tooltip(db_vacuum, t("VACUUM: the file written again, without its free pages"));
-        win::show(db_vacuum, false);
+        win::show_on_page(db_vacuum, false);
         layout.add(db_vacuum, Item { bounds: Rect::new(420, 76, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let db_keys = win::button(hwnd, t("Key Slots..."), CONTROL_DB_KEYS, font, false);
         win::set_css(db_keys, "", "db_keys");
-        win::show(db_keys, false);
+        win::show_on_page(db_keys, false);
         layout.add(db_keys, Item { bounds: Rect::new(556, 76, 130, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let db_operations_result = win::label(hwnd, t(""), CONTROL_DB_OPERATIONS_RESULT, font);
         win::set_css(db_operations_result, "muted", "db_operations_result");
-        win::show(db_operations_result, false);
+        win::show_on_page(db_operations_result, false);
         layout.add(db_operations_result, Item { bounds: Rect::new(284, 112, 716, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let field_tabs = controls::tabs(hwnd, CONTROL_FIELD_TABS, font, &[t("Change"), t("Values")]);
         win::set_css(field_tabs, "", "field_tabs");
-        win::show(field_tabs, false);
+        win::set_held(field_tabs, true);
         layout.add(field_tabs, Item { bounds: Rect::new(284, 36, 716, 30), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
         let fc_name_label = win::label(hwnd, t("Name"), CONTROL_FC_NAME_LABEL, font);
         win::set_css(fc_name_label, "", "fc_name_label");
@@ -1578,13 +1680,13 @@ impl MainWindowUi {
         phai_ui::props::alternate_row_color(fc_values, "#fdf6f6");
         phai_ui::props::header_back_color(fc_values, "#fbeeee");
         phai_ui::props::page_size(fc_values, 25);
-        win::show(fc_values, false);
+        win::show_on_page(fc_values, false);
         layout.add(fc_values, Item { bounds: Rect::new(284, 72, 716, 488), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         phai_ui::events::hook(browse, hwnd, 2015, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
         phai_ui::events::hook(sql_fields, hwnd, 2037, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(db_tables, hwnd, 2084, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(fc_values, hwnd, 2129, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
-        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_add_column, s_remove_column, s_up, s_down, s_execute, s_cancel, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
+        phai_ui::events::hook(db_tables, hwnd, 2089, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
+        phai_ui::events::hook(fc_values, hwnd, 2139, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
+        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_add_column, s_remove_column, s_up, s_down, s_execute, s_cancel, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_sets, sql_as_text, sql_results, sql_text, sql_messages_label, sql_messages, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_sets, db_sql_as_text, db_sql_results, db_sql_text, db_sql_messages_label, db_sql_messages, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
         MainWindowUi {
             hwnd,
             font,
@@ -1637,7 +1739,12 @@ impl MainWindowUi {
             sql_format: phai_ui::ctl::Button(sql_format),
             run_sql: phai_ui::ctl::Button(run_sql),
             sql_result: phai_ui::ctl::Label(sql_result),
+            sql_sets: phai_ui::ctl::ComboBox(sql_sets),
+            sql_as_text: phai_ui::ctl::CheckBox(sql_as_text),
             sql_results: phai_ui::ctl::Grid(sql_results),
+            sql_text: phai_ui::ctl::TextBox(sql_text),
+            sql_messages_label: phai_ui::ctl::Label(sql_messages_label),
+            sql_messages: phai_ui::ctl::TextBox(sql_messages),
             search_intro: phai_ui::ctl::Label(search_intro),
             search_form: phai_ui::ctl::Grid(search_form),
             run_search: phai_ui::ctl::Button(run_search),
@@ -1677,7 +1784,12 @@ impl MainWindowUi {
             db_sql: phai_ui::ctl::TextBox(db_sql),
             db_run_sql: phai_ui::ctl::Button(db_run_sql),
             db_sql_result: phai_ui::ctl::Label(db_sql_result),
+            db_sql_sets: phai_ui::ctl::ComboBox(db_sql_sets),
+            db_sql_as_text: phai_ui::ctl::CheckBox(db_sql_as_text),
             db_sql_results: phai_ui::ctl::Grid(db_sql_results),
+            db_sql_text: phai_ui::ctl::TextBox(db_sql_text),
+            db_sql_messages_label: phai_ui::ctl::Label(db_sql_messages_label),
+            db_sql_messages: phai_ui::ctl::TextBox(db_sql_messages),
             db_export_intro: phai_ui::ctl::Label(db_export_intro),
             db_export: phai_ui::ctl::Button(db_export),
             db_export_result: phai_ui::ctl::Label(db_export_result),
@@ -1969,6 +2081,8 @@ impl MainWindowUi {
         win::set_text(self.sql_format, t("Format"));
         win::set_text(self.run_sql, t("Go"));
         win::set_text(self.sql_result, t(""));
+        win::set_text(self.sql_as_text, t("As text"));
+        win::set_text(self.sql_messages_label, t("Messages"));
         win::set_text(self.search_intro, t("Type a value beside a column, then Search: text finds rows containing it, a number rows equal to it. Operator offers > < BETWEEN IS NULL."));
         win::set_text(self.run_search, t("Search"));
         win::set_text(self.clear_search, t("Clear"));
@@ -2003,6 +2117,8 @@ impl MainWindowUi {
         win::set_text(self.db_tables_hint, t("Double-click a table to open it; right-click for more."));
         win::set_text(self.db_run_sql, t("Go"));
         win::set_text(self.db_sql_result, t(""));
+        win::set_text(self.db_sql_as_text, t("As text"));
+        win::set_text(self.db_sql_messages_label, t("Messages"));
         win::set_text(self.db_export_intro, t("The whole database as a SQL script that makes it again: its tables, rows, indexes, views and triggers."));
         win::set_text(self.db_export, t("Export as SQL..."));
         win::set_text(self.db_export_result, t(""));
@@ -2046,73 +2162,78 @@ impl MainWindowUi {
     /// Drawn once when all have changed, so the page does not flicker.
     fn show_page(&self, page: usize) {
         win::without_flicker(self.hwnd, || {
-            win::show(self.filter, page == 0);
-            win::show(self.browse, page == 0);
-            win::show(self.s_add_column, page == 1);
-            win::show(self.s_remove_column, page == 1);
-            win::show(self.s_up, page == 1);
-            win::show(self.s_down, page == 1);
-            win::show(self.s_execute, page == 1);
-            win::show(self.s_cancel, page == 1);
-            win::show(self.s_status, page == 1);
-            win::show(self.fields, page == 1);
-            win::show(self.indexes_label, page == 1);
-            win::show(self.s_add_index, page == 1);
-            win::show(self.s_remove_index, page == 1);
-            win::show(self.indexes, page == 1);
-            win::show(self.fkeys_label, page == 1);
-            win::show(self.s_add_fkey, page == 1);
-            win::show(self.s_remove_fkey, page == 1);
-            win::show(self.fkeys, page == 1);
-            win::show(self.s_sql_label, page == 1);
-            win::show(self.s_sql, page == 1);
-            win::show(self.sql_title, page == 2);
-            win::show(self.sql, page == 2);
-            win::show(self.sql_fields_label, page == 2);
-            win::show(self.sql_fields, page == 2);
-            win::show(self.sql_put_fields, page == 2);
-            win::show(self.sql_select_all, page == 2);
-            win::show(self.sql_select, page == 2);
-            win::show(self.sql_insert, page == 2);
-            win::show(self.sql_update, page == 2);
-            win::show(self.sql_delete, page == 2);
-            win::show(self.sql_clear, page == 2);
-            win::show(self.sql_format, page == 2);
-            win::show(self.run_sql, page == 2);
-            win::show(self.sql_result, page == 2);
-            win::show(self.sql_results, page == 2);
-            win::show(self.search_intro, page == 3);
-            win::show(self.search_form, page == 3);
-            win::show(self.run_search, page == 3);
-            win::show(self.clear_search, page == 3);
-            win::show(self.search_result, page == 3);
-            win::show(self.search_results, page == 3);
-            win::show(self.insert_form, page == 4);
-            win::show(self.insert_row, page == 4);
-            win::show(self.insert_again, page == 4);
-            win::show(self.insert_result, page == 4);
-            win::show(self.export_intro, page == 5);
-            win::show(self.export_as_sql, page == 5);
-            win::show(self.export_as_csv, page == 5);
-            win::show(self.export_go, page == 5);
-            win::show(self.export_result, page == 5);
-            win::show(self.import_intro, page == 6);
-            win::show(self.import_csv, page == 6);
-            win::show(self.import_sql, page == 6);
-            win::show(self.import_result, page == 6);
-            win::show(self.rename_label, page == 7);
-            win::show(self.rename_to, page == 7);
-            win::show(self.rename_go, page == 7);
-            win::show(self.copy_label, page == 7);
-            win::show(self.copy_to, page == 7);
-            win::show(self.copy_rows, page == 7);
-            win::show(self.copy_go, page == 7);
-            win::show(self.maintenance_label, page == 7);
-            win::show(self.check_db, page == 7);
-            win::show(self.vacuum_db, page == 7);
-            win::show(self.empty_table, page == 7);
-            win::show(self.drop_table_button, page == 7);
-            win::show(self.operations_result, page == 7);
+            win::show_on_page(self.filter, page == 0);
+            win::show_on_page(self.browse, page == 0);
+            win::show_on_page(self.s_add_column, page == 1);
+            win::show_on_page(self.s_remove_column, page == 1);
+            win::show_on_page(self.s_up, page == 1);
+            win::show_on_page(self.s_down, page == 1);
+            win::show_on_page(self.s_execute, page == 1);
+            win::show_on_page(self.s_cancel, page == 1);
+            win::show_on_page(self.s_status, page == 1);
+            win::show_on_page(self.fields, page == 1);
+            win::show_on_page(self.indexes_label, page == 1);
+            win::show_on_page(self.s_add_index, page == 1);
+            win::show_on_page(self.s_remove_index, page == 1);
+            win::show_on_page(self.indexes, page == 1);
+            win::show_on_page(self.fkeys_label, page == 1);
+            win::show_on_page(self.s_add_fkey, page == 1);
+            win::show_on_page(self.s_remove_fkey, page == 1);
+            win::show_on_page(self.fkeys, page == 1);
+            win::show_on_page(self.s_sql_label, page == 1);
+            win::show_on_page(self.s_sql, page == 1);
+            win::show_on_page(self.sql_title, page == 2);
+            win::show_on_page(self.sql, page == 2);
+            win::show_on_page(self.sql_fields_label, page == 2);
+            win::show_on_page(self.sql_fields, page == 2);
+            win::show_on_page(self.sql_put_fields, page == 2);
+            win::show_on_page(self.sql_select_all, page == 2);
+            win::show_on_page(self.sql_select, page == 2);
+            win::show_on_page(self.sql_insert, page == 2);
+            win::show_on_page(self.sql_update, page == 2);
+            win::show_on_page(self.sql_delete, page == 2);
+            win::show_on_page(self.sql_clear, page == 2);
+            win::show_on_page(self.sql_format, page == 2);
+            win::show_on_page(self.run_sql, page == 2);
+            win::show_on_page(self.sql_result, page == 2);
+            win::show_on_page(self.sql_sets, page == 2);
+            win::show_on_page(self.sql_as_text, page == 2);
+            win::show_on_page(self.sql_results, page == 2);
+            win::show_on_page(self.sql_text, page == 2);
+            win::show_on_page(self.sql_messages_label, page == 2);
+            win::show_on_page(self.sql_messages, page == 2);
+            win::show_on_page(self.search_intro, page == 3);
+            win::show_on_page(self.search_form, page == 3);
+            win::show_on_page(self.run_search, page == 3);
+            win::show_on_page(self.clear_search, page == 3);
+            win::show_on_page(self.search_result, page == 3);
+            win::show_on_page(self.search_results, page == 3);
+            win::show_on_page(self.insert_form, page == 4);
+            win::show_on_page(self.insert_row, page == 4);
+            win::show_on_page(self.insert_again, page == 4);
+            win::show_on_page(self.insert_result, page == 4);
+            win::show_on_page(self.export_intro, page == 5);
+            win::show_on_page(self.export_as_sql, page == 5);
+            win::show_on_page(self.export_as_csv, page == 5);
+            win::show_on_page(self.export_go, page == 5);
+            win::show_on_page(self.export_result, page == 5);
+            win::show_on_page(self.import_intro, page == 6);
+            win::show_on_page(self.import_csv, page == 6);
+            win::show_on_page(self.import_sql, page == 6);
+            win::show_on_page(self.import_result, page == 6);
+            win::show_on_page(self.rename_label, page == 7);
+            win::show_on_page(self.rename_to, page == 7);
+            win::show_on_page(self.rename_go, page == 7);
+            win::show_on_page(self.copy_label, page == 7);
+            win::show_on_page(self.copy_to, page == 7);
+            win::show_on_page(self.copy_rows, page == 7);
+            win::show_on_page(self.copy_go, page == 7);
+            win::show_on_page(self.maintenance_label, page == 7);
+            win::show_on_page(self.check_db, page == 7);
+            win::show_on_page(self.vacuum_db, page == 7);
+            win::show_on_page(self.empty_table, page == 7);
+            win::show_on_page(self.drop_table_button, page == 7);
+            win::show_on_page(self.operations_result, page == 7);
         });
     }
 
@@ -2122,111 +2243,121 @@ impl MainWindowUi {
         win::without_flicker(self.hwnd, || {
             win::show(self.detail_tabs, on);
             let page = if on { self.detail_tabs.selected_index() } else { usize::MAX };
-            win::show(self.filter, page == 0);
-            win::show(self.browse, page == 0);
-            win::show(self.s_add_column, page == 1);
-            win::show(self.s_remove_column, page == 1);
-            win::show(self.s_up, page == 1);
-            win::show(self.s_down, page == 1);
-            win::show(self.s_execute, page == 1);
-            win::show(self.s_cancel, page == 1);
-            win::show(self.s_status, page == 1);
-            win::show(self.fields, page == 1);
-            win::show(self.indexes_label, page == 1);
-            win::show(self.s_add_index, page == 1);
-            win::show(self.s_remove_index, page == 1);
-            win::show(self.indexes, page == 1);
-            win::show(self.fkeys_label, page == 1);
-            win::show(self.s_add_fkey, page == 1);
-            win::show(self.s_remove_fkey, page == 1);
-            win::show(self.fkeys, page == 1);
-            win::show(self.s_sql_label, page == 1);
-            win::show(self.s_sql, page == 1);
-            win::show(self.sql_title, page == 2);
-            win::show(self.sql, page == 2);
-            win::show(self.sql_fields_label, page == 2);
-            win::show(self.sql_fields, page == 2);
-            win::show(self.sql_put_fields, page == 2);
-            win::show(self.sql_select_all, page == 2);
-            win::show(self.sql_select, page == 2);
-            win::show(self.sql_insert, page == 2);
-            win::show(self.sql_update, page == 2);
-            win::show(self.sql_delete, page == 2);
-            win::show(self.sql_clear, page == 2);
-            win::show(self.sql_format, page == 2);
-            win::show(self.run_sql, page == 2);
-            win::show(self.sql_result, page == 2);
-            win::show(self.sql_results, page == 2);
-            win::show(self.search_intro, page == 3);
-            win::show(self.search_form, page == 3);
-            win::show(self.run_search, page == 3);
-            win::show(self.clear_search, page == 3);
-            win::show(self.search_result, page == 3);
-            win::show(self.search_results, page == 3);
-            win::show(self.insert_form, page == 4);
-            win::show(self.insert_row, page == 4);
-            win::show(self.insert_again, page == 4);
-            win::show(self.insert_result, page == 4);
-            win::show(self.export_intro, page == 5);
-            win::show(self.export_as_sql, page == 5);
-            win::show(self.export_as_csv, page == 5);
-            win::show(self.export_go, page == 5);
-            win::show(self.export_result, page == 5);
-            win::show(self.import_intro, page == 6);
-            win::show(self.import_csv, page == 6);
-            win::show(self.import_sql, page == 6);
-            win::show(self.import_result, page == 6);
-            win::show(self.rename_label, page == 7);
-            win::show(self.rename_to, page == 7);
-            win::show(self.rename_go, page == 7);
-            win::show(self.copy_label, page == 7);
-            win::show(self.copy_to, page == 7);
-            win::show(self.copy_rows, page == 7);
-            win::show(self.copy_go, page == 7);
-            win::show(self.maintenance_label, page == 7);
-            win::show(self.check_db, page == 7);
-            win::show(self.vacuum_db, page == 7);
-            win::show(self.empty_table, page == 7);
-            win::show(self.drop_table_button, page == 7);
-            win::show(self.operations_result, page == 7);
+            win::show_on_page(self.filter, page == 0);
+            win::show_on_page(self.browse, page == 0);
+            win::show_on_page(self.s_add_column, page == 1);
+            win::show_on_page(self.s_remove_column, page == 1);
+            win::show_on_page(self.s_up, page == 1);
+            win::show_on_page(self.s_down, page == 1);
+            win::show_on_page(self.s_execute, page == 1);
+            win::show_on_page(self.s_cancel, page == 1);
+            win::show_on_page(self.s_status, page == 1);
+            win::show_on_page(self.fields, page == 1);
+            win::show_on_page(self.indexes_label, page == 1);
+            win::show_on_page(self.s_add_index, page == 1);
+            win::show_on_page(self.s_remove_index, page == 1);
+            win::show_on_page(self.indexes, page == 1);
+            win::show_on_page(self.fkeys_label, page == 1);
+            win::show_on_page(self.s_add_fkey, page == 1);
+            win::show_on_page(self.s_remove_fkey, page == 1);
+            win::show_on_page(self.fkeys, page == 1);
+            win::show_on_page(self.s_sql_label, page == 1);
+            win::show_on_page(self.s_sql, page == 1);
+            win::show_on_page(self.sql_title, page == 2);
+            win::show_on_page(self.sql, page == 2);
+            win::show_on_page(self.sql_fields_label, page == 2);
+            win::show_on_page(self.sql_fields, page == 2);
+            win::show_on_page(self.sql_put_fields, page == 2);
+            win::show_on_page(self.sql_select_all, page == 2);
+            win::show_on_page(self.sql_select, page == 2);
+            win::show_on_page(self.sql_insert, page == 2);
+            win::show_on_page(self.sql_update, page == 2);
+            win::show_on_page(self.sql_delete, page == 2);
+            win::show_on_page(self.sql_clear, page == 2);
+            win::show_on_page(self.sql_format, page == 2);
+            win::show_on_page(self.run_sql, page == 2);
+            win::show_on_page(self.sql_result, page == 2);
+            win::show_on_page(self.sql_sets, page == 2);
+            win::show_on_page(self.sql_as_text, page == 2);
+            win::show_on_page(self.sql_results, page == 2);
+            win::show_on_page(self.sql_text, page == 2);
+            win::show_on_page(self.sql_messages_label, page == 2);
+            win::show_on_page(self.sql_messages, page == 2);
+            win::show_on_page(self.search_intro, page == 3);
+            win::show_on_page(self.search_form, page == 3);
+            win::show_on_page(self.run_search, page == 3);
+            win::show_on_page(self.clear_search, page == 3);
+            win::show_on_page(self.search_result, page == 3);
+            win::show_on_page(self.search_results, page == 3);
+            win::show_on_page(self.insert_form, page == 4);
+            win::show_on_page(self.insert_row, page == 4);
+            win::show_on_page(self.insert_again, page == 4);
+            win::show_on_page(self.insert_result, page == 4);
+            win::show_on_page(self.export_intro, page == 5);
+            win::show_on_page(self.export_as_sql, page == 5);
+            win::show_on_page(self.export_as_csv, page == 5);
+            win::show_on_page(self.export_go, page == 5);
+            win::show_on_page(self.export_result, page == 5);
+            win::show_on_page(self.import_intro, page == 6);
+            win::show_on_page(self.import_csv, page == 6);
+            win::show_on_page(self.import_sql, page == 6);
+            win::show_on_page(self.import_result, page == 6);
+            win::show_on_page(self.rename_label, page == 7);
+            win::show_on_page(self.rename_to, page == 7);
+            win::show_on_page(self.rename_go, page == 7);
+            win::show_on_page(self.copy_label, page == 7);
+            win::show_on_page(self.copy_to, page == 7);
+            win::show_on_page(self.copy_rows, page == 7);
+            win::show_on_page(self.copy_go, page == 7);
+            win::show_on_page(self.maintenance_label, page == 7);
+            win::show_on_page(self.check_db, page == 7);
+            win::show_on_page(self.vacuum_db, page == 7);
+            win::show_on_page(self.empty_table, page == 7);
+            win::show_on_page(self.drop_table_button, page == 7);
+            win::show_on_page(self.operations_result, page == 7);
         });
     }
     /// Shows the controls of db_tabs's chosen page and hides its others.
     /// Drawn once when all have changed, so the page does not flicker.
     fn show_page_db_tabs(&self, page: usize) {
         win::without_flicker(self.hwnd, || {
-            win::show(self.db_new_table, page == 0);
-            win::show(self.db_tables_hint, page == 0);
-            win::show(self.db_tables, page == 0);
-            win::show(self.db_sql, page == 1);
-            win::show(self.db_run_sql, page == 1);
-            win::show(self.db_sql_result, page == 1);
-            win::show(self.db_sql_results, page == 1);
-            win::show(self.db_export_intro, page == 2);
-            win::show(self.db_export, page == 2);
-            win::show(self.db_export_result, page == 2);
-            win::show(self.db_import_intro, page == 3);
-            win::show(self.db_import, page == 3);
-            win::show(self.db_import_result, page == 3);
-            win::show(self.users_note, page == 4);
-            win::show(self.add_user, page == 4);
-            win::show(self.edit_user, page == 4);
-            win::show(self.drop_user, page == 4);
-            win::show(self.users, page == 4);
-            win::show(self.enc_state, page == 5);
-            win::show(self.enc_note, page == 5);
-            win::show(self.enc_key_label, page == 5);
-            win::show(self.enc_key, page == 5);
-            win::show(self.enc_again_label, page == 5);
-            win::show(self.enc_again, page == 5);
-            win::show(self.enc_go, page == 5);
-            win::show(self.enc_remove, page == 5);
-            win::show(self.enc_slots, page == 5);
-            win::show(self.enc_result, page == 5);
-            win::show(self.db_check, page == 6);
-            win::show(self.db_vacuum, page == 6);
-            win::show(self.db_keys, page == 6);
-            win::show(self.db_operations_result, page == 6);
+            win::show_on_page(self.db_new_table, page == 0);
+            win::show_on_page(self.db_tables_hint, page == 0);
+            win::show_on_page(self.db_tables, page == 0);
+            win::show_on_page(self.db_sql, page == 1);
+            win::show_on_page(self.db_run_sql, page == 1);
+            win::show_on_page(self.db_sql_result, page == 1);
+            win::show_on_page(self.db_sql_sets, page == 1);
+            win::show_on_page(self.db_sql_as_text, page == 1);
+            win::show_on_page(self.db_sql_results, page == 1);
+            win::show_on_page(self.db_sql_text, page == 1);
+            win::show_on_page(self.db_sql_messages_label, page == 1);
+            win::show_on_page(self.db_sql_messages, page == 1);
+            win::show_on_page(self.db_export_intro, page == 2);
+            win::show_on_page(self.db_export, page == 2);
+            win::show_on_page(self.db_export_result, page == 2);
+            win::show_on_page(self.db_import_intro, page == 3);
+            win::show_on_page(self.db_import, page == 3);
+            win::show_on_page(self.db_import_result, page == 3);
+            win::show_on_page(self.users_note, page == 4);
+            win::show_on_page(self.add_user, page == 4);
+            win::show_on_page(self.edit_user, page == 4);
+            win::show_on_page(self.drop_user, page == 4);
+            win::show_on_page(self.users, page == 4);
+            win::show_on_page(self.enc_state, page == 5);
+            win::show_on_page(self.enc_note, page == 5);
+            win::show_on_page(self.enc_key_label, page == 5);
+            win::show_on_page(self.enc_key, page == 5);
+            win::show_on_page(self.enc_again_label, page == 5);
+            win::show_on_page(self.enc_again, page == 5);
+            win::show_on_page(self.enc_go, page == 5);
+            win::show_on_page(self.enc_remove, page == 5);
+            win::show_on_page(self.enc_slots, page == 5);
+            win::show_on_page(self.enc_result, page == 5);
+            win::show_on_page(self.db_check, page == 6);
+            win::show_on_page(self.db_vacuum, page == 6);
+            win::show_on_page(self.db_keys, page == 6);
+            win::show_on_page(self.db_operations_result, page == 6);
         });
     }
 
@@ -2236,59 +2367,64 @@ impl MainWindowUi {
         win::without_flicker(self.hwnd, || {
             win::show(self.db_tabs, on);
             let page = if on { self.db_tabs.selected_index() } else { usize::MAX };
-            win::show(self.db_new_table, page == 0);
-            win::show(self.db_tables_hint, page == 0);
-            win::show(self.db_tables, page == 0);
-            win::show(self.db_sql, page == 1);
-            win::show(self.db_run_sql, page == 1);
-            win::show(self.db_sql_result, page == 1);
-            win::show(self.db_sql_results, page == 1);
-            win::show(self.db_export_intro, page == 2);
-            win::show(self.db_export, page == 2);
-            win::show(self.db_export_result, page == 2);
-            win::show(self.db_import_intro, page == 3);
-            win::show(self.db_import, page == 3);
-            win::show(self.db_import_result, page == 3);
-            win::show(self.users_note, page == 4);
-            win::show(self.add_user, page == 4);
-            win::show(self.edit_user, page == 4);
-            win::show(self.drop_user, page == 4);
-            win::show(self.users, page == 4);
-            win::show(self.enc_state, page == 5);
-            win::show(self.enc_note, page == 5);
-            win::show(self.enc_key_label, page == 5);
-            win::show(self.enc_key, page == 5);
-            win::show(self.enc_again_label, page == 5);
-            win::show(self.enc_again, page == 5);
-            win::show(self.enc_go, page == 5);
-            win::show(self.enc_remove, page == 5);
-            win::show(self.enc_slots, page == 5);
-            win::show(self.enc_result, page == 5);
-            win::show(self.db_check, page == 6);
-            win::show(self.db_vacuum, page == 6);
-            win::show(self.db_keys, page == 6);
-            win::show(self.db_operations_result, page == 6);
+            win::show_on_page(self.db_new_table, page == 0);
+            win::show_on_page(self.db_tables_hint, page == 0);
+            win::show_on_page(self.db_tables, page == 0);
+            win::show_on_page(self.db_sql, page == 1);
+            win::show_on_page(self.db_run_sql, page == 1);
+            win::show_on_page(self.db_sql_result, page == 1);
+            win::show_on_page(self.db_sql_sets, page == 1);
+            win::show_on_page(self.db_sql_as_text, page == 1);
+            win::show_on_page(self.db_sql_results, page == 1);
+            win::show_on_page(self.db_sql_text, page == 1);
+            win::show_on_page(self.db_sql_messages_label, page == 1);
+            win::show_on_page(self.db_sql_messages, page == 1);
+            win::show_on_page(self.db_export_intro, page == 2);
+            win::show_on_page(self.db_export, page == 2);
+            win::show_on_page(self.db_export_result, page == 2);
+            win::show_on_page(self.db_import_intro, page == 3);
+            win::show_on_page(self.db_import, page == 3);
+            win::show_on_page(self.db_import_result, page == 3);
+            win::show_on_page(self.users_note, page == 4);
+            win::show_on_page(self.add_user, page == 4);
+            win::show_on_page(self.edit_user, page == 4);
+            win::show_on_page(self.drop_user, page == 4);
+            win::show_on_page(self.users, page == 4);
+            win::show_on_page(self.enc_state, page == 5);
+            win::show_on_page(self.enc_note, page == 5);
+            win::show_on_page(self.enc_key_label, page == 5);
+            win::show_on_page(self.enc_key, page == 5);
+            win::show_on_page(self.enc_again_label, page == 5);
+            win::show_on_page(self.enc_again, page == 5);
+            win::show_on_page(self.enc_go, page == 5);
+            win::show_on_page(self.enc_remove, page == 5);
+            win::show_on_page(self.enc_slots, page == 5);
+            win::show_on_page(self.enc_result, page == 5);
+            win::show_on_page(self.db_check, page == 6);
+            win::show_on_page(self.db_vacuum, page == 6);
+            win::show_on_page(self.db_keys, page == 6);
+            win::show_on_page(self.db_operations_result, page == 6);
         });
     }
     /// Shows the controls of field_tabs's chosen page and hides its others.
     /// Drawn once when all have changed, so the page does not flicker.
     fn show_page_field_tabs(&self, page: usize) {
         win::without_flicker(self.hwnd, || {
-            win::show(self.fc_name_label, page == 0);
-            win::show(self.fc_name, page == 0);
-            win::show(self.fc_type_label, page == 0);
-            win::show(self.fc_type, page == 0);
-            win::show(self.fc_default_label, page == 0);
-            win::show(self.fc_default, page == 0);
-            win::show(self.fc_null, page == 0);
-            win::show(self.fc_pk, page == 0);
-            win::show(self.fc_auto, page == 0);
-            win::show(self.fc_save, page == 0);
-            win::show(self.fc_drop, page == 0);
-            win::show(self.fc_result, page == 0);
-            win::show(self.fc_sql_label, page == 0);
-            win::show(self.fc_sql, page == 0);
-            win::show(self.fc_values, page == 1);
+            win::show_on_page(self.fc_name_label, page == 0);
+            win::show_on_page(self.fc_name, page == 0);
+            win::show_on_page(self.fc_type_label, page == 0);
+            win::show_on_page(self.fc_type, page == 0);
+            win::show_on_page(self.fc_default_label, page == 0);
+            win::show_on_page(self.fc_default, page == 0);
+            win::show_on_page(self.fc_null, page == 0);
+            win::show_on_page(self.fc_pk, page == 0);
+            win::show_on_page(self.fc_auto, page == 0);
+            win::show_on_page(self.fc_save, page == 0);
+            win::show_on_page(self.fc_drop, page == 0);
+            win::show_on_page(self.fc_result, page == 0);
+            win::show_on_page(self.fc_sql_label, page == 0);
+            win::show_on_page(self.fc_sql, page == 0);
+            win::show_on_page(self.fc_values, page == 1);
         });
     }
 
@@ -2298,21 +2434,21 @@ impl MainWindowUi {
         win::without_flicker(self.hwnd, || {
             win::show(self.field_tabs, on);
             let page = if on { self.field_tabs.selected_index() } else { usize::MAX };
-            win::show(self.fc_name_label, page == 0);
-            win::show(self.fc_name, page == 0);
-            win::show(self.fc_type_label, page == 0);
-            win::show(self.fc_type, page == 0);
-            win::show(self.fc_default_label, page == 0);
-            win::show(self.fc_default, page == 0);
-            win::show(self.fc_null, page == 0);
-            win::show(self.fc_pk, page == 0);
-            win::show(self.fc_auto, page == 0);
-            win::show(self.fc_save, page == 0);
-            win::show(self.fc_drop, page == 0);
-            win::show(self.fc_result, page == 0);
-            win::show(self.fc_sql_label, page == 0);
-            win::show(self.fc_sql, page == 0);
-            win::show(self.fc_values, page == 1);
+            win::show_on_page(self.fc_name_label, page == 0);
+            win::show_on_page(self.fc_name, page == 0);
+            win::show_on_page(self.fc_type_label, page == 0);
+            win::show_on_page(self.fc_type, page == 0);
+            win::show_on_page(self.fc_default_label, page == 0);
+            win::show_on_page(self.fc_default, page == 0);
+            win::show_on_page(self.fc_null, page == 0);
+            win::show_on_page(self.fc_pk, page == 0);
+            win::show_on_page(self.fc_auto, page == 0);
+            win::show_on_page(self.fc_save, page == 0);
+            win::show_on_page(self.fc_drop, page == 0);
+            win::show_on_page(self.fc_result, page == 0);
+            win::show_on_page(self.fc_sql_label, page == 0);
+            win::show_on_page(self.fc_sql, page == 0);
+            win::show_on_page(self.fc_values, page == 1);
         });
     }
 }
@@ -2377,6 +2513,8 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 CONTROL_SQL_CLEAR if code == 0 => events.sql_clear_clicked(ui),
                 CONTROL_SQL_FORMAT if code == 0 => events.sql_format_clicked(ui),
                 CONTROL_RUN_SQL if code == 0 => events.run_sql_clicked(ui),
+                CONTROL_SQL_SETS if code == 1 => events.sql_set_chosen(ui), // CBN_SELCHANGE
+                CONTROL_SQL_AS_TEXT if code == 0 => events.sql_as_text_clicked(ui),
                 CONTROL_SEARCH_FORM if code == 0x0300 => events.search_form_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
                 CONTROL_RUN_SEARCH if code == 0 => events.run_search_clicked(ui),
                 CONTROL_CLEAR_SEARCH if code == 0 => events.clear_search_clicked(ui),
@@ -2393,6 +2531,8 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 CONTROL_DB_TABS => { ui.show_page_db_tabs(code as usize); events.db_page_changed(ui); }
                 CONTROL_DB_NEW_TABLE if code == 0 => events.new_table(ui),
                 CONTROL_DB_RUN_SQL if code == 0 => events.db_run_sql_clicked(ui),
+                CONTROL_DB_SQL_SETS if code == 1 => events.db_sql_set_chosen(ui), // CBN_SELCHANGE
+                CONTROL_DB_SQL_AS_TEXT if code == 0 => events.db_sql_as_text_clicked(ui),
                 CONTROL_DB_EXPORT if code == 0 => events.export_sql(ui),
                 CONTROL_DB_IMPORT if code == 0 => events.run_sql_file(ui),
                 CONTROL_ADD_USER if code == 0 => events.add_user_clicked(ui),

@@ -100,6 +100,9 @@ pub struct MainWindow {
     values_total: usize,
     /// The SQL boxes' words by (connection, database), read once (`words_for`).
     words: Vec<((usize, String), crate::sql_words::Words)>,
+    /// The last script's results on the table's SQL tab, and on the database's.
+    sql_batch: phai_data::Batch,
+    db_sql_batch: phai_data::Batch,
 }
 
 impl MainWindow {
@@ -690,9 +693,19 @@ impl MainWindow {
         if self.shown.is_some() { ui.operations_result } else { ui.db_operations_result }
     }
 
-    /// A query run on connection `i`'s `db`, waiting with a Cancel; its result in `grid`, what
-    /// it did in `said`. True when it changed something (the explorer is read again then).
-    fn run_sql_into(&mut self, ui: &MainWindowUi, sql: String, grid: phai_ui::ctl::Grid, said: phai_ui::ctl::Label) -> bool {
+    /// The table's SQL tab's results, or the database's.
+    fn sql_area(ui: &MainWindowUi, db_tab: bool) -> crate::results::Area {
+        if db_tab {
+            crate::results::Area { grid: ui.db_sql_results, text: ui.db_sql_text, sets: ui.db_sql_sets, as_text: ui.db_sql_as_text, messages: ui.db_sql_messages }
+        } else {
+            crate::results::Area { grid: ui.sql_results, text: ui.sql_text, sets: ui.sql_sets, as_text: ui.sql_as_text, messages: ui.sql_messages }
+        }
+    }
+
+    /// A script run on connection `i`'s `db`, waiting with a Cancel: each statement's result
+    /// (the database's SQL tab's, or the table's), Messages, what it did in `said`. True when it
+    /// changed something (the explorer is read again then).
+    fn run_sql_into(&mut self, ui: &MainWindowUi, sql: String, db_tab: bool, said: phai_ui::ctl::Label) -> bool {
         let Some((i, db)) = self.place(ui) else {
             said.set_text(t("Choose a connection or a database first"));
             return false;
@@ -702,17 +715,18 @@ impl MainWindow {
         }
         let c = self.connections[i].clone();
         let began = std::time::Instant::now();
-        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("SQL"), t("Running..."), move |_| c.query(Some(&db), &sql)) {
-            Some(Ok(g)) => {
-                crate::query_window::fill_result(grid, &g);
-                said.set_text(&format!("{} \u{00B7} {:.2} s", crate::query_window::summary(&g), began.elapsed().as_secs_f64()));
-                g.columns.is_empty()
-            }
-            Some(Err(e)) => {
-                grid.set_columns(&[(t("Error"), 600)]);
-                grid.rows_add(&[&e]);
-                said.set_text(&tf("Error: {0}", &[&e]));
-                false
+        match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("SQL"), t("Running..."), move |_| c.query_sets(Some(&db), &sql)) {
+            Some(b) => {
+                let took = began.elapsed().as_secs_f64();
+                Self::sql_area(ui, db_tab).show(&b, took);
+                said.set_text(&crate::results::summary(&b, took));
+                let changed = crate::results::changed(&b);
+                if db_tab {
+                    self.db_sql_batch = b;
+                } else {
+                    self.sql_batch = b;
+                }
+                changed
             }
             None => {
                 said.set_text(t("Cancelled"));
@@ -1108,7 +1122,7 @@ impl MainWindowEvents for MainWindow {
 
     /// SQL: the query run on the database of what is chosen.
     fn run_sql_clicked(&mut self, ui: &MainWindowUi) {
-        if self.run_sql_into(ui, ui.sql.text(), ui.sql_results, ui.sql_result) {
+        if self.run_sql_into(ui, ui.sql.text(), false, ui.sql_result) {
             // A change: what the other tabs show may be old now.
             let said = ui.sql_result.text();
             self.reload(ui);
@@ -1119,11 +1133,33 @@ impl MainWindowEvents for MainWindow {
 
     /// The database's SQL tab.
     fn db_run_sql_clicked(&mut self, ui: &MainWindowUi) {
-        if self.run_sql_into(ui, ui.db_sql.text(), ui.db_sql_results, ui.db_sql_result) {
+        if self.run_sql_into(ui, ui.db_sql.text(), true, ui.db_sql_result) {
             let said = ui.db_sql_result.text();
             self.reload(ui);
             ui.db_sql_result.set_text(&said);
         }
+    }
+
+    /// Another result set chosen: it in the grid.
+    fn sql_set_chosen(&mut self, ui: &MainWindowUi) {
+        if let Some(i) = ui.sql_sets.selected_index() {
+            Self::sql_area(ui, false).show_set(&self.sql_batch, i);
+        }
+    }
+
+    fn db_sql_set_chosen(&mut self, ui: &MainWindowUi) {
+        if let Some(i) = ui.db_sql_sets.selected_index() {
+            Self::sql_area(ui, true).show_set(&self.db_sql_batch, i);
+        }
+    }
+
+    /// As text, or the grid.
+    fn sql_as_text_clicked(&mut self, ui: &MainWindowUi) {
+        Self::sql_area(ui, false).mode();
+    }
+
+    fn db_sql_as_text_clicked(&mut self, ui: &MainWindowUi) {
+        Self::sql_area(ui, true).mode();
     }
 
     fn db_page_changed(&mut self, _ui: &MainWindowUi) {}

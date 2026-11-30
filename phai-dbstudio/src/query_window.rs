@@ -19,6 +19,8 @@ pub struct QueryWindow {
     initial: String,
     /// The SQL file it was opened from or saved to.
     file: Option<std::path::PathBuf>,
+    /// The last script's results, a set at a time in the grid.
+    batch: phai_data::Batch,
 }
 
 /// A column's width for its heading and values: room for the longest, within reason.
@@ -55,7 +57,7 @@ pub fn fill_result(grid: phai_ui::ctl::Grid, g: &Grid) {
 
 impl QueryWindow {
     pub fn new(conn: Connection, database: &str, sql: &str) -> QueryWindow {
-        QueryWindow { conn, database: database.to_string(), initial: sql.to_string(), file: None }
+        QueryWindow { conn, database: database.to_string(), initial: sql.to_string(), file: None, batch: Default::default() }
     }
 
     fn place(&self) -> String {
@@ -71,8 +73,8 @@ impl QueryWindow {
         ui.set_title(&format!("{file}{} - {}", t("Query"), self.place()));
     }
 
-    fn show(&self, ui: &QueryWindowUi, g: &Grid) {
-        fill_result(ui.results, g);
+    fn area(&self, ui: &QueryWindowUi) -> crate::results::Area {
+        crate::results::Area { grid: ui.results, text: ui.text, sets: ui.sets, as_text: ui.as_text, messages: ui.messages }
     }
 }
 
@@ -93,20 +95,28 @@ impl QueryWindowEvents for QueryWindow {
         }
         let (c, db) = (self.conn.clone(), self.database.clone());
         let began = Instant::now();
-        let answer = phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Query"), t("Running..."), move |_| c.query(Some(&db).filter(|d| !d.is_empty()).map(|d| d.as_str()), &sql));
+        let answer = phai_ui::dialogs::wait_for(Some(ui.hwnd), t("Query"), t("Running..."), move |_| c.query_sets(Some(&db).filter(|d| !d.is_empty()).map(|d| d.as_str()), &sql));
         let took = began.elapsed().as_secs_f64();
         match answer {
-            Some(Ok(g)) => {
-                self.show(ui, &g);
-                ui.status.set_part_text(0, &format!("{} \u{00B7} {:.2} s", summary(&g), took));
-            }
-            Some(Err(e)) => {
-                ui.results.set_columns(&[(t("Error"), 600)]);
-                ui.results.rows_add(&[&e]);
-                ui.status.set_part_text(0, &tf("Error: {0}", &[&e]));
+            Some(b) => {
+                self.area(ui).show(&b, took);
+                ui.status.set_part_text(0, &crate::results::summary(&b, took));
+                self.batch = b;
             }
             None => ui.status.set_part_text(0, t("Cancelled")),
         }
+    }
+
+    /// Another result set chosen: it in the grid.
+    fn set_chosen(&mut self, ui: &QueryWindowUi) {
+        if let Some(i) = ui.sets.selected_index() {
+            self.area(ui).show_set(&self.batch, i);
+        }
+    }
+
+    /// As text, or the grid.
+    fn as_text_clicked(&mut self, ui: &QueryWindowUi) {
+        self.area(ui).mode();
     }
 
     fn open_sql(&mut self, ui: &QueryWindowUi) {

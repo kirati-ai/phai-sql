@@ -13,6 +13,7 @@ mod main_window;
 mod main_window_ui;
 mod saved;
 mod search;
+mod results;
 mod sql_words;
 mod selftest;
 mod slots;
