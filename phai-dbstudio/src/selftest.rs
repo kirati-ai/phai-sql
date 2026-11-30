@@ -649,6 +649,10 @@ fn sql_tab() -> Result<(), String> {
     phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).select_tab(2);
     wait_text(w, "sql_title", "table customer:")?;
     wait_text(w, "sql", "SELECT * FROM \"customer\" WHERE 1")?;
+    // PHAI_SHOT=<png>: the SQL tab as it looks here kept, to be looked at.
+    if let Ok(p) = std::env::var("PHAI_SHOT") {
+        phai_ui::shot::save(w, std::path::Path::new(&p)).map_err(|e| e.to_string())?;
+    }
     let list = ctl(w, "sql_fields")?;
     let fields = phai_ui::ctl::ListBox(list);
     let names: Vec<String> = (0..fields.items_count()).map(|i| fields.item(i)).collect();
