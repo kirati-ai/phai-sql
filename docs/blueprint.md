@@ -90,7 +90,7 @@ phai-sql/src/
     func.rs       core, aggregate and date/time functions
     collate.rs    BINARY, NOCASE, RTRIM
   crypt.rs        the SQLCipher 4 page codec
-  server/         (stage 5) the MySQL protocol server; apps/phai-dbserver runs it
+  server/         (stage 5) the MySQL protocol server; apps/phai-sql-server runs it
 ```
 
 The executor is a tree of iterators, not SQLite's bytecode machine. In Rust it is simpler to write
@@ -535,7 +535,7 @@ Safe when:
 
 ### Stage 5: the server, speaking MySQL's protocol
 
-`apps/phai-dbserver`, which also runs inside Studio. A folder of `.phdb` files is served, and each
+`apps/phai-sql-server`, which also runs inside Studio. A folder of `.phdb` files is served, and each
 file is one database (`USE shop` opens `shop.phdb`). Users and their rights live in
 `_users.phdb`, with passwords stored as `caching_sha2_password` verifiers.
 
@@ -585,7 +585,7 @@ What MySQL tools expect to find:
 The version string names the engine (`8.0.27-phai-sql-0.1`: clients choose their syntax by the number, and 8.0.27 is the MySQL whose clients the tests use), and the guide never calls it
 MySQL.
 
-Done when: phpMyAdmin 5.2 (the owner, 2026-11-29: the 5.2.3 in `D:\DesktopServer` is enough, Docker not needed), logged in to phai-dbserver, can:
+Done when: phpMyAdmin 5.2 (the owner, 2026-11-29: the 5.2.3 in `D:\DesktopServer` is enough, Docker not needed), logged in to phai-sql-server, can:
 - list databases and tables
 - browse, search, insert, edit and delete rows
 - create a table with its designer
@@ -614,7 +614,7 @@ All of this works with no error on any page.
 - File > New > Database creates a `.phdb`. The Server Explorer opens it, and its tables drag onto
   forms and data grids as SQLite tables do today.
 - Database > Encrypt / Change Password / Recovery Key (stage 4.5).
-- Tools > Database Server: start or stop phai-dbserver for a folder, with its address and users
+- Tools > Database Server: start or stop phai-sql-server for a folder, with its address and users
   (stage 5).
 - A published web page runs the same engine over OPFS. Its data stays on the phone until it is
   synced with a server.

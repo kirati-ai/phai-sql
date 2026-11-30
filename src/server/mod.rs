@@ -1,4 +1,4 @@
-//! Stage 5: phai-dbserver, a server speaking MySQL's client/server protocol over a folder of
+//! Stage 5: phai-sql-server, a server speaking MySQL's client/server protocol over a folder of
 //! `.phdb` files. Each file is one database (`USE shop` opens `shop.phdb`); users are in
 //! `_users.phdb` (see auth.rs). MySQL's clients (the `mysql` command, PHP's mysqli and PDO,
 //! HeidiSQL, DBeaver) log in, list, query and change rows.
@@ -97,7 +97,13 @@ pub(crate) mod stats {
 /// 8.0.27: the MySQL 8.0 whose clients (mysql, mysqldump) the tests run with. A client picks its
 /// syntax by this number (phpMyAdmin's CREATE USER ... IDENTIFIED WITH ... BY needs 8.0.11 or
 /// later; below it, it falls back to PASSWORD(), which 8.0 has no more).
-pub const VERSION: &str = "8.0.27-phai-sql-0.1";
+pub const VERSION: &str = concat!("8.0.27-PhaiSQL-", env!("CARGO_PKG_VERSION"));
+
+/// The server's name as people see it (the program is `phai-sql-server`).
+pub const PRODUCT: &str = "PhaiSQL Server";
+
+/// The server's own version: phai-sql's (Cargo.toml).
+pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How a server runs.
 #[derive(Clone, Debug)]

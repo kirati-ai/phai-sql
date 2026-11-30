@@ -1,5 +1,5 @@
 //! Stage 5's "done when", the part this computer can check: real MySQL clients log in to
-//! phai-dbserver, create a table, list, query, insert, update and delete, with plain queries and
+//! phai-sql-server, create a table, list, query, insert, update and delete, with plain queries and
 //! with prepared statements. The clients are MySQL 8.0's `mysql` command and PHP 8.2's mysqli and
 //! PDO (mysqlnd), from `D:\DesktopServer` or from PHAI_MYSQL / PHAI_PHP. A client that isn't
 //! there is skipped, with a note.
@@ -119,7 +119,7 @@ fn the_mysql_command() {
     let e = mysql(&bin, port, None, "wrong", "SELECT 1").unwrap_err();
     assert!(e.contains("1045") && e.contains("Access denied"), "{e}");
     let out = mysql(&bin, port, None, "ลับ-123", "SELECT @@version, 1 + 1 AS two").unwrap();
-    assert!(out.contains("8.0.27-phai-sql") && out.contains("\t2"), "{out}");
+    assert!(out.contains("8.0.27-PhaiSQL-") && out.contains("\t2"), "{out}");
     mysql(&bin, port, None, "ลับ-123", "CREATE DATABASE shop").unwrap();
     let out = mysql(&bin, port, None, "ลับ-123", "SHOW DATABASES").unwrap();
     assert_eq!(out, "Database\ninformation_schema\nshop\n");
@@ -547,7 +547,7 @@ GRANT SELECT ON `shop`.`items` TO `clerk`@`localhost`
     assert!(owner("DROP USER phai").unwrap_err().contains("no owner"));
     // SHOW STATUS counts what the server does (the Advisor reads these).
     let status = owner("SELECT 1; SELECT 2; SHOW GLOBAL STATUS LIKE 'Com_select'; SHOW GLOBAL STATUS LIKE 'Select_scan'; SHOW VARIABLES LIKE 'version'").unwrap();
-    assert!(status.contains("Com_select\t") && status.contains("Select_scan\t") && status.contains("8.0.27-phai-sql"), "{status}");
+    assert!(status.contains("Com_select\t") && status.contains("Select_scan\t") && status.contains("8.0.27-PhaiSQL-"), "{status}");
     common::integrity(&dir.join("shop.phdb"));
     common::integrity(&dir.join("_users.phdb"));
 }

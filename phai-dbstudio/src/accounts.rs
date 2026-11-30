@@ -1,7 +1,7 @@
 //! A server's user accounts, as phpMyAdmin's "User accounts" page manages them: who, from where
 //! (this computer - `localhost` - or anywhere - `%`), and what rights. The statements are MySQL's
 //! (CREATE USER, GRANT, REVOKE, ALTER USER, DROP USER), so they work on MySQL and MariaDB and on
-//! phai-dbserver, whose rights are phai-sql's roles: everything (an owner) or reading the tables
+//! phai-sql-server, whose rights are phai-sql's roles: everything (an owner) or reading the tables
 //! granted. The accounts are read back from `mysql.user` and SHOW GRANTS.
 
 use phai_data::Connection;
@@ -171,11 +171,11 @@ mod tests {
         assert_eq!(statements(Some(&owner), &acc("ploy", "localhost", false, &[("shop", "orders")]), None), ["REVOKE ALL PRIVILEGES ON *.* FROM 'ploy'@'localhost'", "GRANT SELECT ON `shop`.`orders` TO 'ploy'@'localhost'"]);
     }
 
-    /// The Users tab's statements against phai-dbserver itself, through phai-data's MySQL
+    /// The Users tab's statements against phai-sql-server itself, through phai-data's MySQL
     /// client: an account for this computer only, a table granted, read back from mysql.user and
     /// SHOW GRANTS, made an owner, then dropped.
     #[test]
-    fn accounts_on_phai_dbserver() {
+    fn accounts_on_phai_sql_server() {
         let dir = std::env::temp_dir().join(format!("phai-dbstudio-accounts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

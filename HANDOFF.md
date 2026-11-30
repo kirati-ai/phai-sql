@@ -3983,3 +3983,37 @@ window test `a_table_scripted_and_its_indexes_and_triggers` (the folders in the 
 index's item not offered on a table; CREATE with the index and trigger; INSERT without the key;
 the index's own CREATE; the trigger deleted, integrity_check ok). dbstudio 28 unit and 21 window
 tests ok.
+
+## 2026-11-30, noon: the server is phai-sql-server (PhaiSQL Server); three databases side by side
+
+### The name (the owner's word)
+
+- The program is `phai-sql-server` (src/bin/phai-sql-server.rs, was phai-dbserver.rs); people see
+  it as **PhaiSQL Server**, the engine as **PhaiSQL** (one word, as MySQL / PostgreSQL; never "Phai
+  SQL Server", which reads as Microsoft's). File and command names stay lower case.
+- `phai-sql-server --version` (or -V): `PhaiSQL Server 0.1.0 (phai-sql-server; MySQL protocol,
+  reported as 8.0.27-PhaiSQL-0.1.0)`. The version is Cargo.toml's (`server::PRODUCT_VERSION`); the
+  string clients see is `server::VERSION` = "8.0.27-PhaiSQL-" + that (was "8.0.27-phai-sql-0.1"):
+  clients still read 8.0.27 first and pick their syntax by it. The start-up line names it too.
+- Every mention outside HANDOFF changed (CLAUDE.md, blueprint, facts, docs/bench-mysql, fuzz,
+  server comments, tests/server.rs, phai-dbstudio's accounts test). Older HANDOFF sections keep the
+  old name as history. An old target/release/phai-dbserver.exe may still be there from earlier
+  builds: anything that starts it by that name (the phpMyAdmin set-up on 3307) needs the new name.
+- Tests: tests/server.rs 6/6 with the real mysql, mysqldump, PHP mysqli/PDO, phpMyAdmin and TLS;
+  the library's unit tests 43/43; phai-dbstudio `accounts_on_phai_sql_server` ok.
+
+### SQLite, phai-sql, PhaiSQL Server and MySQL on the same work
+
+docs/compare-3-databases.md (Thai). examples/bench_same_work.rs runs docs/bench-mysql/bench.php's
+work (100,000 rows) in-process on SQLite 3.54.1 or phai-sql, rollback journal or `--wal` (the
+server opens every new database in WAL mode, src/server/session.rs). All four in one sitting on
+the idle machine. In short: phai-sql ahead of SQLite on writes and aggregates both modes; PhaiSQL
+Server ahead of MySQL everywhere but id lookups (even).
+
+### Found, not done
+
+- **Point lookups in WAL mode, embedded: SQLite is 2.9x faster** (20,000 lookups by id: 0.119 s
+  against 0.340 s; about 6 against 17 microseconds each; by index 1.15x). In rollback mode phai-sql
+  is ahead (0.847 against 1.297 s), so the cost is in starting a WAL read per statement
+  (wal_begin_read / the wal-index), not in the B-tree. The next speed item.
+- Embedded RAM is higher than SQLite's (45 against 31 MB at 100,000 rows in WAL mode).

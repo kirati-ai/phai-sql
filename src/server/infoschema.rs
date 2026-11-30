@@ -172,7 +172,7 @@ const OWNER_PRIVILEGES: [&str; 14] = ["SELECT", "INSERT", "UPDATE", "DELETE", "C
 /// The `mysql` schema's tables about users and their rights (MySQL 8.0's columns, from its manual),
 /// for an owner to read: the users of `_users.phdb`, what each may do here. Named `mysql_user` and
 /// so on; the session turns `mysql.user` into that name. Nothing can be written to them: users are
-/// made with `phai-dbserver --set-password` / `--grant`.
+/// made with `phai-sql-server --set-password` / `--grant`.
 const PRIVS: [&str; 31] = ["Select", "Insert", "Update", "Delete", "Create", "Drop", "Reload", "Shutdown", "Process", "File", "Grant", "References", "Index", "Alter", "Show_db", "Super", "Create_tmp_table", "Lock_tables", "Execute", "Repl_slave", "Repl_client", "Create_view", "Show_view", "Create_routine", "Alter_routine", "Create_user", "Event", "Trigger", "Create_tablespace", "Create_role", "Drop_role"];
 
 /// What an owner may do here, as `mysql.user`'s privilege columns name it (the same set as

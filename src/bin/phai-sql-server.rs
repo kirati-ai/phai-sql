@@ -1,11 +1,12 @@
-//! phai-dbserver: a folder of .phdb files served to MySQL's clients.
+//! phai-sql-server (PhaiSQL Server): a folder of .phdb files served to MySQL's clients.
 //!
 //! ```text
-//! phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64] [--log]
+//! phai-sql-server --version
+//! phai-sql-server <folder> [--listen 127.0.0.1:3306] [--max-connections 64] [--log]
 //!     [--tls-pfx <file.pfx>] [--require-tls]
 //!     (TLS through Windows' SChannel; the PFX's password from PHAI_TLS_PASSWORD)
-//! phai-dbserver <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
-//! phai-dbserver <folder> --set-password <user> [--role owner|ai|guest]
+//! phai-sql-server <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
+//! phai-sql-server <folder> --set-password <user> [--role owner|ai|guest]
 //!     (the password from PHAI_PASSWORD, or the first line of stdin)
 //! ```
 //!
@@ -16,8 +17,12 @@ use std::io::BufRead;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("{} {} (phai-sql-server; MySQL protocol, reported as {})", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, phai_sql::server::VERSION);
+        return;
+    }
     let Some(dir) = args.get(1).filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: phai-dbserver <folder> [--listen 127.0.0.1:3306] [--max-connections 64]\n       phai-dbserver <folder> --set-password <user>");
+        eprintln!("usage: phai-sql-server <folder> [--listen 127.0.0.1:3306] [--max-connections 64]\n       phai-sql-server <folder> --set-password <user>");
         std::process::exit(2);
     };
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
@@ -107,7 +112,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!("phai-dbserver {} serving {} on {}", phai_sql::server::VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default());
+    println!("{} {} serving {} on {}", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default());
     if let Err(e) = server.run() {
         eprintln!("{e}");
         std::process::exit(1);

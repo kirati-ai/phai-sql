@@ -1,4 +1,4 @@
-//! TLS for phai-dbserver through Windows' own TLS (SChannel), as the blueprint says: no TLS code
+//! TLS for phai-sql-server through Windows' own TLS (SChannel), as the blueprint says: no TLS code
 //! of ours and no crate's, only the system's, reached through windows-sys. MySQL's protocol
 //! switches to TLS after the client's SSLRequest (the first 32 bytes of its handshake response,
 //! with CLIENT_SSL); everything after that, the password included, goes inside TLS.

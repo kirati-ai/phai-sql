@@ -1,5 +1,5 @@
 //! What CHECK constraints cost an UPDATE of every row, on SQLite and on phai-sql: the table as
-//! phai-dbserver makes it from MySQL's `INT` / `VARCHAR(40)` (its strict-mode CHECKs), and the
+//! phai-sql-server makes it from MySQL's `INT` / `VARCHAR(40)` (its strict-mode CHECKs), and the
 //! same table without them, each the best of 5. `check_update [rows, default 100000]`
 use phai_sql::Database;
 use rusqlite::Connection;

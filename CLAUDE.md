@@ -36,7 +36,7 @@ item, and commit.
 - **Behaviour matches SQLite 3.54.1:** results, error messages, the file. A test runs the same
   statements on both (`tests/common/mod.rs`, `Pair`).
 - **Stage 5 (the MySQL server) was started on 2026-11-28 at the owner's word** (`src/server/`,
-  `src/bin/phai-dbserver.rs`). Its SQL follows docs/dialect.md, whose rows are still proposals
+  `src/bin/phai-sql-server.rs`). Its SQL follows docs/dialect.md, whose rows are still proposals
   for the owner to confirm.
 - **Claims are never made without evidence.** When a number looks too good (as the "3 times
   faster writes" did), find out why before writing it down.

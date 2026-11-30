@@ -250,11 +250,13 @@ phai-sql ยังสูงกว่า (96 MB กับ 15 MB เพราะ U
 
 ### ผ่านเซิร์ฟเวอร์ เทียบกับ MySQL 8.0 (2026-11-30 สาย, main ที่ 5803e9d)
 
-PHP 8.2 mysqli คุยกับ phai-dbserver และกับ MySQL 8.0.27 ด้วยงานเดียวกัน 100,000 แถว ตาราง
+ตารางรวม SQLite / phai-sql / PhaiSQL Server / MySQL บนงานเดียวกัน: docs/compare-3-databases.md
+
+PHP 8.2 mysqli คุยกับ phai-sql-server และกับ MySQL 8.0.27 ด้วยงานเดียวกัน 100,000 แถว ตาราง
 `items(id INTEGER PRIMARY KEY, name VARCHAR(40), price DOUBLE, day VARCHAR(10))` มี index บน
 `name` ค่าดีที่สุดจาก 3 รอบ (ฐานข้อมูลใหม่ทุกรอบ) รันทีละเซิร์ฟเวอร์ บนเครื่องเดียวกัน ไม่มีงานอื่น
 
-| งาน | phai-dbserver | MySQL 8.0.27 | phai-dbserver เร็วกว่า |
+| งาน | phai-sql-server | MySQL 8.0.27 | phai-sql-server เร็วกว่า |
 |---|---:|---:|---:|
 | insert ใน transaction เดียว (ทีละคำสั่ง) | 11.17 s | 15.52 s | 1.4 เท่า |
 | commit ทีละแถว 500 ครั้ง | 0.205 s | 0.316 s | 1.5 เท่า |
@@ -335,7 +337,7 @@ cargo run --release --example slt -- <โฟลเดอร์ test ของ sq
 cargo test --release
 cargo run --release --example bench_db -- 10000000
 cargo run --release --example bench_db -- 10000000 --mem
-BENCH_DIR=<scratch folder> bash docs/bench-mysql/run.sh   (phai-dbserver against MySQL 8.0)
+BENCH_DIR=<scratch folder> bash docs/bench-mysql/run.sh   (phai-sql-server against MySQL 8.0)
 cargo run --release --example bench_write -- 10000000 --only sqlite
 cargo run --release --example bench_write -- 10000000 --only sqlite --sqlite-cache-mb 8
 cargo run --release --example bench_write -- 10000000 --only sqlite --sqlite-cache-mb 1400

@@ -1,4 +1,4 @@
-//! MySQL's client/server protocol, the parts phai-dbserver speaks: packets, length-encoded
+//! MySQL's client/server protocol, the parts phai-sql-server speaks: packets, length-encoded
 //! numbers and strings, OK / ERR / EOF, column definitions and rows in text and binary form.
 //! Written from the protocol's documentation (dev.mysql.com/doc/dev/mysql-server/latest/
 //! PAGE_PROTOCOL.html), never from MySQL's code.

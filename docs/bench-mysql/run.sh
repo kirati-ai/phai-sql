@@ -1,20 +1,20 @@
 #!/bin/bash
-# phai-dbserver against a MySQL 8.0 instance of its own (port 3310, data here; the owner's MySQL on
+# phai-sql-server against a MySQL 8.0 instance of its own (port 3310, data here; the owner's MySQL on
 # 3306 is not touched). One server at a time; each one's peak working set read after its run.
 H="$(cd "$(dirname "$0")" && pwd)"
 B="${BENCH_DIR:-$H}"   # where the servers' data goes (BENCH_DIR, else beside this script)
 MY=/d/DesktopServer/mysql80
 PHP=/d/DesktopServer/php82/php.exe
-PHAI=/d/Project.Rust/phai-sql/target/release/phai-dbserver.exe
+PHAI=/d/Project.Rust/phai-sql/target/release/phai-sql-server.exe
 peak() { powershell -NoProfile -Command "(Get-Process -Id $1).PeakWorkingSet64 / 1MB" | tr -d '\r'; }
 winpid() { powershell -NoProfile -Command "(Get-Process $1 | Sort-Object StartTime | Select-Object -Last 1).Id" | tr -d '\r'; }
 
-echo "== phai-dbserver ($(cd /d/Project.Rust/phai-sql && git log --oneline -1 | cut -c1-7))"
+echo "== phai-sql-server ($(cd /d/Project.Rust/phai-sql && git log --oneline -1 | cut -c1-7))"
 rm -rf "$B/phai"; mkdir -p "$B/phai"
 PHAI_PASSWORD=bench-123 "$PHAI" "$(cygpath -w "$B/phai")" --set-password admin --role owner
 "$PHAI" "$(cygpath -w "$B/phai")" --listen 127.0.0.1:3311 > "$B/phai.log" 2>&1 &
 sleep 2
-PID=$(winpid phai-dbserver)
+PID=$(winpid phai-sql-server)
 "$PHP" -c /d/DesktopServer/php82/php.ini "$(cygpath -w "$H/bench.php")" 3311 admin bench-123
 echo "peak memory: $(peak $PID) MB"
 taskkill //PID $PID //F > /dev/null

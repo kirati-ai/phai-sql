@@ -38,7 +38,7 @@ test = false
 doc = false
 bench = false
 
-# What phai-dbserver's clients send first: any text through the MySQL rewrite, any bytes as a
+# What phai-sql-server's clients send first: any text through the MySQL rewrite, any bytes as a
 # prepared statement's parameters.
 [[bin]]
 name = "mysql"
