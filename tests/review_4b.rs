@@ -184,6 +184,8 @@ fn create_table_refusals() {
         "CREATE TABLE t4(a, PRIMARY KEY(a + 1))",
         "CREATE TABLE t4(a, UNIQUE(a, b + 1))",
         "CREATE TABLE t4(a, UNIQUE('a'))",
+        "CREATE TABLE t6(\"x\" INTEGER, \"y\", UNIQUE (\"y\" COLLATE nocase), PRIMARY KEY (\"x\"))",
+        "CREATE TABLE t7(a, UNIQUE (\"nope\"))",
         "CREATE TABLE t5(a, b, FOREIGN KEY(a, b) REFERENCES p(x))",
         "CREATE TABLE t5(a, b, FOREIGN KEY(a, zz) REFERENCES p(x, y))",
         "CREATE TABLE t5(a REFERENCES p(x, y))",

@@ -119,9 +119,16 @@ fn term_column(e: &Expr) -> Option<&str> {
         e => e,
     };
     match e {
-        Expr::Col { table: None, name, dq: false } => Some(name),
+        Expr::Col { table: None, name, .. } => Some(name),
         Expr::Lit(crate::value::Value::Text(s)) => Some(s),
         _ => None,
+    }
+}
+
+fn strip_collate(e: &Expr) -> &Expr {
+    match e {
+        Expr::Collate(a, _) => a,
+        e => e,
     }
 }
 
@@ -230,6 +237,8 @@ pub(crate) fn create_table(db: &Database, def: &TableDef) -> Result<()> {
         for t in terms {
             match term_column(&t.expr) {
                 Some(name) if find(name).is_some() => {}
+                // A bare "name" that names no column is a string: an expression.
+                Some(_) if matches!(strip_collate(&t.expr), Expr::Col { dq: true, .. }) => return Err(sql_err("expressions prohibited in PRIMARY KEY and UNIQUE constraints")),
                 Some(name) => return Err(sql_err(format!("no such column: {name}"))),
                 None => {
                     let text = expr_columns(&t.expr);
