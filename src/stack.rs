@@ -68,7 +68,8 @@ fn bounds() -> Option<usize> {
 /// The lowest address of this thread's stack.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn bounds() -> Option<usize> {
-    // SAFETY: the attribute object is made by pthread_getattr_np, read, then destroyed.
+    // SAFETY: the attribute object is made by pthread_getattr_np, read, then destroyed; getrlimit
+    // and getpid/gettid only fill or return numbers.
     unsafe {
         let mut attr: libc::pthread_attr_t = std::mem::zeroed();
         if libc::pthread_getattr_np(libc::pthread_self(), &mut attr) != 0 {
@@ -77,7 +78,21 @@ fn bounds() -> Option<usize> {
         let (mut addr, mut size): (*mut libc::c_void, libc::size_t) = (std::ptr::null_mut(), 0);
         let ok = libc::pthread_attr_getstack(&attr, &mut addr, &mut size) == 0;
         libc::pthread_attr_destroy(&mut attr);
-        (ok && !addr.is_null() && size > 0).then_some(addr as usize)
+        if !ok || addr.is_null() || size == 0 {
+            return None;
+        }
+        let high = addr as usize + size;
+        // The main thread's stack grows on demand: musl reports only what is mapped so far (glibc
+        // works it out from RLIMIT_STACK). Its real floor is the top less the limit; no limit, no
+        // check.
+        if libc::getpid() == libc::gettid() {
+            let mut lim: libc::rlimit = std::mem::zeroed();
+            if libc::getrlimit(libc::RLIMIT_STACK, &mut lim) != 0 || lim.rlim_cur == libc::RLIM_INFINITY {
+                return None;
+            }
+            return Some(high.saturating_sub(lim.rlim_cur as usize));
+        }
+        Some(addr as usize)
     }
 }
 
