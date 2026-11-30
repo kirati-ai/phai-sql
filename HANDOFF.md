@@ -4257,3 +4257,56 @@ Peak memory 24.3 MB. An earlier run the same hour: before 18.6 / 4.5 / 3.3, Mari
 - In the VM the whole bench.php through the socket, three rounds, with PHP 8.5's mysqli.
 - No soak: wal.rs, pager.rs, write.rs and autovac.rs were not touched, and on Windows `sync` is
   what it was. sqllogictest not run: no SQL behaviour changed.
+
+## 2026-11-30, evening: review step 2 (Fable 5.2 on the storage code) and its fixes
+
+A Fable 5.2 reviewer read `git diff f71c836 3da6f2c` over src/file and src/storage.rs, src/database.rs
+against sqlite3.c (pager.c, wal.c, os_win.c); 184k tokens. Today's changes (Clock cache, read-ahead,
+original_page, spill runs, the journal order, is_hot, the -shm view, len by seek, begin_write's early
+return, AppendHint, one-pass DELETE) showed no new way to corrupt a file. Four older bugs:
+
+### Fixed (9901c5a; tests/journal_sqlite.rs, journals made by SQLite: each test fails on the old code)
+
+- **Only a journal's first part was played back** (journal.rs `play_back`). SQLite writes a new
+  header at the next sector boundary after every spill (pagerStress, syncJournal, writeJournalHdr)
+  and pager_playback reads header after header to the end. phai-sql played the first part, cut the
+  file and deleted the journal: the pages SQLite had spilled under later headers kept their
+  uncommitted content. Now part after part, each with its own count and checksum start; a part
+  without its magic number, a bad checksum, page 0 or the lock page ends it (SQLITE_DONE).
+- **A super-journal that is gone** (a SQLite commit over ATTACHed files, killed after the super-
+  journal was deleted) means the transaction committed: nothing is played (readSuperJournal,
+  pagerIsSuperJrnlName's "-mj" + nine hex digits). phai-sql played the child journal back.
+- **A hot journal whose count is 0 plays nothing** (only the cut to the old size); counting by the
+  file's length is for this connection's own journal (`hot: false`), as pager_playback's !isHot.
+- **Our own journal across spills is written in parts too** (`Writer::append`): a new header per
+  spill, magic and count zero until its records are flushed; the count of a header that guards pages
+  already in the file is never written again (a torn write of it could have hidden them).
+- **Leaving WAL mode from a stale view** (database.rs `to_rollback`): after the checkpoint it wrote
+  this connection's cached page 1 and cut the file to its old page count, losing another program's
+  commit. It now reads the header, page count and cache from the file under the lock first, as
+  sqlite3PagerSetJournalMode -> sqlite3PagerSharedLock does.
+
+Also: `journal::write` no longer empties a file create_truncated just made, nor reads back the
+checksum start it chose (two system calls a journaled commit).
+
+### Not done (from the review)
+
+- The WAL sync skip and the batched frame write run a frame at a time under the crash harness, so
+  the production paths aren't cut by the crash tests (no hole found by reading).
+- On Unix a second connection in one process can take the DMS lock exclusively (fcntl locks are per
+  process) and clear a live -shm. Old; not the Windows path.
+- Speed: the checkpoint reads one frame per call (runs could be read at once).
+
+### Merged with Fable's Linux work (716da47)
+
+Its branch started from 595a359; the merge kept both sides of storage.rs (the -shm view and `len` by
+seek here, fdatasync on Linux there) and Fable's bench.php (BENCH_HOST and BENCH_SOCKET). After the
+merge: the whole suite (44 test binaries) ok, sqllogictest 622/622 clean, the 10-minute soak
+ok (rollback and WAL, integrity_check ok).
+
+### The models compared (the owner asked)
+
+Gemini 4 Carbon's two speed rounds gave the large gains (UPDATE, DELETE, the read side) but left
+three ways to corrupt a file and a test that never ran; Fable 5.2's two reviews found six real bugs
+(its own confirmed findings all failed as tests) and its Linux work found the true cause (fsync where
+SQLite calls fdatasync) and said what it had not tested. Use: one writes, Fable reviews before a merge.
