@@ -177,6 +177,9 @@ impl W<'_> {
                     return Ok(());
                 }
             }
+            // The OR clause of the statement the trigger fires for, unless it has none, is every
+            // INSERT's and UPDATE's here (codeTriggerProgram).
+            let oc = self.orconf.get();
             for body in &d.body {
                 let sql = text_of(body, cols)?;
                 let stmts = parsed(self.db, &sql)?;
@@ -184,6 +187,13 @@ impl W<'_> {
                     match st {
                         Stmt::Select(sel) => {
                             super::exec::select_rows(self.db, sel, params)?;
+                        }
+                        Stmt::Insert { .. } | Stmt::Update { .. } if oc != Conflict::Default => {
+                            let mut st = st.clone();
+                            if let Stmt::Insert { conflict, .. } | Stmt::Update { conflict, .. } = &mut st {
+                                *conflict = oc;
+                            }
+                            self.change(&st, params)?;
                         }
                         _ => {
                             self.change(st, params)?;
@@ -259,6 +269,13 @@ impl W<'_> {
         }
         let cols = self.view_columns(view)?;
         let n = cols.len();
+        // RETURNING gives each row the INSTEAD OF triggers ran for: its new values (old for a
+        // DELETE).
+        if let Stmt::Insert { returning: Some(text), .. } | Stmt::Update { returning: Some(text), .. } | Stmt::Delete { returning: Some(text), .. } = st {
+            if self.depth.get() == 0 {
+                self.start_returning_on(view, &cols, false, text)?;
+            }
+        }
         let from = |filter: Option<Expr>, extra: Vec<Expr>| Select {
             with: Vec::new(),
             first: Core::Select {
@@ -298,6 +315,7 @@ impl W<'_> {
                     }
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Insert, None, Some((&vals, Value::Null)), &[])? {
                         count += 1;
+                        self.returned_of(view, &vals, 0)?;
                     }
                 }
             }
@@ -315,6 +333,7 @@ impl W<'_> {
                     }
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Update, Some((old, Value::Null)), Some((&new, Value::Null)), &targets)? {
                         count += 1;
+                        self.returned_of(view, &new, 0)?;
                     }
                 }
             }
@@ -323,6 +342,7 @@ impl W<'_> {
                 for r in super::exec::select_rows(self.db, &from(filter.clone(), Vec::new()), params)? {
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Delete, Some((&r[..n], Value::Null)), None, &[])? {
                         count += 1;
+                        self.returned_of(view, &r[..n], 0)?;
                     }
                 }
             }

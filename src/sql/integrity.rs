@@ -64,6 +64,16 @@ pub(crate) fn check(db: &Database, arg: Option<&str>, quick: bool) -> Result<Que
             Err(_) => only = Some(a.trim().trim_matches(|c| c == '\'' || c == '"').to_string()),
         }
     }
+    // The table named must be one (sqlite3LocateTable: a table, a view, the schema table).
+    if let Some(o) = only.as_deref() {
+        let known = schema.tables.iter().any(|t| t.name.eq_ignore_ascii_case(o))
+            || schema.views.iter().any(|v| v.name.eq_ignore_ascii_case(o))
+            || ["sqlite_schema", "sqlite_master", "sqlite_temp_schema", "sqlite_temp_master"].iter().any(|s| s.eq_ignore_ascii_case(o))
+            || db.temp().is_some_and(|t| t.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(o)));
+        if !known {
+            return Err(crate::error::Error::Sql(format!("no such table: {o}")));
+        }
+    }
     let tables: Vec<_> = schema.tables.iter().filter(|t| t.virtual_module.is_none() && only.as_deref().is_none_or(|o| o.eq_ignore_ascii_case(&t.name))).cloned().collect();
     let pager = db.pager();
     let usable = h.usable_size() as usize;

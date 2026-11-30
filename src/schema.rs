@@ -3,6 +3,7 @@
 //! `CREATE TABLE` to read rows correctly. Anything it isn't sure of marks the table unsupported
 //! instead of guessing.
 
+use crate::sql::ast::Conflict;
 use crate::value::Value;
 
 /// The type affinity of a column, from its declared type (sqlite.org/datatype3.html, 3.1).
@@ -55,6 +56,9 @@ pub struct Column {
     /// COLLATE on the column, if any (BINARY when None).
     pub collation: Option<String>,
     pub not_null: bool,
+    /// NOT NULL's ON CONFLICT clause (None: none written, SQLite's OE_Default). A STRICT or
+    /// WITHOUT ROWID table's key columns are NOT NULL as OE_Abort.
+    pub not_null_conflict: Option<Conflict>,
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +92,11 @@ pub struct Table {
     pub temp: bool,
     /// The table's foreign keys, in the order written.
     pub foreign_keys: Vec<ForeignKey>,
+    /// The INTEGER PRIMARY KEY's ON CONFLICT clause (SQLite's keyConf; None: OE_Default).
+    pub key_conflict: Option<Conflict>,
+    /// Two constraints making the same index have different ON CONFLICT clauses (CREATE TABLE
+    /// fails: "conflicting ON CONFLICT clauses specified").
+    pub(crate) conflicting_clauses: bool,
     pub sql: String,
 }
 
@@ -151,6 +160,9 @@ pub struct AutoIndex {
     pub columns: Vec<IndexColumn>,
     /// The PRIMARY KEY's.
     pub pk: bool,
+    /// The constraint's ON CONFLICT clause (None: OE_Default), or the one of two constraints
+    /// making the same index that has one.
+    pub on_conflict: Option<Conflict>,
 }
 
 impl Table {
@@ -458,12 +470,14 @@ pub(crate) struct Parsed {
     pub pk: Vec<(usize, bool)>,
     /// Whether the PRIMARY KEY came from a column's own constraint.
     pub pk_on_column: bool,
+    /// The PRIMARY KEY's ON CONFLICT clause.
+    pub pk_conflict: Option<Conflict>,
     pub without_rowid: bool,
     pub strict: bool,
     /// PRIMARY KEY (true) and UNIQUE constraints in the order written: SQLite makes its own
     /// indexes for them, numbered in that order. Each column with its COLLATE (None: the
-    /// column's own) and DESC.
-    pub uniques: Vec<(Vec<IndexColumn>, bool)>,
+    /// column's own) and DESC, and the constraint's ON CONFLICT clause.
+    pub uniques: Vec<(Vec<IndexColumn>, bool, Option<Conflict>)>,
     pub foreign_keys: Vec<ForeignKey>,
 }
 
@@ -528,6 +542,24 @@ fn references(item: &[Tok], mut k: usize, columns: Vec<String>) -> Result<(Forei
             return Ok((fk, k));
         }
     }
+}
+
+/// `ON CONFLICT ROLLBACK | ABORT | FAIL | IGNORE | REPLACE` at `item[k]`, if there: the mode,
+/// `k` moved past it.
+fn on_conflict(item: &[Tok], k: &mut usize) -> Option<Conflict> {
+    if !(is(item.get(*k), "ON") && is(item.get(*k + 1), "CONFLICT")) {
+        return None;
+    }
+    let mode = [("ROLLBACK", Conflict::Rollback), ("ABORT", Conflict::Abort), ("FAIL", Conflict::Fail), ("IGNORE", Conflict::Ignore), ("REPLACE", Conflict::Replace)].into_iter().find(|(w, _)| is(item.get(*k + 2), w)).map(|(_, c)| c)?;
+    *k += 3;
+    Some(mode)
+}
+
+/// A table constraint's ON CONFLICT clause after its column list.
+fn conflict_after_list(item: &[Tok]) -> Option<Conflict> {
+    let close = item.iter().position(|t| *t == Tok::P(')'))?;
+    let mut k = close + 1;
+    on_conflict(item, &mut k)
 }
 
 /// The column names in `( a COLLATE x DESC, b ... )` starting at `item[k]` (just after '(').
@@ -618,8 +650,10 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     let mut columns: Vec<Column> = Vec::new();
     let mut column_pk: Vec<(usize, bool)> = Vec::new();
     let mut table_pk: Vec<(String, bool)> = Vec::new();
-    let mut uniques: Vec<(Vec<IndexColumn>, bool)> = Vec::new();
+    let mut uniques: Vec<(Vec<IndexColumn>, bool, Option<Conflict>)> = Vec::new();
     let mut foreign_keys: Vec<ForeignKey> = Vec::new();
+    let mut table_pk_conflict = None;
+    let mut column_pk_conflict = None;
     for item in &items {
         if item.is_empty() {
             return Err("has an empty item in its column list".into());
@@ -633,9 +667,10 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             if is(item.get(k), "PRIMARY") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
                 let names = name_list(item, k + 3)?;
                 table_pk.extend(names.iter().map(|c| (c.name.clone(), c.desc)));
-                uniques.push((names, true));
+                table_pk_conflict = conflict_after_list(item);
+                uniques.push((names, true, table_pk_conflict));
             } else if is(item.get(k), "UNIQUE") && item.get(k + 1) == Some(&Tok::P('(')) {
-                uniques.push((name_list(item, k + 2)?, false));
+                uniques.push((name_list(item, k + 2)?, false, conflict_after_list(item)));
             } else if is(item.get(k), "FOREIGN") && is(item.get(k + 1), "KEY") && item.get(k + 2) == Some(&Tok::P('(')) {
                 let names: Vec<String> = name_list(item, k + 3)?.into_iter().map(|c| c.name).collect();
                 let at = item.iter().position(|t| is(Some(t), "REFERENCES")).ok_or("has FOREIGN KEY without REFERENCES")?;
@@ -679,17 +714,24 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             generated_expr: None,
             collation: None,
             not_null: false,
+            not_null_conflict: None,
         };
         while k < item.len() {
             if is(item.get(k), "PRIMARY") {
                 k += 2;
                 let desc = is(item.get(k), "DESC");
+                if desc || is(item.get(k), "ASC") {
+                    k += 1;
+                }
+                let conf = on_conflict(item, &mut k);
                 col.primary_key = true;
                 column_pk.push((columns.len(), desc));
-                uniques.push((vec![IndexColumn { name: col.name.clone(), collation: None, desc }], true));
+                column_pk_conflict = conf;
+                uniques.push((vec![IndexColumn { name: col.name.clone(), collation: None, desc }], true, conf));
             } else if is(item.get(k), "UNIQUE") {
                 k += 1;
-                uniques.push((vec![IndexColumn { name: col.name.clone(), collation: None, desc: false }], false));
+                let conf = on_conflict(item, &mut k);
+                uniques.push((vec![IndexColumn { name: col.name.clone(), collation: None, desc: false }], false, conf));
             } else if is(item.get(k), "DEFAULT") {
                 k += 1;
                 match default_value(item, &mut k) {
@@ -702,6 +744,7 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
             } else if is(item.get(k), "NOT") && is(item.get(k + 1), "NULL") {
                 col.not_null = true;
                 k += 2;
+                col.not_null_conflict = on_conflict(item, &mut k);
             } else if is(item.get(k), "REFERENCES") {
                 // Read whole, so that its SET NULL / SET DEFAULT / NOT DEFERRABLE aren't taken
                 // for the column's own NOT NULL or DEFAULT.
@@ -737,7 +780,8 @@ pub(crate) fn parse_create_table(sql: &str) -> Result<Parsed, String> {
     } else {
         (column_pk, true)
     };
-    Ok(Parsed { columns, pk, pk_on_column, without_rowid, strict, uniques, foreign_keys })
+    let pk_conflict = if pk_on_column { column_pk_conflict } else { table_pk_conflict };
+    Ok(Parsed { columns, pk, pk_on_column, pk_conflict, without_rowid, strict, uniques, foreign_keys })
 }
 
 /// A table from its sqlite_schema row.
@@ -759,6 +803,8 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         autoindexes: Vec::new(),
         temp: false,
         foreign_keys: Vec::new(),
+        key_conflict: None,
+        conflicting_clauses: false,
         sql: sql.clone(),
     };
     if let Ok(toks) = tokenize(&sql) {
@@ -799,6 +845,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
             // keeps); in a table constraint DESC doesn't matter.
             if integer && !(p.pk_on_column && desc) {
                 t.rowid_alias = Some(c);
+                t.key_conflict = p.pk_conflict;
             }
         }
         t.storage = (0..p.columns.len()).filter(|&c| p.columns[c].generated != Some(Generated::Virtual)).collect();
@@ -824,30 +871,48 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
             .collect()
     };
     let mut autos: Vec<AutoIndex> = Vec::new();
-    let mut add = |columns: Vec<IndexColumn>, pk: bool| {
+    let mut clash = false;
+    let mut add = |columns: Vec<IndexColumn>, pk: bool, conf: Option<Conflict>| {
         let same = |a: &AutoIndex| {
             a.columns.len() == columns.len()
                 && a.columns.iter().zip(&columns).all(|(x, y)| x.name.eq_ignore_ascii_case(&y.name) && x.collation.as_deref().unwrap_or("BINARY").eq_ignore_ascii_case(y.collation.as_deref().unwrap_or("BINARY")))
         };
         if let Some(a) = autos.iter_mut().find(|a| same(a)) {
             a.pk |= pk;
+            // The same index as an earlier constraint's: the ON CONFLICT clause either has.
+            if a.on_conflict.is_none() {
+                a.on_conflict = conf;
+            } else if conf.is_some() && conf != a.on_conflict {
+                clash = true;
+            }
             return;
         }
         let n = autos.len() + 1;
-        autos.push(AutoIndex { n, columns, pk });
+        autos.push(AutoIndex { n, columns, pk, on_conflict: conf });
     };
     let mut late_pk = None;
-    for (cols, pk) in p.uniques {
+    for (cols, pk, conf) in p.uniques {
         if pk && ipk {
             if p.without_rowid {
-                late_pk = Some(cols.into_iter().map(|c| IndexColumn { collation: None, ..c }).collect::<Vec<_>>());
+                late_pk = Some((cols.into_iter().map(|c| IndexColumn { collation: None, ..c }).collect::<Vec<_>>(), conf));
             }
             continue;
         }
-        add(resolve(cols, &p.columns), pk);
+        add(resolve(cols, &p.columns), pk, conf);
     }
-    if let Some(cols) = late_pk {
-        add(resolve(cols, &p.columns), true);
+    if let Some((cols, conf)) = late_pk {
+        add(resolve(cols, &p.columns), true, conf);
+    }
+    t.conflicting_clauses = clash;
+    // A STRICT table's PRIMARY KEY columns other than the rowid's, and every key column of a
+    // WITHOUT ROWID table, are NOT NULL (sqlite3EndTable, convertToWithoutRowidTable).
+    if p.strict || p.without_rowid {
+        for (i, c) in p.columns.iter_mut().enumerate() {
+            if c.primary_key && t.rowid_alias != Some(i) && !c.not_null {
+                c.not_null = true;
+                c.not_null_conflict = Some(Conflict::Abort);
+            }
+        }
     }
     t.uniques = autos.iter().filter(|a| !(a.pk && t.without_rowid)).map(|a| a.columns.iter().map(|c| c.name.clone()).collect()).collect();
     t.primary_key = p.pk.iter().map(|&(c, _)| p.columns[c].name.clone()).collect();

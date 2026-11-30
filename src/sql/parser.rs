@@ -401,7 +401,7 @@ impl<'a> Parser<'a> {
 
     fn conflict(&mut self) -> Result<Conflict> {
         if !self.eat_kw("OR") {
-            return Ok(Conflict::Abort);
+            return Ok(Conflict::Default);
         }
         Ok(if self.eat_kw("REPLACE") {
             Conflict::Replace
@@ -491,13 +491,12 @@ impl<'a> Parser<'a> {
         while self.eat_kw("ON") {
             self.expect_kw("CONFLICT")?;
             let mut target = Vec::new();
+            let mut colls = Vec::new();
             if self.eat_op("(") {
                 loop {
                     target.push(self.name()?);
-                    // COLLATE / ASC / DESC on a target column change nothing here.
-                    if self.eat_kw("COLLATE") {
-                        self.name()?;
-                    }
+                    // ASC / DESC on a target column change nothing; COLLATE must be the index's.
+                    colls.push(if self.eat_kw("COLLATE") { Some(self.name()?) } else { None });
                     if !self.eat_kw("ASC") {
                         self.eat_kw("DESC");
                     }
@@ -520,7 +519,12 @@ impl<'a> Parser<'a> {
                 let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
                 Some((sets, filter))
             };
-            upsert.push(Upsert { target, update });
+            // An ON CONFLICT clause without a target is the last (parse.y's upsert).
+            let last = target.is_empty();
+            upsert.push(Upsert { target, colls, update });
+            if last && self.is_kw("ON") {
+                return Err(self.syntax());
+            }
         }
         let returning = self.returning();
         Ok(Stmt::Insert { conflict, table, alias, columns, source, upsert, returning })
@@ -1669,14 +1673,11 @@ impl<'a> Parser<'a> {
                             self.expect_kw("FAIL")?;
                             RaiseKind::Fail
                         };
-                        let mut msg = String::new();
+                        // RAISE(kind, expr): the message any expression (parse.y since 3.47).
+                        let mut msg = None;
                         if kind != RaiseKind::Ignore {
                             self.expect_op(",")?;
-                            let t = self.next();
-                            if t.k != K::Str {
-                                return Err(Error::Sql(format!("near \"{}\": syntax error", &self.sql[t.start..t.end])));
-                            }
-                            msg = t.text;
+                            msg = Some(Box::new(self.expr()?));
                         }
                         self.expect_op(")")?;
                         return Ok(Expr::Raise(kind, msg));

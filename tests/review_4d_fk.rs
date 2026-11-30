@@ -63,7 +63,6 @@ fn a_row_its_own_parent_with_actions() {
 /// Rows (1,1),(2,1) ON UPDATE CASCADE, UPDATE n SET id=id+10: the second row, changed by the
 /// first's cascade, is read again before it is updated (SQLite: 11|11, 12|11).
 #[test]
-#[ignore = "needs dml.rs's UPDATE to read each row again when a foreign key action may have changed it (the `whole` scan's values are stale)"]
 fn a_cascade_into_rows_the_update_has_still_to_do() {
     let p = Pair::new("r4d-fk-self-cascade");
     p.run("PRAGMA foreign_keys=ON; CREATE TABLE n(id INTEGER PRIMARY KEY, up REFERENCES n(id) ON UPDATE CASCADE); INSERT INTO n VALUES(1,1),(2,1)");
@@ -75,7 +74,6 @@ fn a_cascade_into_rows_the_update_has_still_to_do() {
 /// A child whose parent is missing (made with keys off), its key set to the value it has: SQLite
 /// looks the parent up for each column the SET names, changed or not.
 #[test]
-#[ignore = "needs dml.rs to call fk_update_set with the SET's columns (targets) instead of fk_update"]
 fn a_dangling_child_set_to_the_same_value() {
     let p = Pair::new("r4d-fk-same-value");
     p.run("PRAGMA foreign_keys=OFF; CREATE TABLE p(a INTEGER PRIMARY KEY); CREATE TABLE t(d REFERENCES p, e); INSERT INTO t VALUES(1,0); PRAGMA foreign_keys=ON");
@@ -142,7 +140,6 @@ fn drop_a_parent_without_its_triggers() {
 /// rowid's alias: SQLite matches UPDATE OF against the SET's names, so `SET rowid = 9` fires it
 /// not, `SET a = 10` does.
 #[test]
-#[ignore = "needs dml.rs's UPDATE to call fire_names with the SET's names as written (it passes column indexes, and rowid is the alias's)"]
 fn update_of_the_rowid_alias_by_another_name() {
     let p = Pair::new("r4d-trigger-update-of");
     p.run("CREATE TABLE log(x); CREATE TABLE t(a INTEGER PRIMARY KEY, b, c); CREATE TRIGGER tr AFTER UPDATE OF a, c ON t BEGIN INSERT INTO log VALUES(new.a); END; INSERT INTO t VALUES(1,2,3)");

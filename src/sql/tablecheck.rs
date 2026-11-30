@@ -41,7 +41,7 @@ impl Ctx {
 }
 
 /// Each node of `e`, outer first, not looking into subqueries.
-fn walk<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr) -> Result<()>) -> Result<()> {
+pub(crate) fn walk<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr) -> Result<()>) -> Result<()> {
     f(e)?;
     let mut each = |x: &'e Expr| walk(x, f);
     match e {

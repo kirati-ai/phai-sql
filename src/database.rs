@@ -184,6 +184,11 @@ pub struct Database {
     /// The rowid of the last row an INSERT (not one inside a trigger) added, as SQLite's
     /// sqlite3_last_insert_rowid.
     pub(crate) last_rowid: Cell<i64>,
+    /// sqlite3_changes and sqlite3_total_changes: the rows the last INSERT, UPDATE or DELETE
+    /// changed (not its triggers'), and all such rows since the connection opened (trigger
+    /// statements' and foreign key actions' too).
+    pub(crate) changes: Cell<i64>,
+    pub(crate) total_changes: Cell<i64>,
     /// Rows of rowid tables that UPDATEs (not ones inside triggers) wrote, and how many of them
     /// changed a value: counts that only grow, for the server's MySQL-style affected rows.
     pub(crate) update_rows: Cell<(u64, u64)>,
@@ -798,6 +803,8 @@ impl Database {
             jmode: Cell::new(JournalMode::Delete),
             cache_size: Cell::new(cache_size),
             last_rowid: Cell::new(0),
+            changes: Cell::new(0),
+            total_changes: Cell::new(0),
             update_rows: Cell::new((0, 0)),
             max_rows: Cell::new(None),
             time_limit: Cell::new(None),

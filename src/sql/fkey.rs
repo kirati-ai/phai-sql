@@ -25,7 +25,7 @@
 
 use std::rc::Rc;
 
-use super::ast::Stmt;
+use super::ast::{Conflict, Stmt};
 use super::convert::{apply_affinity, compare, Coll};
 use super::dml::{parsed, W};
 use crate::database::{Database, QueryResult};
@@ -263,13 +263,23 @@ impl W<'_> {
     }
 
     /// Before a row is inserted into `t`.
-    pub(super) fn fk_insert(&self, t: &Table, new: &[Value]) -> Result<()> {
-        let (mine, theirs) = self.fks_of(t)?;
-        for fk in &mine {
-            self.child_added(fk, new, None)?;
+    /// `multi`: the statement may write more than one row (several rows, a SELECT, triggers,
+    /// REPLACE: SQLite's isMultiWrite).
+    pub(super) fn fk_insert(&self, t: &Table, new: &[Value], multi: bool) -> Result<()> {
+        if !self.db.fk_on.get() {
+            return Ok(());
         }
-        for fk in &theirs {
-            self.parent_added(fk, new)?;
+        let me = self.db.table_rc(&t.name).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
+        for i in 0..me.foreign_keys.len() {
+            self.child_added(&resolve(self.db, &me, i)?, new, None)?;
+        }
+        for (c, i) in children_of(self.db, &t.name) {
+            // Inserting a single row into a parent can't cause or fix an immediate violation:
+            // its key isn't even looked at (sqlite3FkCheck), so a mismatch doesn't fail it.
+            if !c.foreign_keys[i].deferred && self.depth.get() == 0 && !multi {
+                continue;
+            }
+            self.parent_added(&resolve(self.db, &c, i)?, new)?;
         }
         Ok(())
     }
@@ -285,13 +295,6 @@ impl W<'_> {
             self.parent_removed(fk, old, rowid, None, &mut pending)?;
         }
         Ok(pending)
-    }
-
-    /// Before row `rowid` of `t` changes from `old` to `new`, the columns whose values differ
-    /// taken as those the UPDATE sets (see `fk_update_set`).
-    pub(super) fn fk_update(&self, t: &Table, old: &[Value], new: &[Value], rowid: i64) -> Result<Vec<Pending>> {
-        let set: Vec<usize> = (0..old.len().min(new.len())).filter(|&c| !same_value(&old[c], &new[c])).collect();
-        self.fk_update_set(t, old, new, rowid, &set)
     }
 
     /// Before row `rowid` of `t` changes from `old` to `new`; `set`: the columns the UPDATE's SET
@@ -363,7 +366,16 @@ impl W<'_> {
             return Err(sql_err("too many levels of trigger recursion"));
         }
         self.depth.set(d + 1);
-        let r = parsed(self.db, sql).and_then(|stmts| stmts.iter().try_for_each(|s| self.change(s, params).map(|_| ())));
+        // An action's statement runs as OR ABORT (sqlite3CodeRowTriggerDirect's OE_Abort).
+        let r = parsed(self.db, sql).and_then(|stmts| {
+            stmts.iter().try_for_each(|s| {
+                let mut s = s.clone();
+                if let Stmt::Update { conflict, .. } | Stmt::Insert { conflict, .. } = &mut s {
+                    *conflict = Conflict::Abort;
+                }
+                self.change(&s, params).map(|_| ())
+            })
+        });
         self.depth.set(d);
         r
     }

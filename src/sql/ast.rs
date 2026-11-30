@@ -61,7 +61,8 @@ pub enum Expr {
     /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`; `func` is an `Expr::Func`.
     Window { func: Box<Expr>, filter: Option<Box<Expr>>, over: WindowOver },
     /// RAISE(IGNORE) (no message) or RAISE(ROLLBACK | ABORT | FAIL, message), in a trigger.
-    Raise(RaiseKind, String),
+    /// The message is an expression (None for IGNORE).
+    Raise(RaiseKind, Option<Box<Expr>>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,9 +253,11 @@ pub struct Select {
     pub offset: Option<Expr>,
 }
 
-/// What INSERT or UPDATE does when a constraint fails (`INSERT OR ...`).
+/// What INSERT or UPDATE does when a constraint fails (`INSERT OR ...`). `Default`: no OR
+/// clause (SQLite's OE_Default): each constraint's own ON CONFLICT clause, else ABORT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Conflict {
+    Default,
     Abort,
     Fail,
     Ignore,
@@ -267,6 +270,8 @@ pub enum Conflict {
 pub struct Upsert {
     /// The UNIQUE or PRIMARY KEY columns it is for; empty: any.
     pub target: Vec<String>,
+    /// Each target column's COLLATE, if written (it must be the index's).
+    pub colls: Vec<Option<String>>,
     /// None: DO NOTHING.
     pub update: Option<(Vec<(String, Expr)>, Option<Expr>)>,
 }

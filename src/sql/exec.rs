@@ -110,7 +110,7 @@ impl Eq for Key {}
 enum CE {
     Lit(Value),
     /// RAISE(...) in a trigger: fails with what the trigger's caller looks for.
-    Raise(RaiseKind, String),
+    Raise(RaiseKind, Option<Box<CE>>),
     Param(usize),
     Col { depth: usize, idx: usize },
     Agg(usize),
@@ -1490,7 +1490,11 @@ impl<'d> Compiler<'d> {
                 if self.db.in_trigger.get() == 0 {
                     return Err(sql_err("RAISE() may only be used within a trigger-program"));
                 }
-                typed(CE::Raise(*k, m.clone()))
+                let m = match m {
+                    Some(m) => Some(Box::new(self.expr(m, cx)?.e)),
+                    None => None,
+                };
+                typed(CE::Raise(*k, m))
             }
             Expr::Window { func, .. } => {
                 let name = if let Expr::Func { name, .. } = &**func { name.as_str() } else { "" };
@@ -2040,10 +2044,15 @@ impl<'d> Runner<'d> {
             CE::Lit(v) => v.clone(),
             CE::Raise(k, m) => {
                 use super::trigger::{FAIL, IGNORE, ROLLBACK};
+                // OP_Halt's message: the expression's value as text (NULL: none).
+                let m = match m {
+                    Some(m) => super::convert::to_text(&self.eval(m, env)?).unwrap_or_default(),
+                    None => String::new(),
+                };
                 return Err(Error::Sql(match k {
                     RaiseKind::Ignore => IGNORE.to_string(),
                     RaiseKind::Rollback => format!("{ROLLBACK}{m}"),
-                    RaiseKind::Abort => m.clone(),
+                    RaiseKind::Abort => m,
                     RaiseKind::Fail => format!("{FAIL}{m}"),
                 }));
             }
@@ -3886,7 +3895,11 @@ fn plain_expr(e: &CE) -> bool {
 
 fn collect_cols(e: &CE, read: &mut [bool], all: &mut bool) {
     match e {
-        CE::Raise(..) => {}
+        CE::Raise(_, m) => {
+            if let Some(m) = m {
+                collect_cols(m, read, all);
+            }
+        }
         CE::Col { depth: 0, idx } => {
             if let Some(r) = read.get_mut(*idx) {
                 *r = true;
