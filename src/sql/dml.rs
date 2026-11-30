@@ -423,6 +423,23 @@ fn check_params_cols(ck: &str, t: &Table) -> Option<(String, Vec<usize>)> {
 /// INTEGER PRIMARY KEY.
 const ROWID_COL: usize = usize::MAX;
 
+/// A value in an INSERT's column list that goes nowhere (a rowid given twice: the earlier ones).
+const IGNORED_COL: usize = usize::MAX - 1;
+
+/// rowid, oid, _rowid_ and the INTEGER PRIMARY KEY column named more than once in an INSERT's
+/// column list: the last one gives the rowid, as SQLite takes it (its ipkColumn is set each
+/// time). An ordinary column named twice keeps its first value (the lookup finds it first).
+fn last_rowid_wins(map: &mut [usize], alias: Option<usize>) {
+    let is_rowid = |m: usize| m == ROWID_COL || Some(m) == alias;
+    if let Some(last) = map.iter().rposition(|&m| is_rowid(m)) {
+        for (k, m) in map.iter_mut().enumerate() {
+            if k != last && is_rowid(*m) {
+                *m = IGNORED_COL;
+            }
+        }
+    }
+}
+
 /// An index of a table, as writing needs it.
 pub(super) struct Ix {
     name: String,
@@ -2101,6 +2118,8 @@ impl<'d> W<'d> {
                 })
                 .collect::<Result<_>>()?
         };
+        let mut map = map;
+        last_rowid_wins(&mut map, t.rowid_alias);
         let count_err = |got: usize| {
             sql_err(if columns.is_empty() {
                 format!("table {} has {} columns but {} values were supplied", t.name, t.columns.iter().filter(|c| c.generated.is_none()).count(), got)
@@ -3357,7 +3376,16 @@ impl<'d> W<'d> {
         let mut targets = Vec::new();
         let mut exprs = Vec::new();
         for (name, e) in sets {
-            let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&name)).or_else(|| if super::exec::is_rowid_name_pub(&name) { t.rowid_alias } else { None }).ok_or_else(|| sql_err(format!("no such column: {name}")))?;
+            let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&name)).or_else(|| if super::exec::is_rowid_name_pub(&name) { t.rowid_alias } else { None });
+            let ci = match ci {
+                Some(ci) => ci,
+                // SQLite lets SET rowid = ... give the row a new rowid; here only a table with an
+                // INTEGER PRIMARY KEY can (its column is the rowid).
+                None if super::exec::is_rowid_name_pub(&name) => {
+                    return Err(Error::Unsupported(format!("UPDATE ... SET {name} on a table without an INTEGER PRIMARY KEY (a later stage)")));
+                }
+                None => return Err(sql_err(format!("no such column: {name}"))),
+            };
             if t.columns[ci].generated.is_some() {
                 return Err(sql_err(format!("cannot UPDATE generated column \"{}\"", t.columns[ci].name)));
             }
@@ -4381,6 +4409,7 @@ fn compile_fast_insert(
             };
             m.push(pos);
         }
+        last_rowid_wins(&mut m, t.rowid_alias);
         m
     };
     if row_srcs.len() != map.len() {

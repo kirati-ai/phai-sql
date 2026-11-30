@@ -2463,7 +2463,9 @@ impl<'d> Runner<'d> {
             && matches!(c.levels[0].access, Access::Scan)
             && c.aggs.len() == 1
             && c.aggs[0].name == "count"
-            && c.aggs[0].args.is_empty();
+            && c.aggs[0].args.is_empty()
+            // A bare column (`SELECT b, count(*) FROM t`) needs a row: the first, as SQLite.
+            && !c.needs_rep;
         // count(*) over an index seek, every condition enforced by the seek: count the entries.
         let count_seek = pre_ok
             && c.group.is_empty()
@@ -2473,7 +2475,9 @@ impl<'d> Runner<'d> {
             && matches!(&c.levels[0].access, Access::Index { eq, lo, hi, .. } if !eq.is_empty() || lo.is_some() || hi.is_some())
             && c.aggs.len() == 1
             && c.aggs[0].name == "count"
-            && c.aggs[0].args.is_empty();
+            && c.aggs[0].args.is_empty()
+            // A bare column (`SELECT b, count(*) FROM t`) needs a row: the first, as SQLite.
+            && !c.needs_rep;
         if count_seek {
             self.counted.set(0);
             self.counting.set(true);
@@ -2615,7 +2619,9 @@ impl<'d> Runner<'d> {
                     }
                     groups.entry(probe.clone()).or_insert_with(|| new_group(r.to_vec()))
                 };
-                let mut rep_now = c.minmax.is_none() && c.needs_rep;
+                // Bare columns come from the group's first row (taken when the group was made), as
+                // SQLite gives them; with a min() / max(), from the row that holds it.
+                let mut rep_now = false;
                 for (i, a) in c.aggs.iter().enumerate() {
                     if !a.distinct && a.args.len() <= 1 {
                         let changed = if let Some(ci) = fast_agg_col[i] {
@@ -3716,7 +3722,8 @@ enum LikeShape<'a> {
 
 impl<'a> LikeShape<'a> {
     fn from_pat(pat: &'a str) -> Option<LikeShape<'a>> {
-        if pat.contains('_') {
+        // A NUL ends the pattern for SQLite: left to func::like.
+        if pat.contains('_') || pat.contains(' ') {
             return None;
         }
         let p = pat.as_bytes();
@@ -3742,6 +3749,11 @@ impl<'a> LikeShape<'a> {
 
     #[inline]
     fn matches(&self, s: &[u8]) -> bool {
+        // The text ends at a NUL for SQLite's LIKE (a C string).
+        let s = match memchr_nul(s) {
+            Some(k) => &s[..k],
+            None => s,
+        };
         match *self {
             LikeShape::Any => true,
             LikeShape::Exact(p) => func::eq_ci_bytes(p, s),
@@ -4469,13 +4481,11 @@ fn run_flat_prog(db: &Database, prog: &FlatProg, slots: &mut [Value], row_width:
                     slots[d] = Value::Null;
                 } else if d > s_idx && d > i1 && i2.is_none_or(|k| d > k) {
                     let (head, tail) = slots.split_at_mut(d);
+                    // func.rs's substr (SQLite 3.54.1's substrFunc), step for step.
                     let mut a1 = to_int(&head[i1]).unwrap_or(0);
-                    let (mut a2, neg) = match i2 {
-                        Some(k) => {
-                            let z = to_int(&head[k]).unwrap_or(0);
-                            if z < 0 { (z.saturating_neg(), true) } else { (z, false) }
-                        }
-                        None => (i64::MAX / 4, false),
+                    let mut a2 = match i2 {
+                        Some(k) => to_int(&head[k]).unwrap_or(0),
+                        None => i64::MAX,
                     };
                     match &head[s_idx] {
                         Value::Text(s_str) => {
@@ -4485,17 +4495,18 @@ fn run_flat_prog(db: &Database, prog: &FlatProg, slots: &mut [Value], row_width:
                                 None => s_str.as_str(),
                             };
                             let ascii = s.is_ascii();
-                            let len = if a1 < 0 || neg {
+                            let len = if a1 < 0 {
                                 if ascii { s.len() as i64 } else { s.chars().count() as i64 }
                             } else {
-                                i64::MAX / 4
+                                0
                             };
                             if a1 < 0 {
                                 a1 += len;
                                 if a1 < 0 {
-                                    a2 += a1;
                                     if a2 < 0 {
                                         a2 = 0;
+                                    } else {
+                                        a2 += a1;
                                     }
                                     a1 = 0;
                                 }
@@ -4504,12 +4515,9 @@ fn run_flat_prog(db: &Database, prog: &FlatProg, slots: &mut [Value], row_width:
                             } else if a2 > 0 {
                                 a2 -= 1;
                             }
-                            if neg {
+                            if a2 < 0 {
+                                a2 = if a2 < -a1 { a1 } else { -a2 };
                                 a1 -= a2;
-                                if a1 < 0 {
-                                    a2 += a1;
-                                    a1 = 0;
-                                }
                             }
                             let start = a1.max(0) as usize;
                             let count = a2.max(0) as usize;
@@ -5153,15 +5161,17 @@ impl DirectEval {
     /// column is needed.
     #[inline]
     pub(crate) fn eval_delete_row(&mut self, db: &Database, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
+        // The rowid (and its INTEGER PRIMARY KEY column) first, before any early return: the index
+        // entries to delete are made from these slots, and an index may hold that column.
+        self.slots[0] = Value::Integer(rowid);
+        if let Some(a) = t.rowid_alias {
+            self.slots[1 + a] = Value::Integer(rowid);
+        }
         let need_filter = !rowid_checked && self.has_filters;
         if !need_filter && self.rest_cols.is_empty() {
             return Ok(true);
         }
         let ncols = t.columns.len();
-        self.slots[0] = Value::Integer(rowid);
-        if let Some(a) = t.rowid_alias {
-            self.slots[1 + a] = Value::Integer(rowid);
-        }
         let enc = self.enc;
         let need_parse = (need_filter && self.any_filter_col) || !self.rest_cols.is_empty();
         let short = if need_parse {
