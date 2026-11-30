@@ -52,14 +52,14 @@ pub const TEXTS: &[&str] = &[
     "Import",
     "Operations",
     "Filter rows on this page",
-    "Execute",
-    "Runs the SQL shown under the grids",
-    "Cancel",
-    "Throws the changes away: the table as the database has it",
     "Add Column",
     "Remove Column",
     "Move up",
     "Move down",
+    "Execute",
+    "Runs the SQL shown above",
+    "Cancel",
+    "Throws the changes away: the table as the database has it",
     "Name",
     "Data type",
     "Allow nulls",
@@ -168,12 +168,12 @@ const ID_PANES_MOVED: i32 = 1021;
 const ID_EXPLORER_SELECTED: i32 = 1022;
 const ID_DETAIL_PAGE_CHANGED: i32 = 1023;
 const ID_FILTER_CHANGED: i32 = 1024;
-const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1025;
-const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1026;
-const ID_STRUCTURE_ADD_COLUMN: i32 = 1027;
-const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1028;
-const ID_STRUCTURE_UP: i32 = 1029;
-const ID_STRUCTURE_DOWN: i32 = 1030;
+const ID_STRUCTURE_ADD_COLUMN: i32 = 1025;
+const ID_STRUCTURE_REMOVE_COLUMN: i32 = 1026;
+const ID_STRUCTURE_UP: i32 = 1027;
+const ID_STRUCTURE_DOWN: i32 = 1028;
+const ID_STRUCTURE_EXECUTE_CLICKED: i32 = 1029;
+const ID_STRUCTURE_CANCEL_CLICKED: i32 = 1030;
 const ID_STRUCTURE_CHANGED: i32 = 1031;
 const ID_STRUCTURE_ADD_INDEX: i32 = 1032;
 const ID_STRUCTURE_REMOVE_INDEX: i32 = 1033;
@@ -227,12 +227,12 @@ const CONTROL_DETAILS_LINE: i32 = 2012;
 const CONTROL_DETAIL_TABS: i32 = 2013;
 const CONTROL_FILTER: i32 = 2014;
 const CONTROL_BROWSE: i32 = 2015;
-const CONTROL_S_EXECUTE: i32 = 2016;
-const CONTROL_S_CANCEL: i32 = 2017;
-const CONTROL_S_ADD_COLUMN: i32 = 2018;
-const CONTROL_S_REMOVE_COLUMN: i32 = 2019;
-const CONTROL_S_UP: i32 = 2020;
-const CONTROL_S_DOWN: i32 = 2021;
+const CONTROL_S_ADD_COLUMN: i32 = 2016;
+const CONTROL_S_REMOVE_COLUMN: i32 = 2017;
+const CONTROL_S_UP: i32 = 2018;
+const CONTROL_S_DOWN: i32 = 2019;
+const CONTROL_S_EXECUTE: i32 = 2020;
+const CONTROL_S_CANCEL: i32 = 2021;
 const CONTROL_S_STATUS: i32 = 2022;
 const CONTROL_FIELDS: i32 = 2023;
 const CONTROL_INDEXES_LABEL: i32 = 2024;
@@ -395,12 +395,6 @@ pub struct MainWindowUi {
     /// The Grid `browse` on this window: `ui.browse.` lists what it can do.
     /// ไทย: Grid ชื่อ browse บนหน้าต่างนี้ - พิมพ์ ui.browse. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub browse: phai_ui::ctl::Grid,
-    /// The Button `s_execute` on this window: `ui.s_execute.` lists what it can do.
-    /// ไทย: Button ชื่อ s_execute บนหน้าต่างนี้ - พิมพ์ ui.s_execute. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
-    pub s_execute: phai_ui::ctl::Button,
-    /// The Button `s_cancel` on this window: `ui.s_cancel.` lists what it can do.
-    /// ไทย: Button ชื่อ s_cancel บนหน้าต่างนี้ - พิมพ์ ui.s_cancel. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
-    pub s_cancel: phai_ui::ctl::Button,
     /// The Button `s_add_column` on this window: `ui.s_add_column.` lists what it can do.
     /// ไทย: Button ชื่อ s_add_column บนหน้าต่างนี้ - พิมพ์ ui.s_add_column. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub s_add_column: phai_ui::ctl::Button,
@@ -413,6 +407,12 @@ pub struct MainWindowUi {
     /// The Button `s_down` on this window: `ui.s_down.` lists what it can do.
     /// ไทย: Button ชื่อ s_down บนหน้าต่างนี้ - พิมพ์ ui.s_down. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub s_down: phai_ui::ctl::Button,
+    /// The Button `s_execute` on this window: `ui.s_execute.` lists what it can do.
+    /// ไทย: Button ชื่อ s_execute บนหน้าต่างนี้ - พิมพ์ ui.s_execute. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub s_execute: phai_ui::ctl::Button,
+    /// The Button `s_cancel` on this window: `ui.s_cancel.` lists what it can do.
+    /// ไทย: Button ชื่อ s_cancel บนหน้าต่างนี้ - พิมพ์ ui.s_cancel. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub s_cancel: phai_ui::ctl::Button,
     /// The Label `s_status` on this window: `ui.s_status.` lists what it can do.
     /// ไทย: Label ชื่อ s_status บนหน้าต่างนี้ - พิมพ์ ui.s_status. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub s_status: phai_ui::ctl::Label,
@@ -769,12 +769,12 @@ pub trait MainWindowEvents {
     fn explorer_selected(&mut self, ui: &MainWindowUi) {}
     fn detail_page_changed(&mut self, ui: &MainWindowUi) {}
     fn filter_changed(&mut self, ui: &MainWindowUi) {}
-    fn structure_execute_clicked(&mut self, ui: &MainWindowUi) {}
-    fn structure_cancel_clicked(&mut self, ui: &MainWindowUi) {}
     fn structure_add_column(&mut self, ui: &MainWindowUi) {}
     fn structure_remove_column(&mut self, ui: &MainWindowUi) {}
     fn structure_up(&mut self, ui: &MainWindowUi) {}
     fn structure_down(&mut self, ui: &MainWindowUi) {}
+    fn structure_execute_clicked(&mut self, ui: &MainWindowUi) {}
+    fn structure_cancel_clicked(&mut self, ui: &MainWindowUi) {}
     fn structure_changed(&mut self, ui: &MainWindowUi) {}
     fn structure_add_index(&mut self, ui: &MainWindowUi) {}
     fn structure_remove_index(&mut self, ui: &MainWindowUi) {}
@@ -1045,36 +1045,36 @@ impl MainWindowUi {
         phai_ui::props::header_back_color(browse, "#fbeeee");
         phai_ui::props::page_size(browse, 25);
         layout.add(browse, Item { bounds: Rect::new(284, 102, 716, 458), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let s_add_column = win::button(hwnd, t("Add Column"), CONTROL_S_ADD_COLUMN, font, false);
+        win::set_css(s_add_column, "", "s_add_column");
+        win::show(s_add_column, false);
+        layout.add(s_add_column, Item { bounds: Rect::new(284, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let s_remove_column = win::button(hwnd, t("Remove Column"), CONTROL_S_REMOVE_COLUMN, font, false);
+        win::set_css(s_remove_column, "", "s_remove_column");
+        win::show(s_remove_column, false);
+        layout.add(s_remove_column, Item { bounds: Rect::new(398, 72, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let s_up = win::button(hwnd, t("Move up"), CONTROL_S_UP, font, false);
+        win::set_css(s_up, "", "s_up");
+        win::show(s_up, false);
+        layout.add(s_up, Item { bounds: Rect::new(522, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        let s_down = win::button(hwnd, t("Move down"), CONTROL_S_DOWN, font, false);
+        win::set_css(s_down, "", "s_down");
+        win::show(s_down, false);
+        layout.add(s_down, Item { bounds: Rect::new(606, 72, 90, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let s_execute = win::button(hwnd, t("Execute"), CONTROL_S_EXECUTE, font, false);
         win::set_css(s_execute, "primary", "s_execute");
-        phai_ui::props::tooltip(s_execute, t("Runs the SQL shown under the grids"));
+        phai_ui::props::tooltip(s_execute, t("Runs the SQL shown above"));
         win::show(s_execute, false);
-        layout.add(s_execute, Item { bounds: Rect::new(284, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(s_execute, Item { bounds: Rect::new(284, 533, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_cancel = win::button(hwnd, t("Cancel"), CONTROL_S_CANCEL, font, false);
         win::set_css(s_cancel, "", "s_cancel");
         phai_ui::props::tooltip(s_cancel, t("Throws the changes away: the table as the database has it"));
         win::show(s_cancel, false);
-        layout.add(s_cancel, Item { bounds: Rect::new(368, 72, 72, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let s_add_column = win::button(hwnd, t("Add Column"), CONTROL_S_ADD_COLUMN, font, false);
-        win::set_css(s_add_column, "", "s_add_column");
-        win::show(s_add_column, false);
-        layout.add(s_add_column, Item { bounds: Rect::new(450, 72, 110, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let s_remove_column = win::button(hwnd, t("Remove Column"), CONTROL_S_REMOVE_COLUMN, font, false);
-        win::set_css(s_remove_column, "", "s_remove_column");
-        win::show(s_remove_column, false);
-        layout.add(s_remove_column, Item { bounds: Rect::new(564, 72, 120, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let s_up = win::button(hwnd, t("Move up"), CONTROL_S_UP, font, false);
-        win::set_css(s_up, "", "s_up");
-        win::show(s_up, false);
-        layout.add(s_up, Item { bounds: Rect::new(688, 72, 80, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let s_down = win::button(hwnd, t("Move down"), CONTROL_S_DOWN, font, false);
-        win::set_css(s_down, "", "s_down");
-        win::show(s_down, false);
-        layout.add(s_down, Item { bounds: Rect::new(772, 72, 90, 25), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add(s_cancel, Item { bounds: Rect::new(368, 533, 72, 25), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_status = win::label(hwnd, t(""), CONTROL_S_STATUS, font);
         win::set_css(s_status, "muted", "s_status");
         win::show(s_status, false);
-        layout.add(s_status, Item { bounds: Rect::new(872, 75, 128, 20), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        layout.add(s_status, Item { bounds: Rect::new(450, 536, 550, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let fields = phai_ui::grid::grid(hwnd, CONTROL_FIELDS, font, &[(t("Name"), 160), (t("Data type"), 130), (t("Allow nulls"), 90), (t("Primary key"), 90), (t("Auto number"), 100), (t("Default"), 140)]);
         win::set_css(fields, "", "fields");
         phai_ui::props::allow_add_rows(fields, false);
@@ -1090,20 +1090,20 @@ impl MainWindowUi {
         phai_ui::grid::set_column(fields, 4, phai_ui::grid::Column { align: phai_ui::grid::Align::Center, editor: phai_ui::grid::Editor::Check, allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fields, 5, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         win::show(fields, false);
-        layout.add(fields, Item { bounds: Rect::new(284, 102, 716, 134), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        layout.add(fields, Item { bounds: Rect::new(284, 102, 716, 101), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let indexes_label = win::label(hwnd, t("Indexes"), CONTROL_INDEXES_LABEL, font);
         win::set_css(indexes_label, "", "indexes_label");
         let _ = win::set_own_style(indexes_label, "font-weight: bold");
         win::show(indexes_label, false);
-        layout.add(indexes_label, Item { bounds: Rect::new(284, 250, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        layout.add(indexes_label, Item { bounds: Rect::new(284, 217, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_add_index = win::button(hwnd, t("Add"), CONTROL_S_ADD_INDEX, font, false);
         win::set_css(s_add_index, "", "s_add_index");
         win::show(s_add_index, false);
-        layout.add(s_add_index, Item { bounds: Rect::new(834, 247, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
+        layout.add(s_add_index, Item { bounds: Rect::new(834, 214, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let s_remove_index = win::button(hwnd, t("Remove"), CONTROL_S_REMOVE_INDEX, font, false);
         win::set_css(s_remove_index, "", "s_remove_index");
         win::show(s_remove_index, false);
-        layout.add(s_remove_index, Item { bounds: Rect::new(920, 247, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
+        layout.add(s_remove_index, Item { bounds: Rect::new(920, 214, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let indexes = phai_ui::grid::grid(hwnd, CONTROL_INDEXES, font, &[(t("Name"), 200), (t("Columns"), 380), (t("Unique"), 80)]);
         win::set_css(indexes, "", "indexes");
         phai_ui::props::allow_add_rows(indexes, false);
@@ -1116,20 +1116,20 @@ impl MainWindowUi {
         phai_ui::grid::set_column(indexes, 1, phai_ui::grid::Column { allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(indexes, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Center, editor: phai_ui::grid::Editor::Check, allow_sort: false, ..phai_ui::grid::Column::new() });
         win::show(indexes, false);
-        layout.add(indexes, Item { bounds: Rect::new(284, 278, 716, 74), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
+        layout.add(indexes, Item { bounds: Rect::new(284, 245, 716, 74), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let fkeys_label = win::label(hwnd, t("Foreign keys"), CONTROL_FKEYS_LABEL, font);
         win::set_css(fkeys_label, "", "fkeys_label");
         let _ = win::set_own_style(fkeys_label, "font-weight: bold");
         win::show(fkeys_label, false);
-        layout.add(fkeys_label, Item { bounds: Rect::new(284, 358, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        layout.add(fkeys_label, Item { bounds: Rect::new(284, 325, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_add_fkey = win::button(hwnd, t("Add"), CONTROL_S_ADD_FKEY, font, false);
         win::set_css(s_add_fkey, "", "s_add_fkey");
         win::show(s_add_fkey, false);
-        layout.add(s_add_fkey, Item { bounds: Rect::new(834, 355, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
+        layout.add(s_add_fkey, Item { bounds: Rect::new(834, 322, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let s_remove_fkey = win::button(hwnd, t("Remove"), CONTROL_S_REMOVE_FKEY, font, false);
         win::set_css(s_remove_fkey, "", "s_remove_fkey");
         win::show(s_remove_fkey, false);
-        layout.add(s_remove_fkey, Item { bounds: Rect::new(920, 355, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
+        layout.add(s_remove_fkey, Item { bounds: Rect::new(920, 322, 80, 25), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
         let fkeys = phai_ui::grid::grid(hwnd, CONTROL_FKEYS, font, &[(t("Name"), 130), (t("Columns"), 120), (t("References table"), 140), (t("Referenced columns"), 130), (t("On delete"), 95), (t("On update"), 95)]);
         win::set_css(fkeys, "", "fkeys");
         phai_ui::props::allow_add_rows(fkeys, false);
@@ -1145,18 +1145,18 @@ impl MainWindowUi {
         phai_ui::grid::set_column(fkeys, 4, phai_ui::grid::Column { editor: phai_ui::grid::Editor::Combo(vec!["NO ACTION".to_string(), "RESTRICT".to_string(), "CASCADE".to_string(), "SET NULL".to_string(), "SET DEFAULT".to_string()]), allow_sort: false, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(fkeys, 5, phai_ui::grid::Column { editor: phai_ui::grid::Editor::Combo(vec!["NO ACTION".to_string(), "RESTRICT".to_string(), "CASCADE".to_string(), "SET NULL".to_string(), "SET DEFAULT".to_string()]), allow_sort: false, ..phai_ui::grid::Column::new() });
         win::show(fkeys, false);
-        layout.add(fkeys, Item { bounds: Rect::new(284, 386, 716, 74), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
+        layout.add(fkeys, Item { bounds: Rect::new(284, 353, 716, 74), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let s_sql_label = win::label(hwnd, t("The SQL it runs"), CONTROL_S_SQL_LABEL, font);
         win::set_css(s_sql_label, "", "s_sql_label");
         let _ = win::set_own_style(s_sql_label, "font-weight: bold");
         win::show(s_sql_label, false);
-        layout.add(s_sql_label, Item { bounds: Rect::new(284, 466, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        layout.add(s_sql_label, Item { bounds: Rect::new(284, 433, 300, 20), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
         let s_sql = win::textarea_with(hwnd, "", CONTROL_S_SQL, font, true, "vertical");
         win::set_css(s_sql, "", "s_sql");
         let _ = win::set_own_style(s_sql, "font-family: Consolas");
         phai_ui::props::read_only(s_sql, true);
         win::show(s_sql, false);
-        layout.add(s_sql, Item { bounds: Rect::new(284, 490, 716, 70), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
+        layout.add(s_sql, Item { bounds: Rect::new(284, 457, 716, 70), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let sql_title = win::label(hwnd, t("Run SQL query/queries on the table:"), CONTROL_SQL_TITLE, font);
         win::set_css(sql_title, "", "sql_title");
         let _ = win::set_own_style(sql_title, "font-weight: bold");
@@ -1587,7 +1587,7 @@ impl MainWindowUi {
         phai_ui::events::hook(sql_fields, hwnd, 2037, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
         phai_ui::events::hook(db_tables, hwnd, 2084, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
         phai_ui::events::hook(fc_values, hwnd, 2129, phai_ui::events::bit(phai_ui::events::PAGE_CHANGED), false);
-        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_execute, s_cancel, s_add_column, s_remove_column, s_up, s_down, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
+        layout.add_split(panes, &[explorer_head, explorer_title, explorer_line, explorer], &[details_head, details_title, details_info, details_line, detail_tabs, filter, browse, s_add_column, s_remove_column, s_up, s_down, s_execute, s_cancel, s_status, fields, indexes_label, s_add_index, s_remove_index, indexes, fkeys_label, s_add_fkey, s_remove_fkey, fkeys, s_sql_label, s_sql, sql_title, sql, sql_fields_label, sql_fields, sql_put_fields, sql_select_all, sql_select, sql_insert, sql_update, sql_delete, sql_clear, sql_format, run_sql, sql_result, sql_results, search_intro, search_form, run_search, clear_search, search_result, search_results, insert_form, insert_row, insert_again, insert_result, export_intro, export_as_sql, export_as_csv, export_go, export_result, import_intro, import_csv, import_sql, import_result, rename_label, rename_to, rename_go, copy_label, copy_to, copy_rows, copy_go, maintenance_label, check_db, vacuum_db, empty_table, drop_table_button, operations_result, db_tabs, db_new_table, db_tables_hint, db_tables, db_sql, db_run_sql, db_sql_result, db_sql_results, db_export_intro, db_export, db_export_result, db_import_intro, db_import, db_import_result, users_note, add_user, edit_user, drop_user, users, enc_state, enc_note, enc_key_label, enc_key, enc_again_label, enc_again, enc_go, enc_remove, enc_slots, enc_result, db_check, db_vacuum, db_keys, db_operations_result, field_tabs, fc_name_label, fc_name, fc_type_label, fc_type, fc_default_label, fc_default, fc_null, fc_pk, fc_auto, fc_save, fc_drop, fc_result, fc_sql_label, fc_sql, fc_values]);
         MainWindowUi {
             hwnd,
             font,
@@ -1608,12 +1608,12 @@ impl MainWindowUi {
             detail_tabs: phai_ui::ctl::TabControl(detail_tabs),
             filter: phai_ui::ctl::TextBox(filter),
             browse: phai_ui::ctl::Grid(browse),
-            s_execute: phai_ui::ctl::Button(s_execute),
-            s_cancel: phai_ui::ctl::Button(s_cancel),
             s_add_column: phai_ui::ctl::Button(s_add_column),
             s_remove_column: phai_ui::ctl::Button(s_remove_column),
             s_up: phai_ui::ctl::Button(s_up),
             s_down: phai_ui::ctl::Button(s_down),
+            s_execute: phai_ui::ctl::Button(s_execute),
+            s_cancel: phai_ui::ctl::Button(s_cancel),
             s_status: phai_ui::ctl::Label(s_status),
             fields: phai_ui::ctl::Grid(fields),
             indexes_label: phai_ui::ctl::Label(indexes_label),
@@ -1942,14 +1942,14 @@ impl MainWindowUi {
         win::set_text(self.details_info, t(""));
         controls::tabs_relabel(self.detail_tabs.hwnd(), &[t("Browse"), t("Structure"), t("SQL"), t("Search"), t("Insert"), t("Export"), t("Import"), t("Operations")]);
         phai_ui::props::placeholder(self.filter.hwnd(), t("Filter rows on this page"));
-        win::set_text(self.s_execute, t("Execute"));
-        phai_ui::props::tooltip(self.s_execute.hwnd(), t("Runs the SQL shown under the grids"));
-        win::set_text(self.s_cancel, t("Cancel"));
-        phai_ui::props::tooltip(self.s_cancel.hwnd(), t("Throws the changes away: the table as the database has it"));
         win::set_text(self.s_add_column, t("Add Column"));
         win::set_text(self.s_remove_column, t("Remove Column"));
         win::set_text(self.s_up, t("Move up"));
         win::set_text(self.s_down, t("Move down"));
+        win::set_text(self.s_execute, t("Execute"));
+        phai_ui::props::tooltip(self.s_execute.hwnd(), t("Runs the SQL shown above"));
+        win::set_text(self.s_cancel, t("Cancel"));
+        phai_ui::props::tooltip(self.s_cancel.hwnd(), t("Throws the changes away: the table as the database has it"));
         win::set_text(self.s_status, t(""));
         win::set_text(self.indexes_label, t("Indexes"));
         win::set_text(self.s_add_index, t("Add"));
@@ -2051,12 +2051,12 @@ impl MainWindowUi {
         win::without_flicker(self.hwnd, || {
             win::show(self.filter, page == 0);
             win::show(self.browse, page == 0);
-            win::show(self.s_execute, page == 1);
-            win::show(self.s_cancel, page == 1);
             win::show(self.s_add_column, page == 1);
             win::show(self.s_remove_column, page == 1);
             win::show(self.s_up, page == 1);
             win::show(self.s_down, page == 1);
+            win::show(self.s_execute, page == 1);
+            win::show(self.s_cancel, page == 1);
             win::show(self.s_status, page == 1);
             win::show(self.fields, page == 1);
             win::show(self.indexes_label, page == 1);
@@ -2127,12 +2127,12 @@ impl MainWindowUi {
             let page = if on { self.detail_tabs.selected_index() } else { usize::MAX };
             win::show(self.filter, page == 0);
             win::show(self.browse, page == 0);
-            win::show(self.s_execute, page == 1);
-            win::show(self.s_cancel, page == 1);
             win::show(self.s_add_column, page == 1);
             win::show(self.s_remove_column, page == 1);
             win::show(self.s_up, page == 1);
             win::show(self.s_down, page == 1);
+            win::show(self.s_execute, page == 1);
+            win::show(self.s_cancel, page == 1);
             win::show(self.s_status, page == 1);
             win::show(self.fields, page == 1);
             win::show(self.indexes_label, page == 1);
@@ -2358,12 +2358,12 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_EXPORT_PAGE_CSV => events.export_page_csv(ui),
                 CONTROL_DETAIL_TABS => { ui.show_page(code as usize); events.detail_page_changed(ui); }
                 CONTROL_FILTER if code == 0x0300 => events.filter_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
-                CONTROL_S_EXECUTE if code == 0 => events.structure_execute_clicked(ui),
-                CONTROL_S_CANCEL if code == 0 => events.structure_cancel_clicked(ui),
                 CONTROL_S_ADD_COLUMN if code == 0 => events.structure_add_column(ui),
                 CONTROL_S_REMOVE_COLUMN if code == 0 => events.structure_remove_column(ui),
                 CONTROL_S_UP if code == 0 => events.structure_up(ui),
                 CONTROL_S_DOWN if code == 0 => events.structure_down(ui),
+                CONTROL_S_EXECUTE if code == 0 => events.structure_execute_clicked(ui),
+                CONTROL_S_CANCEL if code == 0 => events.structure_cancel_clicked(ui),
                 CONTROL_FIELDS if code == 0x0300 => events.structure_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
                 CONTROL_S_ADD_INDEX if code == 0 => events.structure_add_index(ui),
                 CONTROL_S_REMOVE_INDEX if code == 0 => events.structure_remove_index(ui),

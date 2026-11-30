@@ -606,9 +606,9 @@ impl MainWindow {
         Some((s, d))
     }
 
-    /// What the Structure tab's edits would run: the line beside Execute, the SQL under the
-    /// grids. Execute when there is something to run; Cancel when anything was changed (a
-    /// mistake too: Cancel is the way out of it).
+    /// What the Structure tab's edits would run: the SQL under the grids, the line beside
+    /// Execute and Cancel (under it). Execute when there is something to run; Cancel when
+    /// anything was changed (a mistake too: Cancel is the way out of it).
     fn structure_say(&self, ui: &MainWindowUi) {
         let Some((s, d)) = self.structure_design(ui) else { return };
         if s.view {

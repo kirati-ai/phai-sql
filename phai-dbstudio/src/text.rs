@@ -308,7 +308,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("The chosen fields in at the caret", "ใส่ฟิลด์ที่เลือกที่ตำแหน่งเคอร์เซอร์"),
     ("Format", "จัดรูปแบบ"),
     ("Execute", "ดำเนินการ"),
-    ("Runs the SQL shown under the grids", "รันคำสั่ง SQL ที่แสดงอยู่ใต้ตาราง"),
+    ("Runs the SQL shown above", "รันคำสั่ง SQL ที่แสดงอยู่ด้านบน"),
     ("Throws the changes away: the table as the database has it", "ยกเลิกสิ่งที่แก้: กลับไปเป็นตารางตามที่อยู่ในฐานข้อมูล"),
     ("Changes thrown away", "ยกเลิกสิ่งที่แก้แล้ว"),
 ];
