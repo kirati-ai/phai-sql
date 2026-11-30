@@ -64,9 +64,31 @@ fn be(b: &[u8], at: usize) -> u32 {
 }
 
 /// The WAL's checksum: over pairs of 32-bit words, in the byte order the WAL's magic number says.
+#[inline]
 fn checksum(big_endian: bool, data: &[u8], mut s: (u32, u32)) -> (u32, u32) {
+    if !big_endian {
+        let (mut s0, mut s1) = s;
+        let mut chunks = data.chunks_exact(64);
+        for c in &mut chunks {
+            let mut k = 0;
+            while k < 64 {
+                let x0 = u32::from_le_bytes([c[k], c[k + 1], c[k + 2], c[k + 3]]);
+                let x1 = u32::from_le_bytes([c[k + 4], c[k + 5], c[k + 6], c[k + 7]]);
+                s0 = s0.wrapping_add(x0).wrapping_add(s1);
+                s1 = s1.wrapping_add(x1).wrapping_add(s0);
+                k += 8;
+            }
+        }
+        for w in chunks.remainder().chunks_exact(8) {
+            let x0 = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            let x1 = u32::from_le_bytes([w[4], w[5], w[6], w[7]]);
+            s0 = s0.wrapping_add(x0).wrapping_add(s1);
+            s1 = s1.wrapping_add(x1).wrapping_add(s0);
+        }
+        return (s0, s1);
+    }
     for w in data.chunks_exact(8) {
-        let (x0, x1) = if big_endian { (be(w, 0), be(w, 4)) } else { (le(w, 0), le(w, 4)) };
+        let (x0, x1) = (be(w, 0), be(w, 4));
         s.0 = s.0.wrapping_add(x0).wrapping_add(s.1);
         s.1 = s.1.wrapping_add(x1).wrapping_add(s.0);
     }
@@ -185,6 +207,12 @@ pub(crate) struct Wal {
     /// Frames this write transaction spilled into the WAL before its commit, none marked as the
     /// commit: no reader or recovery takes them, and this connection reads its pages there.
     pending: Option<Pending>,
+    /// Reused staging buffer for assembling WAL frames across commits/spills.
+    write_buf: Vec<u8>,
+    /// Salts and highest frame number already flushed by this connection (`sync()`), so an
+    /// immediate `autocheckpoint` in the same connection skips a redundant WAL `sync()`.
+    synced_salts: [u8; 8],
+    synced_upto: u32,
 }
 
 /// Frames appended by the transaction in progress: from frame `base` + 1, with the running
@@ -250,6 +278,9 @@ impl Wal {
             scanned: None,
             frame_pages: Vec::new(),
             pending: None,
+            write_buf: Vec::new(),
+            synced_salts: [0; 8],
+            synced_upto: 0,
         })
     }
 
@@ -804,7 +835,12 @@ impl Wal {
         let frame = FRAME_HEADER as usize + ps;
         let first = p.base + p.frames.len() as u32 + 1;
         let at = self.frame_at(first);
-        let mut buf = Vec::with_capacity(pages.len() * frame);
+        let needed = pages.len() * frame;
+        let mut buf = std::mem::take(&mut self.write_buf);
+        buf.clear();
+        if buf.capacity() < needed {
+            buf.reserve(needed - buf.capacity());
+        }
         let mut sum = p.sum;
         for (k, (pgno, data)) in pages.iter().enumerate() {
             let mut fh = [0u8; FRAME_HEADER as usize];
@@ -819,12 +855,21 @@ impl Wal {
             buf.extend_from_slice(&fh);
             buf.extend_from_slice(data);
         }
-        let w = self.writer()?;
-        let mut off = at;
-        for chunk in buf.chunks((16 * 1024 * 1024 / frame).max(1) * frame) {
-            crate::storage::write_run(w, off, chunk, frame)?;
-            off += chunk.len() as u64;
+        let res = (|| -> Result<()> {
+            let w = self.writer()?;
+            let mut off = at;
+            for chunk in buf.chunks((16 * 1024 * 1024 / frame).max(1) * frame) {
+                crate::storage::write_run(w, off, chunk, frame)?;
+                off += chunk.len() as u64;
+            }
+            Ok(())
+        })();
+        buf.clear();
+        if buf.capacity() > 8 * 1024 * 1024 {
+            buf.shrink_to(8 * 1024 * 1024);
         }
+        self.write_buf = buf;
+        res?;
         p.sum = sum;
         for (k, (pgno, _)) in pages.iter().enumerate() {
             p.frames.push(*pgno);
@@ -866,6 +911,8 @@ impl Wal {
             self.pending = Some(p);
             return Err(e.into());
         }
+        self.synced_salts = p.salts;
+        self.synced_upto = committed + p.frames.len() as u32;
         let mut cur = None;
         for (k, pgno) in p.frames.iter().enumerate() {
             self.index_frame(&mut cur, committed + 1 + k as u32, *pgno, committed)?;
@@ -1087,10 +1134,15 @@ impl Wal {
         if !self.open_wal()? {
             return Err(corrupt("the wal-index has frames but there is no -wal file"));
         }
-        // The WAL on the disk before the file changes.
-        self.writer()?.sync()?;
-        let ps = self.page_size;
         let salts = &h[32..40];
+        // The WAL on the disk before the file changes (skipped only when this connection already
+        // flushed these exact salts up to `safe`, and never skipped during power-cut tests).
+        if crate::testing::is_active() || self.synced_salts != salts || self.synced_upto < safe {
+            self.writer()?.sync()?;
+            self.synced_salts.copy_from_slice(salts);
+            self.synced_upto = safe;
+        }
+        let ps = self.page_size;
         let mut frame = vec![0u8; FRAME_HEADER as usize + ps];
         let w = self.wal.as_ref().expect("opened");
         {

@@ -1,14 +1,15 @@
 //! SQLite's variable-length integers: 1 to 9 bytes, big-endian. The first eight bytes give 7 bits
 //! each, with the high bit set when another byte follows; a ninth byte gives all 8 bits.
 
-/// The value and how many bytes it took, or None if `buf` ends first. 1-, 2- and 3-byte varints
-/// (rowids up to 2,097,151, serial types, payload sizes) are handled inline without a loop or call.
+/// The value and how many bytes it took, or None if `buf` ends first. 1- to 4-byte varints
+/// (rowids up to 268,435,455, serial types, payload sizes) are handled inline without a loop or call.
 #[inline]
 pub fn read(buf: &[u8]) -> Option<(u64, usize)> {
     match buf {
         &[a, ..] if a < 0x80 => Some((u64::from(a), 1)),
         &[a, b, ..] if b < 0x80 => Some((((u64::from(a & 0x7f)) << 7) | u64::from(b), 2)),
         &[a, b, c, ..] if c < 0x80 => Some((((u64::from(a & 0x7f)) << 14) | ((u64::from(b & 0x7f)) << 7) | u64::from(c), 3)),
+        &[a, b, c, d, ..] if d < 0x80 => Some((((u64::from(a & 0x7f)) << 21) | ((u64::from(b & 0x7f)) << 14) | ((u64::from(c & 0x7f)) << 7) | u64::from(d), 4)),
         _ => read_long(buf),
     }
 }
@@ -50,6 +51,15 @@ pub fn push(out: &mut Vec<u8>, v: u64) {
     }
     if v < 0x20_0000 {
         out.extend_from_slice(&[((v >> 14) as u8) | 0x80, (((v >> 7) as u8) & 0x7f) | 0x80, (v as u8) & 0x7f]);
+        return;
+    }
+    if v < 0x1000_0000 {
+        out.extend_from_slice(&[
+            ((v >> 21) as u8) | 0x80,
+            (((v >> 14) as u8) & 0x7f) | 0x80,
+            (((v >> 7) as u8) & 0x7f) | 0x80,
+            (v as u8) & 0x7f,
+        ]);
         return;
     }
     push_long(out, v);

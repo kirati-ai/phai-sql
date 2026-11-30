@@ -239,6 +239,7 @@ struct CorePlan {
     order: Vec<CE>,
 }
 
+#[derive(Clone, Copy)]
 struct SortSpec {
     desc: bool,
     nulls_first: bool,
@@ -1649,6 +1650,10 @@ pub(crate) struct Runner<'d> {
     /// with no row filled. Taken (and so turned off) as that level starts.
     counting: Cell<bool>,
     counted: Cell<u64>,
+    /// Top-N sort pre-filter on the leading ORDER BY column: `(col_idx, SortSpec, single_key)` and
+    /// the current `k`-th worst value, both taken as the outer table scan starts.
+    top_raw: Cell<Option<(usize, SortSpec, bool)>>,
+    top_worst: RefCell<Option<Rc<RefCell<Option<Value>>>>>,
 }
 
 static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1663,7 +1668,26 @@ fn rowid_key(v: Value) -> Option<i64> {
 
 impl<'d> Runner<'d> {
     pub(crate) fn new(db: &'d Database) -> Runner<'d> {
-        Runner { db, run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed), counting: Cell::new(false), counted: Cell::new(0) }
+        Runner {
+            db,
+            run: RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            counting: Cell::new(false),
+            counted: Cell::new(0),
+            top_raw: Cell::new(None),
+            top_worst: RefCell::new(None),
+        }
+    }
+
+    #[inline]
+    fn light(db: &'d Database) -> Runner<'d> {
+        Runner {
+            db,
+            run: 0,
+            counting: Cell::new(false),
+            counted: Cell::new(0),
+            top_raw: Cell::new(None),
+            top_worst: RefCell::new(None),
+        }
     }
 
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
@@ -2158,7 +2182,15 @@ impl<'d> Runner<'d> {
                 small.is_none_or(|k| rows.len() < k || rows.last().is_some_and(|(w, _)| cmp_keys(keys, w, &p.sort) == Ordering::Less))
             };
             let pre: Option<&dyn Fn(&[Value]) -> bool> = if small.is_some() && !core.distinct { Some(&want) } else { None };
-            self.run_core(core, outer, params, pre, &mut |row, keys| {
+            let worst_k0: Rc<RefCell<Option<Value>>> = Rc::new(RefCell::new(None));
+            if let Some(k) = small.filter(|&k| k > 0 && !core.distinct && !core.is_agg && core.levels.len() == 1 && core.right.is_empty()) {
+                let _ = k;
+                if let Some(CE::Col { depth: 0, idx }) = core.order.first() {
+                    self.top_raw.set(Some((*idx, p.sort[0], p.sort.len() == 1)));
+                    *self.top_worst.borrow_mut() = Some(worst_k0.clone());
+                }
+            }
+            let r_core = self.run_core(core, outer, params, pre, &mut |row, keys| {
                 match small {
                     // The rows kept in order; ties keep their arrival order.
                     Some(k) => {
@@ -2173,11 +2205,21 @@ impl<'d> Runner<'d> {
                         }
                         let at = rows.partition_point(|(x, _)| cmp_keys(x, &keys, &p.sort) != Ordering::Greater);
                         rows.insert(at, (keys, row));
+                        if rows.len() == k {
+                            if let Some((w, _)) = rows.last() {
+                                if let Some(v0) = w.first() {
+                                    *worst_k0.borrow_mut() = Some(v0.clone());
+                                }
+                            }
+                        }
                     }
                     None => sorter.push(keys, row)?,
                 }
                 Ok(true)
-            })?;
+            });
+            self.top_raw.set(None);
+            *self.top_worst.borrow_mut() = None;
+            r_core?;
             if small.is_none() {
                 // A big sort: through the sorter, which spills to disk past temp_memory.
                 return sorter.finish(&mut |r| push(r, emit));
@@ -2460,34 +2502,132 @@ impl<'d> Runner<'d> {
                 groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
             }
         }
+        // Fused raw-record single-table scan for ungrouped `count(*)`, `sum`, `avg`, `total`,
+        // `min`, `max` when every WHERE condition is a `RawPred` (no `row: Vec<Value>` filling!).
+        if pre_ok && groups.is_empty() && c.group.is_empty() && !c.needs_rep && c.levels.len() == 1 && c.right.is_empty() {
+            if let Some(states) = self.try_raw_table_aggs(c, params)? {
+                let mut g = new_group(vec![Value::Null; c.width]);
+                g.states = states;
+                groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
+            }
+        }
+        let use_hash_groups = !c.group.is_empty() && !c.group_colls.iter().any(|&cl| cl == Coll::Thai);
+        let mut hash_groups: GroupHashTable<Group> = GroupHashTable::new(c.group_colls.clone());
+        let mut group_vm = if use_hash_groups && outer.is_none() && !c.group.iter().any(has_sub) {
+            let mut g_read = vec![false; c.width];
+            let mut g_all = false;
+            for ge in &c.group {
+                collect_cols(ge, &mut g_read, &mut g_all);
+            }
+            if !g_all {
+                build_flat_progs(c.width, &[&c.group]).map(|(mut progs, mut slots, nparams)| {
+                    for k in 0..nparams {
+                        if let Some(v) = params.get(k) {
+                            slots[c.width + k] = v.clone();
+                        }
+                    }
+                    let cols_used: Vec<usize> = (0..c.width).filter(|&i| g_read[i]).collect();
+                    (progs.pop().expect("group"), slots, cols_used)
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        // Which columns of `r` actually need to be kept in `g.rep` (for `result` / `order` / `having`),
+        // updated in place via `copy_slot_val` so `String` capacities are reused with 0 heap allocs!
+        let rep_cols: Vec<usize> = if c.needs_rep {
+            let mut rc = vec![false; c.width];
+            let mut any_all = false;
+            for e in c.result.iter().chain(&c.order).chain(c.having.iter()) {
+                collect_cols(e, &mut rc, &mut any_all);
+            }
+            if any_all {
+                (0..c.width).collect()
+            } else {
+                (0..c.width).filter(|&i| rc[i]).collect()
+            }
+        } else {
+            Vec::new()
+        };
+        // Pre-resolve direct column indices for single-argument non-distinct aggregates so the inner
+        // loop skips `eval_cow` recursion when aggregating plain columns (`sum(price)`, `avg(price)`).
+        let fast_agg_col: Vec<Option<usize>> = c
+            .aggs
+            .iter()
+            .map(|a| {
+                if !a.distinct && a.args.len() == 1 {
+                    if let CE::Col { depth: 0, idx } = &a.args[0] {
+                        return Some(*idx);
+                    }
+                }
+                None
+            })
+            .collect();
         // With no GROUP BY there is one group: kept here, not looked up in the map every row.
         let mut single: Option<Group> = None;
-        if pre_ok && !count_seek && !(count_only && !groups.is_empty()) {
+        if pre_ok && groups.is_empty() {
             self.join_all(c, &mut row, &subs, outer, params, &mut |r| {
                 let env = Env { row: r, aggs: &[], outer, params };
-                let g = if c.group.is_empty() {
+                let g: &mut Group = if c.group.is_empty() {
                     single.get_or_insert_with(|| new_group(r.to_vec()))
+                } else if use_hash_groups {
+                    if let Some((ref prog, ref mut slots, ref cols_used)) = group_vm {
+                        for &ci in cols_used {
+                            copy_slot_val(&mut slots[ci], &r[ci]);
+                        }
+                        run_flat_prog(self.db, prog, slots, c.width, params)?;
+                        let mut h = 0xcbf2_9ce4_8422_2325u64;
+                        for (j, &out_slot) in prog.outs.iter().enumerate() {
+                            h = hash_sql_val(h, &slots[out_slot as usize], c.group_colls[j]);
+                        }
+                        hash_groups.get_or_insert_by(
+                            h,
+                            |existing| {
+                                prog.outs
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(j, &out_slot)| compare(&existing[j], &slots[out_slot as usize], c.group_colls[j]) == Ordering::Equal)
+                            },
+                            || prog.outs.iter().map(|&out_slot| slots[out_slot as usize].clone()).collect(),
+                            || new_group(if c.needs_rep { r.to_vec() } else { Vec::new() }),
+                        )
+                    } else {
+                        probe.vals.clear();
+                        let mut h = 0xcbf2_9ce4_8422_2325u64;
+                        for (j, e) in c.group.iter().enumerate() {
+                            let v = self.eval(e, &env)?;
+                            h = hash_sql_val(h, &v, c.group_colls[j]);
+                            probe.vals.push(v);
+                        }
+                        hash_groups.get_or_insert_by(
+                            h,
+                            |existing| existing.iter().enumerate().all(|(j, x)| compare(x, &probe.vals[j], c.group_colls[j]) == Ordering::Equal),
+                            || probe.vals.clone(),
+                            || new_group(if c.needs_rep { r.to_vec() } else { Vec::new() }),
+                        )
+                    }
                 } else {
-                    // The group key built in one reused vector; copied only for a new group.
                     probe.vals.clear();
                     for e in &c.group {
                         probe.vals.push(self.eval(e, &env)?);
                     }
-                    if !groups.contains_key(&probe) {
-                        groups.insert(probe.clone(), new_group(r.to_vec()));
-                    }
-                    groups.get_mut(&probe).expect("just made")
+                    groups.entry(probe.clone()).or_insert_with(|| new_group(r.to_vec()))
                 };
                 let mut rep_now = c.minmax.is_none() && c.needs_rep;
                 for (i, a) in c.aggs.iter().enumerate() {
-                    // Most aggregates take one argument or none: no vector for them.
                     if !a.distinct && a.args.len() <= 1 {
-                        let changed = match a.args.first() {
-                            Some(e) => {
-                                let v = self.eval_cow(e, &env)?;
-                                g.states[i].step(&a.name, std::slice::from_ref(&*v), a.coll)
+                        let changed = if let Some(ci) = fast_agg_col[i] {
+                            g.states[i].step(&a.name, std::slice::from_ref(&r[ci]), a.coll)
+                        } else {
+                            match a.args.first() {
+                                Some(e) => {
+                                    let v = self.eval_cow(e, &env)?;
+                                    g.states[i].step(&a.name, std::slice::from_ref(&*v), a.coll)
+                                }
+                                None => g.states[i].step(&a.name, &[], a.coll),
                             }
-                            None => g.states[i].step(&a.name, &[], a.coll),
                         };
                         if c.minmax == Some(i) && changed {
                             rep_now = true;
@@ -2506,7 +2646,12 @@ impl<'d> Runner<'d> {
                     }
                 }
                 if rep_now && c.needs_rep {
-                    g.rep.clone_from_slice(r);
+                    if g.rep.len() < r.len() {
+                        g.rep.resize(r.len(), Value::Null);
+                    }
+                    for &ci in &rep_cols {
+                        copy_slot_val(&mut g.rep[ci], &r[ci]);
+                    }
                 }
                 Ok(true)
             })?;
@@ -2514,12 +2659,19 @@ impl<'d> Runner<'d> {
         if let Some(g) = single {
             groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
         }
-        if groups.is_empty() && c.group.is_empty() {
+        if groups.is_empty() && hash_groups.entries.is_empty() && c.group.is_empty() {
             groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, new_group(vec![Value::Null; c.width]));
         }
-        for (_, g) in groups {
+        let empty_row_fallback = vec![Value::Null; c.width];
+        let final_groups: Vec<(Key, Group)> = if use_hash_groups && groups.is_empty() {
+            hash_groups.into_sorted()
+        } else {
+            groups.into_iter().collect()
+        };
+        for (_, g) in final_groups {
             let finished = g.states.iter().map(AggState::finish).collect::<Result<Vec<_>>>()?;
-            let env = Env { row: &g.rep, aggs: &finished, outer, params };
+            let rep_slice = if g.rep.is_empty() && c.width > 0 { &empty_row_fallback[..] } else { &g.rep[..] };
+            let env = Env { row: rep_slice, aggs: &finished, outer, params };
             if let Some(h) = &c.having {
                 if truth(&self.eval(h, &env)?) != Some(true) {
                     continue;
@@ -2535,6 +2687,182 @@ impl<'d> Runner<'d> {
             }
         }
         Ok(())
+    }
+
+    /// Fused raw-record table scan for ungrouped single-table aggregates (`count(*)`, `sum(col)`,
+    /// `avg(col)`, `total(col)`, `min(col)`, `max(col)`) when every `WHERE` condition is covered
+    /// by `RawPred`, avoiding `row: Vec<Value>` filling and `Runner::eval` across millions of rows.
+    fn try_raw_table_aggs(&self, c: &CorePlan, params: &[Value]) -> Result<Option<Vec<AggState>>> {
+        let lv = &c.levels[0];
+        if lv.left || !lv.on.is_empty() || lv.skip.is_some() || lv.seen.is_some() || !lv.gen.is_empty() || !matches!(lv.access, Access::Scan) {
+            return Ok(None);
+        }
+        let Src::Table(t) = &lv.src else { return Ok(None) };
+        if t.without_rowid {
+            return Ok(None);
+        }
+        let enc = self.db.cached_header().text_encoding;
+        let (pre, all_pre) = compile_raw_preds(t, lv.offset, &lv.filters, params, enc);
+        if !all_pre {
+            return Ok(None);
+        }
+        // Check each aggregate: either `count(*)` (0 args) or 1 stored column arg (`!distinct`).
+        // `(Option<(storage_slot, is_real_col)>, Coll)`
+        let mut agg_cols: Vec<(Option<(usize, bool)>, Coll)> = Vec::with_capacity(c.aggs.len());
+        for a in &c.aggs {
+            if a.distinct || !matches!(a.name.as_str(), "count" | "sum" | "total" | "avg" | "min" | "max") {
+                return Ok(None);
+            }
+            if a.args.is_empty() {
+                if a.name != "count" {
+                    return Ok(None);
+                }
+                agg_cols.push((None, a.coll));
+                continue;
+            }
+            if a.args.len() != 1 {
+                return Ok(None);
+            }
+            let CE::Col { depth: 0, idx } = &a.args[0] else { return Ok(None) };
+            if *idx == 0 || *idx > t.columns.len() {
+                return Ok(None);
+            }
+            let col = *idx - 1;
+            if Some(col) == t.rowid_alias || !t.columns[col].default.as_ref().is_none_or(|d| matches!(d, Value::Null)) {
+                return Ok(None);
+            }
+            let Some(sk) = t.storage.iter().position(|&sc| sc == col) else { return Ok(None) };
+            agg_cols.push((Some((sk, t.columns[col].affinity == Affinity::Real)), a.coll));
+        }
+        let usable = self.db.cached_header().usable_size() as usize;
+        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
+        crate::counters::add(&crate::counters::FULL_SCANS, 1);
+        crate::counters::add(&crate::counters::FIRST_SCANS, 1);
+        let mut scanned = Scanned(0);
+        let mut states: Vec<AggState> = c.aggs.iter().map(|a| AggState::new(&a.name)).collect();
+        let last_pre = pre.iter().map(RawPred::slot).max();
+        let max_agg_slot = agg_cols.iter().filter_map(|(s, _)| s.map(|(k, _)| k)).max();
+
+        // Fast path 1: `SELECT count(*) FROM t WHERE <raw_preds>` — no aggregate column slots at all!
+        if max_agg_slot.is_none() {
+            let mut matched_rows = 0i64;
+            scan.for_each_table_row(|_, payload| {
+                scanned.0 += 1;
+                if let Some(lp) = last_pre {
+                    let mut pass = true;
+                    let mut seen = 0usize;
+                    record::each_raw(payload, |k, v| {
+                        seen = k + 1;
+                        for p in &pre {
+                            if p.slot() == k && !p.check(&v, enc) {
+                                pass = false;
+                                return false;
+                            }
+                        }
+                        k < lp
+                    })?;
+                    if !pass || seen <= lp {
+                        return Ok(true);
+                    }
+                }
+                matched_rows += 1;
+                Ok(true)
+            })?;
+            for s in &mut states {
+                if let AggState::Count(n) = s {
+                    *n = matched_rows;
+                }
+            }
+            return Ok(Some(states));
+        }
+
+        // Fast path 2: Fused single-pass filter + aggregate column extraction directly from `each_raw`.
+        let max_slot = max_agg_slot.unwrap_or(0).max(last_pre.unwrap_or(0));
+        if pre.is_empty() && agg_cols.len() <= 8 {
+            scan.for_each_table_row(|_, payload| {
+                scanned.0 += 1;
+                for (i, &(slot_info, _)) in agg_cols.iter().enumerate() {
+                    if slot_info.is_none() {
+                        if let AggState::Count(n) = &mut states[i] {
+                            *n += 1;
+                        }
+                    }
+                }
+                record::each_raw(payload, |k, v| {
+                    for (i, &(slot_info, coll)) in agg_cols.iter().enumerate() {
+                        if let Some((ak, is_real_col)) = slot_info {
+                            if ak == k {
+                                match v {
+                                    record::Raw::Null => {}
+                                    record::Raw::Real(r) => states[i].step_real(r, coll),
+                                    record::Raw::Int(x) if is_real_col => states[i].step_real(x as f64, coll),
+                                    record::Raw::Int(x) => states[i].step_int(x, coll),
+                                    other => {
+                                        let val = raw_value(&other, enc);
+                                        states[i].step("", std::slice::from_ref(&val), coll);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    k < max_slot
+                })?;
+                Ok(true)
+            })?;
+            return Ok(Some(states));
+        }
+
+        let mut captured: Vec<record::Raw<'static>> = Vec::new();
+        let _ = &mut captured;
+        scan.for_each_table_row(|_, payload| {
+            scanned.0 += 1;
+            if let Some(lp) = last_pre {
+                let mut pass = true;
+                let mut seen = 0usize;
+                record::each_raw(payload, |k, v| {
+                    seen = k + 1;
+                    for p in &pre {
+                        if p.slot() == k && !p.check(&v, enc) {
+                            pass = false;
+                            return false;
+                        }
+                    }
+                    k < lp
+                })?;
+                if !pass || seen <= lp {
+                    return Ok(true);
+                }
+            }
+            for (i, &(slot_info, _)) in agg_cols.iter().enumerate() {
+                if slot_info.is_none() {
+                    if let AggState::Count(n) = &mut states[i] {
+                        *n += 1;
+                    }
+                }
+            }
+            let max_agg = max_agg_slot.unwrap_or(0);
+            record::each_raw(payload, |k, v| {
+                for (i, &(slot_info, coll)) in agg_cols.iter().enumerate() {
+                    if let Some((ak, is_real_col)) = slot_info {
+                        if ak == k {
+                            match v {
+                                record::Raw::Null => {}
+                                record::Raw::Real(r) => states[i].step_real(r, coll),
+                                record::Raw::Int(x) if is_real_col => states[i].step_real(x as f64, coll),
+                                record::Raw::Int(x) => states[i].step_int(x, coll),
+                                other => {
+                                    let val = raw_value(&other, enc);
+                                    states[i].step("", std::slice::from_ref(&val), coll);
+                                }
+                            }
+                        }
+                    }
+                }
+                k < max_agg
+            })?;
+            Ok(true)
+        })?;
+        Ok(Some(states))
     }
 
     /// The whole join: the nested loops, then for each RIGHT or FULL JOIN its unmatched rows.
@@ -2717,44 +3045,38 @@ impl<'d> Runner<'d> {
                 };
                 match &lv.access {
                     Access::Scan if !t.without_rowid => {
-                        // WHERE terms of the form `column op literal` (no affinity left to apply)
-                        // are checked on the stored record first, and a row they turn away isn't
+                        let taken_top = if lv.offset == 0 && !lv.left && lv.on.is_empty() {
+                            self.top_raw.take().zip(self.top_worst.borrow_mut().take())
+                        } else {
+                            None
+                        };
+                        let top_slot: Option<(usize, SortSpec, bool, Rc<RefCell<Option<Value>>>)> = taken_top.and_then(|((col_idx, spec, single_key), w_rc)| {
+                            if col_idx == 0 || col_idx > t.columns.len() {
+                                return None;
+                            }
+                            let col = col_idx - 1;
+                            if Some(col) == t.rowid_alias || !t.columns[col].default.as_ref().is_none_or(|d| matches!(d, Value::Null)) {
+                                return None;
+                            }
+                            let sk = t.storage.iter().position(|&sc| sc == col)?;
+                            Some((sk, spec, single_key, w_rc))
+                        });
+                        // WHERE terms of the form `column op literal/param` and UTF-8 `LIKE` are
+                        // checked on the stored record first, and a row they turn away isn't
                         // filled at all - what SQLite gets from reading columns lazily. Not on the
                         // right side of a LEFT JOIN, where WHERE mustn't decide what matched.
-                        let pre: Vec<(usize, BinOp, &Value, Coll)> = if lv.left {
-                            Vec::new()
+                        let (pre, all_pre) = if lv.left {
+                            (Vec::new(), false)
                         } else {
-                            lv.filters
-                                .iter()
-                                .filter_map(|f| {
-                                    let CE::Bin(op, a, b, cmp) = f else { return None };
-                                    if !matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) || cmp.l.is_some() || cmp.r.is_some() {
-                                        return None;
-                                    }
-                                    let (idx, lit, op) = match (&**a, &**b) {
-                                        (CE::Col { depth: 0, idx }, CE::Lit(v)) => (*idx, v, *op),
-                                        (CE::Lit(v), CE::Col { depth: 0, idx }) => (*idx, v, flip_op(*op)),
-                                        _ => return None,
-                                    };
-                                    if idx <= lv.offset || idx > lv.offset + t.columns.len() || matches!(lit, Value::Null) {
-                                        return None;
-                                    }
-                                    let col = idx - lv.offset - 1;
-                                    if Some(col) == t.rowid_alias {
-                                        return None;
-                                    }
-                                    let k = t.storage.iter().position(|&c| c == col)?;
-                                    Some((k, op, lit, cmp.coll))
-                                })
-                                .collect()
+                            compile_raw_preds(t, lv.offset, &lv.filters, params, enc)
                         };
-                        let last_pre = pre.iter().map(|p| p.0).max();
+                        let all_filters_in_pre = !lv.left && lv.on.is_empty() && !lv.filters.is_empty() && all_pre && lv.gen.is_empty() && lv.skip.is_none() && lv.seen.is_some() == false;
+                        let last_pre = pre.iter().map(RawPred::slot).max();
                         // The rest of the WHERE, on the columns it reads alone, before the row is
                         // filled whole: a row it turns away has its other values (a name, say)
-                        // never made. Only for WHERE terms that are columns, constants and
-                        // operators, so that checking them twice (again in `each`) changes nothing.
+                        // never made. Skipped when `all_filters_in_pre` already decided WHERE on raw bytes!
                         let early: Option<(Vec<bool>, Vec<bool>)> = (|| {
-                            if lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.gen.is_empty() || lv.skip.is_some() || lv.seen.is_some() || !lv.filters.iter().all(plain_expr) {
+                            if all_filters_in_pre || lv.left || !lv.on.is_empty() || lv.filters.is_empty() || !lv.gen.is_empty() || lv.skip.is_some() || lv.seen.is_some() || !lv.filters.iter().all(plain_expr) {
                                 return None;
                             }
                             let mut read = vec![false; lv.offset + 1 + t.columns.len()];
@@ -2764,7 +3086,6 @@ impl<'d> Runner<'d> {
                             }
                             let mask: Vec<bool> = t.storage.iter().map(|&col| t.rowid_alias != Some(col) && read[lv.offset + 1 + col]).collect();
                             let wanted = |k: usize| lv.wanted.as_ref().is_none_or(|w| w.get(k).copied().unwrap_or(true));
-                            // Worth it only when the row has wanted values the WHERE doesn't read.
                             let rest: Vec<bool> = (0..t.storage.len()).map(|k| wanted(k) && !mask[k]).collect();
                             let more = rest.iter().any(|&b| b) || mask.iter().all(|&b| !b);
                             (!all && more).then_some((mask, rest))
@@ -2773,34 +3094,56 @@ impl<'d> Runner<'d> {
                         crate::counters::add(&crate::counters::FULL_SCANS, 1);
                         crate::counters::add(if lv.offset == 0 { &crate::counters::FIRST_SCANS } else { &crate::counters::FULL_JOINS }, 1);
                         let mut scanned = Scanned(0);
-                        while let Some((rowid, payload)) = scan.next_row()? {
+                        let keep_going = scan.for_each_table_row(|rowid, payload| {
                             scanned.0 += 1;
-                            if let Some(last) = last_pre {
-                                let mut pass = true;
-                                record::each_raw(payload, |k, v| {
-                                    for &(pk, op, lit, coll) in &pre {
-                                        if pk == k {
-                                            let ok = !matches!(v, record::Raw::Null) && {
-                                                let o = compare_raw(&v, lit, coll, enc);
-                                                match op {
-                                                    BinOp::Eq => o == Ordering::Equal,
-                                                    BinOp::Ne => o != Ordering::Equal,
-                                                    BinOp::Lt => o == Ordering::Less,
-                                                    BinOp::Le => o != Ordering::Greater,
-                                                    BinOp::Gt => o == Ordering::Greater,
-                                                    _ => o != Ordering::Less,
-                                                }
-                                            };
-                                            if !ok {
+                            if last_pre.is_some() || top_slot.as_ref().is_some_and(|(_, _, _, w)| w.borrow().is_some()) {
+                                let w_guard = top_slot.as_ref().map(|(_, _, _, w)| w.borrow());
+                                let active_top = match (&top_slot, &w_guard) {
+                                    (Some((sk, s0, single_k, _)), Some(g)) => g.as_ref().map(|w0| (*sk, s0, *single_k, w0)),
+                                    _ => None,
+                                };
+                                let max_k = match (last_pre, active_top) {
+                                    (Some(lp), Some((sk, ..))) => Some(lp.max(sk)),
+                                    (Some(lp), None) => Some(lp),
+                                    (None, Some((sk, ..))) => Some(sk),
+                                    (None, None) => None,
+                                };
+                                if let Some(mk) = max_k {
+                                    let mut pass = true;
+                                    let mut seen = 0usize;
+                                    record::each_raw(payload, |k, v| {
+                                        seen = k + 1;
+                                        for p in &pre {
+                                            if p.slot() == k && !p.check(&v, enc) {
                                                 pass = false;
                                                 return false;
                                             }
                                         }
+                                        if let Some((sk, s0, single_k, w0)) = active_top {
+                                            if sk == k && !raw_sort0_can_pass(&v, w0, s0, single_k, enc) {
+                                                pass = false;
+                                                return false;
+                                            }
+                                        }
+                                        k < mk
+                                    })?;
+                                    if pass {
+                                        if let Some(lp) = last_pre {
+                                            if seen <= lp {
+                                                pass = false;
+                                            }
+                                        }
+                                        if pass {
+                                            if let Some((sk, s0, single_k, w0)) = active_top {
+                                                if seen <= sk && !raw_sort0_can_pass(&record::Raw::Null, w0, s0, single_k, enc) {
+                                                    pass = false;
+                                                }
+                                            }
+                                        }
                                     }
-                                    k < last
-                                })?;
-                                if !pass {
-                                    continue;
+                                    if !pass {
+                                        return Ok(true);
+                                    }
                                 }
                             }
                             if let Some((mask, rest)) = &early {
@@ -2814,19 +3157,20 @@ impl<'d> Runner<'d> {
                                     }
                                 }
                                 if !ok {
-                                    continue;
+                                    return Ok(true);
                                 }
                                 fill_some(rowid, payload, row, Some(rest))?;
                                 filters_done.set(true);
-                                if !each(row, &mut matched)? {
-                                    return Ok(false);
-                                }
-                                continue;
+                                return each(row, &mut matched);
                             }
                             fill(rowid, payload, row)?;
-                            if !each(row, &mut matched)? {
-                                return Ok(false);
+                            if all_filters_in_pre {
+                                filters_done.set(true);
                             }
+                            each(row, &mut matched)
+                        })?;
+                        if !keep_going {
+                            return Ok(false);
                         }
                     }
                     Access::Scan => {
@@ -3362,6 +3706,304 @@ fn cmp_keys(a: &[Value], b: &[Value], spec: &[SortSpec]) -> Ordering {
     }
 }
 
+enum LikeShape<'a> {
+    Any,
+    Exact(&'a [u8]),
+    Prefix(&'a [u8]),
+    Suffix(&'a [u8]),
+    Contains(&'a [u8]),
+}
+
+impl<'a> LikeShape<'a> {
+    fn from_pat(pat: &'a str) -> Option<LikeShape<'a>> {
+        if pat.contains('_') {
+            return None;
+        }
+        let p = pat.as_bytes();
+        let inner = pat.trim_matches('%').as_bytes();
+        if inner.contains(&b'%') {
+            return None;
+        }
+        let lead = p.first() == Some(&b'%');
+        let trail = p.last() == Some(&b'%') && p.len() > usize::from(lead);
+        Some(match (lead, trail) {
+            (false, false) => LikeShape::Exact(p),
+            (false, true) => LikeShape::Prefix(inner),
+            (true, false) => LikeShape::Suffix(inner),
+            (true, true) => {
+                if inner.is_empty() {
+                    LikeShape::Any
+                } else {
+                    LikeShape::Contains(inner)
+                }
+            }
+        })
+    }
+
+    #[inline]
+    fn matches(&self, s: &[u8]) -> bool {
+        match *self {
+            LikeShape::Any => true,
+            LikeShape::Exact(p) => func::eq_ci_bytes(p, s),
+            LikeShape::Prefix(p) => s.len() >= p.len() && func::eq_ci_bytes(&s[..p.len()], p),
+            LikeShape::Suffix(p) => s.len() >= p.len() && func::eq_ci_bytes(&s[s.len() - p.len()..], p),
+            LikeShape::Contains(p) => s.windows(p.len()).any(|w| func::eq_ci_bytes(w, p)),
+        }
+    }
+}
+
+enum RawPred<'a> {
+    Cmp { k: usize, op: BinOp, val: &'a Value, coll: Coll },
+    Like { k: usize, real_col: bool, shape: LikeShape<'a>, not: bool },
+}
+
+impl RawPred<'_> {
+    #[inline]
+    fn slot(&self) -> usize {
+        match *self {
+            RawPred::Cmp { k, .. } | RawPred::Like { k, .. } => k,
+        }
+    }
+
+    #[inline]
+    fn check(&self, v: &record::Raw, enc: crate::file::header::TextEncoding) -> bool {
+        match self {
+            RawPred::Cmp { op, val, coll, .. } => {
+                if matches!(v, record::Raw::Null) {
+                    return false;
+                }
+                let o = compare_raw(v, val, *coll, enc);
+                match op {
+                    BinOp::Eq => o == Ordering::Equal,
+                    BinOp::Ne => o != Ordering::Equal,
+                    BinOp::Lt => o == Ordering::Less,
+                    BinOp::Le => o != Ordering::Greater,
+                    BinOp::Gt => o == Ordering::Greater,
+                    _ => o != Ordering::Less,
+                }
+            }
+            RawPred::Like { real_col, shape, not, .. } => {
+                let m = match v {
+                    record::Raw::Null => return false,
+                    record::Raw::Text(b) => shape.matches(b),
+                    record::Raw::Int(i) if *real_col => {
+                        let s = to_text(&Value::Real(*i as f64)).unwrap_or_default();
+                        shape.matches(s.as_bytes())
+                    }
+                    other => {
+                        let s = to_text(&raw_value(other, enc)).unwrap_or_default();
+                        shape.matches(s.as_bytes())
+                    }
+                };
+                m != *not
+            }
+        }
+    }
+}
+
+fn compile_raw_preds<'a>(
+    t: &Table,
+    lv_offset: usize,
+    filters: &'a [CE],
+    params: &'a [Value],
+    enc: crate::file::header::TextEncoding,
+) -> (Vec<RawPred<'a>>, bool) {
+    let resolve_val = |e: &'a CE| -> Option<&'a Value> {
+        match e {
+            CE::Lit(v) => Some(v),
+            CE::Param(n) => params.get(*n),
+            _ => None,
+        }
+    };
+    let slot_of = |idx: usize| -> Option<(usize, usize)> {
+        if idx <= lv_offset || idx > lv_offset + t.columns.len() {
+            return None;
+        }
+        let col = idx - lv_offset - 1;
+        if Some(col) == t.rowid_alias {
+            return None;
+        }
+        if !t.columns[col].default.as_ref().is_none_or(|d| matches!(d, Value::Null)) {
+            return None;
+        }
+        let k = t.storage.iter().position(|&c| c == col)?;
+        Some((col, k))
+    };
+    let mut out = Vec::with_capacity(filters.len());
+    let mut all_ok = true;
+    for f in filters {
+        let added = match f {
+            CE::Bin(op, a, b, cmp) if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && cmp.l.is_none() && cmp.r.is_none() => {
+                let resolved = match (&**a, &**b) {
+                    (CE::Col { depth: 0, idx }, rhs) => resolve_val(rhs).map(|v| (*idx, v, *op)),
+                    (lhs, CE::Col { depth: 0, idx }) => resolve_val(lhs).map(|v| (*idx, v, flip_op(*op))),
+                    _ => None,
+                };
+                match resolved {
+                    Some((idx, val, eff_op)) if !matches!(val, Value::Null) => slot_of(idx).map(|(_, k)| RawPred::Cmp { k, op: eff_op, val, coll: cmp.coll }),
+                    _ => None,
+                }
+            }
+            CE::Like { e, pat, esc: None, not, glob: false } if enc == crate::file::header::TextEncoding::Utf8 => match (&**e, resolve_val(pat)) {
+                (CE::Col { depth: 0, idx }, Some(Value::Text(p_str))) => match (slot_of(*idx), LikeShape::from_pat(p_str)) {
+                    (Some((col, k)), Some(shape)) => Some(RawPred::Like { k, real_col: t.columns[col].affinity == Affinity::Real, shape, not: *not }),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        match added {
+            Some(p) => out.push(p),
+            None => all_ok = false,
+        }
+    }
+    (out, all_ok)
+}
+
+#[inline]
+fn raw_sort0_can_pass(v: &record::Raw, w0: &Value, s0: &SortSpec, single_key: bool, enc: crate::file::header::TextEncoding) -> bool {
+    let ord0 = match (matches!(v, record::Raw::Null), matches!(w0, Value::Null)) {
+        (true, true) => Ordering::Equal,
+        (true, false) => if s0.nulls_first { Ordering::Less } else { Ordering::Greater },
+        (false, true) => if s0.nulls_first { Ordering::Greater } else { Ordering::Less },
+        (false, false) => {
+            let o = compare_raw(v, w0, s0.coll, enc);
+            if s0.desc { o.reverse() } else { o }
+        }
+    };
+    if single_key {
+        ord0 == Ordering::Less
+    } else {
+        ord0 != Ordering::Greater
+    }
+}
+
+#[inline]
+fn mix64(mut h: u64, x: u64) -> u64 {
+    h ^= x;
+    h = h.wrapping_mul(0x517c_c1b7_2722_0a95);
+    h ^ (h >> 32)
+}
+
+#[inline]
+fn hash_sql_val(mut h: u64, v: &Value, coll: Coll) -> u64 {
+    match v {
+        Value::Null => mix64(h, 0x10),
+        Value::Integer(i) => mix64(mix64(h, 0x20), *i as u64),
+        Value::Real(r) => {
+            if !r.is_nan() && *r >= -9_223_372_036_854_775_808.0 && *r < 9_223_372_036_854_775_808.0 && r.trunc() == *r {
+                mix64(mix64(h, 0x20), (*r as i64) as u64)
+            } else {
+                mix64(mix64(h, 0x30), r.to_bits())
+            }
+        }
+        Value::Text(s) => {
+            let bytes = match coll {
+                Coll::RTrim => s.trim_end_matches(' ').as_bytes(),
+                _ => s.as_bytes(),
+            };
+            h = mix64(mix64(h, 0x40), bytes.len() as u64);
+            match coll {
+                Coll::NoCase => {
+                    for &b in bytes {
+                        h = h.wrapping_add(u64::from(b.to_ascii_lowercase())).wrapping_mul(0x517c_c1b7_2722_0a95);
+                    }
+                    h ^ (h >> 32)
+                }
+                _ => {
+                    let mut chunks = bytes.chunks_exact(8);
+                    for ch in &mut chunks {
+                        h = mix64(h, u64::from_le_bytes(ch.try_into().unwrap()));
+                    }
+                    let rem = chunks.remainder();
+                    if !rem.is_empty() {
+                        let mut tail = [0u8; 8];
+                        tail[..rem.len()].copy_from_slice(rem);
+                        h = mix64(h, u64::from_le_bytes(tail));
+                    }
+                    h
+                }
+            }
+        }
+        Value::Blob(b) => {
+            h = mix64(mix64(h, 0x50), b.len() as u64);
+            let mut chunks = b.chunks_exact(8);
+            for ch in &mut chunks {
+                h = mix64(h, u64::from_le_bytes(ch.try_into().unwrap()));
+            }
+            let rem = chunks.remainder();
+            if !rem.is_empty() {
+                let mut tail = [0u8; 8];
+                tail[..rem.len()].copy_from_slice(rem);
+                h = mix64(h, u64::from_le_bytes(tail));
+            }
+            h
+        }
+    }
+}
+
+/// Open-addressed hash index over `(Key, Group)` entries (zero per-bucket `Vec` allocations!),
+/// preserving exact SQLite `compare` equality (`5 == 5.0`, `-0.0 == 0.0`, `NOCASE`, `RTRIM`).
+struct GroupHashTable<G> {
+    entries: Vec<(Key, G)>,
+    /// Power-of-two table of `(hash, entry_idx + 1)` (`0` = empty).
+    slots: Vec<(u64, u32)>,
+    colls: Rc<Vec<Coll>>,
+}
+
+impl<G> GroupHashTable<G> {
+    fn new(colls: Rc<Vec<Coll>>) -> Self {
+        Self { entries: Vec::new(), slots: vec![(0, 0); 64], colls }
+    }
+
+    fn grow(&mut self) {
+        let cap = (self.slots.len() * 2).max(64);
+        let mask = cap - 1;
+        let mut next = vec![(0u64, 0u32); cap];
+        for &(h, id) in &self.slots {
+            if id != 0 {
+                let mut pos = (h as usize) & mask;
+                while next[pos].1 != 0 {
+                    pos = (pos + 1) & mask;
+                }
+                next[pos] = (h, id);
+            }
+        }
+        self.slots = next;
+    }
+
+    #[inline]
+    fn get_or_insert_by<F>(&mut self, hash: u64, eq_key: impl Fn(&[Value]) -> bool, make_key: impl FnOnce() -> Vec<Value>, make_group: F) -> &mut G
+    where
+        F: FnOnce() -> G,
+    {
+        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut pos = (hash as usize) & mask;
+        loop {
+            let (sh, id) = self.slots[pos];
+            if id == 0 {
+                let new_id = (self.entries.len() + 1) as u32;
+                self.entries.push((Key { vals: make_key(), colls: self.colls.clone() }, make_group()));
+                self.slots[pos] = (hash, new_id);
+                return &mut self.entries[(new_id - 1) as usize].1;
+            }
+            if sh == hash && eq_key(&self.entries[(id - 1) as usize].0.vals) {
+                return &mut self.entries[(id - 1) as usize].1;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    fn into_sorted(mut self) -> Vec<(Key, G)> {
+        self.entries.sort_by(|(ka, _), (kb, _)| ka.cmp(kb));
+        self.entries
+    }
+}
+
 // ---------------------------------------------------------------- the entry point
 
 /// Every row of a SELECT, for the statements that change the database.
@@ -3429,6 +4071,7 @@ enum FlatOp {
     Typeof { dst: u16, src: u16 },
     CharLen { dst: u16, src: u16 },
     AsciiCase { dst: u16, src: u16, upper: bool },
+    Substr { dst: u16, src: u16, p1: u16, p2: u16 },
     Pos { dst: u16, src: u16 },
     Neg { dst: u16, src: u16 },
     Not { dst: u16, src: u16 },
@@ -3692,6 +4335,14 @@ impl FlatCompiler {
                 "likely" | "unlikely" => self.emit(&args[0]),
                 _ => self.fallback(e),
             },
+            CE::Func(name, args) if (args.len() == 2 || args.len() == 3) && matches!(name.as_str(), "substr" | "substring" | "mid") => {
+                let src = self.emit(&args[0]);
+                let p1 = self.emit(&args[1]);
+                let p2 = if args.len() == 3 { self.emit(&args[2]) } else { u16::MAX };
+                let dst = self.alloc_temp();
+                self.ops.push(FlatOp::Substr { dst, src, p1, p2 });
+                dst
+            }
             _ => self.fallback(e),
         }
     }
@@ -3805,6 +4456,89 @@ fn run_flat_prog(db: &Database, prog: &FlatProg, slots: &mut [Value], row_width:
                         }
                         other => {
                             tail[0] = func::call(if upper { "upper" } else { "lower" }, std::slice::from_ref(other))?;
+                        }
+                    }
+                }
+            }
+            FlatOp::Substr { dst, src, p1, p2 } => {
+                let d = dst as usize;
+                let s_idx = src as usize;
+                let i1 = p1 as usize;
+                let i2 = if p2 == u16::MAX { None } else { Some(p2 as usize) };
+                if matches!(slots[s_idx], Value::Null) || matches!(slots[i1], Value::Null) || i2.is_some_and(|k| matches!(slots[k], Value::Null)) {
+                    slots[d] = Value::Null;
+                } else if d > s_idx && d > i1 && i2.is_none_or(|k| d > k) {
+                    let (head, tail) = slots.split_at_mut(d);
+                    let mut a1 = to_int(&head[i1]).unwrap_or(0);
+                    let (mut a2, neg) = match i2 {
+                        Some(k) => {
+                            let z = to_int(&head[k]).unwrap_or(0);
+                            if z < 0 { (z.saturating_neg(), true) } else { (z, false) }
+                        }
+                        None => (i64::MAX / 4, false),
+                    };
+                    match &head[s_idx] {
+                        Value::Text(s_str) => {
+                            let bytes = s_str.as_bytes();
+                            let s = match memchr_nul(bytes) {
+                                Some(k) => &s_str[..k],
+                                None => s_str.as_str(),
+                            };
+                            let ascii = s.is_ascii();
+                            let len = if a1 < 0 || neg {
+                                if ascii { s.len() as i64 } else { s.chars().count() as i64 }
+                            } else {
+                                i64::MAX / 4
+                            };
+                            if a1 < 0 {
+                                a1 += len;
+                                if a1 < 0 {
+                                    a2 += a1;
+                                    if a2 < 0 {
+                                        a2 = 0;
+                                    }
+                                    a1 = 0;
+                                }
+                            } else if a1 > 0 {
+                                a1 -= 1;
+                            } else if a2 > 0 {
+                                a2 -= 1;
+                            }
+                            if neg {
+                                a1 -= a2;
+                                if a1 < 0 {
+                                    a2 += a1;
+                                    a1 = 0;
+                                }
+                            }
+                            let start = a1.max(0) as usize;
+                            let count = a2.max(0) as usize;
+                            let sub: &str = if ascii {
+                                let b0 = start.min(s.len());
+                                let b1 = b0.saturating_add(count).min(s.len());
+                                &s[b0..b1]
+                            } else {
+                                let mut idx = s.char_indices().map(|(i, _)| i).chain(std::iter::once(s.len()));
+                                match idx.nth(start) {
+                                    None => "",
+                                    Some(b0) => {
+                                        let b1 = if count == 0 { b0 } else { idx.nth(count - 1).unwrap_or(s.len()) };
+                                        &s[b0..b1]
+                                    }
+                                }
+                            };
+                            if let Value::Text(out) = &mut tail[0] {
+                                out.clear();
+                                out.push_str(sub);
+                            } else {
+                                tail[0] = Value::Text(sub.to_owned());
+                            }
+                        }
+                        other => {
+                            tail[0] = match i2 {
+                                Some(k) => func::call("substr", &[other.clone(), head[i1].clone(), head[k].clone()])?,
+                                None => func::call("substr", &[other.clone(), head[i1].clone()])?,
+                            };
                         }
                     }
                 }
@@ -4037,7 +4771,7 @@ fn run_flat_prog(db: &Database, prog: &FlatProg, slots: &mut [Value], row_width:
             FlatOp::Fallback { dst, ce_idx } => {
                 let v = {
                     let env = Env { row: &slots[..row_width], aggs: &[], outer: None, params };
-                    Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) }.eval(&prog.ces[ce_idx as usize], &env)?
+                    Runner::light(db).eval(&prog.ces[ce_idx as usize], &env)?
                 };
                 slots[dst as usize] = v;
             }
@@ -4142,7 +4876,7 @@ pub(crate) fn eval_checks(db: &Database, plan: &SelPlan, params: &[Value]) -> Re
             let runner = if sub {
                 Runner::new(db)
             } else {
-                Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) }
+                Runner::light(db)
             };
             let env = Env { row: &[], aggs: &[], outer: None, params };
             for (k, e) in c.result.iter().enumerate() {
@@ -4178,10 +4912,10 @@ enum FastRowidPred {
     ModEq { div: i64, rem: i64, eq: bool },
 }
 
-/// Evaluates an UPDATE's WHERE and SET expressions directly on a table's B-tree rows in one pass
-/// (no intermediate `RowList`), reusing a single flat register file across all rows.
-pub(crate) struct DirectEval<'d> {
-    runner: Runner<'d>,
+/// Evaluates an UPDATE or DELETE's WHERE (and, for UPDATE, SET expressions) directly on a table's
+/// B-tree rows in one pass (no intermediate `RowList`), reusing a single flat register file across
+/// all rows and across repeated executions of the same statement.
+pub(crate) struct DirectEval {
     plan: Rc<SelPlan>,
     slots: Vec<Value>,
     row_width: usize,
@@ -4197,8 +4931,8 @@ pub(crate) struct DirectEval<'d> {
     enc: crate::file::header::TextEncoding,
 }
 
-impl<'d> DirectEval<'d> {
-    pub(crate) fn try_new(db: &'d Database, plan: Rc<SelPlan>, extra_read: &[bool], params: &[Value]) -> Option<(DirectKind, DirectEval<'d>)> {
+impl DirectEval {
+    pub(crate) fn try_new(db: &Database, plan: Rc<SelPlan>, extra_read: &[bool], params: &[Value]) -> Option<(DirectKind, DirectEval)> {
         if plan.cores.len() != 1 || !plan.sort.is_empty() || plan.limit.is_some() || plan.offset.is_some() {
             return None;
         }
@@ -4272,30 +5006,57 @@ impl<'d> DirectEval<'d> {
             FastRowidPred::None
         };
         let enc = db.cached_header().text_encoding;
-        let runner = Runner { db, run: 0, counting: Cell::new(false), counted: Cell::new(0) };
-        Some((kind, DirectEval { runner, plan, slots, row_width, nparams, filter_prog, set_prog, rowid_pred, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
+        Some((kind, DirectEval { plan, slots, row_width, nparams, filter_prog, set_prog, rowid_pred, filter_cols, any_filter_col, has_filters, rest_cols, filter_mask, enc }))
     }
 
-    pub(crate) fn pre_ok(&self, params: &[Value]) -> Result<bool> {
-        let _ = self.nparams;
+    #[inline]
+    pub(crate) fn bind_params(&mut self, params: &[Value]) {
+        for k in 0..self.nparams {
+            match params.get(k) {
+                Some(v) => copy_slot_val(&mut self.slots[self.row_width + k], v),
+                None => self.slots[self.row_width + k] = Value::Null,
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn cols(&self, ncols: usize) -> &[Value] {
+        &self.slots[1..1 + ncols]
+    }
+
+    pub(crate) fn pre_ok(&self, db: &Database, params: &[Value]) -> Result<bool> {
         let c = &self.plan.cores[0].1;
         if c.pre.is_empty() {
             return Ok(true);
         }
+        let runner = Runner::light(db);
         let env = Env { row: &self.slots[..self.row_width], aggs: &[], outer: None, params };
         for p in &c.pre {
-            if truth(&self.runner.eval(p, &env)?) != Some(true) {
+            if truth(&runner.eval(p, &env)?) != Some(true) {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    pub(crate) fn exact_rowid(&self, params: &[Value]) -> Result<Option<i64>> {
+    #[inline]
+    pub(crate) fn exact_rowid(&self, db: &Database, params: &[Value]) -> Result<Option<i64>> {
         let lv = &self.plan.cores[0].1.levels[0];
         let Access::Rowid { eq: Some(k), .. } = &lv.access else { return Ok(None) };
+        match k {
+            CE::Lit(Value::Integer(i)) => return Ok(Some(*i)),
+            CE::Param(n) => {
+                return Ok(match params.get(*n) {
+                    Some(Value::Integer(i)) => Some(*i),
+                    Some(other) => rowid_key(other.clone()),
+                    None => None,
+                });
+            }
+            _ => {}
+        }
+        let runner = Runner::light(db);
         let env = Env { row: &self.slots[..self.row_width], aggs: &[], outer: None, params };
-        Ok(rowid_key(self.runner.eval(k, &env)?))
+        Ok(rowid_key(runner.eval(k, &env)?))
     }
 
     /// True when WHERE reads only the rowid (or rowid alias), so non-matching rows can be rejected
@@ -4305,7 +5066,7 @@ impl<'d> DirectEval<'d> {
     }
 
     #[inline(always)]
-    pub(crate) fn passes_rowid(&mut self, rowid: i64, rowid_alias: Option<usize>, params: &[Value]) -> Result<bool> {
+    pub(crate) fn passes_rowid(&mut self, db: &Database, rowid: i64, rowid_alias: Option<usize>, params: &[Value]) -> Result<bool> {
         if let FastRowidPred::ModEq { div, rem, eq } = self.rowid_pred {
             return Ok((rowid.wrapping_rem(div) == rem) == eq);
         }
@@ -4313,7 +5074,7 @@ impl<'d> DirectEval<'d> {
         if let Some(a) = rowid_alias {
             self.slots[1 + a] = Value::Integer(rowid);
         }
-        run_flat_prog(self.runner.db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+        run_flat_prog(db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
         for &out in &self.filter_prog.outs {
             if truth(&self.slots[out as usize]) != Some(true) {
                 return Ok(false);
@@ -4326,7 +5087,7 @@ impl<'d> DirectEval<'d> {
     /// decodes needed columns into `self.slots[1..]`, and evaluates SET expressions in place in
     /// `self.slots` (zero heap allocations for text concatenations and scalar ops).
     #[inline]
-    pub(crate) fn eval_row(&mut self, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
+    pub(crate) fn eval_row(&mut self, db: &Database, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
         let ncols = t.columns.len();
         self.slots[0] = Value::Integer(rowid);
         if let Some(a) = t.rowid_alias {
@@ -4349,7 +5110,7 @@ impl<'d> DirectEval<'d> {
                     }
                 }
             }
-            run_flat_prog(self.runner.db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+            run_flat_prog(db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
             for &out in &self.filter_prog.outs {
                 if truth(&self.slots[out as usize]) != Some(true) {
                     return Ok(false);
@@ -4383,7 +5144,80 @@ impl<'d> DirectEval<'d> {
                 }
             }
         }
-        run_flat_prog(self.runner.db, &self.set_prog, &mut self.slots, self.row_width, params)?;
+        run_flat_prog(db, &self.set_prog, &mut self.slots, self.row_width, params)?;
+        Ok(true)
+    }
+
+    /// Evaluates WHERE (when not already checked by `passes_rowid`) and decodes only indexed
+    /// columns (`rest_cols`) for `DELETE`, skipping `parse_fields` completely when no payload
+    /// column is needed.
+    #[inline]
+    pub(crate) fn eval_delete_row(&mut self, db: &Database, t: &Table, rowid: i64, payload: &[u8], rowid_checked: bool, fields: &mut Vec<(u64, usize, usize)>, params: &[Value]) -> Result<bool> {
+        let need_filter = !rowid_checked && self.has_filters;
+        if !need_filter && self.rest_cols.is_empty() {
+            return Ok(true);
+        }
+        let ncols = t.columns.len();
+        self.slots[0] = Value::Integer(rowid);
+        if let Some(a) = t.rowid_alias {
+            self.slots[1 + a] = Value::Integer(rowid);
+        }
+        let enc = self.enc;
+        let need_parse = (need_filter && self.any_filter_col) || !self.rest_cols.is_empty();
+        let short = if need_parse {
+            record::parse_fields(payload, fields)?;
+            fields.len() < ncols
+        } else {
+            false
+        };
+        if need_filter {
+            for &(idx, is_real) in &self.filter_cols {
+                if idx < fields.len() {
+                    let (st, s, e) = fields[idx];
+                    put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                } else {
+                    self.slots[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                }
+                if is_real {
+                    if let Value::Integer(x) = self.slots[1 + idx] {
+                        self.slots[1 + idx] = Value::Real(x as f64);
+                    }
+                }
+            }
+            run_flat_prog(db, &self.filter_prog, &mut self.slots, self.row_width, params)?;
+            for &out in &self.filter_prog.outs {
+                if truth(&self.slots[out as usize]) != Some(true) {
+                    return Ok(false);
+                }
+            }
+        }
+        if !self.rest_cols.is_empty() {
+            if !short {
+                for &(idx, is_real) in &self.rest_cols {
+                    let (st, s, e) = fields[idx];
+                    put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                    if is_real {
+                        if let Value::Integer(x) = self.slots[1 + idx] {
+                            self.slots[1 + idx] = Value::Real(x as f64);
+                        }
+                    }
+                }
+            } else {
+                for &(idx, is_real) in &self.rest_cols {
+                    if idx < fields.len() {
+                        let (st, s, e) = fields[idx];
+                        put_raw(&mut self.slots[1 + idx], record::raw_value(st, &payload[s..e]), enc);
+                    } else {
+                        self.slots[1 + idx] = t.columns[idx].default.clone().unwrap_or(Value::Null);
+                    }
+                    if is_real {
+                        if let Value::Integer(x) = self.slots[1 + idx] {
+                            self.slots[1 + idx] = Value::Real(x as f64);
+                        }
+                    }
+                }
+            }
+        }
         Ok(true)
     }
 

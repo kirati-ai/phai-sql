@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 use crate::file::btree::Scan;
 use crate::file::header::TextEncoding;
 use crate::file::record;
-use crate::file::write::{alloc, IxHint, Tree};
+use crate::file::write::{alloc, AppendHint, IxHint, Tree};
 use crate::schema::{self, Affinity, Table};
 use crate::value::Value;
 
@@ -44,7 +44,17 @@ pub(super) fn parsed(db: &Database, sql: &str) -> Result<std::rc::Rc<Vec<Stmt>>>
 }
 
 pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usize> {
+    if !db.restricted() && !db.audit_active() && !db.fk_on.get() && db.in_trigger.get() == 0 {
+        if let Some(res) = try_run_cached_dml(db, sql, params) {
+            return res;
+        }
+    }
     let stmts = parsed(db, sql)?;
+    if stmts.len() == 1 && !db.restricted() && !db.audit_active() && !db.fk_on.get() && db.in_trigger.get() == 0 {
+        if let Some(res) = try_compile_and_run_dml(db, sql, &stmts[0], params) {
+            return res;
+        }
+    }
     let mut changed = 0;
     for st in stmts.iter() {
         changed = run_one(db, st, params, sql)?;
@@ -69,7 +79,7 @@ fn guard(db: &Database, st: &Stmt) -> Result<()> {
     if db.restricted() && !matches!(st, Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) | Stmt::Pragma { .. } | Stmt::Begin | Stmt::Commit | Stmt::Rollback | Stmt::Savepoint(_) | Stmt::Release(_) | Stmt::RollbackTo(_)) {
         return Err(sql_err("this connection only reads: the statement is refused"));
     }
-    if db.audit_user().is_some() && target(st).is_some_and(|t| t.eq_ignore_ascii_case(AUDIT_TABLE)) {
+    if db.audit_active() && target(st).is_some_and(|t| t.eq_ignore_ascii_case(AUDIT_TABLE)) {
         return Err(sql_err(format!("{AUDIT_TABLE} is written only by phai-sql itself, one line per change")));
     }
     if !db.safe_mode() {
@@ -216,7 +226,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
             // foreign keys are on (they are checked when the statement ends).
             // Outside BEGIN ... COMMIT the statement is the transaction, and a failure rolls all of
             // it back: no record is needed (and a big statement doesn't copy pages for one).
-            let undoable = db.fk_on.get() || db.audit_user().is_some() || !w.single_row_insert(change, params);
+            let undoable = db.fk_on.get() || db.audit_active() || !w.single_row_insert(change, params);
             if undoable && db.in_explicit() {
                 db.begin_statement();
             }
@@ -883,7 +893,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::with_capacity(128)) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -1293,25 +1303,99 @@ impl<'d> W<'d> {
         ix.root = self.alloc_root()?;
         self.tree(ix.root, true).init_root(ix.root)?;
         self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
-        // Fill it from the table's rows.
-        let rows: Vec<(i64, Vec<Value>)> = {
-            let mut v = Vec::new();
-            for e in Scan::new(self.pager(), self.usable, t.root, false) {
-                let e = e?;
-                v.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
-            }
-            v
-        };
-        for (rowid, vals) in rows {
-            if unique {
-                let Some(key) = self.ix_key(&ix, &vals, rowid)? else {
-                    continue;
-                };
-                if !self.conflicts(&ix, &key, None)?.is_empty() {
-                    return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(&t, &ix))));
+        // Fill it from the table's rows in sorted index order so B-tree insertions stay sequential
+        // on the rightmost index leaf (`IxHint`).
+        if ix.computed.is_none() && t.columns.iter().all(|c| c.generated.is_none()) {
+            let mut wanted = vec![false; t.storage.len()];
+            for &ci in &ix.cols {
+                if let Some(pos) = t.storage.iter().position(|&sc| sc == ci) {
+                    wanted[pos] = true;
                 }
             }
-            self.add_entry(&ix, &vals, rowid)?;
+            let real_cols: Vec<usize> = ix.cols.iter().copied().filter(|&ci| t.columns[ci].affinity == Affinity::Real).collect();
+            let mut vals: Vec<Value> = vec![Value::Null; t.columns.len()];
+            let mut scratch_ix: Vec<u8> = Vec::with_capacity(128);
+            let mut ix_bytes: Vec<u8> = Vec::new();
+            let mut spans: Vec<(u32, u32, u32, bool)> = Vec::new();
+            let mut scan = Scan::new(self.pager(), self.usable, t.root, false);
+            while let Some((rowid, payload)) = scan.next_row()? {
+                for &ci in &ix.cols {
+                    vals[ci] = Value::Null;
+                }
+                let n = record::each_raw(payload, |k, v| {
+                    if wanted.get(k).copied().unwrap_or(false) {
+                        let col = t.storage[k];
+                        match v {
+                            record::Raw::Null => vals[col] = Value::Null,
+                            record::Raw::Int(i) => vals[col] = Value::Integer(i),
+                            record::Raw::Real(r) => vals[col] = Value::Real(r),
+                            record::Raw::Text(b) => vals[col] = Value::Text(record::text(b, self.enc)),
+                            record::Raw::Blob(b) => vals[col] = Value::Blob(b.to_vec()),
+                        }
+                    }
+                    true
+                })?;
+                for (pos, &col) in t.storage.iter().enumerate().skip(n) {
+                    if wanted[pos] {
+                        let cdef = &t.columns[col];
+                        if cdef.default_unreadable {
+                            return Err(Error::Unsupported(format!("column {} of {} has a DEFAULT this stage can't compute", cdef.name, t.name)));
+                        }
+                        vals[col] = cdef.default.clone().unwrap_or(Value::Null);
+                    }
+                }
+                if let Some(a) = t.rowid_alias {
+                    vals[a] = Value::Integer(rowid);
+                }
+                for &ci in &real_cols {
+                    if let Value::Integer(i) = vals[ci] {
+                        vals[ci] = Value::Real(i as f64);
+                    }
+                }
+                let has_null = unique && ix.cols.iter().any(|&ci| matches!(vals[ci], Value::Null));
+                let r_val = Value::Integer(rowid);
+                let k = ix.cols.len();
+                let ea = record::encode_cell_buf(k + 1, |m| if m < k { &vals[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                let cs = ix_bytes.len() as u32;
+                ix_bytes.extend_from_slice(&scratch_ix);
+                spans.push((cs, cs + ea as u32, ix_bytes.len() as u32, has_null));
+            }
+            drop(scan);
+            spans.sort_unstable_by(|&(_, es1, ce1, _), &(_, es2, ce2, _)| {
+                cmp_entries(&ix_bytes[es1 as usize..ce1 as usize], &ix_bytes[es2 as usize..ce2 as usize], &ix.colls, &ix.descs, self.enc).unwrap_or(Ordering::Equal)
+            });
+            if unique {
+                let k = ix.cols.len();
+                for w in spans.windows(2) {
+                    if !w[0].3 && !w[1].3 && cmp_prefix(&ix_bytes[w[0].1 as usize..w[0].2 as usize], &ix_bytes[w[1].1 as usize..w[1].2 as usize], k, &ix.colls, &ix.descs, self.enc)? == Ordering::Equal {
+                        return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(&t, &ix))));
+                    }
+                }
+            }
+            let hint = std::cell::Cell::new(IxHint::default());
+            for &(cs, es, ce, _) in &spans {
+                self.insert_ix_cell_hinted(&ix, &ix_bytes[cs as usize..ce as usize], (es - cs) as usize, &hint)?;
+            }
+        } else {
+            let rows: Vec<(i64, Vec<Value>)> = {
+                let mut v = Vec::new();
+                for e in Scan::new(self.pager(), self.usable, t.root, false) {
+                    let e = e?;
+                    v.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
+                }
+                v
+            };
+            for (rowid, vals) in rows {
+                if unique {
+                    let Some(key) = self.ix_key(&ix, &vals, rowid)? else {
+                        continue;
+                    };
+                    if !self.conflicts(&ix, &key, None)?.is_empty() {
+                        return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(&t, &ix))));
+                    }
+                }
+                self.add_entry(&ix, &vals, rowid)?;
+            }
         }
         self.schema_changed()?;
         Ok(0)
@@ -1684,7 +1768,6 @@ impl<'d> W<'d> {
     fn insert_ix_cell(&self, ix: &Ix, cell: &[u8], at: usize) -> Result<()> {
         let e = &cell[at..];
         let enc = self.enc;
-        let ep = e.as_ptr();
         if ix.cols.len() + 1 <= 8 && ix.computed.is_none() {
             let mut pbuf = [record::Raw::Null; 8];
             let mut pn = 0;
@@ -1693,12 +1776,10 @@ impl<'d> W<'d> {
                 pn += 1;
             }
             let probe = &pbuf[..pn];
-            let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-            return self.tree(ix.root, true).insert_entry_encoded(Some(cell), e, &cmp);
+            return self.tree(ix.root, true).insert_entry_by(Some(cell), e, |a: &[u8]| cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc));
         }
         let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
-        let cmp = |a: &[u8], b: &[u8]| if b.as_ptr() == ep { cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc) } else { cmp_entries(a, b, &ix.colls, &ix.descs, enc) };
-        self.tree(ix.root, true).insert_entry_encoded(Some(cell), e, &cmp)
+        self.tree(ix.root, true).insert_entry_by(Some(cell), e, |a: &[u8]| cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc))
     }
 
     fn delete_ix_entry(&self, ix: &Ix, e: &[u8]) -> Result<()> {
@@ -1728,6 +1809,16 @@ impl<'d> W<'d> {
             let k = ix.cols.len();
             let mut cell = self.ix_buf.borrow_mut();
             let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
+            if self.enc == TextEncoding::Utf8 && k < 8 {
+                let mut pbuf = [record::Raw::Null; 8];
+                for i in 0..k {
+                    pbuf[i] = val_to_raw_utf8(&vals[ix.cols[i]], ix.reals.get(i).copied().unwrap_or(false));
+                }
+                pbuf[k] = record::Raw::Int(rowid);
+                let probe = &pbuf[..k + 1];
+                let enc = self.enc;
+                return self.tree(ix.root, true).insert_entry_by(Some(&cell), &cell[at..], |a: &[u8]| cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc));
+            }
             return self.insert_ix_cell(ix, &cell, at);
         }
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
@@ -2190,6 +2281,32 @@ impl<'d> W<'d> {
     /// CHECK and index maintenance run only for columns actually set.
     #[allow(clippy::too_many_arguments)]
     fn update_fast(&self, info: &Info, plan: &FastPlan, conflict: Conflict, targets: &[usize], exprs: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<usize> {
+        let t = &info.t;
+        let check_plan = if plan.checks.is_empty() {
+            None
+        } else {
+            let q = format!("SELECT {}", plan.checks.iter().map(|(e, _)| format!("({e})")).collect::<Vec<_>>().join(", "));
+            let stmts = parsed(self.db, &q)?;
+            let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("a CHECK constraint")) };
+            Some(super::exec::compile_select(self.db, sel)?)
+        };
+        let sel = self.pick_select(t, exprs, None, filter, false);
+        let sel_plan = super::exec::compile_select(self.db, &sel)?;
+        self.update_fast_compiled(info, plan, conflict, targets, &sel_plan, check_plan.as_deref(), None, params)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_fast_compiled(
+        &self,
+        info: &Info,
+        plan: &FastPlan,
+        conflict: Conflict,
+        targets: &[usize],
+        sel_plan: &Rc<super::exec::SelPlan>,
+        check_plan: Option<&super::exec::SelPlan>,
+        cached_direct: Option<&RefCell<Option<(super::exec::DirectKind, super::exec::DirectEval)>>>,
+        params: &[Value],
+    ) -> Result<usize> {
         #[derive(Clone, Copy)]
         enum StrictKind {
             Any,
@@ -2214,14 +2331,6 @@ impl<'d> W<'d> {
 
         let t = &info.t;
         let ncols = t.columns.len();
-        let check_plan = if plan.checks.is_empty() {
-            None
-        } else {
-            let q = format!("SELECT {}", plan.checks.iter().map(|(e, _)| format!("({e})")).collect::<Vec<_>>().join(", "));
-            let stmts = parsed(self.db, &q)?;
-            let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("a CHECK constraint")) };
-            Some(super::exec::compile_select(self.db, sel)?)
-        };
         let tree = self.tree(t.root, false);
         let real_cols: Vec<bool> = t.columns.iter().map(|c| c.affinity == Affinity::Real).collect();
         let mut in_order = targets.to_vec();
@@ -2276,7 +2385,7 @@ impl<'d> W<'d> {
                     }
                 }
             }
-            if let Some(cp) = &check_plan {
+            if let Some(cp) = check_plan {
                 if let Some(j) = super::exec::eval_checks(self.db, cp, vals)? {
                     if conflict == Conflict::Ignore {
                         return Ok(false);
@@ -2331,8 +2440,6 @@ impl<'d> W<'d> {
             })
             .collect();
 
-        let sel = self.pick_select(t, exprs, None, filter, false);
-        let sel_plan = super::exec::compile_select(self.db, &sel)?;
         let mut buf: Vec<u8> = Vec::new();
         let mut fields: Vec<(u64, usize, usize)> = Vec::new();
         let mut cellbuf: Vec<u8> = Vec::new();
@@ -2340,99 +2447,109 @@ impl<'d> W<'d> {
         // One-pass direct update on the table B-tree when safe (not OR FAIL, no subqueries, and
         // scanning the table by rowid or looking up a single rowid).
         if conflict != Conflict::Fail {
-            if let Some((dkind, mut direct)) = super::exec::DirectEval::try_new(self.db, sel_plan.clone(), &plan.read, params) {
-                if !direct.pre_ok(params)? {
-                    return Ok(0);
-                }
-                let mut old_targets: Vec<Value> = vec![Value::Null; targets.len()];
-                let mut saved_new: Vec<Value> = vec![Value::Null; targets.len()];
-                match dkind {
-                    super::exec::DirectKind::ExactRowid => {
-                        let Some(rowid) = direct.exact_rowid(params)? else { return Ok(0) };
-                        let (path, leaf_pg, idx, hit) = tree.locate_rowid(rowid)?;
-                        if !hit {
-                            return Ok(0);
-                        }
-                        let rowid_only = direct.filter_rowid_only();
-                        if rowid_only && !direct.passes_rowid(rowid, t.rowid_alias, params)? {
-                            return Ok(0);
-                        }
-                        let page = tree.pager.page(leaf_pg)?;
-                        let (hdr, _, hsize) = Tree::table_leaf_head(&page, leaf_pg)?;
-                        let (cell_off, cell_len, _, pay_start, pay_len, ovfl) = tree.table_leaf_cell(&page, hdr, hsize, idx)?;
-                        let payload: &[u8] = if ovfl == 0 {
-                            &page[pay_start..pay_start + pay_len]
-                        } else {
-                            buf.clear();
-                            buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
-                            &buf
-                        };
-                        if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, params)? {
-                            return Ok(0);
-                        }
-                        let short = fields.len() < ncols;
-                        let cols = direct.apply_sets(ncols, targets, t, &mut old_targets);
-                        if !check_constraints(cols)? || !check_uniques(cols, rowid)? {
-                            return Ok(0);
-                        }
-                        let same = (0..targets.len()).all(|j| cols[targets[j]] == old_targets[j]);
-                        let (made_unchanged, at) = if short {
-                            for (k, c) in t.columns.iter().enumerate() {
-                                if !targets.contains(&k) && Some(k) != t.rowid_alias {
-                                    cols[k] = apply_affinity(std::mem::replace(&mut cols[k], Value::Null), c.affinity);
-                                }
-                            }
-                            let (c, a) = self.record_cell(t, cols, rowid);
-                            cellbuf = c;
-                            (false, a)
-                        } else {
-                            match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
-                                record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name))),
-                                record::Spliced::Unchanged => (true, 0),
-                                record::Spliced::Made(a) => (false, a),
-                            }
-                        };
-                        drop(page);
-                        if !made_unchanged || (!plan.changed.is_empty() && !same) {
-                            if !plan.changed.is_empty() && !same {
-                                for (j, &ci) in targets.iter().enumerate() {
-                                    copy_val(&mut saved_new[j], &cols[ci]);
-                                }
-                                for (j, &ci) in targets.iter().enumerate().rev() {
-                                    copy_val(&mut cols[ci], &old_targets[j]);
-                                }
-                                for &x in &plan.changed {
-                                    self.remove_entry(&info.ixs[x], cols, rowid)?;
-                                }
-                                for (j, &ci) in targets.iter().enumerate() {
-                                    copy_val(&mut cols[ci], &saved_new[j]);
-                                }
-                            }
-                            if !made_unchanged {
-                                let over;
-                                let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
-                                    &cellbuf
-                                } else {
-                                    over = tree.make_cell(Some(rowid), &cellbuf[at..])?;
-                                    &over
-                                };
-                                if !tree.replace_cell_in_place(leaf_pg, idx, final_cell)? {
-                                    tree.split_replace_row(&path, leaf_pg, idx, final_cell.to_vec())?;
-                                }
-                            }
-                            if !plan.changed.is_empty() && !same {
-                                for &x in &plan.changed {
-                                    self.add_entry(&info.ixs[x], cols, rowid)?;
-                                }
-                            }
-                        }
-                        if self.depth.get() == 0 {
-                            let (seen, ch) = self.db.update_rows.get();
-                            self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
-                        }
-                        return Ok(1);
+            let mut taken_direct = cached_direct.and_then(|c| c.borrow_mut().take());
+            if let Some((_, ref mut d)) = taken_direct {
+                d.bind_params(params);
+            } else {
+                taken_direct = super::exec::DirectEval::try_new(self.db, sel_plan.clone(), &plan.read, params);
+            }
+            if let Some((dkind, mut direct)) = taken_direct {
+                let res = (|| -> Result<usize> {
+                    if !direct.pre_ok(self.db, params)? {
+                        return Ok(0);
                     }
-                    super::exec::DirectKind::Scan => {
+                    match dkind {
+                        super::exec::DirectKind::ExactRowid => {
+                            let Some(rowid) = direct.exact_rowid(self.db, params)? else { return Ok(0) };
+                            let (path, leaf_pg, idx, hit) = tree.locate_rowid(rowid)?;
+                            if !hit {
+                                return Ok(0);
+                            }
+                            let rowid_only = direct.filter_rowid_only();
+                            if rowid_only && !direct.passes_rowid(self.db, rowid, t.rowid_alias, params)? {
+                                return Ok(0);
+                            }
+                            let page = tree.pager.page(leaf_pg)?;
+                            let (hdr, _, hsize) = Tree::table_leaf_head(&page, leaf_pg)?;
+                            let (cell_off, cell_len, _, pay_start, pay_len, ovfl) = tree.table_leaf_cell(&page, hdr, hsize, idx)?;
+                            let payload: &[u8] = if ovfl == 0 {
+                                &page[pay_start..pay_start + pay_len]
+                            } else {
+                                buf.clear();
+                                buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
+                                &buf
+                            };
+                            if !direct.eval_row(self.db, t, rowid, payload, rowid_only, &mut fields, params)? {
+                                return Ok(0);
+                            }
+                            let mut old_targets: Vec<Value> = vec![Value::Null; targets.len()];
+                            let short = fields.len() < ncols;
+                            let cols = direct.apply_sets(ncols, targets, t, &mut old_targets);
+                            if !check_constraints(cols)? || !check_uniques(cols, rowid)? {
+                                return Ok(0);
+                            }
+                            let same = (0..targets.len()).all(|j| cols[targets[j]] == old_targets[j]);
+                            let (made_unchanged, at) = if short {
+                                for (k, c) in t.columns.iter().enumerate() {
+                                    if !targets.contains(&k) && Some(k) != t.rowid_alias {
+                                        cols[k] = apply_affinity(std::mem::replace(&mut cols[k], Value::Null), c.affinity);
+                                    }
+                                }
+                                let (c, a) = self.record_cell(t, cols, rowid);
+                                cellbuf = c;
+                                (false, a)
+                            } else {
+                                match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
+                                    record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name))),
+                                    record::Spliced::Unchanged => (true, 0),
+                                    record::Spliced::Made(a) => (false, a),
+                                }
+                            };
+                            drop(page);
+                            if !made_unchanged || (!plan.changed.is_empty() && !same) {
+                                let mut saved_new: Vec<Value> = Vec::new();
+                                if !plan.changed.is_empty() && !same {
+                                    saved_new.resize(targets.len(), Value::Null);
+                                    for (j, &ci) in targets.iter().enumerate() {
+                                        copy_val(&mut saved_new[j], &cols[ci]);
+                                    }
+                                    for (j, &ci) in targets.iter().enumerate().rev() {
+                                        copy_val(&mut cols[ci], &old_targets[j]);
+                                    }
+                                    for &x in &plan.changed {
+                                        self.remove_entry(&info.ixs[x], cols, rowid)?;
+                                    }
+                                    for (j, &ci) in targets.iter().enumerate() {
+                                        copy_val(&mut cols[ci], &saved_new[j]);
+                                    }
+                                }
+                                if !made_unchanged {
+                                    let over;
+                                    let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
+                                        &cellbuf
+                                    } else {
+                                        over = tree.make_cell(Some(rowid), &cellbuf[at..])?;
+                                        &over
+                                    };
+                                    if !tree.replace_cell_in_place(leaf_pg, idx, final_cell)? {
+                                        tree.split_replace_row(&path, leaf_pg, idx, final_cell.to_vec())?;
+                                    }
+                                }
+                                if !plan.changed.is_empty() && !same {
+                                    for &x in &plan.changed {
+                                        self.add_entry(&info.ixs[x], cols, rowid)?;
+                                    }
+                                }
+                            }
+                            if self.depth.get() == 0 {
+                                let (seen, ch) = self.db.update_rows.get();
+                                self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
+                            }
+                            Ok(1)
+                        }
+                        super::exec::DirectKind::Scan => {
+                            let mut old_targets: Vec<Value> = vec![Value::Null; targets.len()];
+                            let mut saved_new: Vec<Value> = vec![Value::Null; targets.len()];
                         crate::counters::add(&crate::counters::FULL_SCANS, 1);
                         crate::counters::add(&crate::counters::FIRST_SCANS, 1);
                         let rowid_only = direct.filter_rowid_only();
@@ -2502,7 +2619,7 @@ impl<'d> W<'d> {
                                 let page: &[u8] = page_opt.as_ref().expect("open");
                                 let (cell_off, cell_len, rowid, pay_start, pay_len, ovfl) = tree.table_leaf_cell(page, hdr, hsize, i)?;
                                 last_rowid = rowid;
-                                if rowid_only && !direct.passes_rowid(rowid, t.rowid_alias, params)? {
+                                if rowid_only && !direct.passes_rowid(self.db, rowid, t.rowid_alias, params)? {
                                     if rebuilding {
                                         let s = leaf_arena.len() as u32;
                                         leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
@@ -2519,7 +2636,7 @@ impl<'d> W<'d> {
                                     buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
                                     &buf
                                 };
-                                if !direct.eval_row(t, rowid, payload, rowid_only, &mut fields, params)? {
+                                if !direct.eval_row(self.db, t, rowid, payload, rowid_only, &mut fields, params)? {
                                     if rebuilding {
                                         let s = leaf_arena.len() as u32;
                                         leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
@@ -2761,7 +2878,7 @@ impl<'d> W<'d> {
                                 }
                                 leaf_arena.clear();
                                 leaf_spans.clear();
-                                if ix_bytes.len() >= 4 * 1024 * 1024 {
+                                if ix_bytes.len() >= 1_572_864 {
                                     flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
                                 }
                                 if overflowed {
@@ -2776,7 +2893,7 @@ impl<'d> W<'d> {
                                 }
                             } else {
                                 flush_patches(leaf_pg, &mut patches, &mut patch_bytes)?;
-                                if ix_bytes.len() >= 4 * 1024 * 1024 {
+                                if ix_bytes.len() >= 1_572_864 {
                                     flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
                                 }
                             }
@@ -2790,16 +2907,21 @@ impl<'d> W<'d> {
                         }
                         flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
                         crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
-                        return Ok(n);
+                        Ok(n)
                     }
                 }
+                })();
+                if let Some(c) = cached_direct {
+                    *c.borrow_mut() = Some((dkind, direct));
+                }
+                return res;
             }
         }
 
         // Two-pass fallback (index seeks, rowid ranges/lists, subqueries, or OR FAIL).
         let mut picked = {
             let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
-            super::exec::run_plan_ref(self.db, &sel_plan, params, &mut |r| rows.push_slice(r).map(|()| true))?;
+            super::exec::run_plan_ref(self.db, sel_plan, params, &mut |r| rows.push_slice(r).map(|()| true))?;
             rows.into_rows()?
         };
         let mut old: Vec<Value> = Vec::with_capacity(ncols);
@@ -2926,6 +3048,11 @@ impl<'d> W<'d> {
             }
             return Ok(n);
         }
+        if let Some(del_read) = self.fast_delete_read(&info, trig, fks) {
+            let sel = self.pick_select(t, Vec::new(), None, filter, false);
+            let sel_plan = super::exec::compile_select(self.db, &sel)?;
+            return self.delete_fast_compiled(&info, &del_read, &sel_plan, None, params);
+        }
         let mut n = 0;
         // Deleting a row deletes no other: the values read by the WHERE scan still hold.
         let whole = !trig && t.columns.iter().all(|c| c.generated.is_none());
@@ -2959,6 +3086,258 @@ impl<'d> W<'d> {
                 }
                 let done = if whole { self.delete_with(t, ixs, *rowid, &r[1..])? } else { self.delete_full(t, ixs, *rowid)? };
                 if done {
+                    n += 1;
+                }
+            }
+        }
+        Ok(n)
+    }
+
+    fn fast_delete_read(&self, info: &Info, trig: bool, fks: bool) -> Option<Vec<bool>> {
+        let t = &info.t;
+        if t.without_rowid || trig || fks || self.ret.borrow().is_some() {
+            return None;
+        }
+        if t.columns.iter().any(|c| c.generated.is_some() || c.default_unreadable) || info.ixs.iter().any(|ix| ix.computed.is_some() || !ix.tail.is_empty()) {
+            return None;
+        }
+        if t.storage.len() != t.columns.len() || t.storage.iter().enumerate().any(|(i, &c)| i != c) {
+            return None;
+        }
+        let mut read = vec![false; t.columns.len()];
+        for ix in &info.ixs {
+            for &c in &ix.cols {
+                read[c] = true;
+            }
+        }
+        Some(read)
+    }
+
+    /// One-pass leaf `DELETE` when scanning in rowid order or hitting a single rowid: compacts
+    /// surviving cells directly on each leaf (or rebalances emptied non-root leaves), frees any
+    /// overflow chains, and flushes sorted index deletes in bounded 1.5 MB batches via `IxHint`
+    /// (zero `RowList` allocation!). Falls back to compact rowid-only `RowList` on index seeks.
+    fn delete_fast_compiled(
+        &self,
+        info: &Info,
+        del_read: &[bool],
+        sel_plan: &Rc<super::exec::SelPlan>,
+        cached_direct: Option<&RefCell<Option<(super::exec::DirectKind, super::exec::DirectEval)>>>,
+        params: &[Value],
+    ) -> Result<usize> {
+        let t = &info.t;
+        let ncols = t.columns.len();
+        let tree = self.tree(t.root, false);
+
+        let mut taken_direct = cached_direct.and_then(|c| c.borrow_mut().take());
+        if let Some((_, ref mut d)) = taken_direct {
+            d.bind_params(params);
+        } else {
+            taken_direct = super::exec::DirectEval::try_new(self.db, sel_plan.clone(), del_read, params);
+        }
+        if let Some((dkind, mut direct)) = taken_direct {
+            let res = (|| -> Result<usize> {
+                if !direct.pre_ok(self.db, params)? {
+                    return Ok(0);
+                }
+                let mut buf: Vec<u8> = Vec::new();
+                let mut fields: Vec<(u64, usize, usize)> = Vec::new();
+                match dkind {
+                    super::exec::DirectKind::ExactRowid => {
+                        let Some(rowid) = direct.exact_rowid(self.db, params)? else { return Ok(0) };
+                        let (path, leaf_pg, idx, hit) = tree.locate_rowid(rowid)?;
+                        if !hit {
+                            return Ok(0);
+                        }
+                        let rowid_only = direct.filter_rowid_only();
+                        if rowid_only && !direct.passes_rowid(self.db, rowid, t.rowid_alias, params)? {
+                            return Ok(0);
+                        }
+                        if !rowid_only || !info.ixs.is_empty() {
+                            let page = tree.pager.page(leaf_pg)?;
+                            let (hdr, _, hsize) = Tree::table_leaf_head(&page, leaf_pg)?;
+                            let (cell_off, cell_len, _, pay_start, pay_len, ovfl) = tree.table_leaf_cell(&page, hdr, hsize, idx)?;
+                            let payload: &[u8] = if ovfl == 0 {
+                                &page[pay_start..pay_start + pay_len]
+                            } else {
+                                buf.clear();
+                                buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
+                                &buf
+                            };
+                            if !direct.eval_delete_row(self.db, t, rowid, payload, rowid_only, &mut fields, params)? {
+                                return Ok(0);
+                            }
+                        }
+                        let cols = direct.cols(ncols);
+                        for ix in &info.ixs {
+                            self.remove_entry(ix, cols, rowid)?;
+                        }
+                        tree.remove_table_leaf_cell(path, leaf_pg, idx)?;
+                        Ok(1)
+                    }
+                    super::exec::DirectKind::Scan => {
+                        crate::counters::add(&crate::counters::FULL_SCANS, 1);
+                        crate::counters::add(&crate::counters::FIRST_SCANS, 1);
+                        let rowid_only = direct.filter_rowid_only();
+                        let need_payload = !rowid_only || !info.ixs.is_empty();
+                        let (mut path, mut leaf_pg) = tree.first_leaf()?;
+                        let mut start_i = 0usize;
+                        let mut n = 0usize;
+                        let mut scanned = 0u64;
+                        let mut leaf_arena: Vec<u8> = Vec::new();
+                        let mut leaf_spans: Vec<(u32, u16)> = Vec::new();
+                        let mut leaf_ovfls: Vec<u32> = Vec::new();
+                        let mut ix_bytes: Vec<u8> = Vec::new();
+                        let mut ix_ops: Vec<(usize, u32, u32)> = Vec::new();
+                        let mut scratch_ix: Vec<u8> = Vec::new();
+                        let flush_ix_dels = |ops: &mut Vec<(usize, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
+                            if ops.is_empty() {
+                                return Ok(());
+                            }
+                            ops.sort_unstable_by(|&(x1, es1, ce1), &(x2, es2, ce2)| {
+                                x1.cmp(&x2).then_with(|| {
+                                    let ix = &info.ixs[x1];
+                                    cmp_entries(&bytes[es1 as usize..ce1 as usize], &bytes[es2 as usize..ce2 as usize], &ix.colls, &ix.descs, self.enc).unwrap_or(Ordering::Equal)
+                                })
+                            });
+                            let hint = std::cell::Cell::new(IxHint::default());
+                            let mut prev_x: Option<usize> = None;
+                            for &(x, es, ce) in ops.iter() {
+                                if prev_x != Some(x) {
+                                    hint.set(IxHint::default());
+                                    prev_x = Some(x);
+                                }
+                                self.delete_ix_entry_hinted(&info.ixs[x], &bytes[es as usize..ce as usize], &hint)?;
+                            }
+                            ops.clear();
+                            bytes.clear();
+                            Ok(())
+                        };
+                        'leaves: loop {
+                            let page_opt = Some(tree.pager.page(leaf_pg)?);
+                            let (hdr, cn, hsize) = Tree::table_leaf_head(page_opt.as_ref().expect("open"), leaf_pg)?;
+                            let mut i = start_i;
+                            let mut deleting = false;
+                            let mut last_rowid = 0i64;
+                            while i < cn {
+                                scanned += 1;
+                                let page: &[u8] = page_opt.as_ref().expect("open");
+                                let (cell_off, cell_len, rowid, pay_start, pay_len, ovfl) = tree.table_leaf_cell(page, hdr, hsize, i)?;
+                                last_rowid = rowid;
+                                if rowid_only && !direct.passes_rowid(self.db, rowid, t.rowid_alias, params)? {
+                                    if deleting {
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
+                                        leaf_spans.push((s, cell_len as u16));
+                                    }
+                                    i += 1;
+                                    continue;
+                                }
+                                if need_payload {
+                                    let payload: &[u8] = if ovfl == 0 {
+                                        &page[pay_start..pay_start + pay_len]
+                                    } else {
+                                        buf.clear();
+                                        buf.extend_from_slice(&tree.payload(&page[cell_off..cell_off + cell_len], true)?);
+                                        &buf
+                                    };
+                                    if !direct.eval_delete_row(self.db, t, rowid, payload, rowid_only, &mut fields, params)? {
+                                        if deleting {
+                                            let s = leaf_arena.len() as u32;
+                                            leaf_arena.extend_from_slice(&page[cell_off..cell_off + cell_len]);
+                                            leaf_spans.push((s, cell_len as u16));
+                                        }
+                                        i += 1;
+                                        continue;
+                                    }
+                                }
+                                if !deleting {
+                                    leaf_arena.clear();
+                                    leaf_spans.clear();
+                                    for k in 0..i {
+                                        let (co, cl, ..) = tree.table_leaf_cell(page, hdr, hsize, k)?;
+                                        let s = leaf_arena.len() as u32;
+                                        leaf_arena.extend_from_slice(&page[co..co + cl]);
+                                        leaf_spans.push((s, cl as u16));
+                                    }
+                                    deleting = true;
+                                }
+                                if ovfl != 0 {
+                                    leaf_ovfls.push(ovfl);
+                                }
+                                if !info.ixs.is_empty() {
+                                    let cols = direct.cols(ncols);
+                                    let r_val = Value::Integer(rowid);
+                                    for (x, ix) in info.ixs.iter().enumerate() {
+                                        let k = ix.cols.len();
+                                        let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                                        let es = ix_bytes.len() as u32;
+                                        ix_bytes.extend_from_slice(&scratch_ix[ea..]);
+                                        ix_ops.push((x, es, ix_bytes.len() as u32));
+                                    }
+                                }
+                                n += 1;
+                                i += 1;
+                            }
+                            drop(page_opt);
+                            if deleting {
+                                for ov in leaf_ovfls.drain(..) {
+                                    tree.free_overflow_chain(ov)?;
+                                }
+                                let emptied_non_root = leaf_spans.is_empty() && !path.is_empty();
+                                if !emptied_non_root {
+                                    tree.write_table_leaf_spans(leaf_pg, &leaf_arena, &leaf_spans)?;
+                                } else {
+                                    tree.empty_table_leaf(&path, leaf_pg)?;
+                                }
+                                leaf_arena.clear();
+                                leaf_spans.clear();
+                                if ix_bytes.len() >= 1_572_864 {
+                                    flush_ix_dels(&mut ix_ops, &mut ix_bytes)?;
+                                }
+                                if emptied_non_root {
+                                    if last_rowid == i64::MAX {
+                                        break;
+                                    }
+                                    let (np, nl, ni, _) = tree.locate_rowid(last_rowid + 1)?;
+                                    path = np;
+                                    leaf_pg = nl;
+                                    start_i = ni;
+                                    continue 'leaves;
+                                }
+                            }
+                            match tree.next_leaf(&mut path)? {
+                                Some(next_pg) => {
+                                    leaf_pg = next_pg;
+                                    start_i = 0;
+                                }
+                                None => break,
+                            }
+                        }
+                        flush_ix_dels(&mut ix_ops, &mut ix_bytes)?;
+                        crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
+                        Ok(n)
+                    }
+                }
+            })();
+            if let Some(c) = cached_direct {
+                *c.borrow_mut() = Some((dkind, direct));
+            }
+            return res;
+        }
+
+        // Two-pass fallback (index seeks, rowid ranges/lists, or subqueries): stores only 8-byte
+        // rowids in `RowList`, then deletes in ascending rowid order.
+        let mut picked = {
+            let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
+            super::exec::run_plan_ref(self.db, sel_plan, params, &mut |r| rows.push_slice(r).map(|()| true))?;
+            rows.into_rows()?
+        };
+        let mut n = 0usize;
+        let mut r: Vec<Value> = Vec::with_capacity(1);
+        while picked.next_into(&mut r)? {
+            if let Some(Value::Integer(rowid)) = r.first() {
+                if self.delete_full(t, &info.ixs, *rowid)? {
                     n += 1;
                 }
             }
@@ -3495,5 +3874,932 @@ impl W<'_> {
         }
         self.schema_changed()?;
         Ok(0)
+    }
+}
+
+// ------------------------------------------------------------ Compiled Fast DML Plans
+
+#[inline]
+fn val_to_raw_utf8(v: &Value, is_real_col: bool) -> record::Raw<'_> {
+    match v {
+        Value::Null => record::Raw::Null,
+        Value::Integer(i) => record::Raw::Int(*i),
+        Value::Real(r) => {
+            if is_real_col {
+                if let Some(i) = record::real_as_int(*r) {
+                    return record::Raw::Int(i);
+                }
+            }
+            record::Raw::Real(*r)
+        }
+        Value::Text(s) => record::Raw::Text(s.as_bytes()),
+        Value::Blob(b) => record::Raw::Blob(b.as_slice()),
+    }
+}
+
+#[inline]
+fn affinity_if_changed(v: &Value, a: Affinity) -> Option<Value> {
+    match a {
+        Affinity::Blob => None,
+        Affinity::Text => match v {
+            Value::Integer(_) | Value::Real(_) => Some(apply_affinity(v.clone(), a)),
+            _ => None,
+        },
+        Affinity::Integer | Affinity::Numeric => match v {
+            Value::Text(_) | Value::Real(_) => Some(apply_affinity(v.clone(), a)),
+            _ => None,
+        },
+        Affinity::Real => match v {
+            Value::Text(_) => Some(apply_affinity(v.clone(), a)),
+            Value::Integer(i) => Some(Value::Real(*i as f64)),
+            _ => None,
+        },
+    }
+}
+
+#[derive(Clone)]
+enum FastColSrc {
+    /// Constant literal or column default, already converted to column affinity (or raw for rowid).
+    Lit(Value),
+    /// Parameter index `?N`.
+    Param(usize),
+    // Negated parameter is handled via general path; negated literal is folded into `Lit`.
+}
+
+#[derive(Clone, Copy)]
+enum FastStrict {
+    Any,
+    Int,
+    Real,
+    Text,
+    Blob,
+}
+
+struct FastInsertScratch {
+    owned: Vec<Value>,
+    cell_buf: Vec<u8>,
+    ix_buf: Vec<u8>,
+}
+
+struct FastInsertPlan {
+    info: Rc<Info>,
+    conflict: Conflict,
+    usable: usize,
+    enc: TextEncoding,
+    small_ints: bool,
+    col_srcs: Vec<FastColSrc>,
+    affs: Vec<Affinity>,
+    not_nulls: Vec<bool>,
+    strict_kinds: Vec<FastStrict>,
+    real_storage: Vec<bool>,
+    explicit_rowid: Option<FastColSrc>,
+    has_unique_ix: bool,
+    check_plan: Option<Rc<super::exec::SelPlan>>,
+    append_hint: std::cell::Cell<AppendHint>,
+    scratch: RefCell<FastInsertScratch>,
+}
+
+struct FastUpdatePlan {
+    info: Rc<Info>,
+    plan: FastPlan,
+    conflict: Conflict,
+    no_where: bool,
+    targets: Vec<usize>,
+    sel_plan: Rc<super::exec::SelPlan>,
+    check_plan: Option<Rc<super::exec::SelPlan>>,
+    cached_direct: RefCell<Option<(super::exec::DirectKind, super::exec::DirectEval)>>,
+}
+
+struct FastDeletePlan {
+    info: Rc<Info>,
+    del_read: Vec<bool>,
+    /// `None` means `DELETE FROM table` with no `WHERE` (truncate all pages).
+    sel_plan: Option<Rc<super::exec::SelPlan>>,
+    cached_direct: RefCell<Option<(super::exec::DirectKind, super::exec::DirectEval)>>,
+}
+
+enum FastDml {
+    Insert(FastInsertPlan),
+    Update(FastUpdatePlan),
+    Delete(FastDeletePlan),
+}
+
+#[inline]
+fn try_run_cached_dml(db: &Database, sql: &str, params: &[Value]) -> Option<Result<usize>> {
+    let cookie = db.schema_cookie();
+    let hit: Option<Rc<dyn std::any::Any>> = {
+        let last = db.last_dml.borrow();
+        match last.as_ref() {
+            Some((s, c, plan)) if *c == cookie && s == sql => Some(plan.clone()),
+            _ => None,
+        }
+    };
+    let any_plan = match hit {
+        Some(p) => p,
+        None => {
+            let found = db.dml_plans.borrow().get(sql).filter(|(c, _)| *c == cookie).map(|(_, p)| p.clone())?;
+            *db.last_dml.borrow_mut() = Some((sql.to_string(), cookie, found.clone()));
+            found
+        }
+    };
+    let dml = any_plan.downcast_ref::<FastDml>()?;
+    // The plan was chosen by the schema this connection last saw. Taking the write lock notices
+    // another program's commit (and reads its schema), so lock first and look again: a plan made
+    // for a schema that has gone points at root pages that may now be another table's.
+    if let Err(e) = db.check_writable() {
+        return Some(Err(e));
+    }
+    if let Err(e) = db.begin_write() {
+        db.unlock_if_idle();
+        return Some(Err(e));
+    }
+    if db.schema_cookie() != cookie {
+        *db.last_dml.borrow_mut() = None;
+        db.unlock_if_idle();
+        return None;
+    }
+    Some(run_fast_dml(db, dml, params))
+}
+
+fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]) -> Option<Result<usize>> {
+    if !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
+        return None;
+    }
+    // As run_one does: the write lock (and with it the schema as the file holds it now) before
+    // the plan is made from the schema.
+    if let Err(e) = db.check_writable() {
+        return Some(Err(e));
+    }
+    if let Err(e) = db.begin_write() {
+        db.unlock_if_idle();
+        return Some(Err(e));
+    }
+    let fast = match compile_dml(db, st) {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            db.unlock_if_idle();
+            return None;
+        }
+        Err(e) => {
+            db.unlock_if_idle();
+            return Some(Err(e));
+        }
+    };
+    let cookie = db.schema_cookie();
+    let rc: Rc<dyn std::any::Any> = Rc::new(fast);
+    {
+        let mut map = db.dml_plans.borrow_mut();
+        if map.len() >= 256 {
+            map.clear();
+        }
+        map.insert(sql.to_string(), (cookie, rc.clone()));
+    }
+    *db.last_dml.borrow_mut() = Some((sql.to_string(), cookie, rc.clone()));
+    let dml = rc.downcast_ref::<FastDml>().expect("just created");
+    Some(run_fast_dml(db, dml, params))
+}
+
+/// The fast plan of an INSERT, UPDATE or DELETE, if it can have one.
+fn compile_dml(db: &Database, st: &Stmt) -> Result<Option<FastDml>> {
+    Ok(Some(match st {
+        Stmt::Insert { conflict, table, columns, source, upsert, returning, .. } => {
+            match compile_fast_insert(db, *conflict, table, columns, source, upsert, returning) {
+                Ok(Some(plan)) => FastDml::Insert(plan),
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Stmt::Update { conflict, table, sets, from, filter, returning } => {
+            if db.safe_mode() && filter.is_none() && from.is_none() {
+                return Ok(None);
+            }
+            match compile_fast_update(db, *conflict, table, sets, from.as_ref(), filter.as_ref(), returning) {
+                Ok(Some(plan)) => FastDml::Update(plan),
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        Stmt::Delete { table, filter, returning } => {
+            if db.safe_mode() && filter.is_none() {
+                return Ok(None);
+            }
+            match compile_fast_delete(db, table, filter.as_ref(), returning) {
+                Ok(Some(plan)) => FastDml::Delete(plan),
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn run_fast_dml(db: &Database, dml: &FastDml, params: &[Value]) -> Result<usize> {
+    match dml {
+        FastDml::Insert(plan) => plan.execute(db, params),
+        FastDml::Update(plan) => plan.execute(db, params),
+        FastDml::Delete(plan) => plan.execute(db, params),
+    }
+}
+
+fn compile_fast_update(
+    db: &Database,
+    conflict: Conflict,
+    table: &str,
+    sets: &[(String, Expr)],
+    from: Option<&From>,
+    filter: Option<&Expr>,
+    returning: &Option<String>,
+) -> Result<Option<FastUpdatePlan>> {
+    if from.is_some() || returning.is_some() || conflict == Conflict::Replace {
+        return Ok(None);
+    }
+    if db.temp().is_some_and(|td| td.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(table))) {
+        return Ok(None);
+    }
+    let w = W::new(db);
+    if w.db.cached_table(table).is_none() {
+        return Ok(None);
+    }
+    let info = w.info(table)?;
+    let t = &info.t;
+    if t.temp || t.without_rowid || w.has_triggers(&t.name) {
+        return Ok(None);
+    }
+    let mut targets = Vec::with_capacity(sets.len());
+    let mut exprs = Vec::with_capacity(sets.len());
+    for (name, e) in sets {
+        let Some(ci) = t
+            .columns
+            .iter()
+            .position(|c| c.name.eq_ignore_ascii_case(name))
+            .or_else(|| if super::exec::is_rowid_name_pub(name) { t.rowid_alias } else { None })
+        else {
+            return Ok(None);
+        };
+        if t.columns[ci].generated.is_some() {
+            return Ok(None);
+        }
+        targets.push(ci);
+        exprs.push(e.clone());
+    }
+    let Some(plan) = w.fast_plan(&info, &targets, None, false, conflict)? else {
+        return Ok(None);
+    };
+    let check_plan = if plan.checks.is_empty() {
+        None
+    } else {
+        let q = format!("SELECT {}", plan.checks.iter().map(|(e, _)| format!("({e})")).collect::<Vec<_>>().join(", "));
+        let stmts = parsed(db, &q)?;
+        let Some(Stmt::Select(sel)) = stmts.first() else { return Ok(None) };
+        Some(super::exec::compile_select(db, sel)?)
+    };
+    let sel = w.pick_select(t, exprs, None, filter.cloned(), false);
+    let sel_plan = super::exec::compile_select(db, &sel)?;
+    Ok(Some(FastUpdatePlan {
+        info,
+        plan,
+        conflict,
+        no_where: filter.is_none(),
+        targets,
+        sel_plan,
+        check_plan,
+        cached_direct: RefCell::new(None),
+    }))
+}
+
+fn compile_fast_delete(
+    db: &Database,
+    table: &str,
+    filter: Option<&Expr>,
+    returning: &Option<String>,
+) -> Result<Option<FastDeletePlan>> {
+    if returning.is_some() {
+        return Ok(None);
+    }
+    if db.temp().is_some_and(|td| td.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(table))) {
+        return Ok(None);
+    }
+    let w = W::new(db);
+    if w.db.cached_table(table).is_none() {
+        return Ok(None);
+    }
+    let info = w.info(table)?;
+    let t = &info.t;
+    if t.temp || t.without_rowid || w.has_triggers(&t.name) {
+        return Ok(None);
+    }
+    let Some(del_read) = w.fast_delete_read(&info, false, false) else {
+        return Ok(None);
+    };
+    let sel_plan = match filter {
+        None => None,
+        Some(f) => {
+            let sel = w.pick_select(t, Vec::new(), None, Some(f.clone()), false);
+            Some(super::exec::compile_select(db, &sel)?)
+        }
+    };
+    Ok(Some(FastDeletePlan {
+        info,
+        del_read,
+        sel_plan,
+        cached_direct: RefCell::new(None),
+    }))
+}
+
+fn finish_fast_dml_tx(db: &Database, conflict: Option<Conflict>, r: Result<usize>) -> Result<usize> {
+    if let Err(Error::Sql(m)) = &r {
+        let constraint = ["UNIQUE constraint failed", "NOT NULL constraint failed", "CHECK constraint failed"].iter().any(|c| m.starts_with(c));
+        match conflict {
+            Some(Conflict::Fail) if constraint => {
+                db.end_statement();
+                if !db.in_explicit() {
+                    if let Err(e) = db.commit() {
+                        let _ = db.rollback();
+                        return Err(e);
+                    }
+                }
+                return r;
+            }
+            Some(Conflict::Rollback) if constraint => {
+                db.set_explicit(false);
+                db.rollback()?;
+                return r;
+            }
+            _ => {}
+        }
+    }
+    match r {
+        Ok(n) => {
+            db.end_statement();
+            *db.returned.borrow_mut() = None;
+            if !db.in_explicit() {
+                if let Err(e) = db.commit() {
+                    let _ = db.rollback();
+                    return Err(e);
+                }
+            }
+            Ok(n)
+        }
+        Err(e) => {
+            if db.in_explicit() {
+                db.undo_statement()?;
+                db.reload_schema()?;
+            } else {
+                db.rollback()?;
+            }
+            Err(e)
+        }
+    }
+}
+
+impl FastUpdatePlan {
+    fn execute(&self, db: &Database, params: &[Value]) -> Result<usize> {
+        if self.no_where && db.safe_mode() {
+            return Err(sql_err(format!("safe mode: an UPDATE of {} without WHERE is refused (it would change every row)", self.info.t.name)));
+        }
+        db.check_writable()?;
+        if let Err(e) = db.begin_write() {
+            db.unlock_if_idle();
+            return Err(e);
+        }
+        if db.in_explicit() {
+            db.begin_statement();
+        }
+        db.fk_statement.set(0);
+        let w = W::new(db);
+        let r = w.update_fast_compiled(
+            &self.info,
+            &self.plan,
+            self.conflict,
+            &self.targets,
+            &self.sel_plan,
+            self.check_plan.as_deref(),
+            Some(&self.cached_direct),
+            params,
+        );
+        finish_fast_dml_tx(db, Some(self.conflict), r)
+    }
+}
+
+impl FastDeletePlan {
+    fn execute(&self, db: &Database, params: &[Value]) -> Result<usize> {
+        if self.sel_plan.is_none() && db.safe_mode() {
+            return Err(sql_err(format!("safe mode: a DELETE from {} without WHERE is refused (it would delete every row)", self.info.t.name)));
+        }
+        db.check_writable()?;
+        if let Err(e) = db.begin_write() {
+            db.unlock_if_idle();
+            return Err(e);
+        }
+        if db.in_explicit() {
+            db.begin_statement();
+        }
+        db.fk_statement.set(0);
+        let w = W::new(db);
+        let r = match &self.sel_plan {
+            None => (|| -> Result<usize> {
+                let t = &self.info.t;
+                let n = Scan::new(w.pager(), w.usable, t.root, false).count();
+                w.tree(t.root, false).clear()?;
+                for ix in &self.info.ixs {
+                    w.tree(ix.root, true).clear()?;
+                }
+                Ok(n)
+            })(),
+            Some(sp) => w.delete_fast_compiled(&self.info, &self.del_read, sp, Some(&self.cached_direct), params),
+        };
+        finish_fast_dml_tx(db, None, r)
+    }
+}
+
+fn compile_src_expr(e: &Expr) -> Option<FastColSrc> {
+    match e {
+        Expr::Lit(v) => Some(FastColSrc::Lit(v.clone())),
+        Expr::Param(n) => Some(FastColSrc::Param(*n)),
+        Expr::Unary(UnOp::Neg, inner) => match &**inner {
+            Expr::Lit(Value::Integer(i)) => Some(FastColSrc::Lit(Value::Integer(i.checked_neg()?))),
+            Expr::Lit(Value::Real(r)) => Some(FastColSrc::Lit(Value::Real(-r))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn compile_fast_insert(
+    db: &Database,
+    conflict: Conflict,
+    table: &str,
+    columns: &[String],
+    source: &InsertSource,
+    upsert: &[Upsert],
+    returning: &Option<String>,
+) -> Result<Option<FastInsertPlan>> {
+    if !matches!(conflict, Conflict::Abort | Conflict::Ignore) || !upsert.is_empty() || returning.is_some() {
+        return Ok(None);
+    }
+    let InsertSource::Select(s) = source else { return Ok(None) };
+    if !s.with.is_empty() || !s.rest.is_empty() || !s.order.is_empty() || s.limit.is_some() {
+        return Ok(None);
+    }
+    let Core::Values(rows) = &s.first else { return Ok(None) };
+    let [row] = rows.as_slice() else { return Ok(None) };
+    let mut row_srcs = Vec::with_capacity(row.len());
+    for e in row {
+        let Some(cs) = compile_src_expr(e) else { return Ok(None) };
+        row_srcs.push(cs);
+    }
+    if db.temp().is_some_and(|td| td.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(table))) {
+        return Ok(None);
+    }
+    let w = W::new(db);
+    if w.db.cached_table(table).is_none() {
+        return Ok(None);
+    }
+    let info = w.info(table)?;
+    let t = &info.t;
+    if t.temp || t.without_rowid || info.autoinc || w.has_triggers(&t.name) {
+        return Ok(None);
+    }
+    if t.columns.iter().any(|c| c.generated.is_some() || c.default_unreadable) {
+        return Ok(None);
+    }
+    if info.ixs.iter().any(|ix| ix.computed.is_some() || !ix.tail.is_empty()) {
+        return Ok(None);
+    }
+    let map: Vec<usize> = if columns.is_empty() {
+        (0..t.columns.len()).collect()
+    } else {
+        let mut m = Vec::with_capacity(columns.len());
+        for n in columns {
+            let Some(pos) = t
+                .columns
+                .iter()
+                .position(|c| c.name.eq_ignore_ascii_case(n))
+                .or_else(|| if super::exec::is_rowid_name_pub(n) { Some(t.rowid_alias.unwrap_or(ROWID_COL)) } else { None })
+            else {
+                return Ok(None);
+            };
+            m.push(pos);
+        }
+        m
+    };
+    if row_srcs.len() != map.len() {
+        return Ok(None);
+    }
+    let mut col_srcs = Vec::with_capacity(t.columns.len());
+    let mut affs = Vec::with_capacity(t.columns.len());
+    let mut not_nulls = Vec::with_capacity(t.columns.len());
+    let mut strict_kinds = Vec::with_capacity(t.columns.len());
+    for (i, c) in t.columns.iter().enumerate() {
+        let src = match map.iter().position(|&m| m == i) {
+            Some(k) => match &row_srcs[k] {
+                FastColSrc::Lit(v) if Some(i) != t.rowid_alias => FastColSrc::Lit(apply_affinity(v.clone(), c.affinity)),
+                other => other.clone(),
+            },
+            None => {
+                let d = c.default.clone().unwrap_or(Value::Null);
+                FastColSrc::Lit(if Some(i) != t.rowid_alias { apply_affinity(d, c.affinity) } else { d })
+            }
+        };
+        col_srcs.push(src);
+        affs.push(c.affinity);
+        not_nulls.push(c.not_null);
+        let sk = if !t.strict {
+            FastStrict::Any
+        } else if c.decl_type.eq_ignore_ascii_case("INT") || c.decl_type.eq_ignore_ascii_case("INTEGER") {
+            FastStrict::Int
+        } else if c.decl_type.eq_ignore_ascii_case("REAL") {
+            FastStrict::Real
+        } else if c.decl_type.eq_ignore_ascii_case("TEXT") {
+            FastStrict::Text
+        } else if c.decl_type.eq_ignore_ascii_case("BLOB") {
+            FastStrict::Blob
+        } else {
+            FastStrict::Any
+        };
+        strict_kinds.push(sk);
+    }
+    let explicit_rowid = map.iter().position(|&m| m == ROWID_COL).map(|k| row_srcs[k].clone());
+    let real_storage = t.storage.iter().map(|&ci| t.columns[ci].affinity == Affinity::Real).collect();
+    let has_unique_ix = info.ixs.iter().any(|ix| ix.unique);
+    let check_plan = if info.checks.is_empty() {
+        None
+    } else {
+        let direct: Option<Vec<String>> = info.checks.iter().map(|(ck, _)| check_with_params(ck, t)).collect();
+        let q = match direct {
+            Some(list) => format!("SELECT {}", list.iter().map(|e| format!("({e})")).collect::<Vec<_>>().join(", ")),
+            None => {
+                let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
+                let list: Vec<String> = info.checks.iter().map(|(ck, _)| format!("({ck})")).collect();
+                format!("SELECT {} FROM (SELECT {})", list.join(", "), cols.join(", "))
+            }
+        };
+        let stmts = parsed(db, &q)?;
+        let Some(Stmt::Select(sel)) = stmts.first() else { return Ok(None) };
+        Some(super::exec::compile_select(db, sel)?)
+    };
+    let ncols = t.columns.len();
+    Ok(Some(FastInsertPlan {
+        info,
+        conflict,
+        usable: w.usable,
+        enc: w.enc,
+        small_ints: w.small_ints,
+        col_srcs,
+        affs,
+        not_nulls,
+        strict_kinds,
+        real_storage,
+        explicit_rowid,
+        has_unique_ix,
+        check_plan,
+        append_hint: std::cell::Cell::new(AppendHint::default()),
+        scratch: RefCell::new(FastInsertScratch {
+            owned: vec![Value::Null; ncols],
+            cell_buf: Vec::with_capacity(256),
+            ix_buf: Vec::with_capacity(128),
+        }),
+    }))
+}
+
+impl FastInsertPlan {
+    #[inline]
+    fn eval_src<'a>(src: &'a FastColSrc, params: &'a [Value]) -> &'a Value {
+        const NULL: Value = Value::Null;
+        match src {
+            FastColSrc::Lit(v) => v,
+            FastColSrc::Param(n) => params.get(*n).unwrap_or(&NULL),
+        }
+    }
+
+    fn execute(&self, db: &Database, params: &[Value]) -> Result<usize> {
+        db.check_writable()?;
+        if let Err(e) = db.begin_write() {
+            db.unlock_if_idle();
+            return Err(e);
+        }
+        db.fk_statement.set(0);
+        match self.insert_one(db, params) {
+            Ok(n) => {
+                *db.returned.borrow_mut() = None;
+                if !db.in_explicit() {
+                    if let Err(e) = db.commit() {
+                        let _ = db.rollback();
+                        return Err(e);
+                    }
+                }
+                Ok(n)
+            }
+            Err(e) => {
+                if db.in_explicit() && matches!(e, Error::Sql(_)) {
+                    // Constraint failed before any page was modified.
+                } else if db.in_explicit() {
+                    db.set_explicit(false);
+                    db.rollback()?;
+                } else {
+                    db.rollback()?;
+                }
+                Err(e)
+            }
+        }
+    }
+
+    #[inline]
+    fn insert_one(&self, db: &Database, params: &[Value]) -> Result<usize> {
+        const NULL: Value = Value::Null;
+        let t = &self.info.t;
+        let ncols = t.columns.len();
+        let pager = db.pager();
+        let tree = Tree::new(pager, self.usable, t.root, false);
+
+        // 1. Determine rowid (from rowid_alias or explicit `rowid`, else `max_rowid + 1` via `AppendHint`).
+        let given_ref = match t.rowid_alias {
+            Some(a) => Some(Self::eval_src(&self.col_srcs[a], params)),
+            None => self.explicit_rowid.as_ref().map(|s| Self::eval_src(s, params)),
+        };
+        let (fresh, rowid) = match given_ref {
+            None | Some(Value::Null) => {
+                let max = tree.max_rowid_hinted(&self.append_hint)?.unwrap_or(0);
+                if max == i64::MAX {
+                    return Err(sql_err("database or disk is full (no rowid left)"));
+                }
+                (true, max + 1)
+            }
+            Some(Value::Integer(i)) => (false, *i),
+            Some(other) => match apply_affinity(other.clone(), Affinity::Integer) {
+                Value::Integer(i) => (false, i),
+                _ => return Err(sql_err("datatype mismatch")),
+            },
+        };
+
+        let mut sc = self.scratch.borrow_mut();
+        let FastInsertScratch { owned, cell_buf, ix_buf } = &mut *sc;
+
+        // Fast stack-borrowed path when `ncols <= 16` and `CHECK` constraints aren't needed!
+        if ncols <= 16 && self.check_plan.is_none() {
+            let mut has_conv = [false; 16];
+            for i in 0..ncols {
+                if Some(i) == t.rowid_alias {
+                    owned[i] = Value::Integer(rowid);
+                    has_conv[i] = true;
+                    continue;
+                }
+                if let FastColSrc::Param(p) = self.col_srcs[i] {
+                    let pv = params.get(p).unwrap_or(&NULL);
+                    if let Some(cv) = affinity_if_changed(pv, self.affs[i]) {
+                        owned[i] = cv;
+                        has_conv[i] = true;
+                    }
+                }
+            }
+            let mut refs: [&Value; 16] = [&NULL; 16];
+            for i in 0..ncols {
+                refs[i] = if has_conv[i] { &owned[i] } else { Self::eval_src(&self.col_srcs[i], params) };
+                if Some(i) == t.rowid_alias {
+                    continue;
+                }
+                if self.not_nulls[i] && matches!(refs[i], Value::Null) {
+                    return match self.conflict {
+                        Conflict::Ignore => Ok(0),
+                        _ => Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, t.columns[i].name))),
+                    };
+                }
+                if !matches!(self.strict_kinds[i], FastStrict::Any) && !matches!(refs[i], Value::Null) {
+                    let ok = match self.strict_kinds[i] {
+                        FastStrict::Int => matches!(refs[i], Value::Integer(_)),
+                        FastStrict::Real => matches!(refs[i], Value::Real(_)),
+                        FastStrict::Text => matches!(refs[i], Value::Text(_)),
+                        FastStrict::Blob => matches!(refs[i], Value::Blob(_)),
+                        FastStrict::Any => true,
+                    };
+                    if !ok {
+                        let have = match refs[i] {
+                            Value::Integer(_) => "INT",
+                            Value::Real(_) => "REAL",
+                            Value::Text(_) => "TEXT",
+                            Value::Blob(_) => "BLOB",
+                            Value::Null => "NULL",
+                        };
+                        let want = t.columns[i].decl_type.to_ascii_uppercase();
+                        return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, t.columns[i].name)));
+                    }
+                }
+            }
+            if !fresh && tree.locate_rowid(rowid)?.3 {
+                return match self.conflict {
+                    Conflict::Ignore => Ok(0),
+                    _ => {
+                        let what = t.rowid_alias.map_or("rowid", |a| t.columns[a].name.as_str());
+                        Err(sql_err(format!("UNIQUE constraint failed: {}.{what}", t.name)))
+                    }
+                };
+            }
+            if self.has_unique_ix {
+                for ix in self.info.ixs.iter().filter(|ix| ix.unique) {
+                    if self.unique_ix_conflicts(pager, ix, |c| refs[c])? {
+                        return match self.conflict {
+                            Conflict::Ignore => Ok(0),
+                            _ => {
+                                let names = ix.cols.iter().map(|&c| format!("{}.{}", t.name, t.columns[c].name)).collect::<Vec<_>>().join(", ");
+                                Err(sql_err(format!("UNIQUE constraint failed: {names}")))
+                            }
+                        };
+                    }
+                }
+            }
+            let at = record::encode_cell_buf(
+                t.storage.len(),
+                |k| {
+                    let c = t.storage[k];
+                    if Some(c) == t.rowid_alias { &NULL } else { refs[c] }
+                },
+                self.enc,
+                self.small_ints,
+                Some(rowid),
+                &|k| self.real_storage[k],
+                cell_buf,
+            );
+            tree.append_row_hinted(rowid, cell_buf, at, &self.append_hint)?;
+            self.write_indexes(pager, ix_buf, rowid, |c| refs[c])?;
+            db.last_rowid.set(rowid);
+            return Ok(1);
+        }
+
+        // General `FastInsertPlan` path (`CHECK` constraints or wide `> 16`-column table): reuse
+        // `owned: Vec<Value>` buffers in place without allocating per row.
+        for i in 0..ncols {
+            if Some(i) == t.rowid_alias {
+                owned[i] = Value::Integer(rowid);
+                continue;
+            }
+            let src_v = Self::eval_src(&self.col_srcs[i], params);
+            if let FastColSrc::Param(_) = self.col_srcs[i] {
+                if let Some(cv) = affinity_if_changed(src_v, self.affs[i]) {
+                    owned[i] = cv;
+                    continue;
+                }
+            }
+            match (&mut owned[i], src_v) {
+                (Value::Text(d), Value::Text(s)) => {
+                    d.clear();
+                    d.push_str(s);
+                }
+                (Value::Blob(d), Value::Blob(s)) => {
+                    d.clear();
+                    d.extend_from_slice(s);
+                }
+                (d, s) => *d = s.clone(),
+            }
+        }
+        for i in 0..ncols {
+            if Some(i) == t.rowid_alias {
+                continue;
+            }
+            if self.not_nulls[i] && matches!(owned[i], Value::Null) {
+                return match self.conflict {
+                    Conflict::Ignore => Ok(0),
+                    _ => Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, t.columns[i].name))),
+                };
+            }
+            if !matches!(self.strict_kinds[i], FastStrict::Any) && !matches!(owned[i], Value::Null) {
+                let ok = match self.strict_kinds[i] {
+                    FastStrict::Int => matches!(owned[i], Value::Integer(_)),
+                    FastStrict::Real => matches!(owned[i], Value::Real(_)),
+                    FastStrict::Text => matches!(owned[i], Value::Text(_)),
+                    FastStrict::Blob => matches!(owned[i], Value::Blob(_)),
+                    FastStrict::Any => true,
+                };
+                if !ok {
+                    let have = match owned[i] {
+                        Value::Integer(_) => "INT",
+                        Value::Real(_) => "REAL",
+                        Value::Text(_) => "TEXT",
+                        Value::Blob(_) => "BLOB",
+                        Value::Null => "NULL",
+                    };
+                    let want = t.columns[i].decl_type.to_ascii_uppercase();
+                    return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, t.columns[i].name)));
+                }
+            }
+        }
+        if let Some(cp) = &self.check_plan {
+            if let Some(k) = super::exec::eval_checks(db, cp, owned)? {
+                return match self.conflict {
+                    Conflict::Ignore => Ok(0),
+                    _ => Err(sql_err(format!("CHECK constraint failed: {}", self.info.checks[k].1))),
+                };
+            }
+        }
+        if !fresh && tree.locate_rowid(rowid)?.3 {
+            return match self.conflict {
+                Conflict::Ignore => Ok(0),
+                _ => {
+                    let what = t.rowid_alias.map_or("rowid", |a| t.columns[a].name.as_str());
+                    Err(sql_err(format!("UNIQUE constraint failed: {}.{what}", t.name)))
+                }
+            };
+        }
+        if self.has_unique_ix {
+            for ix in self.info.ixs.iter().filter(|ix| ix.unique) {
+                if self.unique_ix_conflicts(pager, ix, |c| &owned[c])? {
+                    return match self.conflict {
+                        Conflict::Ignore => Ok(0),
+                        _ => {
+                            let names = ix.cols.iter().map(|&c| format!("{}.{}", t.name, t.columns[c].name)).collect::<Vec<_>>().join(", ");
+                            Err(sql_err(format!("UNIQUE constraint failed: {names}")))
+                        }
+                    };
+                }
+            }
+        }
+        let at = record::encode_cell_buf(
+            t.storage.len(),
+            |k| {
+                let c = t.storage[k];
+                if Some(c) == t.rowid_alias { &NULL } else { &owned[c] }
+            },
+            self.enc,
+            self.small_ints,
+            Some(rowid),
+            &|k| self.real_storage[k],
+            cell_buf,
+        );
+        tree.append_row_hinted(rowid, cell_buf, at, &self.append_hint)?;
+        self.write_indexes(pager, ix_buf, rowid, |c| &owned[c])?;
+        db.last_rowid.set(rowid);
+        Ok(1)
+    }
+
+    fn unique_ix_conflicts<'a>(&self, pager: &crate::file::pager::Pager, ix: &Ix, col_val: impl Fn(usize) -> &'a Value) -> Result<bool> {
+        let k = ix.cols.len();
+        for &c in &ix.cols {
+            if matches!(col_val(c), Value::Null) {
+                return Ok(false);
+            }
+        }
+        let enc = self.enc;
+        let prefix = |payload: &[u8]| -> Result<Ordering> {
+            let mut o = Ordering::Equal;
+            let mut seen = 0usize;
+            record::each_raw(payload, |j, v| {
+                seen = j + 1;
+                let kv = col_val(ix.cols[j]);
+                let mut c = match (&v, kv) {
+                    (record::Raw::Int(x), Value::Integer(y)) => x.cmp(y),
+                    (record::Raw::Int(x), Value::Real(y)) => super::convert::int_real(*x, *y),
+                    (record::Raw::Real(x), Value::Real(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+                    (record::Raw::Real(x), Value::Integer(y)) => super::convert::int_real(*y, *x).reverse(),
+                    (record::Raw::Text(t), Value::Text(y)) if enc == TextEncoding::Utf8 => ix.colls[j].compare_bytes(t, y.as_bytes()),
+                    (record::Raw::Text(t), Value::Text(y)) => ix.colls[j].compare(&record::text(t, enc), y),
+                    (record::Raw::Blob(x), Value::Blob(y)) => (*x).cmp(y.as_slice()),
+                    _ => compare(&record::decode_some(payload, enc, None).ok().and_then(|mut d| (j < d.len()).then(|| std::mem::replace(&mut d[j], Value::Null))).unwrap_or(Value::Null), kv, ix.colls[j]),
+                };
+                if ix.descs[j] {
+                    c = c.reverse();
+                }
+                o = c;
+                c == Ordering::Equal && j + 1 < k
+            })?;
+            if seen < k && o == Ordering::Equal {
+                return Ok(Ordering::Less);
+            }
+            Ok(o)
+        };
+        let mut scan = Scan::new(pager, self.usable, ix.root, true);
+        scan.seek_index(&prefix)?;
+        if let Some((_, p)) = scan.next_payload()? {
+            if prefix(p)? == Ordering::Equal {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    #[inline]
+    fn write_indexes<'a>(&self, pager: &crate::file::pager::Pager, ix_buf: &mut Vec<u8>, rowid: i64, col_val: impl Fn(usize) -> &'a Value) -> Result<()> {
+        if self.info.ixs.is_empty() {
+            return Ok(());
+        }
+        let r_val = Value::Integer(rowid);
+        let enc = self.enc;
+        for ix in &self.info.ixs {
+            let k = ix.cols.len();
+            let at = record::encode_cell_buf(k + 1, |m| if m < k { col_val(ix.cols[m]) } else { &r_val }, enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), ix_buf);
+            let ix_tree = Tree::new(pager, self.usable, ix.root, true);
+            if enc == TextEncoding::Utf8 && k < 8 {
+                let mut pbuf = [record::Raw::Null; 8];
+                for m in 0..k {
+                    pbuf[m] = val_to_raw_utf8(col_val(ix.cols[m]), ix.reals.get(m).copied().unwrap_or(false));
+                }
+                pbuf[k] = record::Raw::Int(rowid);
+                let probe = &pbuf[..k + 1];
+                ix_tree.insert_entry_by(Some(ix_buf), &ix_buf[at..], |a: &[u8]| cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc))?;
+            } else {
+                let e = &ix_buf[at..];
+                let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
+                ix_tree.insert_entry_by(Some(ix_buf), e, |a: &[u8]| cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc))?;
+            }
+        }
+        Ok(())
     }
 }

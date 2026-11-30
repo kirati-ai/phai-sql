@@ -129,7 +129,12 @@ fn power_cut_at_every_write_of_an_encrypted_commit() {
                 let got = rows(&db);
                 assert!(got == before || got == after, "a cut at write {cut_at} (WAL {wal}, autocheckpoint {autocheckpoint}): neither the old rows nor the new");
             }
-            assert!(!side(&p, "-journal").exists() && !side(&p, "-wal").exists(), "the journal or WAL is still there after recovery");
+            // A journal cut off before its header went in (magic number and count still zero) is
+            // not hot, and stays where it is, as SQLite leaves one (hasHotJournal: "at least one
+            // non-zero byte at the start"); the next transaction writes over it.
+            let j = side(&p, "-journal");
+            assert!(!j.exists() || std::fs::read(&j).unwrap().iter().take(12).all(|&b| b == 0), "a hot journal is still there after recovery");
+            assert!(!side(&p, "-wal").exists(), "the WAL is still there after recovery");
             integrity(&p, &OLD);
         }
         assert!(cuts > 5, "only {cuts} cuts");
