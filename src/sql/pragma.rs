@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use super::ast::{Core, Expr, ResultCol, Select, Source};
 use super::lexer::{tokenize, Token, K};
 use crate::database::{Database, QueryResult};
 use crate::error::Result;
@@ -128,6 +129,62 @@ fn column_texts(sql: &str) -> Vec<(String, Option<String>, Option<String>)> {
     out
 }
 
+/// A column's declared type as SQLite keeps it (sqlite3AddColumn): one quoted name without its
+/// quotes, and one of the standard names (INT, INTEGER, REAL, TEXT, BLOB, ANY) in capitals.
+fn declared_type(ty: &str) -> String {
+    let b = ty.as_bytes();
+    let quote = |c: u8| matches!(c, b'"' | b'\'' | b'`' | b'[');
+    let mut s = ty;
+    if b.len() >= 3 && quote(b[0]) && !b[1..b.len() - 1].iter().any(|&c| quote(c)) {
+        s = &ty[1..ty.len() - 1];
+    }
+    if b.len() >= 3 {
+        if let Some(std) = ["ANY", "BLOB", "INT", "INTEGER", "REAL", "TEXT"].iter().find(|t| t.eq_ignore_ascii_case(s)) {
+            return std.to_string();
+        }
+    }
+    s.to_string()
+}
+
+/// A view's columns' declared types: a result that is a table's column (or all of a table's
+/// columns, by `*`) has that column's type, anything else none.
+fn view_types(db: &Database, sel: &Select) -> Vec<Option<String>> {
+    let Core::Select { cols, from, .. } = &sel.first else { return Vec::new() };
+    let mut tables: Vec<(String, Rc<Table>)> = Vec::new();
+    if let Some(f) = from {
+        for s in std::iter::once(&f.first).chain(f.joins.iter().map(|j| &j.src)) {
+            if let Source::Table { name, alias, .. } = s {
+                if let Some(t) = db.table_rc(name) {
+                    tables.push((alias.clone().unwrap_or_else(|| t.name.clone()), t));
+                }
+            }
+        }
+    }
+    let texts: Vec<Vec<(String, Option<String>, Option<String>)>> = tables.iter().map(|(_, t)| column_texts(&t.sql)).collect();
+    let type_of = |k: usize, col: &str| Some(texts[k].iter().find(|(n, _, _)| n.eq_ignore_ascii_case(col)).and_then(|(_, t, _)| t.as_deref().map(declared_type)).unwrap_or_default());
+    let mut out = Vec::new();
+    for c in cols {
+        match c {
+            ResultCol::Star => {
+                for (k, (_, t)) in tables.iter().enumerate() {
+                    out.extend(t.columns.iter().filter(|c| c.generated.is_none()).map(|c| type_of(k, &c.name)));
+                }
+            }
+            ResultCol::TableStar(q) => {
+                if let Some(k) = tables.iter().position(|(a, _)| a.eq_ignore_ascii_case(q)) {
+                    out.extend(tables[k].1.columns.iter().filter(|c| c.generated.is_none()).map(|c| type_of(k, &c.name)));
+                }
+            }
+            ResultCol::Expr(Expr::Col { table, name, .. }, ..) => {
+                let k = tables.iter().position(|(a, t)| table.as_ref().map_or_else(|| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(name)), |q| a.eq_ignore_ascii_case(q)));
+                out.push(k.and_then(|k| type_of(k, name)));
+            }
+            _ => out.push(None),
+        }
+    }
+    out
+}
+
 /// PRAGMA table_info(t) / table_xinfo(t). Generated columns are hidden from table_info, as in
 /// SQLite.
 pub(crate) fn table_info(db: &Database, name: &str, x: bool) -> Result<QueryResult> {
@@ -145,7 +202,7 @@ pub(crate) fn table_info(db: &Database, name: &str, x: bool) -> Result<QueryResu
             if hidden != 0 && !x {
                 continue;
             }
-            let (ty, dflt) = texts.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(&c.name)).map_or((None, None), |(_, t, d)| (t.clone(), d.clone()));
+            let (ty, dflt) = texts.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(&c.name)).map_or((None, None), |(_, t, d)| (t.as_deref().map(declared_type), d.clone()));
             let pk = t.primary_key.iter().position(|p| p.eq_ignore_ascii_case(&c.name)).map_or(0, |i| i + 1);
             let mut row = vec![
                 Value::Integer(cid),
@@ -162,13 +219,37 @@ pub(crate) fn table_info(db: &Database, name: &str, x: bool) -> Result<QueryResu
             rows.push(row);
             cid += 1;
         }
+    } else if ["sqlite_schema", "sqlite_master", "sqlite_temp_schema", "sqlite_temp_master"].iter().any(|s| s.eq_ignore_ascii_case(name)) {
+        // The schema table, as SQLite declares it.
+        for (i, (n, ty)) in [("type", "TEXT"), ("name", "TEXT"), ("tbl_name", "TEXT"), ("rootpage", "INT"), ("sql", "TEXT")].into_iter().enumerate() {
+            let mut row = vec![Value::Integer(i as i64), Value::Text(n.into()), Value::Text(ty.into()), Value::Integer(0), Value::Null, Value::Integer(0)];
+            if x {
+                row.push(Value::Integer(0));
+            }
+            rows.push(row);
+        }
     } else if let Some(v) = db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
-        // A view: its columns' names (their types as SQLite works them out aren't kept here).
+        // A view: its columns' names, and the declared type of each that is a table's column.
         let (vcols, sel) = super::parser::parse_view(&v.sql)?;
         let plan = super::exec::compile_select(db, &sel)?;
         let (names, _) = plan.result_columns();
+        let types = view_types(db, &sel);
+        let affs = plan.result_columns().1;
         for (i, n) in names.iter().enumerate() {
-            let mut row = vec![Value::Integer(i as i64), Value::Text(vcols.get(i).cloned().unwrap_or_else(|| n.clone())), Value::Text(String::new()), Value::Integer(0), Value::Null, Value::Integer(0)];
+            // sqlite3SubqueryColumnTypes: a column's declared type, else the standard name of
+            // the result's affinity (NUM for NUMERIC), else none.
+            let ty = match types.get(i).cloned().flatten().filter(|t| !t.is_empty()) {
+                Some(t) => t,
+                None => match (types.get(i).is_some_and(Option::is_some), affs.get(i).copied().flatten()) {
+                    (true, _) | (false, Some(crate::schema::Affinity::Blob)) => "BLOB".into(),
+                    (false, Some(crate::schema::Affinity::Integer)) => "INT".into(),
+                    (false, Some(crate::schema::Affinity::Text)) => "TEXT".into(),
+                    (false, Some(crate::schema::Affinity::Real)) => "REAL".into(),
+                    (false, Some(crate::schema::Affinity::Numeric)) => "NUM".into(),
+                    (false, None) => String::new(),
+                },
+            };
+            let mut row = vec![Value::Integer(i as i64), Value::Text(vcols.get(i).cloned().unwrap_or_else(|| n.clone())), Value::Text(ty), Value::Integer(0), Value::Null, Value::Integer(0)];
             if x {
                 row.push(Value::Integer(0));
             }
@@ -185,7 +266,8 @@ fn indexes_of(db: &Database, t: &Table) -> Vec<Rc<Index>> {
 /// An index's key columns: (table column number, or -1 the rowid / -2 an expression; name;
 /// DESC; collation).
 fn index_keys(t: &Table, ix: &Index) -> Vec<(i64, Option<String>, bool, String)> {
-    let coll_of = |ci: Option<usize>, named: Option<&str>| named.map(str::to_ascii_uppercase).or(ci.and_then(|c| t.columns[c].collation.as_ref().map(|s| s.to_ascii_uppercase()))).unwrap_or_else(|| "BINARY".into());
+    // As written (sqlite3CreateIndex keeps the name it was given), BINARY when none.
+    let coll_of = |ci: Option<usize>, named: Option<&str>| named.map(str::to_string).or(ci.and_then(|c| t.columns[c].collation.clone())).unwrap_or_else(|| "BINARY".into());
     let col = |n: &str| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(n));
     if let Some(cols) = &ix.columns {
         return cols.iter().map(|c| {
@@ -195,11 +277,10 @@ fn index_keys(t: &Table, ix: &Index) -> Vec<(i64, Option<String>, bool, String)>
     }
     if ix.sql.is_none() {
         // SQLite's own index for UNIQUE / PRIMARY KEY n.
-        let n: usize = ix.name.rsplit('_').next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let names = t.uniques.get(n.wrapping_sub(1)).cloned().unwrap_or_default();
-        return names.iter().map(|n| {
-            let ci = col(n);
-            (ci.map_or(-2, |i| i as i64), ci.map(|i| t.columns[i].name.clone()), false, coll_of(ci, None))
+        let Some(a) = t.autoindex(&ix.name) else { return Vec::new() };
+        return a.columns.iter().map(|c| {
+            let ci = col(&c.name);
+            (ci.map_or(-2, |i| i as i64), ci.map(|i| t.columns[i].name.clone()), c.desc, coll_of(ci, c.collation.as_deref()))
         }).collect();
     }
     // An index on expressions: its terms, from its text.
@@ -244,26 +325,16 @@ fn index_keys(t: &Table, ix: &Index) -> Vec<(i64, Option<String>, bool, String)>
 pub(crate) fn index_list(db: &Database, name: &str) -> Result<QueryResult> {
     let mut rows = Vec::new();
     if let Some(t) = db.table_rc(name) {
-        let ixs = indexes_of(db, &t);
-        // SQLite lists the newest first.
-        for (seq, ix) in ixs.iter().rev().enumerate() {
-            let (unique, origin) = match &ix.sql {
-                None => {
-                    let n: usize = ix.name.rsplit('_').next().and_then(|n| n.parse().ok()).unwrap_or(0);
-                    let cols = t.uniques.get(n.wrapping_sub(1)).cloned().unwrap_or_default();
-                    let pk = !t.primary_key.is_empty() && cols.len() == t.primary_key.len() && cols.iter().zip(&t.primary_key).all(|(a, b)| a.eq_ignore_ascii_case(b));
-                    (1, if pk { "pk" } else { "u" })
-                }
-                Some(sql) => (sql.trim_start().to_ascii_uppercase().starts_with("CREATE UNIQUE") as i64, "c"),
-            };
-            rows.push(vec![Value::Integer(seq as i64), Value::Text(ix.name.clone()), Value::Integer(unique), Value::Text(origin.into()), Value::Integer(ix.partial as i64)]);
+        // SQLite's own indexes in the order it made them (a WITHOUT ROWID table's key's too,
+        // which is the table itself), then those of CREATE INDEX; listed the newest first.
+        let mut list: Vec<(String, i64, &str, bool)> = t.autoindexes.iter().map(|a| (format!("sqlite_autoindex_{}_{}", t.name, a.n), 1, if a.pk { "pk" } else { "u" }, false)).collect();
+        for ix in indexes_of(db, &t) {
+            if let Some(sql) = &ix.sql {
+                list.push((ix.name.clone(), sql.trim_start().to_ascii_uppercase().starts_with("CREATE UNIQUE") as i64, "c", ix.partial));
+            }
         }
-        // A WITHOUT ROWID table is its primary key's index: SQLite lists it, named as its own
-        // index would be (numbered after the table's UNIQUE constraints here; SQLite numbers
-        // them in the order written).
-        if t.without_rowid {
-            let n = rows.len();
-            rows.push(vec![Value::Integer(n as i64), Value::Text(format!("sqlite_autoindex_{}_{}", t.name, t.uniques.len() + 1)), Value::Integer(1), Value::Text("pk".into()), Value::Integer(0)]);
+        for (seq, (name, unique, origin, partial)) in list.into_iter().rev().enumerate() {
+            rows.push(vec![Value::Integer(seq as i64), Value::Text(name), Value::Integer(unique), Value::Text(origin.into()), Value::Integer(partial as i64)]);
         }
     }
     Ok(result(columns_of("index_list").expect("known"), rows))
@@ -274,6 +345,37 @@ pub(crate) fn index_list(db: &Database, name: &str) -> Result<QueryResult> {
 pub(crate) fn index_info(db: &Database, name: &str, x: bool) -> Result<QueryResult> {
     let cols = columns_of(if x { "index_xinfo" } else { "index_info" }).expect("known");
     let mut rows = Vec::new();
+    if db.cached_index(name).is_none() {
+        // A WITHOUT ROWID table's key's index, named or by the table's name: its key columns,
+        // then (xinfo) the table's other stored columns.
+        let schema = db.schema();
+        let wr = schema.tables.iter().find(|t| t.without_rowid && (t.name.eq_ignore_ascii_case(name) || t.autoindex(name).is_some_and(|a| a.pk))).cloned();
+        if let Some(a) = wr.as_ref().and_then(|t| t.autoindexes.iter().find(|a| a.pk).map(|a| (t, a))) {
+            let (t, a) = a;
+            let mut k = 0;
+            for c in &a.columns {
+                let ci = t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(&c.name)).unwrap_or(0);
+                let coll = c.collation.clone().unwrap_or_else(|| "BINARY".into());
+                rows.push(if x {
+                    vec![Value::Integer(k), Value::Integer(ci as i64), Value::Text(t.columns[ci].name.clone()), Value::Integer(c.desc as i64), Value::Text(coll), Value::Integer(1)]
+                } else {
+                    vec![Value::Integer(k), Value::Integer(ci as i64), Value::Text(t.columns[ci].name.clone())]
+                });
+                k += 1;
+            }
+            if x {
+                for (ci, col) in t.columns.iter().enumerate() {
+                    if col.generated == Some(crate::schema::Generated::Virtual) || a.columns.iter().any(|c| c.name.eq_ignore_ascii_case(&col.name)) {
+                        continue;
+                    }
+                    let coll = col.collation.clone().unwrap_or_else(|| "BINARY".into());
+                    rows.push(vec![Value::Integer(k), Value::Integer(ci as i64), Value::Text(col.name.clone()), Value::Integer(0), Value::Text(coll), Value::Integer(0)]);
+                    k += 1;
+                }
+            }
+            return Ok(result(cols, rows));
+        }
+    }
     if let Some(ix) = db.cached_index(name) {
         if let Some(t) = db.table_rc(&ix.table) {
             let keys = index_keys(&t, &ix);
@@ -293,7 +395,7 @@ pub(crate) fn index_info(db: &Database, name: &str, x: bool) -> Result<QueryResu
                         if keys.iter().any(|(c, ..)| *c == ci as i64) {
                             continue;
                         }
-                        let coll = t.columns[ci].collation.as_ref().map_or("BINARY".to_string(), |c| c.to_ascii_uppercase());
+                        let coll = t.pk_collations.get(j).cloned().flatten().or_else(|| t.columns[ci].collation.clone()).unwrap_or_else(|| "BINARY".into());
                         rows.push(vec![Value::Integer(k as i64), Value::Integer(ci as i64), Value::Text(t.columns[ci].name.clone()), Value::Integer(t.pk_desc.get(j).copied().unwrap_or(false) as i64), Value::Text(coll), Value::Integer(0)]);
                         k += 1;
                     }

@@ -25,7 +25,7 @@
 
 use std::rc::Rc;
 
-use super::ast::Stmt;
+use super::ast::{Conflict, Stmt};
 use super::convert::{apply_affinity, compare, Coll};
 use super::dml::{parsed, W};
 use crate::database::{Database, QueryResult};
@@ -164,9 +164,16 @@ impl W<'_> {
         if fk.deferred { self.db.fk_deferred.get() } else { self.db.fk_statement.get() }
     }
 
-    fn parent_exists(&self, fk: &Fk, key: &[Value]) -> Result<bool> {
-        let cond = fk.parent_cols.iter().enumerate().map(|(k, &p)| format!("{} = ?{}", quote(&fk.parent.columns[p].name), k + 1)).collect::<Vec<_>>().join(" AND ");
-        Ok(!select(self.db, &format!("SELECT 1 FROM {} WHERE {cond} LIMIT 1", quote(&fk.parent.name)), key)?.is_empty())
+    /// Whether a parent row has `key`, but for the row `except` (a row of a table that refers to
+    /// itself, being changed: SQLite looks once the old row is gone, before the new one is in).
+    fn parent_exists(&self, fk: &Fk, key: &[Value], except: Option<i64>) -> Result<bool> {
+        let mut cond = fk.parent_cols.iter().enumerate().map(|(k, &p)| format!("{} = ?{}", quote(&fk.parent.columns[p].name), k + 1)).collect::<Vec<_>>().join(" AND ");
+        let mut params = key.to_vec();
+        if let Some(r) = except {
+            params.push(Value::Integer(r));
+            cond += &format!(" AND rowid <> ?{}", params.len());
+        }
+        Ok(!select(self.db, &format!("SELECT 1 FROM {} WHERE {cond} LIMIT 1", quote(&fk.parent.name)), &params)?.is_empty())
     }
 
     /// The child rows referring to `key`, but for the row `except` (the parent row itself, when a
@@ -197,13 +204,14 @@ impl W<'_> {
     }
 
     /// A row about to be added to a child table: a key with no parent is a violation, unless the
-    /// row is its own parent.
-    fn child_added(&self, fk: &Fk, new: &[Value]) -> Result<()> {
+    /// row is its own parent. `except`: the old row of an UPDATE of a table that refers to itself
+    /// (not a parent any more).
+    fn child_added(&self, fk: &Fk, new: &[Value], except: Option<i64>) -> Result<()> {
         let Some(key) = fk.child_key(new) else { return Ok(()) };
         if fk.same_table() && fk.parent_cols.iter().zip(&key).enumerate().all(|(k, (&p, v))| equal(fk, k, &new[p], v)) {
             return Ok(());
         }
-        if !self.parent_exists(fk, &key)? {
+        if !self.parent_exists(fk, &key, except)? {
             self.bump(fk, 1);
         }
         Ok(())
@@ -212,7 +220,7 @@ impl W<'_> {
     /// A row about to leave a child table: if its parent was missing, that violation is mended.
     fn child_removed(&self, fk: &Fk, old: &[Value]) -> Result<()> {
         let Some(key) = fk.child_key(old) else { return Ok(()) };
-        if self.outstanding(fk) > 0 && !self.parent_exists(fk, &key)? {
+        if self.outstanding(fk) > 0 && !self.parent_exists(fk, &key, None)? {
             self.bump(fk, -1);
         }
         Ok(())
@@ -231,10 +239,15 @@ impl W<'_> {
 
     /// A row about to leave a parent table (or its key change, `new`): each child left without
     /// it is a violation, until the action (if any) deals with it after the row is written.
+    ///
+    /// A row that is its own parent and whose key changes is a child left without it too (it
+    /// counts as one through `child_added`, the new row against the table without the old one),
+    /// and the action reaches it as SQLite's action trigger does, once the row is written.
     fn parent_removed(&self, fk: Fk, old: &[Value], rowid: i64, new: Option<&[Value]>, pending: &mut Vec<Pending>) -> Result<()> {
         let Some(key) = fk.parent_key(old) else { return Ok(()) };
         let n = self.count_children(&fk, &key, fk.same_table().then_some(rowid))?;
-        if n == 0 {
+        let itself = new.is_some() && fk.same_table() && fk.child_key(old).is_some_and(|ck| ck.iter().zip(&key).enumerate().all(|(k, (a, b))| equal(&fk, k, a, b)));
+        if n == 0 && !itself {
             return Ok(());
         }
         let action = if new.is_some() { fk.on_update } else { fk.on_delete };
@@ -250,13 +263,23 @@ impl W<'_> {
     }
 
     /// Before a row is inserted into `t`.
-    pub(super) fn fk_insert(&self, t: &Table, new: &[Value]) -> Result<()> {
-        let (mine, theirs) = self.fks_of(t)?;
-        for fk in &mine {
-            self.child_added(fk, new)?;
+    /// `multi`: the statement may write more than one row (several rows, a SELECT, triggers,
+    /// REPLACE: SQLite's isMultiWrite).
+    pub(super) fn fk_insert(&self, t: &Table, new: &[Value], multi: bool) -> Result<()> {
+        if !self.db.fk_on.get() {
+            return Ok(());
         }
-        for fk in &theirs {
-            self.parent_added(fk, new)?;
+        let me = self.db.table_rc(&t.name).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
+        for i in 0..me.foreign_keys.len() {
+            self.child_added(&resolve(self.db, &me, i)?, new, None)?;
+        }
+        for (c, i) in children_of(self.db, &t.name) {
+            // Inserting a single row into a parent can't cause or fix an immediate violation:
+            // its key isn't even looked at (sqlite3FkCheck), so a mismatch doesn't fail it.
+            if !c.foreign_keys[i].deferred && self.depth.get() == 0 && !multi {
+                continue;
+            }
+            self.parent_added(&resolve(self.db, &c, i)?, new)?;
         }
         Ok(())
     }
@@ -274,14 +297,23 @@ impl W<'_> {
         Ok(pending)
     }
 
-    /// Before row `rowid` of `t` changes from `old` to `new`: only the keys that change count.
-    pub(super) fn fk_update(&self, t: &Table, old: &[Value], new: &[Value], rowid: i64) -> Result<Vec<Pending>> {
+    /// Before row `rowid` of `t` changes from `old` to `new`; `set`: the columns the UPDATE's SET
+    /// names. As SQLite's sqlite3FkRequired and sqlite3FkCheck: nothing is looked at unless a
+    /// column of a key (as child or as parent) is set; then a key of `t` as a child is looked up
+    /// again when one of its columns is set (to the same value too), and always when `t` refers
+    /// to itself; a key others refer to counts when its value changes (SQLite counts its children
+    /// out and back in when the value stays, and its action's WHEN skips them).
+    pub(super) fn fk_update_set(&self, t: &Table, old: &[Value], new: &[Value], rowid: i64, set: &[usize]) -> Result<Vec<Pending>> {
         let (mine, theirs) = self.fks_of(t)?;
+        let touched = |cols: &[usize]| cols.iter().any(|c| set.contains(c));
+        if !mine.iter().any(|fk| touched(&fk.child_cols)) && !theirs.iter().any(|fk| touched(&fk.parent_cols)) {
+            return Ok(Vec::new());
+        }
         let changed = |cols: &[usize]| cols.iter().any(|&c| !same_value(&old[c], &new[c]));
         for fk in &mine {
-            if changed(&fk.child_cols) {
+            if fk.same_table() || touched(&fk.child_cols) {
                 self.child_removed(fk, old)?;
-                self.child_added(fk, new)?;
+                self.child_added(fk, new, fk.same_table().then_some(rowid))?;
             }
         }
         let mut pending = Vec::new();
@@ -334,19 +366,51 @@ impl W<'_> {
             return Err(sql_err("too many levels of trigger recursion"));
         }
         self.depth.set(d + 1);
-        let r = parsed(self.db, sql).and_then(|stmts| stmts.iter().try_for_each(|s| self.change(s, params).map(|_| ())));
+        // An action's statement runs as OR ABORT (sqlite3CodeRowTriggerDirect's OE_Abort).
+        let r = parsed(self.db, sql).and_then(|stmts| {
+            stmts.iter().try_for_each(|s| {
+                let mut s = s.clone();
+                if let Stmt::Update { conflict, .. } | Stmt::Insert { conflict, .. } = &mut s {
+                    *conflict = Conflict::Abort;
+                }
+                self.change(&s, params).map(|_| ())
+            })
+        });
         self.depth.set(d);
         r
     }
 
-    /// DROP TABLE of a parent table, with foreign keys on: its rows are deleted first, so its
-    /// children's actions run and their violations count (as SQLite does; a mismatch is ignored).
+    /// DROP TABLE with foreign keys on, as SQLite's sqlite3FkDropTable: the rows of a parent
+    /// table are deleted first, so its children's actions run and their violations count; so are
+    /// those of a child with a deferred key while deferred violations are outstanding, so the
+    /// ones its rows made are taken off (a mismatch or a missing table is ignored). The table's
+    /// own triggers don't fire for that DELETE.
     pub(super) fn fk_before_drop(&self, table: &str) -> Result<()> {
-        if !self.db.fk_on.get() || children_of(self.db, table).is_empty() {
+        if !self.db.fk_on.get() {
             return Ok(());
         }
-        match self.nested(&format!("DELETE FROM {}", quote(table)), &[]) {
-            Err(Error::Sql(m)) if m.starts_with("foreign key mismatch") => Ok(()),
+        if children_of(self.db, table).is_empty() {
+            let deferred_child = self.db.table_rc(table).is_some_and(|t| t.foreign_keys.iter().any(|fk| fk.deferred));
+            if !deferred_child || self.db.fk_deferred.get() == 0 {
+                return Ok(());
+            }
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut add = |s: &crate::database::Schema| names.extend(s.triggers.iter().filter(|(_, t, _)| t.eq_ignore_ascii_case(table)).map(|(n, _, _)| n.clone()));
+        add(&self.db.schema());
+        if let Some(t) = self.db.temp() {
+            add(&t.schema());
+        }
+        let k = names.len();
+        self.firing.borrow_mut().extend(names);
+        let r = self.nested(&format!("DELETE FROM {}", quote(table)), &[]);
+        {
+            let mut f = self.firing.borrow_mut();
+            let at = f.len() - k;
+            f.truncate(at);
+        }
+        match r {
+            Err(Error::Sql(m)) if m.starts_with("foreign key mismatch") || m.starts_with("no such table") => Ok(()),
             r => r,
         }
     }
@@ -418,19 +482,43 @@ pub(crate) fn check(db: &Database, table: Option<&str>) -> Result<QueryResult> {
     let mut rows = Vec::new();
     for t in tables {
         let n = t.foreign_keys.len();
+        // The keys as foreign_key_list numbers them, each with its parent's name as the key names
+        // it; a parent table that doesn't exist (yet) is None: every row with a key refers to
+        // nothing. A mismatch fails it, as in SQLite.
+        let mut fks: Vec<(String, Vec<usize>, Option<Fk>)> = Vec::new();
         for i in (0..n).rev() {
-            let fk = resolve(db, &t, i)?;
-            let cols = fk.child_cols.iter().map(|&c| quote(&t.columns[c].name)).collect::<Vec<_>>().join(", ");
-            for r in select(db, &format!("SELECT rowid, {cols} FROM {}", quote(&t.name)), &[])? {
-                let Value::Integer(rowid) = r[0] else { continue };
-                let mut vals = vec![Value::Null; t.columns.len()];
-                for (k, &c) in fk.child_cols.iter().enumerate() {
-                    vals[c] = r[1 + k].clone();
-                }
-                if let Some(key) = fk.child_key(&vals) {
-                    if !w.parent_exists(&fk, &key)? {
-                        rows.push(vec![Value::Text(t.name.clone()), Value::Integer(rowid), Value::Text(fk.parent.name.clone()), Value::Integer((n - 1 - i) as i64)]);
-                    }
+            let def = &t.foreign_keys[i];
+            if db.table_rc(&def.parent).is_none() {
+                let cols = def.columns.iter().filter_map(|c| t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(c))).collect();
+                fks.push((def.parent.clone(), cols, None));
+            } else {
+                let fk = resolve(db, &t, i)?;
+                fks.push((def.parent.clone(), fk.child_cols.clone(), Some(fk)));
+            }
+        }
+        // Row by row (by rowid, or a WITHOUT ROWID table's key, whose rowid is NULL), each key in
+        // turn, as SQLite's loop goes.
+        let all = t.columns.iter().map(|c| quote(&c.name)).collect::<Vec<_>>().join(", ");
+        let rowid = ["rowid", "_rowid_", "oid"].into_iter().find(|r| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(r)));
+        let sql = match (t.without_rowid, rowid) {
+            (true, _) | (false, None) => {
+                let order = t.primary_key.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
+                format!("SELECT NULL, {all} FROM {}{}", quote(&t.name), if order.is_empty() || !t.without_rowid { String::new() } else { format!(" ORDER BY {order}") })
+            }
+            (false, Some(r)) => format!("SELECT {r}, {all} FROM {} ORDER BY {r}", quote(&t.name)),
+        };
+        for r in select(db, &sql, &[])? {
+            let vals = &r[1..];
+            for (id, (parent, cols, fk)) in fks.iter().enumerate() {
+                let bad = match fk {
+                    Some(fk) => match fk.child_key(vals) {
+                        Some(key) => !w.parent_exists(fk, &key, None)?,
+                        None => false,
+                    },
+                    None => !cols.is_empty() && cols.iter().all(|&c| !matches!(vals[c], Value::Null)),
+                };
+                if bad {
+                    rows.push(vec![Value::Text(t.name.clone()), r[0].clone(), Value::Text(parent.clone()), Value::Integer(id as i64)]);
                 }
             }
         }

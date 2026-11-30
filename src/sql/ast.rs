@@ -37,7 +37,9 @@ pub enum Expr {
     Lit(Value),
     /// A parameter, numbered from 0.
     Param(usize),
-    Col { table: Option<String>, name: String },
+    /// `dq`: written as a bare "name", which is a string when it names no column (SQLite's
+    /// double-quoted string fallback).
+    Col { table: Option<String>, name: String, dq: bool },
     Unary(UnOp, Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
     /// `a IS b`, `a IS NOT b` (`IS [NOT] DISTINCT FROM` turned into these).
@@ -59,7 +61,8 @@ pub enum Expr {
     /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`; `func` is an `Expr::Func`.
     Window { func: Box<Expr>, filter: Option<Box<Expr>>, over: WindowOver },
     /// RAISE(IGNORE) (no message) or RAISE(ROLLBACK | ABORT | FAIL, message), in a trigger.
-    Raise(RaiseKind, String),
+    /// The message is an expression (None for IGNORE).
+    Raise(RaiseKind, Option<Box<Expr>>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,7 +177,8 @@ pub enum ResultCol {
 
 #[derive(Clone, Debug)]
 pub enum Source {
-    Table { name: String, alias: Option<String> },
+    /// `indexed`: INDEXED BY this index.
+    Table { name: String, alias: Option<String>, indexed: Option<String> },
     Sub { sel: Box<Select>, alias: Option<String> },
     /// A table-valued function: json_each(...), json_tree(...).
     Func { name: String, args: Vec<Expr>, alias: Option<String> },
@@ -233,7 +237,9 @@ pub struct Cte {
     pub name: String,
     pub columns: Vec<String>,
     pub sel: Select,
-    /// Under WITH RECURSIVE: it may read itself.
+    /// Written under WITH RECURSIVE (SQLite takes the keyword as optional: a CTE that reads
+    /// itself is recursive either way).
+    #[allow(dead_code)]
     pub recursive: bool,
 }
 
@@ -247,9 +253,11 @@ pub struct Select {
     pub offset: Option<Expr>,
 }
 
-/// What INSERT or UPDATE does when a constraint fails (`INSERT OR ...`).
+/// What INSERT or UPDATE does when a constraint fails (`INSERT OR ...`). `Default`: no OR
+/// clause (SQLite's OE_Default): each constraint's own ON CONFLICT clause, else ABORT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Conflict {
+    Default,
     Abort,
     Fail,
     Ignore,
@@ -262,6 +270,8 @@ pub enum Conflict {
 pub struct Upsert {
     /// The UNIQUE or PRIMARY KEY columns it is for; empty: any.
     pub target: Vec<String>,
+    /// Each target column's COLLATE, if written (it must be the index's).
+    pub colls: Vec<Option<String>>,
     /// None: DO NOTHING.
     pub update: Option<(Vec<(String, Expr)>, Option<Expr>)>,
 }
@@ -320,4 +330,52 @@ pub enum Stmt {
     Reindex(Option<String>),
     /// A statement this stage doesn't do, kept for a clear error.
     Other(String),
+}
+
+/// A CREATE TABLE as parse.y reads it, for the checks SQLite makes of a new table (the schema
+/// module reads the stored text for itself).
+#[derive(Clone, Debug)]
+pub struct TableDef {
+    pub name: String,
+    pub columns: Vec<ColumnDef>,
+    pub constraints: Vec<TableCons>,
+    pub without_rowid: bool,
+    pub strict: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ColumnDef {
+    pub name: String,
+    /// The declared type as written (None: none).
+    pub type_name: Option<String>,
+    pub cons: Vec<ColCons>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ColCons {
+    /// `literal`: one of the forms that is a value by itself (a term, a signed number, a name).
+    Default { expr: Expr, literal: bool },
+    PrimaryKey { desc: bool, autoinc: bool },
+    Unique,
+    /// The expression and its text.
+    Check(Expr, String),
+    /// The parent as written, and its columns.
+    References { parent: String, parent_cols: Vec<String> },
+    Collate(String),
+    /// The expression, its text, and VIRTUAL / STORED (or another word) as written.
+    Generated { expr: Expr, text: String, kind: Option<String> },
+}
+
+/// A term of a table's PRIMARY KEY or UNIQUE: the expression, with its COLLATE.
+#[derive(Clone, Debug)]
+pub struct IndexedTerm {
+    pub expr: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub enum TableCons {
+    PrimaryKey { terms: Vec<IndexedTerm>, autoinc: bool },
+    Unique { terms: Vec<IndexedTerm> },
+    Check(Expr, String),
+    ForeignKey { cols: Vec<String>, parent_cols: Vec<String> },
 }

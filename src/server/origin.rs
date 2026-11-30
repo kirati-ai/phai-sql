@@ -71,7 +71,7 @@ pub(crate) fn origins(db: &Database, sql: &str, count: usize) -> Option<Vec<Opti
     if let Some(f) = from {
         for s in std::iter::once(&f.first).chain(f.joins.iter().map(|j| &j.src)) {
             sources.push(match s {
-                Source::Table { name, alias } if db.table(name).is_some() => Some((alias.clone().unwrap_or_else(|| name.clone()), name.clone())),
+                Source::Table { name, alias, .. } if db.table(name).is_some() => Some((alias.clone().unwrap_or_else(|| name.clone()), name.clone())),
                 _ => None,
             });
         }
@@ -96,7 +96,7 @@ pub(crate) fn origins(db: &Database, sql: &str, count: usize) -> Option<Vec<Opti
                     }
                 }
             }
-            ResultCol::Expr(Expr::Col { table, name }, ..) => {
+            ResultCol::Expr(Expr::Col { table, name, .. }, ..) => {
                 let found = sources.iter().flatten().find(|(alias, real)| match table {
                     Some(q) => q.eq_ignore_ascii_case(alias) || q.eq_ignore_ascii_case(real),
                     None => db.table(real).is_some_and(|t| t.columns.iter().any(|x| x.name.eq_ignore_ascii_case(name))),

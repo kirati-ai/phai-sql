@@ -22,6 +22,57 @@ use crate::file::write::{alloc, AppendHint, IxHint, Tree};
 use crate::schema::{self, Affinity, Table};
 use crate::value::Value;
 
+/// How a constraint is resolved: the statement's OR clause, else the constraint's own ON
+/// CONFLICT clause, else ABORT (insert.c, OE_Default).
+fn mode(stmt: Conflict, own: Option<Conflict>) -> Conflict {
+    if stmt != Conflict::Default {
+        stmt
+    } else {
+        own.unwrap_or(Conflict::Abort)
+    }
+}
+
+/// A constraint failed under `mode`: FAIL and ROLLBACK end the statement as their names say
+/// (the error carries which, as RAISE's does).
+fn constraint_failed(mode: Conflict, msg: String) -> Error {
+    match mode {
+        Conflict::Fail => Error::Sql(format!("{}{msg}", super::trigger::FAIL)),
+        Conflict::Rollback => Error::Sql(format!("{}{msg}", super::trigger::ROLLBACK)),
+        _ => Error::Sql(msg),
+    }
+}
+
+/// What the uniqueness checks of a row decided.
+enum Res {
+    /// Write the row.
+    Write,
+    /// Leave it out (IGNORE, DO NOTHING).
+    Skip,
+    /// An ON CONFLICT DO UPDATE ran instead (whether it changed the row).
+    Done(bool),
+}
+
+/// What an ON CONFLICT clause's target is: none (any constraint), the rowid, or one of the
+/// table's indexes (by its place in `Info::ixs`); and whether an earlier clause has it already.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpT {
+    Any,
+    Rowid,
+    Ix(usize, bool),
+}
+
+/// 1st, 2nd, 3rd, 4th ... (SQLite's %r).
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 fn sql_err(s: impl Into<String>) -> Error {
     Error::Sql(s.into())
 }
@@ -312,6 +363,9 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
                 // The statement's own deferred violations go with it.
                 db.fk_deferred.set(deferred_before);
             }
+            if matches!(change, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
+                count_changes(db, r.as_ref().ok().copied());
+            }
             match r {
                 Ok(n) => {
                     db.end_statement();
@@ -501,6 +555,11 @@ pub(super) struct Ix {
     colls: Vec<Coll>,
     descs: Vec<bool>,
     unique: bool,
+    /// A UNIQUE constraint's ON CONFLICT clause (None: OE_Default; CREATE UNIQUE INDEX: ABORT).
+    conf: Option<Conflict>,
+    /// When SQLite made it (its own indexes by number, then CREATE INDEX in the schema's order):
+    /// it checks them newest first (sqlite3CreateIndex links each at the head of the list).
+    rank: usize,
 }
 
 /// How an index on expressions or a partial index gets an entry from a row: a SELECT of its
@@ -753,6 +812,13 @@ struct Info {
     /// Each CHECK's expression, and what its error names: the constraint's name, else the
     /// expression (as SQLite's message does).
     checks: Vec<(String, String)>,
+    /// A WITHOUT ROWID table's key: how many of `ixs` are checked before it.
+    pk_at: usize,
+    /// Its ON CONFLICT clause.
+    pk_conf: Option<Conflict>,
+    /// Some constraint has an ON CONFLICT clause other than ABORT (the quick ways don't do
+    /// them).
+    clauses: bool,
 }
 
 /// VALUES rows of literals and parameters, filled in without planning a SELECT.
@@ -858,11 +924,18 @@ fn checks_of(table_sql: &str) -> Vec<(String, String)> {
     out
 }
 
+/// tableMayNotBeDropped's exceptions among the sqlite_ tables.
+fn may_drop(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("sqlite_stat") || n.starts_with("sqlite_parameters")
+}
+
 fn has_word(sql: &str, word: &str) -> bool {
     tokenize(sql).is_ok_and(|t| t.iter().any(|t| t.k == K::Word && t.text.eq_ignore_ascii_case(word)))
 }
 
 /// The same column names, in any order, ignoring case.
+#[allow(dead_code)]
 fn same_names(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && b.iter().all(|n| a.iter().any(|x| x.eq_ignore_ascii_case(n)))
 }
@@ -897,6 +970,11 @@ pub(super) struct W<'d> {
     upsert: RefCell<Option<Rc<UpsertOf>>>,
     /// The triggers running now, innermost last (none fires again while it runs).
     pub(super) firing: RefCell<Vec<String>>,
+    /// The INSERT may write more than one row (SQLite's isMultiWrite).
+    multi_write: std::cell::Cell<bool>,
+    /// The OR clause of the INSERT or UPDATE whose triggers fire: unless Default, it is every
+    /// trigger statement's (trigger.c codeTriggerProgram).
+    pub(super) orconf: std::cell::Cell<Conflict>,
     /// Each table's CHECK constraints compiled once for the statement, as one SELECT over a
     /// row's values (by table name).
     check_plans: RefCell<std::collections::HashMap<String, Rc<super::exec::SelPlan>>>,
@@ -916,14 +994,15 @@ struct FastPlan {
     checks: Vec<(String, String)>,
 }
 
-/// An INSERT's ON CONFLICT clauses: its table, the clauses, and the table's alias.
-type UpsertOf = (String, Vec<Upsert>, Option<String>);
+/// An INSERT's ON CONFLICT clauses: its table, the clauses, the table's alias, and each
+/// clause's target.
+type UpsertOf = (String, Vec<Upsert>, Option<String>, Vec<UpT>);
 
 /// RETURNING: a SELECT of its expressions over one row (the row's values as parameters, named as
 /// the table's columns), run on each row the statement changes.
 pub(super) struct Returning {
     table: String,
-    sql: String,
+    stmt: Stmt,
     /// How many rowid parameters follow the columns' (rowid, oid, _rowid_ that no column is named).
     rowids: usize,
     pub(super) columns: Vec<String>,
@@ -955,7 +1034,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -967,31 +1046,65 @@ impl<'d> W<'d> {
         }
         let info = self.info(table)?;
         let t = &info.t;
-        let cols: Vec<String> = t.columns.iter().map(|c| quote(&c.name)).collect();
-        let list = if text.trim() == "*" { cols.join(", ") } else { text.to_string() };
-        let mut inner: Vec<String> = cols.iter().enumerate().map(|(i, c)| format!("?{} AS {c}", i + 1)).collect();
-        let free: Vec<&str> = ["rowid", "oid", "_rowid_"].into_iter().filter(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n))).collect();
+        let cols: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();
+        self.start_returning_on(&t.name, &cols, !t.without_rowid, text)
+    }
+
+    /// RETURNING over the rows of `name` (a table, or a view through its INSTEAD OF triggers):
+    /// its expressions as a SELECT over one row's values, `*` the columns (not the rowid), and
+    /// what SQLite refuses there refused before any row is changed.
+    pub(super) fn start_returning_on(&self, name: &str, cols: &[String], rowid: bool, text: &str) -> Result<()> {
+        let mut inner: Vec<String> = cols.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(c))).collect();
+        let free: Vec<&str> = if rowid { ["rowid", "oid", "_rowid_"].into_iter().filter(|n| !cols.iter().any(|c| c.eq_ignore_ascii_case(n))).collect() } else { Vec::new() };
         for (k, n) in free.iter().enumerate() {
             inner.push(format!("?{} AS {n}", cols.len() + 1 + k));
         }
-        let sql = format!("SELECT {list} FROM (SELECT {}) AS {}", inner.join(", "), quote(&t.name));
-        *self.ret.borrow_mut() = Some(Returning { table: t.name.clone(), sql, rowids: free.len(), columns: Vec::new(), rows: Vec::new() });
+        let sql = format!("SELECT {text} FROM (SELECT {}) AS {}", inner.join(", "), quote(name));
+        let stmts = parsed(self.db, &sql)?;
+        let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("RETURNING")) };
+        let mut sel = sel.clone();
+        if let Core::Select { cols: items, .. } = &mut sel.first {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items.drain(..) {
+                match item {
+                    ResultCol::Star => out.extend(cols.iter().map(|c| ResultCol::Expr(Expr::Col { table: None, name: c.clone(), dq: false }, None, c.clone()))),
+                    ResultCol::TableStar(_) => return Err(sql_err("RETURNING may not use \"TABLE.*\" wildcards")),
+                    ResultCol::Expr(e, alias, text) => {
+                        super::tablecheck::walk(&e, &mut |x| match x {
+                            Expr::Window { func, .. } => {
+                                let n = if let Expr::Func { name, .. } = &**func { name.as_str() } else { "" };
+                                Err(sql_err(format!("misuse of window function {n}()")))
+                            }
+                            Expr::Func { name, args, star, .. } if super::func::is_aggregate(name, args.len(), *star) => Err(sql_err(format!("misuse of aggregate function {name}()"))),
+                            _ => Ok(()),
+                        })?;
+                        out.push(ResultCol::Expr(e, alias, text));
+                    }
+                }
+            }
+            *items = out;
+        }
+        // Planned once now: a name that isn't there fails the statement before it changes a row.
+        super::exec::compile_select(self.db, &sel)?;
+        *self.ret.borrow_mut() = Some(Returning { table: name.to_string(), stmt: Stmt::Select(sel), rowids: free.len(), columns: Vec::new(), rows: Vec::new() });
         Ok(())
     }
 
     /// A row the statement changed (its values after, or before for a DELETE), for RETURNING.
     fn returned(&self, t: &Table, vals: &[Value], rowid: i64) -> Result<()> {
+        self.returned_of(&t.name, vals, rowid)
+    }
+
+    pub(super) fn returned_of(&self, name: &str, vals: &[Value], rowid: i64) -> Result<()> {
         if self.depth.get() > 0 {
             return Ok(());
         }
         let mut guard = self.ret.borrow_mut();
-        let Some(r) = guard.as_mut().filter(|r| r.table.eq_ignore_ascii_case(&t.name)) else { return Ok(()) };
+        let Some(r) = guard.as_mut().filter(|r| r.table.eq_ignore_ascii_case(name)) else { return Ok(()) };
         let mut params = vals.to_vec();
         params.extend(std::iter::repeat_n(Value::Integer(rowid), r.rowids));
-        let stmts = parsed(self.db, &r.sql)?;
-        let Some(stmt @ Stmt::Select(_)) = stmts.first() else { return Err(sql_err("RETURNING")) };
         let mut rows = Vec::new();
-        r.columns = super::exec::run_stmt(self.db, stmt.clone(), &params, &mut |row| {
+        r.columns = super::exec::run_stmt(self.db, r.stmt.clone(), &params, &mut |row| {
             rows.push(row.to_vec());
             true
         })?;
@@ -999,77 +1112,93 @@ impl<'d> W<'d> {
         Ok(())
     }
 
-    /// Each ON CONFLICT target must be a PRIMARY KEY or UNIQUE constraint's columns.
-    fn check_upsert_targets(&self, table: &str, clauses: &[Upsert]) -> Result<()> {
+    /// What each ON CONFLICT clause's target is (sqlite3UpsertAnalyzeTarget): the rowid, or the
+    /// first UNIQUE or PRIMARY KEY index (in the order they are checked) with the same columns in
+    /// any order, each COLLATE written the index's.
+    fn upsert_targets(&self, table: &str, alias: Option<&str>, clauses: &[Upsert]) -> Result<Vec<UpT>> {
         let info = self.info(table)?;
-        for c in clauses.iter().filter(|c| !c.target.is_empty()) {
-            if !self.unique_sets(&info).iter().any(|set| same_names(set, &c.target)) {
-                return Err(sql_err("ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint"));
+        let t = &info.t;
+        let mut out: Vec<UpT> = Vec::new();
+        for (n, c) in clauses.iter().enumerate() {
+            if c.target.is_empty() {
+                out.push(UpT::Any);
+                continue;
             }
-        }
-        Ok(())
-    }
-
-    /// The table's uniqueness constraints as column names: the rowid's (INTEGER PRIMARY KEY),
-    /// then each UNIQUE index in the order they are checked.
-    fn unique_sets(&self, info: &Info) -> Vec<Vec<String>> {
-        let t = &info.t;
-        let mut out = vec![vec![t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone())]];
-        for ix in info.ixs.iter().filter(|i| i.unique) {
-            // An index on expressions can't be an ON CONFLICT target by column names.
-            out.push(if ix.computed.is_some() { Vec::new() } else { ix.cols.iter().map(|&c| t.columns[c].name.clone()).collect() });
-        }
-        out
-    }
-
-    /// INSERT ... ON CONFLICT: the first uniqueness constraint the row would break, if an ON
-    /// CONFLICT clause covers it, is dealt with here: DO NOTHING, or DO UPDATE of the row in the
-    /// way (with `excluded.x` the value the row would have had). Gives None when there's nothing
-    /// for upsert to do (no conflict, or one no clause covers: the usual conflict handling).
-    fn try_upsert(&self, info: &Info, vals: &[Value], rowid: i64, fresh: bool, params: &[Value]) -> Result<Option<bool>> {
-        let up = self.upsert.borrow().clone();
-        let Some(up) = up else { return Ok(None) };
-        let (table, clauses, alias) = &*up;
-        let t = &info.t;
-        if !table.eq_ignore_ascii_case(&t.name) || self.depth.get() > 0 {
-            return Ok(None);
-        }
-        let sets = self.unique_sets(info);
-        let mut first: Option<(usize, i64)> = None;
-        if !fresh && self.read_row(t, rowid)?.is_some() {
-            first = Some((0, rowid));
-        } else {
-            for (k, ix) in info.ixs.iter().filter(|i| i.unique).enumerate() {
-                let Some(key) = self.ix_key(ix, vals, rowid)? else { continue };
-                if let Some(&hit) = self.conflicts(ix, &key, None)?.first() {
-                    first = Some((k + 1, hit));
-                    break;
+            if t.without_rowid {
+                return Err(Error::Unsupported(format!("ON CONFLICT ... DO on WITHOUT ROWID table {} (a later stage)", t.name)));
+            }
+            let rowid = c.target.len() == 1
+                && c.colls[0].is_none()
+                && match t.rowid_alias {
+                    Some(a) if t.columns[a].name.eq_ignore_ascii_case(&c.target[0]) => true,
+                    _ => super::exec::is_rowid_name_pub(&c.target[0]) && !t.columns.iter().any(|x| x.name.eq_ignore_ascii_case(&c.target[0])),
+                };
+            if rowid {
+                out.push(UpT::Rowid);
+                continue;
+            }
+            let matches = |ix: &Ix| {
+                ix.unique
+                    && ix.computed.is_none()
+                    && ix.cols.len() == c.target.len()
+                    && ix.cols.iter().enumerate().all(|(ii, &col)| {
+                        c.target.iter().zip(&c.colls).any(|(name, coll)| t.columns[col].name.eq_ignore_ascii_case(name) && coll.as_deref().is_none_or(|x| Coll::from_name(x) == Some(ix.colls[ii])))
+                    })
+            };
+            match info.ixs.iter().position(matches) {
+                Some(k) => {
+                    let dup = out.iter().any(|u| matches!(u, UpT::Ix(j, _) if *j == k));
+                    out.push(UpT::Ix(k, dup));
+                }
+                None => {
+                    let which = if n == 0 && clauses.len() == 1 { String::new() } else { format!("{} ", ordinal(n + 1)) };
+                    return Err(sql_err(format!("{which}ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint")));
                 }
             }
         }
-        let Some((which, victim)) = first else { return Ok(None) };
-        let Some(clause) = clauses.iter().find(|c| c.target.is_empty() || same_names(&sets[which], &c.target)) else { return Ok(None) };
-        let Some((set_list, filter)) = &clause.update else { return Ok(Some(false)) };
+        // INSERT INTO t AS x: the table is x in DO UPDATE, its own name no longer.
+        if let Some(a) = alias.filter(|a| !a.eq_ignore_ascii_case(&t.name)) {
+            for (sets, filter) in clauses.iter().filter_map(|c| c.update.as_ref()) {
+                for e in sets.iter().map(|(_, e)| e).chain(filter.iter()) {
+                    super::tablecheck::walk(e, &mut |x| match x {
+                        Expr::Col { table: Some(q), name, .. } if q.eq_ignore_ascii_case(&t.name) && !q.eq_ignore_ascii_case(a) => Err(sql_err(format!("no such column: {q}.{name}"))),
+                        _ => Ok(()),
+                    })?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// ON CONFLICT DO UPDATE of the row in the way (`victim`), with `excluded.x` the value the
+    /// row would have had; true if it changed the row.
+    fn do_upsert(&self, info: &Info, clause: &Upsert, alias: Option<&str>, vals: &[Value], rowid: i64, victim: i64, params: &[Value]) -> Result<bool> {
+        let t = &info.t;
+        let Some((set_list, filter)) = &clause.update else { return Ok(false) };
         // excluded.x: the value the row would have had; the table's own name (or alias): the row
         // in the way, as an UPDATE of it sees it.
         let fix = |e: &Expr| -> Option<Expr> {
-            let Expr::Col { table: Some(q), name } = e else { return None };
+            let Expr::Col { table: Some(q), name, .. } = e else { return None };
             if q.eq_ignore_ascii_case("excluded") {
                 let v = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(name)).map(|i| vals[i].clone()).or_else(|| super::exec::is_rowid_name_pub(name).then_some(Value::Integer(rowid)))?;
                 return Some(Expr::Lit(v));
             }
-            if q.eq_ignore_ascii_case(&t.name) || alias.as_deref().is_some_and(|a| q.eq_ignore_ascii_case(a)) {
-                return Some(Expr::Col { table: None, name: name.clone() });
+            if q.eq_ignore_ascii_case(&t.name) || alias.is_some_and(|a| q.eq_ignore_ascii_case(a)) {
+                return Some(Expr::Col { table: None, name: name.clone(), dq: false });
             }
             None
         };
         let sets: Vec<(String, Expr)> = set_list.iter().map(|(c, e)| (c.clone(), map_expr(e, &fix))).collect();
         let rid = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
-        let mut cond = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: None, name: rid }), Box::new(Expr::Lit(Value::Integer(victim))));
+        let mut cond = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: None, name: rid, dq: false }), Box::new(Expr::Lit(Value::Integer(victim))));
         if let Some(f) = filter {
             cond = Expr::Bin(BinOp::And, Box::new(cond), Box::new(map_expr(f, &fix)));
         }
-        Ok(Some(self.update(Conflict::Abort, &t.name, sets, None, Some(cond), params)? > 0))
+        // sqlite3UpsertDoUpdate runs its UPDATE as OR ABORT.
+        let saved = self.orconf.replace(Conflict::Abort);
+        let r = self.update(Conflict::Abort, &t.name, sets, None, Some(cond), params);
+        self.orconf.set(saved);
+        Ok(r? > 0)
     }
 
     pub(super) fn tree(&self, root: u32, index: bool) -> Tree<'d> {
@@ -1162,6 +1291,23 @@ impl<'d> W<'d> {
     }
 
     fn change_here(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
+        let oc = match st {
+            Stmt::Insert { conflict, .. } | Stmt::Update { conflict, .. } => Some(*conflict),
+            Stmt::Delete { .. } => Some(Conflict::Default),
+            _ => None,
+        };
+        let Some(oc) = oc else { return self.change_here_inner(st, params) };
+        let saved = self.orconf.replace(oc);
+        let r = self.change_here_inner(st, params);
+        self.orconf.set(saved);
+        // A trigger statement's or an action's rows count in total_changes (OP_ResetCount).
+        if let (Ok(n), true) = (&r, self.depth.get() > 0) {
+            self.db.total_changes.set(self.db.total_changes.get() + *n as i64);
+        }
+        r
+    }
+
+    fn change_here_inner(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
         if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
             if self.db.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
                 return self.view_change(table, st, params);
@@ -1171,10 +1317,7 @@ impl<'d> W<'d> {
             Stmt::CreateTrigger { def, if_not_exists, sql, .. } => self.create_trigger(def, *if_not_exists, sql),
             Stmt::Insert { conflict, table, alias, columns, source, upsert, returning } => {
                 self.start_returning(table, returning.as_deref())?;
-                let up = if upsert.is_empty() { None } else { Some(Rc::new((table.clone(), upsert.clone(), alias.clone()))) };
-                if let Some(u) = &up {
-                    self.check_upsert_targets(table, &u.1)?;
-                }
+                let up = if upsert.is_empty() { None } else { Some(Rc::new((table.clone(), upsert.clone(), alias.clone(), self.upsert_targets(table, alias.as_deref(), upsert)?))) };
                 let saved = self.upsert.replace(up);
                 let r = self.insert(*conflict, table, columns, source, params);
                 self.upsert.replace(saved);
@@ -1192,8 +1335,12 @@ impl<'d> W<'d> {
             Stmt::CreateTableAs { name, if_not_exists, select, .. } => self.create_table_as(name, *if_not_exists, select, params),
             Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
             Stmt::CreateView { name, if_not_exists, sql, .. } => {
+                if name.to_ascii_lowercase().starts_with("sqlite_") {
+                    return Err(sql_err(format!("object name reserved for internal use: {name}")));
+                }
+                self.name_free(name, *if_not_exists)?;
                 if self.exists(name) {
-                    return if *if_not_exists { Ok(0) } else { Err(sql_err(format!("view {name} already exists"))) };
+                    return Ok(0);
                 }
                 self.insert_schema_row("view", name, name, 0, Some(sql))?;
                 self.schema_changed()?;
@@ -1214,6 +1361,26 @@ impl<'d> W<'d> {
     /// A table of the database being changed only (sqlite_sequence is each database's own).
     fn own_table(&self, name: &str) -> Option<Table> {
         self.own_schema().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| (**t).clone())
+    }
+
+    /// sqlite3StartTable's checks of a new table's or view's name: a table or view of that name
+    /// (IF NOT EXISTS: none, and nothing is made), an index of that name.
+    fn name_free(&self, name: &str, if_not_exists: bool) -> Result<()> {
+        let s = self.own_schema();
+        if !if_not_exists {
+            if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) {
+                return Err(sql_err(format!("table {name} already exists")));
+            }
+            if s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+                return Err(sql_err(format!("view {name} already exists")));
+            }
+        } else if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+            return Ok(());
+        }
+        if s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) {
+            return Err(sql_err(format!("there is already an index named {name}")));
+        }
+        Ok(())
     }
 
     fn exists(&self, name: &str) -> bool {
@@ -1308,13 +1475,19 @@ impl<'d> W<'d> {
     }
 
     fn create_table(&self, name: &str, if_not_exists: bool, sql: &str) -> Result<usize> {
-        if self.exists(name) {
-            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("table {name} already exists"))) };
-        }
         if name.to_ascii_lowercase().starts_with("sqlite_") {
             return Err(sql_err(format!("object name reserved for internal use: {name}")));
         }
+        self.name_free(name, if_not_exists)?;
+        if self.exists(name) {
+            return Ok(0);
+        }
+        let def = super::parser::table_def(sql)?;
+        super::tablecheck::create_table(self.db, &def)?;
         let parsed = schema::table(name.to_string(), 0, sql.to_string());
+        if parsed.conflicting_clauses {
+            return Err(sql_err("conflicting ON CONFLICT clauses specified"));
+        }
         if let Some(why) = &parsed.unsupported {
             if parsed.columns.is_empty() {
                 return Err(sql_err(format!("CREATE TABLE {name}: {why}")));
@@ -1323,10 +1496,10 @@ impl<'d> W<'d> {
         let root = self.alloc_root()?;
         self.tree(root, parsed.without_rowid).init_root(root)?;
         self.insert_schema_row("table", name, name, root, Some(sql))?;
-        for n in 1..=parsed.uniques.len() {
+        for a in parsed.autoindexes.iter().filter(|a| !(a.pk && parsed.without_rowid)) {
             let iroot = self.alloc_root()?;
             self.tree(iroot, true).init_root(iroot)?;
-            self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{n}"), name, iroot, None)?;
+            self.insert_schema_row("index", &format!("sqlite_autoindex_{name}_{}", a.n), name, iroot, None)?;
         }
         if has_word(sql, "AUTOINCREMENT") && self.own_table("sqlite_sequence").is_none() {
             let sroot = self.alloc_root()?;
@@ -1338,16 +1511,42 @@ impl<'d> W<'d> {
     }
 
     fn create_index(&self, name: &str, table: &str, unique: bool, if_not_exists: bool, sql: &str) -> Result<usize> {
+        if name.to_ascii_lowercase().starts_with("sqlite_") {
+            return Err(sql_err(format!("object name reserved for internal use: {name}")));
+        }
+        // sqlite3CreateIndex: a table or view of the name first, whatever IF NOT EXISTS says.
+        let s = self.own_schema();
+        if s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) {
+            return Err(sql_err(format!("there is already a table named {name}")));
+        }
         if self.exists(name) {
             return if if_not_exists { Ok(0) } else { Err(sql_err(format!("index {name} already exists"))) };
         }
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
+        // What resolve.c refuses in an index's terms and its WHERE.
+        let (terms, filter) = index_parts(sql)?;
+        let parsed = |text: &str| -> Result<Option<Expr>> {
+            let Stmt::Select(s) = super::parser::parse(&format!("SELECT {text}"))? else { return Ok(None) };
+            let Core::Select { cols, .. } = &s.first else { return Ok(None) };
+            Ok(match cols.first() {
+                Some(ResultCol::Expr(e, ..)) => Some(e.clone()),
+                _ => None,
+            })
+        };
+        for (text, _, _) in &terms {
+            if let Some(e) = parsed(text)? {
+                super::tablecheck::prohibited(&e, super::tablecheck::Ctx::IndexExpr)?;
+            }
+        }
+        if let Some(e) = filter.as_deref().map(parsed).transpose()?.flatten() {
+            super::tablecheck::prohibited(&e, super::tablecheck::Ctx::PartialWhere)?;
+        }
         if t.without_rowid {
             return self.wr_create_index(&t, name, unique, sql);
         }
         let (cols, partial) = schema::parse_index(sql);
         let mut ix = match (cols, partial) {
-            (Some(_), false) => Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, tail: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique },
+            (Some(_), false) => Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, tail: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique, conf: None, rank: 0 },
             _ => {
                 let ix = self.computed_index(&t, name, 0, sql, unique)?;
                 // Its terms must make sense for the table (an unknown column fails here).
@@ -1508,8 +1707,9 @@ impl<'d> W<'d> {
         let missing = |what: &str| if if_exists { Ok(0) } else { Err(sql_err(format!("no such {what}: {name}"))) };
         match kind {
             DropKind::Table => {
+                self.drop_refused(name, false)?;
                 let Some(t) = self.db.cached_table(name) else { return missing("table") };
-                if t.name.to_ascii_lowercase().starts_with("sqlite_") {
+                if t.name.to_ascii_lowercase().starts_with("sqlite_") && !may_drop(&t.name) {
                     return Err(sql_err(format!("table {} may not be dropped", t.name)));
                 }
                 self.fk_before_drop(&t.name)?;
@@ -1552,6 +1752,9 @@ impl<'d> W<'d> {
                 self.roots_freed(vec![ix.root])?;
             }
             DropKind::View | DropKind::Trigger => {
+                if kind == DropKind::View {
+                    self.drop_refused(name, true)?;
+                }
                 let k = if kind == DropKind::View { "view" } else { "trigger" };
                 let found = self.schema_rows()?.iter().any(|(_, v)| matches!(v.first(), Some(Value::Text(x)) if x == k) && matches!(v.get(1), Some(Value::Text(x)) if x.eq_ignore_ascii_case(name)));
                 if !found {
@@ -1568,7 +1771,36 @@ impl<'d> W<'d> {
         Ok(0)
     }
 
+    /// sqlite3DropTable's refusals: the schema table (or another sqlite_ table but the stat
+    /// ones), DROP VIEW of a table, DROP TABLE of a view - also under IF EXISTS.
+    fn drop_refused(&self, name: &str, view: bool) -> Result<()> {
+        let n = name.to_ascii_lowercase();
+        if matches!(n.as_str(), "sqlite_master" | "sqlite_schema") {
+            return Err(sql_err("table sqlite_master may not be dropped"));
+        }
+        if matches!(n.as_str(), "sqlite_temp_master" | "sqlite_temp_schema") {
+            return Err(sql_err("table sqlite_temp_master may not be dropped"));
+        }
+        let table = self.db.cached_table(name);
+        if let Some(t) = &table {
+            if t.name.to_ascii_lowercase().starts_with("sqlite_") && !may_drop(&t.name) {
+                return Err(sql_err(format!("table {} may not be dropped", t.name)));
+            }
+            if view {
+                return Err(sql_err(format!("use DROP TABLE to delete table {}", t.name)));
+            }
+            return Ok(());
+        }
+        if !view {
+            if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
+                return Err(sql_err(format!("use DROP VIEW to delete view {}", v.name)));
+            }
+        }
+        Ok(())
+    }
+
     fn add_column(&self, table: &str, column: &str) -> Result<usize> {
+        self.alter_refused(table, "add column")?;
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
         let toks = tokenize(&t.sql)?;
         let open = toks.iter().position(|x| x.k == K::Op && x.text == "(").ok_or_else(|| sql_err("the table's CREATE TABLE has no column list"))?;
@@ -1640,7 +1872,22 @@ impl<'d> W<'d> {
         }
         let t = self.writable_table(name)?;
         let ixs = self.indexes(&t)?;
-        let info = std::rc::Rc::new(Info { autoinc: has_word(&t.sql, "AUTOINCREMENT"), checks: checks_of(&t.sql), ixs, t });
+        // The order SQLite checks the uniqueness constraints in: its list of the table's
+        // indexes, the newest first, those whose ON CONFLICT is REPLACE moved to the end
+        // (sqlite3CreateIndex). A WITHOUT ROWID table's key is one of them.
+        let pk = if t.without_rowid { t.autoindexes.iter().find(|a| a.pk) } else { None };
+        let replace = |c: Option<Conflict>| c == Some(Conflict::Replace);
+        let mut order: Vec<(usize, bool, Option<Ix>)> = ixs.into_iter().map(|ix| (ix.rank, replace(ix.conf), Some(ix))).collect();
+        if let Some(a) = pk {
+            order.push((a.n, replace(a.on_conflict), None));
+        }
+        order.sort_by(|a, b| b.0.cmp(&a.0));
+        order.sort_by_key(|e| e.1);
+        let pk_at = order.iter().position(|e| e.2.is_none()).unwrap_or(0);
+        let ixs: Vec<Ix> = order.into_iter().filter_map(|e| e.2).collect();
+        let other = |c: &Option<Conflict>| c.is_some_and(|c| c != Conflict::Abort);
+        let clauses = other(&t.key_conflict) || t.columns.iter().any(|c| other(&c.not_null_conflict)) || t.autoindexes.iter().any(|a| other(&a.on_conflict));
+        let info = std::rc::Rc::new(Info { autoinc: has_word(&t.sql, "AUTOINCREMENT"), checks: checks_of(&t.sql), pk_at, pk_conf: pk.and_then(|a| a.on_conflict), clauses, ixs, t });
         self.db.memo.borrow_mut().insert(key.into_owned(), info.clone());
         Ok(info)
     }
@@ -1682,19 +1929,20 @@ impl<'d> W<'d> {
 
     fn indexes_plain(&self, t: &Table) -> Result<Vec<Ix>> {
         let mut out = Vec::new();
-        for ix in self.db.schema_for(t.temp).indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0) {
+        for (pos, ix) in self.db.schema_for(t.temp).indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0).enumerate() {
             if let (Some(sql), true) = (&ix.sql, ix.partial || ix.columns.is_none()) {
                 let unique = sql.trim_start().to_ascii_uppercase().starts_with("CREATE UNIQUE");
-                out.push(self.computed_index(t, &ix.name, ix.root, sql, unique)?);
+                let mut c = self.computed_index(t, &ix.name, ix.root, sql, unique)?;
+                c.rank = 1_000_000 + pos;
+                out.push(c);
                 continue;
             }
+            let auto = if ix.sql.is_none() { t.autoindex(&ix.name) } else { None };
             let (names, descs, colls_named): (Vec<String>, Vec<bool>, Vec<Option<String>>) = match &ix.columns {
                 Some(cs) => (cs.iter().map(|c| c.name.clone()).collect(), cs.iter().map(|c| c.desc).collect(), cs.iter().map(|c| c.collation.clone()).collect()),
                 None if ix.sql.is_none() => {
-                    let n: usize = ix.name.rsplit('_').next().and_then(|n| n.parse().ok()).ok_or_else(|| Error::Unsupported(format!("index {}", ix.name)))?;
-                    let cols = t.uniques.get(n - 1).cloned().ok_or_else(|| Error::Unsupported(format!("index {}: its columns aren't known", ix.name)))?;
-                    let k = cols.len();
-                    (cols, vec![false; k], vec![None; k])
+                    let a = t.autoindex(&ix.name).ok_or_else(|| Error::Unsupported(format!("index {}: its columns aren't known", ix.name)))?;
+                    (a.columns.iter().map(|c| c.name.clone()).collect(), a.columns.iter().map(|c| c.desc).collect(), a.columns.iter().map(|c| c.collation.clone()).collect())
                 }
                 None => return Err(Error::Unsupported(format!("table {} has an index on an expression ({}), which this stage doesn't keep", t.name, ix.name))),
             };
@@ -1707,7 +1955,11 @@ impl<'d> W<'d> {
             }
             let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().starts_with("CREATE UNIQUE"));
             let reals = cols.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
-            out.push(Ix { name: ix.name.clone(), root: ix.root, cols, computed: None, tail: Vec::new(), reals, colls, descs, unique });
+            let (conf, rank) = match auto {
+                Some(a) => (a.on_conflict, a.n),
+                None => (unique.then_some(Conflict::Abort), 1_000_000 + pos),
+            };
+            out.push(Ix { name: ix.name.clone(), root: ix.root, cols, computed: None, tail: Vec::new(), reals, colls, descs, unique, conf, rank });
         }
         Ok(out)
     }
@@ -1746,7 +1998,7 @@ impl<'d> W<'d> {
         }
         let select = format!("SELECT {} FROM (SELECT {}) AS {}", exprs.join(", "), inner.join(", "), quote(&t.name));
         let computed = Computed { sql: select, partial: filter.is_some(), rowids: free.len(), terms: terms.iter().map(|(t, _, _)| t.clone()).collect() };
-        Ok(Ix { name: name.to_string(), root, cols: Vec::new(), computed: Some(Rc::new(computed)), tail: Vec::new(), reals, colls, descs, unique })
+        Ok(Ix { name: name.to_string(), root, cols: Vec::new(), computed: Some(Rc::new(computed)), tail: Vec::new(), reals, colls, descs, unique, conf: unique.then_some(Conflict::Abort), rank: 0 })
     }
 
     /// An index's key for a row: its columns' values, or (an index on expressions, a partial
@@ -1993,16 +2245,56 @@ impl<'d> W<'d> {
     /// Checks a row against NOT NULL, STRICT types and CHECK constraints. Ok(false): skip the row
     /// (OR IGNORE).
     fn check_row(&self, t: &Table, checks: &[(String, String)], vals: &mut [Value], conflict: Conflict) -> Result<bool> {
+        // NOT NULL as sqlite3GenerateConstraintChecks tests it: each column by its resolution
+        // (REPLACE puts the DEFAULT in, ABORT when there is none); a second pass, when a
+        // REPLACE or a generated column needs one, for the generated columns and the REPLACEd.
+        let nn_failed = |m: Conflict, c: &schema::Column| constraint_failed(m, format!("NOT NULL constraint failed: {}.{}", t.name, c.name));
+        let (mut replaced, mut generated) = (false, false);
+        for (i, c) in t.columns.iter().enumerate() {
+            if !c.not_null || Some(i) == t.rowid_alias {
+                continue;
+            }
+            if c.generated.is_some() {
+                generated = true;
+                continue;
+            }
+            let mut m = mode(conflict, c.not_null_conflict);
+            if m == Conflict::Replace && c.default.is_none() && !c.default_unreadable {
+                m = Conflict::Abort;
+            }
+            if matches!(vals[i], Value::Null) {
+                match m {
+                    Conflict::Replace => {
+                        vals[i] = self.default_of(t, i)?;
+                        replaced = true;
+                    }
+                    Conflict::Ignore => return Ok(false),
+                    _ => return Err(nn_failed(m, c)),
+                }
+            }
+        }
+        if replaced || generated {
+            if replaced && t.columns.iter().any(|c| c.generated.is_some()) {
+                self.fill_generated(t, vals)?;
+            }
+            for (i, c) in t.columns.iter().enumerate() {
+                if !c.not_null || Some(i) == t.rowid_alias {
+                    continue;
+                }
+                let mut m = mode(conflict, c.not_null_conflict);
+                if m == Conflict::Replace {
+                    m = Conflict::Abort;
+                } else if c.generated.is_none() {
+                    continue;
+                }
+                if matches!(vals[i], Value::Null) {
+                    return if m == Conflict::Ignore { Ok(false) } else { Err(nn_failed(m, c)) };
+                }
+            }
+        }
         for (i, c) in t.columns.iter().enumerate() {
             if Some(i) == t.rowid_alias {
                 continue;
-            }
-            if c.not_null && matches!(vals[i], Value::Null) {
-                match conflict {
-                    Conflict::Ignore => return Ok(false),
-                    Conflict::Replace if c.default.as_ref().is_some_and(|d| !matches!(d, Value::Null)) => vals[i] = c.default.clone().expect("checked"),
-                    _ => return Err(sql_err(format!("NOT NULL constraint failed: {}.{}", t.name, c.name))),
-                }
             }
             if t.strict && !matches!(vals[i], Value::Null) {
                 let want = c.decl_type.to_ascii_uppercase();
@@ -2050,54 +2342,175 @@ impl<'d> W<'d> {
                 }
             };
             if let Some(k) = super::exec::eval_checks(self.db, &plan, vals)? {
-                if conflict == Conflict::Ignore {
+                // A CHECK has no ON CONFLICT of its own; REPLACE is ABORT for it.
+                let m = match mode(conflict, None) {
+                    Conflict::Replace => Conflict::Abort,
+                    m => m,
+                };
+                if m == Conflict::Ignore {
                     return Ok(false);
                 }
-                return Err(sql_err(format!("CHECK constraint failed: {}", checks[k].1)));
+                return Err(constraint_failed(m, format!("CHECK constraint failed: {}", checks[k].1)));
             }
         }
         Ok(true)
     }
 
-    /// Handles UNIQUE and rowid conflicts for a row about to be written. Ok(false): skip it.
-    fn resolve_conflicts(&self, t: &Table, ixs: &[Ix], vals: &[Value], rowid: i64, own: Option<i64>, conflict: Conflict, fresh: bool) -> Result<bool> {
-        let mut victims: Vec<i64> = Vec::new();
-        // A rowid just made as the largest plus one can't be taken.
-        if !fresh && Some(rowid) != own && self.read_row(t, rowid)?.is_some() {
-            let what = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
-            match conflict {
-                Conflict::Ignore => return Ok(false),
-                Conflict::Replace => victims.push(rowid),
-                _ => return Err(sql_err(format!("UNIQUE constraint failed: {}.{what}", t.name))),
-            }
+    /// The rowid's and each UNIQUE index's conflicts for a row about to be written (`own`: the
+    /// row's rowid before an UPDATE), as sqlite3GenerateConstraintChecks deals with them: each
+    /// by its resolution (the statement's OR, else its ON CONFLICT, else ABORT), the INSERT's
+    /// ON CONFLICT clauses (`upsert`) first, a REPLACE deleting the row in the way at once.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_conflicts(&self, info: &Info, vals: &[Value], rowid: i64, own: Option<i64>, conflict: Conflict, fresh: bool, upsert: bool, params: &[Value]) -> Result<Res> {
+        let (t, ixs) = (&info.t, &info.ixs);
+        let up = if upsert { self.upsert.borrow().clone().filter(|u| u.0.eq_ignore_ascii_case(&t.name)) } else { None };
+        let mut over = conflict;
+        let mut up = up;
+        // A single ON CONFLICT DO NOTHING without a target is OR IGNORE for these constraints.
+        if up.as_ref().is_some_and(|u| u.1.len() == 1 && u.1[0].target.is_empty() && u.1[0].update.is_none()) {
+            over = Conflict::Ignore;
+            up = None;
         }
-        for ix in ixs.iter().filter(|i| i.unique) {
-            let Some(key) = self.ix_key(ix, vals, rowid)? else { continue };
-            let hits = self.conflicts(ix, &key, own)?;
-            if !hits.is_empty() {
-                match conflict {
-                    Conflict::Ignore => return Ok(false),
-                    Conflict::Replace => victims.extend(hits),
-                    _ => return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix)))),
+        // The clause that applies to the rowid (None) or an index (sqlite3UpsertOfIndex).
+        let clause_for = |target: Option<usize>| -> Option<usize> {
+            let u = up.as_ref()?;
+            u.3.iter().position(|x| match (x, target) {
+                (UpT::Any, _) | (UpT::Rowid, None) => true,
+                (UpT::Ix(k, _), Some(j)) => *k == j,
+                _ => false,
+            })
+        };
+        // What to do on a conflict: Ok(mode) or Err(clause) for DO UPDATE.
+        let act = |target: Option<usize>, own: Option<Conflict>| -> std::result::Result<Conflict, usize> {
+            match clause_for(target) {
+                Some(c) if up.as_ref().is_some_and(|u| u.1[c].update.is_some()) => Err(c),
+                Some(_) => Ok(Conflict::Ignore),
+                None => Ok(mode(over, own)),
+            }
+        };
+        // The order: the rowid, then the indexes; with targets, the clauses' indexes first in
+        // their order, the rowid after the clause just before the rowid's (or last).
+        let mut seq: Vec<Option<usize>> = Vec::with_capacity(ixs.len() + 1);
+        match up.as_ref().filter(|u| !u.1[0].target.is_empty()) {
+            Some(u) => {
+                let mut used = vec![false; ixs.len()];
+                let mut list = Vec::new();
+                for x in &u.3 {
+                    match x {
+                        UpT::Any => break,
+                        UpT::Rowid => {}
+                        UpT::Ix(k, _) => {
+                            if !used[*k] {
+                                used[*k] = true;
+                                list.push(*k);
+                            }
+                        }
+                    }
+                }
+                list.extend((0..ixs.len()).filter(|&k| !used[k]));
+                // sqlite3UpsertNextIsIPK: the clauses after this one, dups passed over.
+                let next_is_ipk = |c: usize| {
+                    for x in &u.3[c + 1..] {
+                        match x {
+                            UpT::Any | UpT::Rowid => return true,
+                            UpT::Ix(_, false) => return false,
+                            UpT::Ix(_, true) => {}
+                        }
+                    }
+                    true
+                };
+                if clause_for(None) == Some(0) {
+                    seq.push(None);
+                    seq.extend(list.into_iter().map(Some));
+                } else {
+                    let mut placed = false;
+                    for k in list {
+                        seq.push(Some(k));
+                        if !placed && clause_for(Some(k)).is_some_and(next_is_ipk) {
+                            seq.push(None);
+                            placed = true;
+                        }
+                    }
+                    if !placed {
+                        seq.push(None);
+                    }
                 }
             }
+            None => {
+                seq.push(None);
+                seq.extend((0..ixs.len()).map(Some));
+            }
         }
-        victims.sort_unstable();
-        victims.dedup();
-        for v in victims {
-            self.delete_full(t, ixs, v)?;
+        // The rowid's REPLACE, when the others resolve otherwise, goes last.
+        if act(None, t.key_conflict) == Ok(Conflict::Replace) && over != Conflict::Replace && !ixs.is_empty() {
+            seq.retain(|x| x.is_some());
+            seq.push(None);
         }
-        Ok(true)
+        for step in seq {
+            let (target, victims, own_conf, msg) = match step {
+                None => {
+                    // A rowid just made as the largest plus one can't be taken.
+                    if fresh || Some(rowid) == own || self.read_row(t, rowid)?.is_none() {
+                        continue;
+                    }
+                    let what = t.rowid_alias.map_or("rowid".to_string(), |a| t.columns[a].name.clone());
+                    (None, vec![rowid], t.key_conflict, format!("UNIQUE constraint failed: {}.{what}", t.name))
+                }
+                Some(k) => {
+                    let ix = &ixs[k];
+                    if !ix.unique {
+                        continue;
+                    }
+                    let Some(key) = self.ix_key(ix, vals, rowid)? else { continue };
+                    let hits = self.conflicts(ix, &key, own)?;
+                    if hits.is_empty() {
+                        continue;
+                    }
+                    (Some(k), hits, ix.conf, format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix)))
+                }
+            };
+            match act(target, own_conf) {
+                Err(c) => {
+                    let u = up.as_ref().expect("a clause");
+                    return Ok(Res::Done(self.do_upsert(info, &u.1[c], u.2.as_deref(), vals, rowid, victims[0], params)?));
+                }
+                Ok(Conflict::Ignore) => return Ok(Res::Skip),
+                Ok(Conflict::Replace) => {
+                    for v in victims {
+                        self.delete_full(t, ixs, v)?;
+                    }
+                }
+                Ok(m) => return Err(constraint_failed(m, msg)),
+            }
+        }
+        Ok(Res::Write)
     }
 
+    /// OP_NewRowid: the largest rowid plus one (1 in an empty table); with AUTOINCREMENT at
+    /// least sqlite_sequence's value plus one.
     fn next_rowid(&self, t: &Table, autoinc: bool) -> Result<i64> {
-        let max = self.tree(t.root, false).max_rowid()?.unwrap_or(0);
-        let seq = if autoinc { self.sequence(&t.name)?.map_or(0, |(_, s)| s) } else { 0 };
-        let m = max.max(seq);
-        if m == i64::MAX {
-            return Err(sql_err("database or disk is full (no rowid left)"));
+        let max = self.tree(t.root, false).max_rowid()?;
+        if autoinc {
+            let seq = self.sequence(&t.name)?.map_or(0, |(_, s)| s);
+            if seq == i64::MAX || max == Some(i64::MAX) {
+                return Err(sql_err("database or disk is full"));
+            }
+            return Ok(max.map_or(1, |m| m + 1).max(seq + 1));
         }
-        Ok(m + 1)
+        match max {
+            // SQLite tries random rowids then.
+            Some(i64::MAX) => Err(Error::Unsupported(format!("a new rowid in table {} when the largest one is taken (SQLite picks an unused one at random)", t.name))),
+            m => Ok(m.map_or(1, |m| m + 1)),
+        }
+    }
+
+    /// A statement that inserts into an AUTOINCREMENT table leaves it a row in sqlite_sequence,
+    /// 0 when it inserts nothing (autoIncrementEnd writes the counter it started).
+    fn ensure_sequence(&self, table: &str) -> Result<()> {
+        if self.sequence(table)?.is_none() {
+            self.set_sequence(table, 0)?;
+        }
+        Ok(())
     }
 
     /// sqlite_sequence's row for a table: its rowid there and the sequence.
@@ -2123,9 +2536,10 @@ impl<'d> W<'d> {
         match self.sequence(table)? {
             Some((_, s)) if s >= value => Ok(()),
             Some((rowid, _)) => st.insert_row(rowid, &self.encode(&[Value::Text(table.into()), Value::Integer(value)])),
+            // The counter starts at 0 (OP_MemMax of it and each rowid given).
             None => {
                 let r = st.max_rowid()?.unwrap_or(0) + 1;
-                st.insert_row(r, &self.encode(&[Value::Text(table.into()), Value::Integer(value)]))
+                st.insert_row(r, &self.encode(&[Value::Text(table.into()), Value::Integer(value.max(0))]))
             }
         }
     }
@@ -2143,6 +2557,9 @@ impl<'d> W<'d> {
     fn insert(&self, conflict: Conflict, table: &str, columns: &[String], source: &InsertSource, params: &[Value]) -> Result<usize> {
         let info = self.info(table)?;
         let t = &info.t;
+        if info.autoinc {
+            self.ensure_sequence(&t.name)?;
+        }
         if let Some(c) = columns.iter().find_map(|n| t.columns.iter().find(|c| c.generated.is_some() && c.name.eq_ignore_ascii_case(n))) {
             return Err(sql_err(format!("cannot INSERT into generated column \"{}\"", c.name)));
         }
@@ -2176,20 +2593,40 @@ impl<'d> W<'d> {
         // values go straight into the row, with no list of rows made first.
         if let InsertSource::Select(s) = source {
             if let Some(row) = single_plain_row(s) {
-                if row.len() != map.len() {
-                    return Err(count_err(row.len()));
-                }
-                let mut vals: Vec<Value> = Vec::with_capacity(t.columns.len());
-                for i in 0..t.columns.len() {
-                    vals.push(match map.iter().position(|&m| m == i) {
-                        Some(k) => plain_value(&row[k], params).unwrap_or(Value::Null),
-                        None => self.default_of(t, i)?,
-                    });
-                }
-                let explicit = map.iter().position(|&m| m == ROWID_COL).and_then(|k| plain_value(&row[k], params));
-                return Ok(self.insert_values(&info, conflict, vals, explicit, params)? as usize);
+                // sqlite3BeginWriteOperation(pSelect || pTrigger), a REPLACE's MultiWrite.
+                let multi = self.has_triggers(&t.name) || conflict == Conflict::Replace || (conflict == Conflict::Default && info.clauses);
+                let saved = self.multi_write.replace(multi);
+                let r = self.insert_one(&info, conflict, &map, row, params, &count_err);
+                self.multi_write.set(saved);
+                return r;
             }
         }
+        let saved = self.multi_write.replace(true);
+        let r = self.insert_rows(&info, conflict, &map, source, params, &count_err);
+        self.multi_write.set(saved);
+        r
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_one(&self, info: &Rc<Info>, conflict: Conflict, map: &[usize], row: &[Expr], params: &[Value], count_err: &dyn Fn(usize) -> Error) -> Result<usize> {
+        let t = &info.t;
+        if row.len() != map.len() {
+            return Err(count_err(row.len()));
+        }
+        let mut vals: Vec<Value> = Vec::with_capacity(t.columns.len());
+        for i in 0..t.columns.len() {
+            vals.push(match map.iter().position(|&m| m == i) {
+                Some(k) => plain_value(&row[k], params).unwrap_or(Value::Null),
+                None => self.default_of(t, i)?,
+            });
+        }
+        let explicit = map.iter().position(|&m| m == ROWID_COL).and_then(|k| plain_value(&row[k], params));
+        Ok(self.insert_values(info, conflict, vals, explicit, params)? as usize)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_rows(&self, info: &Rc<Info>, conflict: Conflict, map: &[usize], source: &InsertSource, params: &[Value], count_err: &dyn Fn(usize) -> Error) -> Result<usize> {
+        let t = &info.t;
         let rows: Vec<Vec<Value>> = match source {
             InsertSource::Defaults => vec![Vec::new()],
             InsertSource::Select(s) => match plain_values(s, params) {
@@ -2210,7 +2647,7 @@ impl<'d> W<'d> {
                 });
             }
             let explicit = map.iter().position(|&m| m == ROWID_COL).filter(|_| !r.is_empty()).map(|k| std::mem::replace(&mut r[k], Value::Null));
-            if self.insert_values(&info, conflict, vals, explicit, params)? {
+            if self.insert_values(info, conflict, vals, explicit, params)? {
                 n += 1;
             }
         }
@@ -2274,13 +2711,12 @@ impl<'d> W<'d> {
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 return Ok(false);
             }
-            if let Some(done) = self.try_upsert(info, &vals, rowid, fresh, params)? {
-                return Ok(done);
+            match self.resolve_conflicts(info, &vals, rowid, None, conflict, fresh, true, params)? {
+                Res::Write => {}
+                Res::Skip => return Ok(false),
+                Res::Done(changed) => return Ok(changed),
             }
-            if !self.resolve_conflicts(t, ixs, &vals, rowid, None, conflict, fresh)? {
-                return Ok(false);
-            }
-            self.fk_insert(t, &vals)?;
+            self.fk_insert(t, &vals, self.multi_write.get())?;
             let (cell, at) = self.record_cell(t, &vals, rowid);
             self.tree(t.root, false).insert_row_encoded(rowid, cell, at)?;
             for ix in ixs {
@@ -2303,7 +2739,7 @@ impl<'d> W<'d> {
     /// expressions, every CHECK readable with parameters. Anything else goes the other way.
     fn fast_plan(&self, info: &Info, targets: &[usize], from: Option<&From>, trig: bool, conflict: Conflict) -> Result<Option<FastPlan>> {
         let t = &info.t;
-        if t.without_rowid || from.is_some() || trig || conflict == Conflict::Replace || self.ret.borrow().is_some() {
+        if t.without_rowid || from.is_some() || trig || conflict == Conflict::Replace || (conflict == Conflict::Default && info.clauses) || self.ret.borrow().is_some() {
             return Ok(None);
         }
         if t.columns.iter().any(|c| c.generated.is_some()) || t.rowid_alias.is_some_and(|a| targets.contains(&a)) || info.ixs.iter().any(|ix| ix.computed.is_some() || !ix.tail.is_empty()) {
@@ -3062,10 +3498,10 @@ impl<'d> W<'d> {
 
     fn pick_select(&self, t: &Table, extra: Vec<Expr>, from: Option<&From>, filter: Option<Expr>, whole: bool) -> Select {
         let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
-        let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into() }, None, rid.into())];
+        let mut cols = vec![ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: rid.into(), dq: false }, None, rid.into())];
         cols.extend(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())));
         if whole {
-            cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
+            cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         }
         let mut joins = Vec::new();
         if let Some(f) = from {
@@ -3074,7 +3510,7 @@ impl<'d> W<'d> {
         }
         Select {
             with: Vec::new(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -3132,25 +3568,33 @@ impl<'d> W<'d> {
                         continue;
                     }
                     let Some(old) = self.read_row(t, *rowid)? else { continue };
-                    if self.ret.borrow().is_some() && self.depth.get() == 0 {
-                        self.returned(t, &old, *rowid)?;
-                    }
                     if self.delete_full(t, ixs, *rowid)? {
                         n += 1;
+                        // RETURNING is the first of the AFTER triggers (sqlite3TriggerList).
+                        if self.ret.borrow().is_some() && self.depth.get() == 0 {
+                            self.returned(t, &old, *rowid)?;
+                        }
                         self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Delete, Some((&old, Value::Integer(*rowid))), None, &[])?;
                     }
                     continue;
                 }
-                if self.ret.borrow().is_some() && self.depth.get() == 0 {
-                    // RETURNING gives the row as it was.
-                    let old = if whole { Some(r[1..].to_vec()) } else { self.read_row(t, *rowid)? };
-                    if let Some(old) = old {
-                        self.returned(t, &old, *rowid)?;
+                // RETURNING gives the row as it was, worked out once it is gone (as an AFTER
+                // trigger).
+                let ret = if self.ret.borrow().is_some() && self.depth.get() == 0 {
+                    if whole {
+                        Some(r[1..].to_vec())
+                    } else {
+                        self.read_row(t, *rowid)?
                     }
-                }
+                } else {
+                    None
+                };
                 let done = if whole { self.delete_with(t, ixs, *rowid, &r[1..])? } else { self.delete_full(t, ixs, *rowid)? };
                 if done {
                     n += 1;
+                    if let Some(old) = ret {
+                        self.returned(t, &old, *rowid)?;
+                    }
                 }
             }
         }
@@ -3420,6 +3864,9 @@ impl<'d> W<'d> {
         let (t, ixs) = (&info.t, &info.ixs);
         let mut targets = Vec::new();
         let mut exprs = Vec::new();
+        // UPDATE OF triggers match the SET's names as written (checkColumnOverlap).
+        let set_names: Vec<String> = sets.iter().map(|(n, _)| n.clone()).collect();
+        let set_names: Vec<&str> = set_names.iter().map(String::as_str).collect();
         for (name, e) in sets {
             let ci = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&name)).or_else(|| if super::exec::is_rowid_name_pub(&name) { t.rowid_alias } else { None });
             let ci = match ci {
@@ -3445,12 +3892,15 @@ impl<'d> W<'d> {
         // The row's values come with the WHERE scan, unless OR REPLACE may delete rows picked
         // later (then each is looked up again, and one gone is skipped).
         let names: Vec<String> = if trig { t.columns.iter().map(|c| c.name.clone()).collect() } else { Vec::new() };
-        let whole = !trig && conflict != Conflict::Replace && t.columns.iter().all(|c| c.generated.is_none());
+        let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
+        // A foreign key's ON UPDATE action may change rows this UPDATE has still to do (a table
+        // that refers to itself, or through other tables' triggers): each is read again.
+        let actions = fks && super::fkey::children_of(self.db, &t.name).iter().any(|(c, i)| !matches!(c.foreign_keys[*i].on_update, schema::FkAction::NoAction | schema::FkAction::Restrict));
+        let whole = !trig && !actions && conflict != Conflict::Replace && !(conflict == Conflict::Default && info.clauses) && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
         // With `whole`, the old values the loop needs after the new row is made: the columns
         // set, those of an index that holds one of them, and every one when foreign keys may
         // look (the others move into the new row unchanged rather than being copied).
-        let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
         let mut needed: Vec<bool> = (0..t.columns.len()).map(|c| fks || targets.contains(&c)).collect();
         // A new rowid moves every index entry, each found by its old values.
         let moves = t.rowid_alias.is_some_and(|a| targets.contains(&a));
@@ -3466,13 +3916,23 @@ impl<'d> W<'d> {
                 }
             }
         }
-        let mut done = std::collections::HashSet::new();
-        for r in self.pick(t, exprs, from, filter, params, whole)? {
+        // UPDATE ... FROM: one row of the join for each row to change, the last (SQLite keeps
+        // them in a table keyed by rowid), in rowid order.
+        let rows: Box<dyn Iterator<Item = Result<Vec<Value>>>> = if from.is_some() {
+            let mut by_rowid = std::collections::BTreeMap::new();
+            for r in self.pick(t, exprs, from, filter, params, whole)? {
+                let r = r?;
+                if let Some(Value::Integer(id)) = r.first() {
+                    by_rowid.insert(*id, r);
+                }
+            }
+            Box::new(by_rowid.into_values().map(Ok))
+        } else {
+            Box::new(self.pick(t, exprs, from, filter, params, whole)?)
+        };
+        for r in rows {
             let mut r = r?;
             let Some(Value::Integer(old_id)) = r.first().cloned() else { continue };
-            if from.is_some() && !done.insert(old_id) {
-                continue;
-            }
             let mut old = if whole {
                 r.split_off(1 + k)
             } else {
@@ -3500,9 +3960,9 @@ impl<'d> W<'d> {
                 vals[ci] = std::mem::replace(&mut r[k + 1], Value::Null);
             }
             let new_id = match t.rowid_alias {
+                // OP_MustBeInt: NULL too is a datatype mismatch.
                 Some(a) if targets.contains(&a) => match apply_affinity(vals[a].clone(), Affinity::Integer) {
                     Value::Integer(i) => i,
-                    Value::Null => self.next_rowid(t, false)?,
                     _ => return Err(sql_err("datatype mismatch")),
                 },
                 _ => old_id,
@@ -3512,7 +3972,7 @@ impl<'d> W<'d> {
             }
             self.fill_generated(t, &mut vals)?;
             if trig {
-                if !self.fire(&t.name, &names, Timing::Before, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &targets)? {
+                if !self.fire_names(&t.name, &names, Timing::Before, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &set_names)? {
                     continue;
                 }
                 // The triggers may have changed the row: its other columns are read again.
@@ -3528,11 +3988,12 @@ impl<'d> W<'d> {
             if !self.check_row(t, &info.checks, &mut vals, conflict)? {
                 continue;
             }
-            if !self.resolve_conflicts(t, ixs, &vals, new_id, Some(old_id), conflict, false)? {
+            if !matches!(self.resolve_conflicts(&info, &vals, new_id, Some(old_id), conflict, false, false, params)?, Res::Write) {
                 continue;
             }
             // (No foreign key of the table nor to it: nothing to check, and no schema to search.)
-            let pending = if fks { self.fk_update(t, &old, &vals, old_id)? } else { Vec::new() };
+            // Each key column the SET names is looked up, changed or not (sqlite3FkCheck).
+            let pending = if fks { self.fk_update_set(t, &old, &vals, old_id, &targets)? } else { Vec::new() };
             // An index whose entry stays the same is left alone, as SQLite leaves the indexes
             // of columns an UPDATE doesn't change: same rowid, a plain index (not on
             // expressions, not partial), none of its columns set, their values the same.
@@ -3565,7 +4026,7 @@ impl<'d> W<'d> {
                 self.db.update_rows.set((seen + 1, changed + u64::from(!same)));
             }
             if trig {
-                self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &targets)?;
+                self.fire_names(&t.name, &names, Timing::After, super::trigger::Ev::Update, Some((&old, Value::Integer(old_id))), Some((&vals, Value::Integer(new_id))), &set_names)?;
             }
         }
         Ok(n)
@@ -3616,7 +4077,7 @@ struct Wr {
 impl W<'_> {
     fn wr(&self, t: &Table) -> Result<Wr> {
         let pk: Vec<usize> = t.primary_key.iter().map(|n| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(n))).collect::<Option<_>>().ok_or_else(|| sql_err(format!("table {}: its PRIMARY KEY names no column", t.name)))?;
-        let colls = pk.iter().map(|&c| Coll::from_name(t.columns[c].collation.as_deref().unwrap_or("BINARY")).unwrap_or(Coll::Binary)).collect();
+        let colls = (0..pk.len()).map(|i| Coll::from_name(t.pk_collations.get(i).cloned().flatten().or_else(|| t.columns[pk[i]].collation.clone()).as_deref().unwrap_or("BINARY")).unwrap_or(Coll::Binary)).collect();
         let descs = (0..pk.len()).map(|i| t.pk_desc.get(i).copied().unwrap_or(false)).collect();
         let reals = t.storage.iter().map(|&c| t.columns[c].affinity == Affinity::Real).collect();
         Ok(Wr { pk, colls, descs, reals })
@@ -3751,27 +4212,38 @@ impl W<'_> {
     fn wr_conflicts(&self, info: &Info, wr: &Wr, vals: &[Value], own: Option<&[Value]>, conflict: Conflict) -> Result<bool> {
         let t = &info.t;
         let key = self.wr_key(wr, vals);
-        let mut victims: Vec<Vec<Value>> = Vec::new();
-        if !own.is_some_and(|o| self.wr_same(wr, o, &key)) && self.wr_find(t, wr, &key)?.is_some() {
-            match conflict {
-                Conflict::Ignore => return Ok(false),
-                Conflict::Replace => victims.push(key.clone()),
-                _ => return Err(sql_err(format!("UNIQUE constraint failed: {}", self.wr_pk_names(t, wr)))),
-            }
-        }
-        for ix in info.ixs.iter().filter(|i| i.unique) {
-            let hits = self.wr_unique(ix, wr, vals, own)?;
-            if !hits.is_empty() {
-                match conflict {
-                    Conflict::Ignore => return Ok(false),
-                    Conflict::Replace => victims.extend(hits),
-                    _ => return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix)))),
+        // The key among the indexes, in the order SQLite checks them (see `info`).
+        let steps = (0..info.ixs.len()).map(Some).take(info.pk_at).chain(std::iter::once(None)).chain((info.pk_at..info.ixs.len()).map(Some));
+        for step in steps {
+            let (hits, own_conf, msg) = match step {
+                None => {
+                    if own.is_some_and(|o| self.wr_same(wr, o, &key)) || self.wr_find(t, wr, &key)?.is_none() {
+                        continue;
+                    }
+                    (vec![key.clone()], info.pk_conf, format!("UNIQUE constraint failed: {}", self.wr_pk_names(t, wr)))
                 }
-            }
-        }
-        for v in victims {
-            if let Some(row) = self.wr_find(t, wr, &v)? {
-                self.wr_remove_row(info, wr, &row)?;
+                Some(k) => {
+                    let ix = &info.ixs[k];
+                    if !ix.unique {
+                        continue;
+                    }
+                    let hits = self.wr_unique(ix, wr, vals, own)?;
+                    if hits.is_empty() {
+                        continue;
+                    }
+                    (hits, ix.conf, format!("UNIQUE constraint failed: {}", self.ix_cols(t, ix)))
+                }
+            };
+            match mode(conflict, own_conf) {
+                Conflict::Ignore => return Ok(false),
+                Conflict::Replace => {
+                    for v in hits {
+                        if let Some(row) = self.wr_find(t, wr, &v)? {
+                            self.wr_remove_row(info, wr, &row)?;
+                        }
+                    }
+                }
+                m => return Err(constraint_failed(m, msg)),
             }
         }
         Ok(true)
@@ -3842,10 +4314,10 @@ impl W<'_> {
     /// the row.
     fn wr_pick(&self, t: &Table, extra: Vec<Expr>, filter: Option<Expr>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
         let mut cols: Vec<ResultCol> = extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())).collect();
-        cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone() }, None, String::new())));
+        cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         let sel = Select {
             with: Vec::new(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -3912,8 +4384,8 @@ impl W<'_> {
         }
         let mut n = 0;
         for old in self.wr_pick(t, Vec::new(), filter, params)? {
-            self.returned(t, &old, 0)?;
             self.wr_remove_row(info, &wr, &old)?;
+            self.returned(t, &old, 0)?;
             n += 1;
         }
         Ok(n)
@@ -3926,7 +4398,7 @@ impl W<'_> {
             return Err(Error::Unsupported(format!("an index on expressions or a partial index on WITHOUT ROWID table {} (a later stage)", t.name)));
         };
         let wr = self.wr(t)?;
-        let mut ix = Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, tail: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique };
+        let mut ix = Ix { name: name.to_string(), root: 0, cols: Vec::new(), computed: None, tail: Vec::new(), reals: Vec::new(), colls: Vec::new(), descs: Vec::new(), unique, conf: None, rank: 0 };
         for c in &cols {
             let ci = t.columns.iter().position(|x| x.name.eq_ignore_ascii_case(&c.name)).ok_or_else(|| sql_err(format!("no such column: {}", c.name)))?;
             ix.cols.push(ci);
@@ -4413,11 +4885,20 @@ fn compile_dml(db: &Database, st: &Stmt) -> Result<Option<FastDml>> {
 }
 
 fn run_fast_dml(db: &Database, dml: &FastDml, params: &[Value]) -> Result<usize> {
-    match dml {
+    let r = match dml {
         FastDml::Insert(plan) => plan.execute(db, params),
         FastDml::Update(plan) => plan.execute(db, params),
         FastDml::Delete(plan) => plan.execute(db, params),
-    }
+    };
+    count_changes(db, r.as_ref().ok().copied());
+    r
+}
+
+/// An INSERT, UPDATE or DELETE ended (None: it failed): sqlite3VdbeSetChanges.
+fn count_changes(db: &Database, n: Option<usize>) {
+    let n = n.unwrap_or(0) as i64;
+    db.changes.set(n);
+    db.total_changes.set(db.total_changes.get() + n);
 }
 
 fn compile_fast_update(
@@ -4653,7 +5134,7 @@ fn compile_fast_insert(
     upsert: &[Upsert],
     returning: &Option<String>,
 ) -> Result<Option<FastInsertPlan>> {
-    if !matches!(conflict, Conflict::Abort | Conflict::Ignore) || !upsert.is_empty() || returning.is_some() {
+    if !matches!(conflict, Conflict::Default | Conflict::Abort | Conflict::Ignore) || !upsert.is_empty() || returning.is_some() {
         return Ok(None);
     }
     let InsertSource::Select(s) = source else { return Ok(None) };
@@ -4676,7 +5157,7 @@ fn compile_fast_insert(
     }
     let info = w.info(table)?;
     let t = &info.t;
-    if t.temp || t.without_rowid || info.autoinc || w.has_triggers(&t.name) {
+    if t.temp || t.without_rowid || info.autoinc || info.clauses || w.has_triggers(&t.name) {
         return Ok(None);
     }
     if t.columns.iter().any(|c| c.generated.is_some() || c.default_unreadable) {
@@ -4841,7 +5322,7 @@ impl FastInsertPlan {
             None | Some(Value::Null) => {
                 let max = tree.max_rowid_hinted(&self.append_hint)?.unwrap_or(0);
                 if max == i64::MAX {
-                    return Err(sql_err("database or disk is full (no rowid left)"));
+                    return Err(Error::Unsupported(format!("a new rowid in table {} when the largest one is taken (SQLite picks an unused one at random)", t.name)));
                 }
                 (true, max + 1)
             }

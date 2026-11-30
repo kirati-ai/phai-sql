@@ -94,7 +94,7 @@ struct Tab {
 }
 
 fn tables(db: &Database, src: &Source, out: &mut Vec<Tab>) {
-    if let Source::Table { name, alias } = src {
+    if let Source::Table { name, alias, .. } = src {
         if let Some(t) = db.table(name) {
             let mut pk: Vec<String> = t.primary_key.iter().map(|c| c.to_ascii_lowercase()).collect();
             if let Some(a) = t.rowid_alias {
@@ -133,7 +133,7 @@ pub(crate) fn check(db: &Database, dbname: &str, sel: &Select) -> Option<(u16, S
         let grouped_cols: Vec<(Option<usize>, String)> = group
             .iter()
             .filter_map(|g| match g {
-                Expr::Col { table, name } => Some((owner(table, name), name.to_ascii_lowercase())),
+                Expr::Col { table, name, .. } => Some((owner(table, name), name.to_ascii_lowercase())),
                 _ => None,
             })
             .collect();
@@ -149,7 +149,7 @@ pub(crate) fn check(db: &Database, dbname: &str, sel: &Select) -> Option<(u16, S
                 if bad.is_some() || is_aggregate(x) || grouped.contains(&key(x)) || matches!(x, Expr::Subquery(_) | Expr::Exists(_) | Expr::InSelect { .. } | Expr::Window { .. }) {
                     return false;
                 }
-                if let Expr::Col { table, name } = x {
+                if let Expr::Col { table, name, .. } = x {
                     let n = name.to_ascii_lowercase();
                     if alias_ok && table.is_none() && aliases.contains(&n) {
                         return false;

@@ -59,7 +59,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
             *i += 1;
             loop {
                 match b.get(*i) {
-                    None => return Err(err(start, "unterminated quote")),
+                    None => return Err(err(start, &format!("unrecognized token: \"{}\"", &sql[start..]))),
                     Some(&ch) if ch == close => {
                         if close != b']' && b.get(*i + 1) == Some(&close) {
                             v.push(close);
@@ -85,19 +85,22 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 1;
                 let hex = quoted(&mut i, b'\'')?;
                 if hex.len() % 2 != 0 || !hex.bytes().all(|h| h.is_ascii_hexdigit()) {
-                    return Err(err(start, "malformed blob literal"));
+                    return Err(err(start, &format!("unrecognized token: \"{}\"", &sql[start..i])));
                 }
                 let bytes = (0..hex.len()).step_by(2).map(|k| u8::from_str_radix(&hex[k..k + 2], 16).expect("hex")).collect();
                 (K::Blob(bytes), hex)
             }
             b'0'..=b'9' | b'.' if c != b'.' || b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) => {
+                // A `_` between two digits separates them and is not part of the number (SQLite
+                // 3.46+: 1_000 is 1000, 0x1_0 is 16).
+                let sep = |i: usize, digit: fn(&u8) -> bool| b[i] == b'_' && i > start && digit(&b[i - 1]) && b.get(i + 1).is_some_and(digit);
                 if c == b'0' && matches!(b.get(i + 1), Some(b'x' | b'X')) {
                     i += 2;
-                    while i < b.len() && b[i].is_ascii_hexdigit() {
+                    while i < b.len() && (b[i].is_ascii_hexdigit() || sep(i, u8::is_ascii_hexdigit)) {
                         i += 1;
                     }
                 } else {
-                    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.' || sep(i, u8::is_ascii_digit)) {
                         i += 1;
                     }
                     if matches!(b.get(i), Some(b'e' | b'E')) {
@@ -107,16 +110,20 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                         }
                         if b.get(j).is_some_and(|d| d.is_ascii_digit()) {
                             i = j;
-                            while i < b.len() && b[i].is_ascii_digit() {
+                            while i < b.len() && (b[i].is_ascii_digit() || sep(i, u8::is_ascii_digit)) {
                                 i += 1;
                             }
                         }
                     }
                 }
                 if i < b.len() && (b[i].is_ascii_alphabetic() || b[i] == b'_') {
-                    return Err(err(start, "unrecognized token"));
+                    // The number and the name characters after it, as SQLite's tokenizer takes them.
+                    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$' || b[i] >= 0x80) {
+                        i += 1;
+                    }
+                    return Err(err(start, &format!("unrecognized token: \"{}\"", &sql[start..i])));
                 }
-                (K::Num, sql[start..i].to_string())
+                (K::Num, sql[start..i].replace('_', ""))
             }
             b'?' => {
                 i += 1;
@@ -139,7 +146,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 (K::Word, sql[start..i].to_string())
             }
             _ => {
-                let op = OPS.iter().find(|op| sql[i..].starts_with(**op)).ok_or_else(|| err(start, &format!("unrecognized token \"{}\"", c as char)))?;
+                let op = OPS.iter().find(|op| sql[i..].starts_with(**op)).ok_or_else(|| err(start, &format!("unrecognized token: \"{}\"", c as char)))?;
                 i += op.len();
                 (K::Op, op.to_string())
             }

@@ -147,8 +147,10 @@ impl Labels {
     }
 }
 
+const REFUSED: &str = "this connection may not use private data that way: ";
+
 fn refuse(what: String) -> Error {
-    Error::Sql(format!("this connection may not use private data that way: {what}"))
+    Error::Sql(format!("{REFUSED}{what}"))
 }
 
 /// The tables a statement reads (its aliases and real names), views and CTEs aside.
@@ -156,6 +158,10 @@ struct Scope {
     /// (name or alias, lower-cased; the real table).
     tables: Vec<(String, String)>,
     ctes: HashSet<String>,
+    /// The statement's result aliases of labelled columns (`phone AS p`: p, lower-cased; the
+    /// real table; the column). SQLite lets an alias stand for its expression in WHERE, GROUP BY,
+    /// HAVING and ORDER BY (and their subqueries), so there it is the labelled column itself.
+    aliases: Vec<(String, String, String)>,
 }
 
 struct Check<'a> {
@@ -164,6 +170,31 @@ struct Check<'a> {
     scope: Scope,
     /// The exact-match lookups the statement makes (table.column, and its limit a minute).
     lookups: Vec<(String, u32)>,
+    /// Checking a view's own SELECT (its tables aren't held to the tables shared: the view is),
+    /// and how many views deep.
+    in_view: usize,
+}
+
+/// How deep views over views are followed before the statement is refused.
+const VIEW_DEPTH: usize = 64;
+
+/// An ORDER BY or GROUP BY term that is a result column's position (`2`, `+2`, `2 COLLATE x`,
+/// as SQLite's resolveOrderGroupBy reads it): the column's index.
+fn position(e: &Expr) -> Option<usize> {
+    match e {
+        Expr::Lit(Value::Integer(n)) if *n >= 1 => Some(*n as usize - 1),
+        Expr::Collate(a, _) | Expr::Unary(UnOp::Pos, a) => position(a),
+        _ => None,
+    }
+}
+
+/// An ORDER BY term that names a result column by its alias (behind any COLLATE).
+fn alias_position(e: &Expr, cols: &[ResultCol]) -> Option<usize> {
+    match e {
+        Expr::Col { table: None, name, .. } => cols.iter().position(|c| matches!(c, ResultCol::Expr(_, Some(a), _) if a.eq_ignore_ascii_case(name))),
+        Expr::Collate(a, _) => alias_position(a, cols),
+        _ => None,
+    }
 }
 
 /// The AND-ed conditions of a WHERE.
@@ -180,7 +211,7 @@ fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
 impl Check<'_> {
     fn sources(&mut self, src: &Source) -> Result<()> {
         match src {
-            Source::Table { name, alias } => {
+            Source::Table { name, alias, .. } => {
                 let lc = name.to_ascii_lowercase();
                 if self.scope.ctes.contains(&lc) {
                     return Ok(());
@@ -188,8 +219,9 @@ impl Check<'_> {
                 if lc == crate::sql::dml::AUDIT_TABLE || lc.starts_with("_phai_audit") {
                     return Err(refuse(format!("{name} holds statements as they were written, values and all")));
                 }
-                // Only the tables (and views) the person chose for this connection.
-                if let Some(allowed) = self.db.readable_tables() {
+                // Only the tables (and views) the person chose for this connection (a view's own
+                // tables come with it).
+                if let Some(allowed) = self.db.readable_tables().filter(|_| self.in_view == 0) {
                     if !allowed.iter().any(|a| a.eq_ignore_ascii_case(name)) {
                         return Err(refuse(format!("{name} isn't one of the tables shared with this connection")));
                     }
@@ -199,7 +231,17 @@ impl Check<'_> {
                     if let Some(c) = self.labels.names().find(|c| sql.contains(c)) {
                         return Err(refuse(format!("the view {} reads the private column {c}", v.name)));
                     }
-                    return Ok(());
+                    // Its SELECT checked as a subquery is (no bare place for a labelled column,
+                    // `*` over its table included), and so each view it reads in turn.
+                    if self.in_view >= VIEW_DEPTH {
+                        return Err(refuse(format!("the view {} is nested too deep to be checked", v.name)));
+                    }
+                    let (_, sel) = super::parser::parse_view(&v.sql)?;
+                    let mut c = Check { db: self.db, labels: self.labels, scope: Scope { tables: Vec::new(), ctes: HashSet::new(), aliases: Vec::new() }, lookups: Vec::new(), in_view: self.in_view + 1 };
+                    return match c.select(&sel, false) {
+                        Err(Error::Sql(m)) if m.starts_with(REFUSED) && !m.contains("the view ") => Err(refuse(format!("the view {} reads a private column ({})", v.name, &m[REFUSED.len()..]))),
+                        r => r.map(|_| ()),
+                    };
                 }
                 self.scope.tables.push((alias.as_deref().unwrap_or(name).to_ascii_lowercase(), name.clone()));
                 Ok(())
@@ -217,7 +259,11 @@ impl Check<'_> {
                 let q = q.to_ascii_lowercase();
                 self.scope.tables.iter().filter(|(a, real)| *a == q || real.eq_ignore_ascii_case(&q)).find_map(|(_, real)| self.labels.of(real, name).map(|m| (format!("{real}.{name}"), m)))
             }
-            None => self.scope.tables.iter().find_map(|(_, real)| self.labels.of(real, name).map(|m| (format!("{real}.{name}"), m))),
+            None => self.scope.tables.iter().find_map(|(_, real)| self.labels.of(real, name).map(|m| (format!("{real}.{name}"), m))).or_else(|| {
+                // A result alias of a labelled column (counted so even where a table's column
+                // of that name would come first: refused rather than leaked).
+                self.scope.aliases.iter().filter(|(a, _, _)| a.eq_ignore_ascii_case(name)).find_map(|(_, real, col)| self.labels.of(real, col).map(|m| (format!("{real}.{col}"), m)))
+            }),
         }
     }
 
@@ -225,7 +271,7 @@ impl Check<'_> {
     fn expr(&self, e: &Expr) -> Result<()> {
         let mut bad = None;
         self.walk(e, &mut |x| {
-            if let Expr::Col { table, name } = x {
+            if let Expr::Col { table, name, .. } = x {
                 if let Some((full, _)) = self.labelled(table, name) {
                     bad.get_or_insert(full);
                 }
@@ -299,7 +345,7 @@ impl Check<'_> {
     fn lookup(&self, e: &Expr) -> Option<(String, u32)> {
         let Expr::Bin(crate::sql::ast::BinOp::Eq, a, b) = e else { return None };
         let (col, other) = match (&**a, &**b) {
-            (Expr::Col { table, name }, o) | (o, Expr::Col { table, name }) => ((table, name), o),
+            (Expr::Col { table, name, .. }, o) | (o, Expr::Col { table, name, .. }) => ((table, name), o),
             _ => return None,
         };
         if !matches!(other, Expr::Lit(v) if !matches!(v, crate::value::Value::Null)) && !matches!(other, Expr::Param(_)) {
@@ -311,7 +357,7 @@ impl Check<'_> {
     }
 
     fn inner(&self, sel: &Select) -> Result<()> {
-        let mut c = Check { db: self.db, labels: self.labels, scope: Scope { tables: self.scope.tables.clone(), ctes: self.scope.ctes.clone() }, lookups: Vec::new() };
+        let mut c = Check { db: self.db, labels: self.labels, scope: Scope { tables: self.scope.tables.clone(), ctes: self.scope.ctes.clone(), aliases: self.scope.aliases.clone() }, lookups: Vec::new(), in_view: self.in_view };
         c.select(sel, false).map(|_| ())
     }
 
@@ -344,7 +390,22 @@ impl Check<'_> {
                         self.expr(on)?;
                     }
                     for u in &j.using {
-                        self.expr(&Expr::Col { table: None, name: u.clone() })?;
+                        self.expr(&Expr::Col { table: None, name: u.clone(), dq: false })?;
+                    }
+                }
+            }
+            // Bare is allowed only in the statement's own, single, non-DISTINCT select list.
+            let bare_ok = top && !compound && !distinct && k == 0;
+            // Its aliases of labelled columns, for the clauses that may name them (only the
+            // statement's own select list has any: elsewhere a labelled column is refused).
+            if top && !compound && k == 0 {
+                for c in cols {
+                    if let ResultCol::Expr(Expr::Col { table, name, .. }, Some(a), _) = c {
+                        if let Some((full, _)) = self.labelled(table, name) {
+                            if let Some((t, col)) = full.split_once('.') {
+                                self.scope.aliases.push((a.to_ascii_lowercase(), t.to_string(), col.to_string()));
+                            }
+                        }
                     }
                 }
             }
@@ -368,18 +429,20 @@ impl Check<'_> {
             if let Some(h) = having {
                 self.expr(h)?;
             }
-            // Bare is allowed only in the statement's own, single, non-DISTINCT select list.
-            let bare_ok = top && !compound && !distinct && k == 0;
             for c in cols {
                 match c {
-                    ResultCol::Expr(Expr::Col { table, name }, ..) if bare_ok => masks.push(self.labelled(table, name).map(|(_, m)| m.clone())),
+                    ResultCol::Expr(Expr::Col { table, name, .. }, ..) if bare_ok => masks.push(self.labelled(table, name).map(|(_, m)| m.clone())),
                     ResultCol::Expr(e, ..) => {
                         self.expr(e)?;
                         masks.push(None);
                     }
                     ResultCol::Star | ResultCol::TableStar(_) => {
                         let natural = from.as_ref().is_some_and(|f| f.joins.iter().any(|j| j.natural || !j.using.is_empty()));
-                        let only_tables = from.as_ref().is_some_and(|f| std::iter::once(&f.first).chain(f.joins.iter().map(|j| &j.src)).all(|s| matches!(s, Source::Table { .. })));
+                        // Each source a table (not a view, a CTE, a subquery or a function, whose
+                        // columns aren't counted here: the masks would land on the wrong ones).
+                        let only_tables = from.as_ref().is_some_and(|f| {
+                            std::iter::once(&f.first).chain(f.joins.iter().map(|j| &j.src)).all(|s| matches!(s, Source::Table { name, .. } if !self.scope.ctes.contains(&name.to_ascii_lowercase()) && self.db.cached_table(name).is_some()))
+                        });
                         let any_label = self.scope.tables.iter().any(|(_, real)| self.labels.0.iter().any(|(t, _, _)| t.eq_ignore_ascii_case(real)));
                         if any_label && (!bare_ok || natural || !only_tables) {
                             return Err(refuse("* over a table with private columns here (name the columns instead)".into()));
@@ -388,6 +451,9 @@ impl Check<'_> {
                             ResultCol::TableStar(t) => self.scope.tables.iter().filter(|(a, real)| a.eq_ignore_ascii_case(t) || real.eq_ignore_ascii_case(t)).cloned().collect(),
                             _ => self.scope.tables[outer.len()..].to_vec(),
                         };
+                        if any_label && which.is_empty() {
+                            return Err(refuse("* over a table with private columns here (name the columns instead)".into()));
+                        }
                         for (_, real) in which {
                             let t = self.db.cached_table(&real).ok_or_else(|| Error::Sql(format!("no such table: {real}")))?;
                             for col in &t.columns {
@@ -397,14 +463,16 @@ impl Check<'_> {
                     }
                 }
             }
+            if bare_ok {
+                // GROUP BY a labelled result column by its position groups by its real value.
+                if group.iter().any(|g| position(g).is_some_and(|p| masks.get(p).is_some_and(Option::is_some))) {
+                    return Err(refuse("GROUP BY a private column (by its position) groups by its real value".into()));
+                }
+            }
             if k == 0 && top && !compound {
                 // ORDER BY a labelled result column, by its position or alias, orders by its value.
                 for o in &sel.order {
-                    let pos = match &o.e {
-                        Expr::Lit(Value::Integer(n)) if *n >= 1 => Some(*n as usize - 1),
-                        Expr::Col { table: None, name } => cols.iter().position(|c| matches!(c, ResultCol::Expr(_, Some(a), _) if a.eq_ignore_ascii_case(name))),
-                        _ => None,
-                    };
+                    let pos = position(&o.e).or_else(|| alias_position(&o.e, cols));
                     if pos.is_some_and(|p| masks.get(p).is_some_and(Option::is_some)) {
                         return Err(refuse("ORDER BY a private column (by its position or name) orders by its real value".into()));
                     }
@@ -436,7 +504,7 @@ impl Check<'_> {
 /// For a connection with the role `ai` or `guest`: the statement's result masks and the lookups
 /// it makes (for the caller to count against their limits), or the refusal.
 pub(crate) fn check_select(db: &Database, labels: &Labels, sel: &Select) -> Result<(Vec<Option<Mask>>, Vec<(String, u32)>)> {
-    let mut c = Check { db, labels, scope: Scope { tables: Vec::new(), ctes: HashSet::new() }, lookups: Vec::new() };
+    let mut c = Check { db, labels, scope: Scope { tables: Vec::new(), ctes: HashSet::new(), aliases: Vec::new() }, lookups: Vec::new(), in_view: 0 };
     let masks = c.select(sel, true)?;
     Ok((masks, c.lookups))
 }

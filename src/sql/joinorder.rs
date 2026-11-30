@@ -15,7 +15,7 @@ use crate::database::Database;
 /// The tables each source is, and their columns; None for one this can't see (a subquery, a
 /// CTE, a view, a table-valued function).
 fn columns(db: &Database, src: &Source, is_cte: &dyn Fn(&str) -> bool) -> Option<(String, Vec<String>)> {
-    let Source::Table { name, alias } = src else { return None };
+    let Source::Table { name, alias, .. } = src else { return None };
     if is_cte(name) {
         return None;
     }
@@ -28,11 +28,11 @@ fn columns(db: &Database, src: &Source, is_cte: &dyn Fn(&str) -> bool) -> Option
 fn refs(e: &Expr, srcs: &[(String, Vec<String>)], out: &mut Vec<usize>) -> Option<()> {
     let mut each = |x: &Expr| refs(x, srcs, out);
     match e {
-        Expr::Col { table: Some(t), name: _ } => {
+        Expr::Col { table: Some(t), .. } => {
             let i = srcs.iter().position(|(a, _)| a.eq_ignore_ascii_case(t))?;
             out.push(i);
         }
-        Expr::Col { table: None, name } => {
+        Expr::Col { table: None, name, .. } => {
             let mut found = srcs.iter().enumerate().filter(|(_, (_, cols))| cols.iter().any(|c| c.eq_ignore_ascii_case(name)));
             let (i, _) = found.next()?;
             if found.next().is_some() {

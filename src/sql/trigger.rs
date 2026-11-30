@@ -112,6 +112,15 @@ impl W<'_> {
     /// names; `changed`: for UPDATE, the columns its SET names. False: RAISE(IGNORE) - the row is
     /// to be left as it is, and no later trigger runs on it.
     pub(super) fn fire(&self, table: &str, cols: &[String], timing: Timing, ev: Ev, old: RowVals, new: RowVals, changed: &[usize]) -> Result<bool> {
+        let names: Vec<&str> = changed.iter().filter_map(|&i| cols.get(i).map(String::as_str)).collect();
+        self.fire_names(table, cols, timing, ev, old, new, &names)
+    }
+
+    /// As `fire`, with the UPDATE's SET given by the names it is written with: SQLite matches
+    /// `UPDATE OF` columns against those names (checkColumnOverlap), so `SET rowid = 9` fires no
+    /// `UPDATE OF a` trigger even when a is the rowid's alias.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fire_names(&self, table: &str, cols: &[String], timing: Timing, ev: Ev, old: RowVals, new: RowVals, changed: &[&str]) -> Result<bool> {
         let defs = self.triggers_on(table)?;
         let n = cols.len();
         let mut params: Option<Vec<Value>> = None;
@@ -121,7 +130,7 @@ impl W<'_> {
             }
             let applies = match (&d.event, ev) {
                 (TriggerEvent::Insert, Ev::Insert) | (TriggerEvent::Delete, Ev::Delete) => true,
-                (TriggerEvent::Update(of), Ev::Update) => of.is_empty() || of.iter().any(|c| changed.iter().any(|&i| cols.get(i).is_some_and(|x| x.eq_ignore_ascii_case(c)))),
+                (TriggerEvent::Update(of), Ev::Update) => of.is_empty() || of.iter().any(|c| changed.iter().any(|x| x.eq_ignore_ascii_case(c))),
                 _ => false,
             };
             // Not again while it is running (recursive_triggers off).
@@ -168,6 +177,9 @@ impl W<'_> {
                     return Ok(());
                 }
             }
+            // The OR clause of the statement the trigger fires for, unless it has none, is every
+            // INSERT's and UPDATE's here (codeTriggerProgram).
+            let oc = self.orconf.get();
             for body in &d.body {
                 let sql = text_of(body, cols)?;
                 let stmts = parsed(self.db, &sql)?;
@@ -175,6 +187,13 @@ impl W<'_> {
                     match st {
                         Stmt::Select(sel) => {
                             super::exec::select_rows(self.db, sel, params)?;
+                        }
+                        Stmt::Insert { .. } | Stmt::Update { .. } if oc != Conflict::Default => {
+                            let mut st = st.clone();
+                            if let Stmt::Insert { conflict, .. } | Stmt::Update { conflict, .. } = &mut st {
+                                *conflict = oc;
+                            }
+                            self.change(&st, params)?;
                         }
                         _ => {
                             self.change(st, params)?;
@@ -193,19 +212,26 @@ impl W<'_> {
     /// CREATE TRIGGER: checked as SQLite checks it, then kept in sqlite_schema.
     pub(super) fn create_trigger(&self, def: &TriggerDef, if_not_exists: bool, sql: &str) -> Result<usize> {
         let s = self.own_schema();
-        if s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&def.name)) {
-            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("trigger {} already exists", def.name))) };
-        }
-        if def.table.to_ascii_lowercase().starts_with("sqlite_") {
-            return Err(sql_err("cannot create trigger on system table"));
-        }
+        let system = def.table.to_ascii_lowercase().starts_with("sqlite_");
         let table = self.db.cached_table(&def.table);
         let view = self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)));
+        // sqlite3BeginTrigger's order: the table, the trigger's name (sqlite3CheckObjectName),
+        // a trigger of that name, a system table.
         let name = match (&table, view) {
             (Some(t), _) => t.name.clone(),
             (None, true) => def.table.clone(),
+            (None, false) if system => def.table.clone(),
             (None, false) => return Err(sql_err(format!("no such table: main.{}", def.table))),
         };
+        if def.name.to_ascii_lowercase().starts_with("sqlite_") {
+            return Err(sql_err(format!("object name reserved for internal use: {}", def.name)));
+        }
+        if s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&def.name)) {
+            return if if_not_exists { Ok(0) } else { Err(sql_err(format!("trigger {} already exists", def.name))) };
+        }
+        if system {
+            return Err(sql_err("cannot create trigger on system table"));
+        }
         if table.is_some() && def.timing == Timing::InsteadOf {
             return Err(sql_err(format!("cannot create INSTEAD OF trigger on table: {}", def.table)));
         }
@@ -243,12 +269,19 @@ impl W<'_> {
         }
         let cols = self.view_columns(view)?;
         let n = cols.len();
+        // RETURNING gives each row the INSTEAD OF triggers ran for: its new values (old for a
+        // DELETE).
+        if let Stmt::Insert { returning: Some(text), .. } | Stmt::Update { returning: Some(text), .. } | Stmt::Delete { returning: Some(text), .. } = st {
+            if self.depth.get() == 0 {
+                self.start_returning_on(view, &cols, false, text)?;
+            }
+        }
         let from = |filter: Option<Expr>, extra: Vec<Expr>| Select {
             with: Vec::new(),
             first: Core::Select {
                 distinct: false,
                 cols: std::iter::once(ResultCol::Star).chain(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new()))).collect(),
-                from: Some(From { first: Source::Table { name: view.to_string(), alias: None }, joins: Vec::new() }),
+                from: Some(From { first: Source::Table { name: view.to_string(), alias: None, indexed: None }, joins: Vec::new() }),
                 filter,
                 group: Vec::new(),
                 having: None,
@@ -282,6 +315,7 @@ impl W<'_> {
                     }
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Insert, None, Some((&vals, Value::Null)), &[])? {
                         count += 1;
+                        self.returned_of(view, &vals, 0)?;
                     }
                 }
             }
@@ -299,6 +333,7 @@ impl W<'_> {
                     }
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Update, Some((old, Value::Null)), Some((&new, Value::Null)), &targets)? {
                         count += 1;
+                        self.returned_of(view, &new, 0)?;
                     }
                 }
             }
@@ -307,6 +342,7 @@ impl W<'_> {
                 for r in super::exec::select_rows(self.db, &from(filter.clone(), Vec::new()), params)? {
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Delete, Some((&r[..n], Value::Null)), None, &[])? {
                         count += 1;
+                        self.returned_of(view, &r[..n], 0)?;
                     }
                 }
             }

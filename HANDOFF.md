@@ -4738,3 +4738,88 @@ sqllogictest 622/622 (run before the owner's new rule; from now on only when the
 
 Not done: the ~20 us left between keys on and off (not found); read every row behind MariaDB on
 Linux; the VM numbers not measured again with this.
+
+## 2026-12-01, night: review step 4 (Fable 5.2 on the SQL layer) and its fixes
+
+The owner's plan B for the night: Fable 5.2 reviews the SQL layer in four parts, read-only, each
+difference confirmed against SQLite 3.54.1 with the `ask` example; then fixes, a test that failed
+first for each, the suite. Branch claude/review-4, eight commits (22d0b0f .. 9d7b5df), merged
+into main locally, not pushed. sqllogictest NOT run (the owner's rule), though the parser, exec,
+dml, func, convert and schema all changed: run it when the owner says.
+
+Fable's findings: 4a values/functions about 20 (plus the date functions), 4b parser/schema about
+40, 4c query engine 15 groups, 4d data changes 15 groups plus three leaks in the AI masking guard.
+One finding was wrong (4a: unicode(x'80') is 128 in SQLite, Fable said otherwise); every other one
+reproduced.
+
+### Fixed, as SQLite does it
+
+- **4a** (22d0b0f, cf63312): unary + drops affinity; `x IS [NOT] TRUE/FALSE`; sum/total/avg with
+  infinities (an overflowed correction left out, NaN is NULL); min() keeps the last of equals;
+  char(), unhex(), quote() of a real (%!0.15g), abs(-0.0), round() never -0.0, unicode() of a blob,
+  zeroblob() past 1e9; iif() with 2+ arguments; aggregates' argument counts in SQLite's words;
+  digit separators (1_000); CAST AS NUMERIC by sqlite3RealSameAsInt; -0x8000000000000000 too big.
+  datetime.rs is now a line-by-line port of date.c (state carried between modifiers, auto,
+  floor/ceiling, end of ..., +HH:MM, +YYYY-MM-DD, subsec, 24:00, %G %g %V, no trimming, the century
+  term before year 0); strftime() with no arguments is NULL.
+- **4b** (7a782e6, b5c4e8c): table-level UNIQUE/PRIMARY KEY keep COLLATE and DESC, autoindexes made
+  and numbered as sqlite3CreateIndex does (the old numbering put wrong index names into WITHOUT
+  ROWID files); a recursive CTE with an aggregate (it ran for ever, 6.4 GB) or two references
+  refused; a CTE that reads itself is recursive without RECURSIVE; CREATE TABLE read by parse.y's
+  grammar and checked as build.c (new src/sql/tablecheck.rs: duplicate columns, two keys,
+  AUTOINCREMENT, WITHOUT ROWID without a key, STRICT types, collations, DEFAULT/CHECK/generated
+  rules, key columns, FK counts, TEMP in main), CREATE INDEX/VIEW/TRIGGER checks; RENAME COLUMN
+  changes only the renamed table's column in views; a "name" naming no column is a string;
+  abs() OVER/FILTER, two-column sub-selects, duplicate WITH names, NATURAL JOIN ... ON, x.t.c,
+  INDEXED BY unknown, a view's column count refused; sqlite_schema text without main., DROP COLUMN
+  as dropColumnFunc cuts; PRAGMA user_version/application_id/foreign_keys/page_size/table_info
+  types/collation names; DROP/ALTER messages.
+- **4c** (f6b3419, 0dc57a3): RIGHT/FULL JOIN with a WITHOUT ROWID right table (rows repeated);
+  a RIGHT JOIN's unmatched pass checks every WHERE term; USING/NATURAL columns coalesced after
+  RIGHT/FULL; row-value [NOT] IN (SELECT) with three-valued logic (CE::InRow); min/max aggregate,
+  IN list, compound subquery, scalar subquery affinity/collation as SQLite; a compound compares by
+  the first arm's collation that has one, equal rows as multiSelectByMerge keeps them; scalar
+  min/max/nullif by collation; same-named subquery columns, forward CTE references, row values in
+  BETWEEN/CASE; HAVING without aggregate, aggregate only in ORDER BY, nested window, VALUES ...
+  LIMIT, "1st ORDER BY term" messages, LIMIT can't see outer columns. Windows: PARTITION/ORDER BY
+  and min/max by collation (declared and explicit), RANGE frames with offsets as
+  windowCodeRangeTest, frame offsets/ntile/lag/lead/nth_value arguments as SQLite takes them, a
+  window name defined twice is the later.
+- **4d** (164c4f4, 9d7b5df): the AI masking guard leaked: a view of `SELECT * FROM customers`
+  (or a view over a view) came back unmasked, a result alias in WHERE/GROUP BY/HAVING was a
+  guessing oracle, GROUP BY 1 grouped real values, `*` beside a view/CTE put masks on the wrong
+  columns: all refused now (tests/review_4d_guard.rs). Constraint-level ON CONFLICT
+  (Conflict::Default, OE_Default) kept and used; uniqueness checked in SQLite's index order;
+  UPSERT clauses matched to targets as upsert.c; AUTOINCREMENT's sqlite_sequence only goes up;
+  INTEGER PRIMARY KEY to NULL is datatype mismatch; STRICT key columns NOT NULL; RETURNING `*`
+  only the table's columns, t.*/aggregates/windows refused, after the row is gone for DELETE,
+  through INSTEAD OF triggers; UPDATE FROM takes the last match; a self-parent row's FK and its
+  cascades; foreign_key_check with missing parents and WITHOUT ROWID children; DROP TABLE under a
+  deferred key; the outer OR clause overrides trigger statements; RAISE takes an expression;
+  UPDATE OF triggers by the SET's names; changes(), total_changes(), last_insert_rowid();
+  integrity_check(nope).
+
+### Not done (and why)
+
+- Silent differences left (should become Unsupported or be fixed): UPDATE works out SET
+  expressions during the WHERE scan, not after re-reading the row (shows only when an earlier
+  row's trigger/cascade/REPLACE changes a column a later row's SET reads); changes() approximate
+  under FAIL and inside trigger bodies; 'now' read per call, not once per statement; equal-value
+  pick in a compound when SQLite reads through an index (plan-dependent); a CHECK with several
+  errors reports the first (SQLite the last); local time from the Windows API, not localtime_s.
+- Refused with Unsupported: an aggregate of only outer columns inside a subquery (needs the outer
+  query compiled as an aggregate); `main.t` when a WITH also names t (Source::Table has no schema);
+  UPDATE/DELETE with an alias or INDEXED BY; RETURNING naming an UPDATE ... FROM table; a new rowid
+  past the largest without AUTOINCREMENT (SQLite picks at random); char() of a surrogate.
+- Not done: timediff(); JSON subtypes through json_extract and pass-through functions, JSON5/blob
+  input, path edge cases; aggregate ORDER BY (a syntax error); collations in max()/nullif() of
+  JSON; invalid UTF-8 text; keywords usable as names (parse.y's fallback list); compound ORDER BY by
+  a later arm's name; ADD COLUMN NOT NULL / CURRENT_TIMESTAMP on an empty table; whole-database
+  foreign_key_check order (SQLite's hash order); the ORDER BY sorter's run files are plain for an
+  encrypted database (noted before).
+- 0dc57a3 may not build alone (it holds an exec.rs hunk whose Database fields come in 9d7b5df);
+  HEAD builds.
+
+Tests: tests/review_4a.rs, review_4a_datetime.rs (about 6,000 date queries compared), review_4b.rs,
+review_4c.rs, review_4c_window.rs (192 RANGE frame queries), review_4d.rs, review_4d_fk.rs,
+review_4d_guard.rs, all Pair against SQLite with integrity checks; the whole suite on HEAD.
