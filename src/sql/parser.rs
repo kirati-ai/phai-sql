@@ -1195,7 +1195,28 @@ impl<'a> Parser<'a> {
                     self.expect_kw("FROM")?;
                     not = !not;
                 }
+                let at = self.pos;
                 let r = self.comparison()?;
+                // `x IS [NOT] TRUE / FALSE`, the keyword alone on the right: x's truth, as SQLite's
+                // resolver makes it (TK_TRUTH): 2 IS TRUE is 1, NULL IS TRUE is 0, never NULL.
+                if self.pos == at + 1 && (self.toks[at].text.eq_ignore_ascii_case("TRUE") || self.toks[at].text.eq_ignore_ascii_case("FALSE")) && self.toks[at].k == K::Word {
+                    let want_true = self.toks[at].text.eq_ignore_ascii_case("TRUE");
+                    let lit = |n: i64| Expr::Lit(Value::Integer(n));
+                    let x = Box::new(l);
+                    // CASE WHEN x IS NULL THEN <null case> WHEN x THEN <true case> ELSE <false case> END
+                    let (if_null, if_true, if_false) = match (want_true, not) {
+                        (true, false) => (0, 1, 0),
+                        (true, true) => (1, 0, 1),
+                        (false, false) => (0, 0, 1),
+                        (false, true) => (1, 1, 0),
+                    };
+                    l = Expr::Case {
+                        base: None,
+                        whens: vec![(Expr::Is { l: x.clone(), r: Box::new(Expr::Lit(Value::Null)), not: false }, lit(if_null)), (*x, lit(if_true))],
+                        otherwise: Some(Box::new(lit(if_false))),
+                    };
+                    continue;
+                }
                 l = is_rows(l, r, not)?;
                 continue;
             }
@@ -1371,6 +1392,16 @@ impl<'a> Parser<'a> {
         if let Some(op) = op {
             self.pos += 1;
             let e = self.unary()?;
+            // -0x8000000000000000: SQLite's codeInteger refuses a negated hex literal that is the
+            // smallest integer ("hex literal too big").
+            if op == UnOp::Neg {
+                if let Expr::Lit(Value::Integer(i64::MIN)) = e {
+                    let t = &self.toks[self.pos - 1].text;
+                    if t.starts_with("0x") || t.starts_with("0X") {
+                        return Err(Error::Sql(format!("hex literal too big: -{t}")));
+                    }
+                }
+            }
             // -9223372036854775808 is an integer, though 9223372036854775808 alone is not.
             if op == UnOp::Neg {
                 if let Expr::Lit(Value::Real(r)) = e {

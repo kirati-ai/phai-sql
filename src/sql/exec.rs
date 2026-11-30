@@ -1353,7 +1353,9 @@ impl<'d> Compiler<'d> {
             },
             Expr::Unary(op, a) => {
                 let t = self.expr(a, cx)?;
-                let aff = if *op == UnOp::Pos { t.aff } else { None };
+                // A unary + keeps its operand's collation but not its affinity (datatype3.html:
+                // "+a" has no affinity), so `+a = b` compares as the values are.
+                let aff = None;
                 let coll = if *op == UnOp::Pos { t.coll } else { explicit(&t).map(|c| (c, true)) };
                 Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll, name: None }
             }
@@ -1454,7 +1456,8 @@ impl<'d> Compiler<'d> {
             }
             Expr::Func { name, args, star, distinct } => {
                 let name = match name.as_str() {
-                    "string_agg" => "group_concat".to_string(),
+                    // string_agg(X, SEP) is group_concat(X, SEP); with another count it is neither.
+                    "string_agg" if args.len() == 2 => "group_concat".to_string(),
                     n => n.to_string(),
                 };
                 if func::is_aggregate(&name, args.len(), *star) {
@@ -1485,6 +1488,11 @@ impl<'d> Compiler<'d> {
                     return Ok(Typed { e: CE::Agg(v.len() - 1), aff: keep_aff, coll: None, name: None });
                 }
                 if *star || *distinct {
+                    return Err(sql_err(format!("wrong number of arguments to function {name}()")));
+                }
+                // An aggregate's name with a count of arguments it doesn't take: SQLite's own message
+                // (count(1, 2), sum(), string_agg(x)), not "no such function".
+                if matches!(name.as_str(), "count" | "sum" | "total" | "avg" | "group_concat" | "string_agg" | "json_group_array" | "json_group_object") {
                     return Err(sql_err(format!("wrong number of arguments to function {name}()")));
                 }
                 if !func::exists(&name) {
@@ -1566,7 +1574,9 @@ fn probe_arity(name: &str, n: usize) -> Result<()> {
     let ok = match name {
         "abs" | "length" | "char_length" | "character_length" | "octet_length" | "lower" | "upper" | "lcase" | "ucase" | "hex" | "quote" | "typeof" | "sign" | "unicode" | "zeroblob" | "likely" | "unlikely" | "randomblob" => n == 1,
         "ifnull" | "nullif" | "glob" | "instr" | "likelihood" | "left" | "right" => n == 2,
-        "iif" | "replace" => n == 3,
+        "replace" => n == 3,
+        // iif(X, Y) is iif(X, Y, NULL); more arguments are pairs, as CASE (SQLite 3.48+).
+        "iif" => n >= 2,
         "coalesce" => n >= 2,
         "max" | "min" => n >= 2,
         "substr" | "substring" | "mid" => n == 2 || n == 3,
@@ -1878,9 +1888,16 @@ impl<'d> Runner<'d> {
                         }
                         return Ok(Value::Null);
                     }
-                    "iif" if args.len() == 3 => {
-                        let c = self.eval(&args[0], env)?;
-                        return self.eval(if truth(&c) == Some(true) { &args[1] } else { &args[2] }, env);
+                    "iif" if args.len() >= 2 => {
+                        // Condition and value pairs, then what is left (an ELSE) or NULL.
+                        let mut i = 0;
+                        while i + 1 < args.len() {
+                            if truth(&self.eval(&args[i], env)?) == Some(true) {
+                                return self.eval(&args[i + 1], env);
+                            }
+                            i += 2;
+                        }
+                        return if i < args.len() { self.eval(&args[i], env) } else { Ok(Value::Null) };
                     }
                     _ => {}
                 }

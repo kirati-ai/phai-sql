@@ -91,13 +91,16 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 (K::Blob(bytes), hex)
             }
             b'0'..=b'9' | b'.' if c != b'.' || b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) => {
+                // A `_` between two digits separates them and is not part of the number (SQLite
+                // 3.46+: 1_000 is 1000, 0x1_0 is 16).
+                let sep = |i: usize, digit: fn(&u8) -> bool| b[i] == b'_' && i > start && digit(&b[i - 1]) && b.get(i + 1).is_some_and(digit);
                 if c == b'0' && matches!(b.get(i + 1), Some(b'x' | b'X')) {
                     i += 2;
-                    while i < b.len() && b[i].is_ascii_hexdigit() {
+                    while i < b.len() && (b[i].is_ascii_hexdigit() || sep(i, u8::is_ascii_hexdigit)) {
                         i += 1;
                     }
                 } else {
-                    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.' || sep(i, u8::is_ascii_digit)) {
                         i += 1;
                     }
                     if matches!(b.get(i), Some(b'e' | b'E')) {
@@ -107,7 +110,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                         }
                         if b.get(j).is_some_and(|d| d.is_ascii_digit()) {
                             i = j;
-                            while i < b.len() && b[i].is_ascii_digit() {
+                            while i < b.len() && (b[i].is_ascii_digit() || sep(i, u8::is_ascii_digit)) {
                                 i += 1;
                             }
                         }
@@ -116,7 +119,7 @@ pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 if i < b.len() && (b[i].is_ascii_alphabetic() || b[i] == b'_') {
                     return Err(err(start, "unrecognized token"));
                 }
-                (K::Num, sql[start..i].to_string())
+                (K::Num, sql[start..i].replace('_', ""))
             }
             b'?' => {
                 i += 1;

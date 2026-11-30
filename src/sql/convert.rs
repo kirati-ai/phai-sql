@@ -417,6 +417,12 @@ pub fn truth(v: &Value) -> Option<bool> {
     }
 }
 
+/// sqlite3RealSameAsInt: `r` is the integer it truncates to, within +/-2^51 (or zero).
+fn real_same_as_int(r: f64) -> bool {
+    let i = real_to_int(r);
+    r == 0.0 || ((i as f64).to_bits() == r.to_bits() && (-2_251_799_813_685_248..2_251_799_813_685_248).contains(&i))
+}
+
 /// A real that is a whole number within range, as an integer (NUMERIC and INTEGER affinity).
 fn intify(r: f64) -> Value {
     if r.fract() == 0.0 && r > -9.223_372_036_854_775e18 && r < 9.223_372_036_854_775e18 {
@@ -476,8 +482,10 @@ pub fn cast(v: &Value, type_name: &str) -> Value {
         },
         Affinity::Numeric => match v {
             Value::Integer(_) | Value::Real(_) => v.clone(),
+            // sqlite3VdbeMemNumerify: a real becomes an integer only when it is one within
+            // +/-2^51 (sqlite3RealSameAsInt): CAST('1e18' AS NUMERIC) stays a real.
             _ => match numeric(v) {
-                Value::Real(r) => intify(r),
+                Value::Real(r) if real_same_as_int(r) => Value::Integer(r as i64),
                 n => n,
             },
         },
