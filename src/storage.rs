@@ -230,28 +230,32 @@ pub struct FileStorage {
     lock: Cell<Lock>,
     /// Holding PENDING: on the way to EXCLUSIVE, new readers kept out.
     pending: Cell<bool>,
+    /// A journal or WAL just opened to be made: the folder that holds it, to be flushed once with
+    /// the file's first flush, as SQLite's unixSync does for a file opened with UNIXFILE_DIRSYNC
+    /// (else a power cut could lose the file's name though its bytes were on the disk).
+    dir_sync: std::cell::RefCell<Option<std::path::PathBuf>>,
 }
 
 #[cfg(any(windows, unix))]
 impl FileStorage {
     pub fn open_read_only(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::File::open(path)?, writable: false, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+        Ok(FileStorage { file: std::fs::File::open(path)?, writable: false, lock: Cell::new(Lock::None), pending: Cell::new(false), dir_sync: std::cell::RefCell::new(None) })
     }
 
     pub fn open_read_write(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false), dir_sync: std::cell::RefCell::new(None) })
     }
 
     /// The -shm file of a database in WAL mode: read and written, made if it isn't there.
     pub(crate) fn open_shared_memory(path: &std::path::Path) -> io::Result<FileStorage> {
         let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
-        Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+        Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false), dir_sync: std::cell::RefCell::new(None) })
     }
 
     /// A file read and written, made if it isn't there (the -wal when this connection writes).
     pub(crate) fn open_or_create(path: &std::path::Path) -> io::Result<FileStorage> {
         let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
-        Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+        Ok(FileStorage { file, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false), dir_sync: std::cell::RefCell::new(None) })
     }
 
     /// Empties the file (the -shm, when this is the first connection).
@@ -290,12 +294,27 @@ impl FileStorage {
 
     /// A new file (it must not exist yet).
     pub fn create_new(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false), dir_sync: std::cell::RefCell::new(None) })
     }
 
-    /// Creates or truncates a file for reading and writing in a single open.
+    /// Creates or truncates a file for reading and writing in a single open (a journal: its
+    /// folder is flushed with its first flush, as SQLite does for a journal it opens to make).
     pub(crate) fn create_truncated(path: &std::path::Path) -> io::Result<FileStorage> {
-        Ok(FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false) })
+        let f = FileStorage { file: std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?, writable: true, lock: Cell::new(Lock::None), pending: Cell::new(false), dir_sync: std::cell::RefCell::new(None) };
+        f.sync_dir_later(path);
+        Ok(f)
+    }
+
+    /// The folder holding `path` is flushed once, with this file's next flush (Unix: a new
+    /// directory entry is only safe once its folder is on the disk; Windows' NTFS needs nothing).
+    pub(crate) fn sync_dir_later(&self, path: &std::path::Path) {
+        #[cfg(unix)]
+        {
+            let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+            *self.dir_sync.borrow_mut() = Some(dir.to_path_buf());
+        }
+        #[cfg(not(unix))]
+        let _ = path;
     }
 }
 
@@ -358,9 +377,17 @@ impl Storage for FileStorage {
         // read the file back; it leaves out the timestamps, which on ext4 cost a journal commit of
         // their own at every commit into a WAL already of its size (measured: 10 ms against 4.6).
         #[cfg(any(target_os = "linux", target_os = "android"))]
-        return self.file.sync_data();
+        self.file.sync_data()?;
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        self.file.sync_all()
+        self.file.sync_all()?;
+        // Once, the folder of a journal or WAL just made; an error there is ignored, as SQLite
+        // ignores it (some systems can't flush a folder).
+        if let Some(dir) = self.dir_sync.borrow_mut().take() {
+            if let Ok(d) = std::fs::File::open(&dir) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
     }
 
     fn writable(&self) -> bool {

@@ -4012,7 +4012,7 @@ Server ahead of MySQL everywhere but id lookups (even).
 
 ### Found, not done
 
-- **Point lookups in WAL mode, embedded: SQLite is 2.9x faster** (20,000 lookups by id: 0.119 s
+- **(Fixed the same afternoon: see "speed after review step 1" below.)** **Point lookups in WAL mode, embedded: SQLite is 2.9x faster** (20,000 lookups by id: 0.119 s
   against 0.340 s; about 6 against 17 microseconds each; by index 1.15x). In rollback mode phai-sql
   is ahead (0.847 against 1.297 s), so the cost is in starting a WAL read per statement
   (wal_begin_read / the wal-index), not in the B-tree. The next speed item.
@@ -4588,3 +4588,129 @@ PHAI_SELFTEST_SHOT=<png> phai-dbstudio.exe <a .phdb> [--thai] --selftest lessons
 16). dbstudio: 42 unit and 26 window tests pass, and clippy is clean.
 
 **Seen, not changed**: the Query window's menu "Query" has no Thai.
+
+## 2026-11-30, afternoon: speed after review step 1 (3da6f2c, merged in 0a5514a)
+
+Written late (the work was merged without its section). Four items, each measured before it was
+changed; examples/bench_lookup.rs measures the first two.
+
+### Point lookups in WAL mode (were 2.9x SQLite's time)
+
+Timers put in for the measurement (taken out again) showed the lookup itself at 2.2 us against
+SQLite's 3.1; all of the gap was starting a read for each statement, 44 us against SQLite's ~9:
+`shm_head` 8.5 us (it asked the -shm for its length, metadata() on Windows, before reading it),
+the read lock 1.8, the second read of the header to check it 2.4, the unlock 1.5.
+- `shm_head` / `read_shm_data` (src/file/wal.rs): the -shm's header and read marks are read from a
+  read-only memory view on Windows (src/storage.rs `MappedHead`: CreateFileMappingW /
+  MapViewOfFile, made the first time the file holds its header, dropped before the DMS lock), as
+  SQLite's os_win.c maps its wal-index; elsewhere one read of the whole header, a short file failing
+  the read instead of its length being asked. Coherent with the WriteFile calls that change it, as
+  SQLite's own mixing relies on; the -shm is never cut while a connection with a view holds DMS.
+- `FileStorage::len` seeks to the end instead of metadata() (one light call; nothing here relies
+  on the file position: every read and write gives its offset).
+- Result (a busy machine, compare within a run): 4.2 us a lookup against SQLite's 4.4-7.7.
+  Starting a read costs ~2.3 us now. Linux still reads the header with a call (group A item 4).
+
+### INSERTs of written-out values (were 4.2x SQLite's time)
+
+PHP without prepare and dump imports send each row as its own SQL text. Measured: parsing alone was
+11.7 us a statement (tokenize 4, parse 7.7), keeping it in the parse cache 1.8, plan and run 6.4.
+- `literal_insert` (src/sql/dml.rs): a one-row INSERT of values and no parameters gets the kept plan
+  of its shape (table, columns, OR mode, number of values), the values passed as its parameters.
+- `mask_values` + `Database::literal_shapes`: the text with each value masked (`?`) maps to that
+  shape once learned, so the next statement of the same shape takes its values from the text with
+  no parsing. It is learned from the parser the first time only when the values taken from the text
+  are exactly the statement's (`same_values`: same types too); anything unusual (comments,
+  parameters, hex numbers, a `;` before the end, `+5`, an expression) goes the usual way. The
+  scanner follows the lexer and parser exactly: quotes and doubled quotes, x'..' blobs, numbers by
+  `parser::number`, NULL, a minus after `(` or `,` folded as the kept plan folds it, and
+  -9223372036854775808 an integer as `parser::unary` makes it (found by the random test).
+- Result: 100,000 such INSERTs in one transaction 0.32-0.38 s against SQLite's 0.58-0.67 (were
+  4.2x slower).
+
+### Smaller ones
+
+- Hash GROUP BY of plain columns: the key hashed and compared where it is in the row, copied only
+  for a new group (no slots, no flat program per row).
+- LIKE '%x%': `func::contains_ci` looks for the needle's first byte (either case) and compares only
+  there, in func::like and the raw LIKE.
+
+### Tests
+
+tests/literal_inserts.rs (every kind of value, one shape with other types and constraint errors,
+texts that must go the usual way, shapes across ALTER/DROP/CREATE TRIGGER, 3,000 random values of
+every form in one shape); the whole suite (42 test binaries), sqllogictest 622/622, the 10-minute
+soak (wal.rs changed): ok.
+
+## 2026-11-30, night: group A - folder sync on Unix, review step 3 (the server) fixed
+
+The owner's list of what touches nothing of Phai Database Studio; done on claude/group-a.
+
+### Folder sync after a journal or WAL is made (3a6214a)
+
+SQLite flushes the folder of a journal, super-journal or WAL it opens to create, once, with the
+file's first flush (os_unix.c unixOpen's isNewJrnl -> UNIXFILE_DIRSYNC, unixSync); else a power
+cut can lose the file's name though its bytes were flushed. `FileStorage::sync_dir_later` (set by
+create_truncated, the journals, and by the WAL's writer) and `sync`: Unix only, errors ignored as
+SQLite ignores them. Windows' NTFS needs nothing.
+
+### Review step 3: Fable 5.2 on src/server (148k tokens), every finding fixed (5c91d55, 64ebe25)
+
+- **A deep statement aborted the whole server** (any role, a guest too): the parser recurses per
+  level of parentheses (more than 5 KB of stack each: 200 levels overflowed a 1 MB stack) and a
+  Rust stack overflow kills the process. SQLite 3.54.1's parser has a stack of 2500 entries
+  (SQLITE_MAX_PARSER_DEPTH: "Recursion limit"; a parenthesis costs 1 entry, measured 2493 levels;
+  a function argument about 3, 830 levels; a CASE about 5, 498) and its expression trees stop at
+  1000 (SQLITE_MAX_EXPR_DEPTH: "Expression tree is too large (maximum depth 1000)").
+  - src/stack.rs: how much of the thread's stack is left (GetCurrentThreadStackLimits /
+    pthread_getattr_np); `check` in the parser (expr, unary, primary), the expression compiler
+    and `eval` refuses (Unsupported) when under 64 KB remain.
+  - Parser: each nested expression counts 5 (the dearest construct), refused from 480 levels: a
+    statement SQLite refuses is never answered here. The tree's height measured at the
+    outermost expression (`height`, as sqlite3ExprCheckHeight counts it, parentheses no node):
+    over 1000 is SQLite's own error; over what this thread's stack carries through every walk
+    (`stack::expr_depth_limit`, ~300 on a 1 MB stack) is refused clearly.
+  - The server's sessions get a 64 MB stack (`server::SESSION_STACK`, reserved, not used): there
+    the answers are SQLite's up to its limits (tests/deep_sql.rs).
+- SHOW ... LIKE matched by recursion per character with exponential backtracking: now a loop with
+  one place to come back to.
+- The login timeout was per read (a byte every 9 s held a slot for days): a watchdog closes the
+  socket when the whole login passes login_timeout. A session that panicked kept its slot for
+  ever: a guard gives it back.
+- Memory: long data capped at max_allowed_packet (error 1153, the connection kept), prepared
+  statements at 16382 a connection (error 1461, MySQL's max_prepared_stmt_count).
+- Found while testing: long data was read after the NULL bit, so PHP's bind_param('b', $null) +
+  send_long_data gave NULL; MySQL takes the long data first. Fixed.
+- An AI or a guest ran table-free statements (no USE, or information_schema) on a database without
+  its limits, and the time limit was only checked as pages were read: `limit_role` everywhere,
+  `Pager::tick` in recursive CTEs (an endless one stops at 5 s).
+- An AI or a guest saw every database's schema: information_schema, SHOW DATABASES / TABLES /
+  COLUMNS / INDEX / TABLE STATUS / TRIGGERS / CREATE TABLE / CREATE TRIGGER and COM_FIELD_LIST
+  now show only the tables granted to it (error 1142 for another), as MySQL shows a user only
+  what it holds a privilege on.
+- VACUUM INTO through the server wrote a file anywhere (a share too): refused (1227, MySQL's FILE
+  privilege).
+- A wrong login answer failed at once for a known user but asked for full authentication for an
+  unknown one (user enumeration): a wrong answer always goes on to the full authentication.
+- CREATE USER wrote the row (default role owner) then the role: one statement now.
+
+Speed: the stack check in `eval` costs nothing measurable (bench_db 10M, main and the branch
+alternated twice: within the machine's swing, the same ratios against SQLite, 0.3-0.6x).
+
+Tests: tests/deep_sql.rs (large stack: SQLite's answers up to its limits; 1 MB stack: refused,
+never an overflow), tests/server_security.rs (PHP: deep statements and patterns, the caps, a
+guest's limits and view, VACUUM INTO; a raw slow login cut off); the whole suite, sqllogictest
+622/622, the 10-minute soak ok.
+
+### Not done (and why)
+
+- The WAL-index header read from a memory view on Linux too: held back. On Unix a second
+  connection in one process can take the -shm's DMS lock exclusively (fcntl locks are a
+  process's) and clear a live -shm (review step 2); with a view that becomes SIGBUS. That bug
+  first (SQLite shares one shm node per file in a process).
+- Group A's remaining items: the server's per-statement cost on Linux (prepared insert 120 against
+  MariaDB's 89 us; read every row), MySQL functions clients send (REPEAT...), other clients
+  (HeidiSQL, DBeaver: installing), TLS on Linux (a crate: a download), best-of-three numbers for
+  facts.md.
+- From the review: a read-only connection can hold a read transaction (BEGIN) for the idle timeout
+  (8 hours), pinning the WAL; tls.rs, alter.rs, showcreate.rs not reviewed in depth.

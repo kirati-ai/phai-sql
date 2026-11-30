@@ -23,6 +23,7 @@ pub mod file;
 mod schema;
 #[cfg(any(windows, unix))]
 pub mod server;
+mod stack;
 mod sql;
 mod storage;
 #[doc(hidden)]

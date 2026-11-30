@@ -205,6 +205,8 @@ struct Prepared {
     /// The parameter types the client last bound (type, unsigned).
     types: Vec<(u8, bool)>,
     long: HashMap<usize, Vec<u8>>,
+    /// Its long data went past max_allowed_packet: the next execute fails, as MySQL's does.
+    too_long: bool,
     /// On information_schema or `mysql`: run on their tables, made at each execute.
     info: bool,
 }
@@ -267,6 +269,32 @@ fn loggable(sql: &str) -> String {
 /// slow query log).
 const LONG_QUERY_TIME: f64 = 10.0;
 
+/// Closes a connection whose login takes longer than allowed (the whole login, not each read).
+/// Dropped when the login ends: its thread then stops at once.
+struct Watchdog {
+    /// Dropped with the watchdog: the thread waiting on it stops.
+    _stop: Option<std::sync::mpsc::Sender<()>>,
+}
+
+impl Watchdog {
+    fn start(stream: &Stream, limit: std::time::Duration) -> Watchdog {
+        let closer: Option<Box<dyn FnOnce() + Send>> = match stream {
+            Stream::Plain(s) => s.try_clone().ok().map(|t| Box::new(move || drop(t.shutdown(std::net::Shutdown::Both))) as Box<dyn FnOnce() + Send>),
+            #[cfg(unix)]
+            Stream::Unix(s) => s.try_clone().ok().map(|t| Box::new(move || drop(t.shutdown(std::net::Shutdown::Both))) as Box<dyn FnOnce() + Send>),
+            _ => None,
+        };
+        let Some(close) = closer else { return Watchdog { _stop: None } };
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let made = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
+            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(limit) {
+                close();
+            }
+        });
+        Watchdog { _stop: made.ok().map(|_| tx) }
+    }
+}
+
 pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
     // Where the client is: a user made for this computer only ('u'@'localhost') may not log in
     // from another. A unix socket has no address: it is this computer.
@@ -275,6 +303,10 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         _ => None,
     };
     stream.prepare(cfg.login_timeout)?;
+    // The whole login within login_timeout, not each read: a client trickling a byte at a time
+    // would otherwise hold its slot for ever. The watchdog closes the socket when time is up,
+    // unless the login ended first (it is dropped then).
+    let _watchdog = Watchdog::start(&stream, cfg.login_timeout);
     let socket = stream.is_socket();
     let mut c = Conn::new(stream);
     let scramble = auth::scramble().map_err(|e| io::Error::other(e.to_string()))?;
@@ -369,6 +401,7 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
     }
     c.write(&ok_packet(0, 0, s.status(false), 0, false))?;
     c.flush()?;
+    drop(_watchdog);
     c.max = MAX_PACKET;
     c.read_ahead();
     c.io.set_read_timeout(cfg.idle_timeout)?;
@@ -528,20 +561,53 @@ fn db_file(dir: &std::path::Path, name: &str) -> R<PathBuf> {
     Ok(dir.join(format!("{name}.phdb")))
 }
 
-/// MySQL's LIKE for SHOW ... LIKE: % and _, ignoring ASCII case.
+/// MySQL's LIKE for SHOW ... LIKE: % and _, `\` before a character taking it as it is, ignoring
+/// ASCII case. Matched without recursion and with one place to come back to (the last %), so a
+/// client's pattern of any length costs at most pattern x text steps, never the stack.
 fn like(pattern: &str, s: &str) -> bool {
-    fn go(p: &[char], s: &[char]) -> bool {
-        match p.split_first() {
-            None => s.is_empty(),
-            Some(('%', rest)) => (0..=s.len()).any(|i| go(rest, &s[i..])),
-            Some(('_', rest)) => !s.is_empty() && go(rest, &s[1..]),
-            Some(('\\', rest)) if !rest.is_empty() => !s.is_empty() && s[0].eq_ignore_ascii_case(&rest[0]) && go(&rest[1..], &s[1..]),
-            Some((c, rest)) => !s.is_empty() && s[0].eq_ignore_ascii_case(c) && go(rest, &s[1..]),
+    enum P {
+        Any,
+        One,
+        Ch(char),
+    }
+    let mut p = Vec::new();
+    let mut it = pattern.chars().peekable();
+    while let Some(c) = it.next() {
+        p.push(match c {
+            '%' => P::Any,
+            '_' => P::One,
+            '\\' if it.peek().is_some() => P::Ch(it.next().expect("peeked")),
+            c => P::Ch(c),
+        });
+    }
+    let s: Vec<char> = s.chars().collect();
+    let (mut pi, mut si) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while si < s.len() {
+        match p.get(pi) {
+            Some(P::Any) => {
+                back = Some((pi, si));
+                pi += 1;
+            }
+            Some(P::One) => {
+                pi += 1;
+                si += 1;
+            }
+            Some(P::Ch(c)) if c.eq_ignore_ascii_case(&s[si]) => {
+                pi += 1;
+                si += 1;
+            }
+            _ => match back {
+                Some((bp, bs)) => {
+                    back = Some((bp, bs + 1));
+                    pi = bp + 1;
+                    si = bs + 1;
+                }
+                None => return false,
+            },
         }
     }
-    let p: Vec<char> = pattern.chars().collect();
-    let s: Vec<char> = s.chars().collect();
-    go(&p, &s)
+    p[pi..].iter().all(|x| matches!(x, P::Any))
 }
 
 /// A string token's text (the rewrite leaves strings as SQLite literals).
@@ -668,6 +734,32 @@ impl Session<'_> {
         system_vars(self).into_iter().find(|(k, _)| *k == n).map(|(_, v)| v)
     }
 
+    /// An AI's or a guest's connection: reads only, private columns masked, and the blueprint's
+    /// limits for the role (1,000 rows, 5 seconds a statement), on whatever database it runs on.
+    fn limit_role(&self, db: &Database) {
+        if self.role != auth::UserRole::Owner {
+            db.set_role(if self.role == auth::UserRole::Ai { crate::database::Role::Ai } else { crate::database::Role::Guest });
+            db.set_max_rows(Some(1000));
+            db.set_time_limit(Some(std::time::Duration::from_secs(5)));
+        }
+    }
+
+    /// The tables of `db` an AI or a guest may see, its grants (None for an owner, who sees
+    /// all): MySQL shows a user only what it holds a privilege on.
+    fn grants(&self, db: &str) -> Option<Vec<String>> {
+        (self.role != auth::UserRole::Owner).then(|| auth::granted(&self.cfg.dir, &self.user, db).unwrap_or_default())
+    }
+
+    /// `grants`' answer for one table.
+    fn sees(g: &Option<Vec<String>>, table: &str) -> bool {
+        g.as_ref().is_none_or(|g| g.iter().any(|x| x.eq_ignore_ascii_case(table)))
+    }
+
+    /// A table's definition asked of by a user who may not see it.
+    fn denied(&self, table: &str) -> MyErr {
+        MyErr::new(1142, "42000", format!("SHOW command denied to user '{}'@'localhost' for table '{table}'", self.user))
+    }
+
     fn use_db(&mut self, name: &str) -> R<()> {
         if name.eq_ignore_ascii_case("information_schema") {
             self.db = None;
@@ -703,9 +795,7 @@ impl Session<'_> {
         // An AI's or a guest's connection: reads only, private columns masked, and the
         // blueprint's limits for the role (1,000 rows, 5 seconds per statement).
         if self.role != auth::UserRole::Owner {
-            db.set_role(if self.role == auth::UserRole::Ai { crate::database::Role::Ai } else { crate::database::Role::Guest });
-            db.set_max_rows(Some(1000));
-            db.set_time_limit(Some(std::time::Duration::from_secs(5)));
+            self.limit_role(&db);
             // Only the tables granted to the user (none until the owner grants one).
             db.set_readable_tables(Some(auth::granted(&self.cfg.dir, &self.user, name).map_err(|e| mysql_error(&e, None))?));
         }
@@ -902,6 +992,7 @@ impl Session<'_> {
         // information_schema and the `mysql` schema: the statement runs on their tables, made now.
         if let Some(sql) = self.virtual_sql(&st)? {
             let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+            self.limit_role(&info);
             return self.rows(c, &info, &sql, binary.unwrap_or(&[]), more, binary.is_some(), Some("information_schema"));
         }
         // MySQL's ALTER TABLE forms SQLite has no statement for (alter.rs).
@@ -954,13 +1045,24 @@ impl Session<'_> {
     fn engine(&mut self, c: &mut C, sqls: &[String], more: bool, binary: Option<&[Value]>) -> R<()> {
         let dbname = self.db_name.clone();
         let first = sqls[0].split_whitespace().next().unwrap_or("").to_ascii_uppercase();
+        // VACUUM INTO writes a file wherever its name says (another folder, a share): through the
+        // server, as MySQL keeps such writes to the FILE privilege, it is refused.
+        if sqls.iter().any(|s| {
+            let u = s.trim_start().to_ascii_uppercase();
+            u.starts_with("VACUUM") && u.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|w| w == "INTO")
+        }) {
+            return Err(MyErr::new(1227, "42000", "Access denied; you need (at least one of) the FILE privilege(s) for this operation"));
+        }
         // A SELECT that reads no table (SELECT DATABASE(), SELECT 1): worked out in memory, so
         // it never waits on the file's locks.
         // Parsed once here, for this and for ONLY_FULL_GROUP_BY's check below.
         let parsed = if matches!(first.as_str(), "SELECT" | "WITH") && sqls.len() == 1 { crate::sql::parser::parse(&sqls[0]).ok() } else { None };
         let tableless = first == "SELECT" && matches!(parsed, Some(crate::sql::ast::Stmt::Select(ref s)) if s.rest.is_empty() && s.with.is_empty() && matches!(&s.first, crate::sql::ast::Core::Select { from: None, .. }) && !sqls[0].to_ascii_uppercase()[6..].contains("SELECT"));
         if (self.db.is_none() || tableless) && first == "SELECT" && self.scratch.is_none() {
-            self.scratch = Some(Database::in_memory().map_err(|e| mysql_error(&e, None))?);
+            let m = Database::in_memory().map_err(|e| mysql_error(&e, None))?;
+            // The role's limits hold here too (a table-free recursive query is still a query).
+            self.limit_role(&m);
+            self.scratch = Some(m);
         }
         let db = match (&self.db, &self.scratch) {
             (_, Some(m)) if tableless => m,
@@ -1259,6 +1361,8 @@ impl Session<'_> {
                     .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".phdb")).map(str::to_string))
                     .filter(|n| !n.starts_with('_'))
                     .collect();
+                // An AI or a guest: the databases it has a table of.
+                names.retain(|n| self.grants(n).is_none_or(|g| !g.is_empty()));
                 names.sort();
                 names.insert(0, "information_schema".into());
                 let rows = names.into_iter().filter(|n| keep(n)).map(|n| vec![Value::Text(n)]).collect();
@@ -1266,11 +1370,13 @@ impl Session<'_> {
             }
             "TABLES" if self.db_name.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("information_schema")) => {
                 let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+                self.limit_role(&info);
                 let rows = info.tables().iter().filter(|t| !t.name.starts_with("mysql_") && keep(&t.name)).map(|t| vec![t_(&t.name)]).collect();
                 self.send_rows(c, &["Tables_in_information_schema"], rows, more)
             }
             "TABLES" if self.db_name.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("mysql")) && !matches!(at(k + 1), "FROM" | "IN") => {
                 let info = infoschema::build(&self.cfg.dir, &self.user, true).map_err(|e| mysql_error(&e, None))?;
+                self.limit_role(&info);
                 let rows = info.tables().iter().filter_map(|t| t.name.strip_prefix("mysql_")).filter(|n| keep(n)).map(|n| vec![t_(n)]).collect();
                 self.send_rows(c, &["Tables_in_mysql"], rows, more)
             }
@@ -1279,6 +1385,7 @@ impl Session<'_> {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
                 if name.eq_ignore_ascii_case("information_schema") {
                     let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+                    self.limit_role(&info);
                     let rows = info.tables().iter().filter(|t| !t.name.starts_with("mysql_") && keep(&t.name)).map(|t| if full { vec![t_(&t.name), t_("SYSTEM VIEW")] } else { vec![t_(&t.name)] }).collect();
                     return if full { self.send_rows(c, &["Tables_in_information_schema", "Table_type"], rows, more) } else { self.send_rows(c, &["Tables_in_information_schema"], rows, more) };
                 }
@@ -1288,6 +1395,7 @@ impl Session<'_> {
                         return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}'@'localhost' to database 'mysql'", self.user)));
                     }
                     let info = infoschema::build(&self.cfg.dir, &self.user, true).map_err(|e| mysql_error(&e, None))?;
+                    self.limit_role(&info);
                     let rows = info.tables().iter().filter_map(|t| t.name.strip_prefix("mysql_")).filter(|n| keep(n)).map(|n| if full { vec![t_(n), t_("BASE TABLE")] } else { vec![t_(n)] }).collect();
                     return if full { self.send_rows(c, &["Tables_in_mysql", "Table_type"], rows, more) } else { self.send_rows(c, &["Tables_in_mysql"], rows, more) };
                 }
@@ -1296,11 +1404,12 @@ impl Session<'_> {
                     return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
                 }
                 let other = Database::open(&path).map_err(|e| mysql_error(&e, Some(&name)))?;
+                let g = self.grants(&name);
                 let mut rows = Vec::new();
-                for tb in other.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name)) {
+                for tb in other.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name) && Self::sees(&g, &x.name)) {
                     rows.push(if full { vec![t(&tb.name), t("BASE TABLE")] } else { vec![t(&tb.name)] });
                 }
-                for v in other.views().iter().filter(|v| keep(&v.name)) {
+                for v in other.views().iter().filter(|v| keep(&v.name) && Self::sees(&g, &v.name)) {
                     rows.push(if full { vec![t(&v.name), t("VIEW")] } else { vec![t(&v.name)] });
                 }
                 let col = format!("Tables_in_{name}");
@@ -1318,15 +1427,16 @@ impl Session<'_> {
             "SLAVE" | "REPLICA" if at(k + 1) == "STATUS" => self.send_rows(c, &["Slave_IO_State", "Master_Host", "Master_User", "Master_Port"], Vec::new(), more),
             "SLAVE" | "REPLICA" if matches!(at(k + 1), "HOSTS") => self.send_rows(c, &["Server_id", "Host", "Port", "Master_id", "Slave_UUID"], Vec::new(), more),
             "TABLES" => {
+                let g = self.grants(&self.db_name.clone().unwrap_or_default());
                 let db = self.need_db()?;
                 let mut rows = Vec::new();
                 for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_")) {
-                    if keep(&tb.name) {
+                    if keep(&tb.name) && Self::sees(&g, &tb.name) {
                         rows.push(if full { vec![t(&tb.name), t("BASE TABLE")] } else { vec![t(&tb.name)] });
                     }
                 }
                 for v in db.views() {
-                    if keep(&v.name) {
+                    if keep(&v.name) && Self::sees(&g, &v.name) {
                         rows.push(if full { vec![t(&v.name), t("VIEW")] } else { vec![t(&v.name)] });
                     }
                 }
@@ -1358,17 +1468,27 @@ impl Session<'_> {
                             return Err(MyErr::new(1142, "42000", format!("SELECT command denied to user '{}'@'localhost' for table '{name}'", self.user)));
                         }
                         let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+                        self.limit_role(&info);
                         let tname = if mysql_db { format!("mysql_{}", name.to_ascii_lowercase()) } else { name.clone() };
                         if info.table(&tname).is_none() {
                             return Err(MyErr::new(1146, "42S02", format!("Table '{q}.{name}' doesn't exist")));
                         }
                         self.columns_in(c, &info, &tname, full, more)
                     }
-                    _ => self.columns(c, &name, full, more),
+                    _ => {
+                        let dbn = qual.clone().or_else(|| self.db_name.clone()).unwrap_or_default();
+                        if !Self::sees(&self.grants(&dbn), &name) {
+                            return Err(self.denied(&name));
+                        }
+                        self.columns(c, &name, full, more)
+                    }
                 }
             }
             "CREATE" if at(k + 1) == "TABLE" || at(k + 1) == "VIEW" => {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                if !Self::sees(&self.grants(&self.db_name.clone().unwrap_or_default()), &name) {
+                    return Err(self.denied(&name));
+                }
                 let db = self.need_db()?;
                 if let Some(v) = db.views().into_iter().find(|v| v.name.eq_ignore_ascii_case(&name)) {
                     let sql = showcreate::mysql_view(&v).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
@@ -1380,13 +1500,14 @@ impl Session<'_> {
                 self.send_rows(c, &["Table", "Create Table"], vec![vec![t(&tb.name), t(&sql)]], more)
             }
             "TABLE" if at(k + 1) == "STATUS" => {
+                let g = self.grants(&self.db_name.clone().unwrap_or_default());
                 let db = self.need_db()?;
                 let mut rows = Vec::new();
                 let n = Value::Null;
-                for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name)) {
+                for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name) && Self::sees(&g, &x.name)) {
                     rows.push(vec![t(&tb.name), t("InnoDB"), Value::Integer(10), t("Dynamic"), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), t("utf8mb4_bin"), n.clone(), t(""), t("")]);
                 }
-                for v in db.views().iter().filter(|v| keep(&v.name)) {
+                for v in db.views().iter().filter(|v| keep(&v.name) && Self::sees(&g, &v.name)) {
                     let mut r = vec![t(&v.name)];
                     r.extend(std::iter::repeat_n(Value::Null, 16));
                     r.push(t("VIEW"));
@@ -1397,12 +1518,13 @@ impl Session<'_> {
             "TRIGGERS" => {
                 // In MySQL's form; one that can't be (WHEN, UPDATE OF, INSTEAD OF) is refused,
                 // rather than a dump that leaves it out without a word.
+                let g = self.grants(&self.db_name.clone().unwrap_or_default());
                 let db = self.need_db()?;
                 let r = db.query("SELECT tbl_name, sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY name", &[]).map_err(|e| mysql_error(&e, None))?;
                 let mut rows = Vec::new();
                 for row in &r.rows {
                     let (Value::Text(tn), Value::Text(sql)) = (&row[0], &row[1]) else { continue };
-                    if !keep(tn) {
+                    if !keep(tn) || !Self::sees(&g, tn) {
                         continue;
                     }
                     let (name, event, table, timing, create) = showcreate::mysql_trigger(sql).map_err(|e| mysql_error(&e, None))?;
@@ -1419,10 +1541,17 @@ impl Session<'_> {
                     return Err(MyErr::new(1360, "HY000", "Trigger does not exist"));
                 };
                 let (tname, _, _, _, create) = showcreate::mysql_trigger(&sql).map_err(|e| mysql_error(&e, None))?;
+                let on: Option<String> = db.query("SELECT tbl_name FROM sqlite_schema WHERE type = 'trigger' AND name = ?1 COLLATE NOCASE", &[Value::Text(name.clone())]).ok().and_then(|r| r.rows.first().and_then(|r| match &r[0] { Value::Text(x) => Some(x.clone()), _ => None }));
+                if !Self::sees(&self.grants(&self.db_name.clone().unwrap_or_default()), on.as_deref().unwrap_or("")) {
+                    return Err(MyErr::new(1360, "HY000", "Trigger does not exist"));
+                }
                 self.send_rows(c, &["Trigger", "sql_mode", "SQL Original Statement", "character_set_client", "collation_connection", "Database Collation", "Created"], vec![vec![t(&tname), t(""), t(&create), t("utf8mb4"), t("utf8mb4_bin"), t("utf8mb4_bin"), Value::Null]], more)
             }
             "INDEX" | "INDEXES" | "KEYS" => {
                 let name = st.iter().filter(|x| x.k != mysql::K::Space).nth(k + 2).map(|x| unquote(&x.t)).unwrap_or_default();
+                if !Self::sees(&self.grants(&self.db_name.clone().unwrap_or_default()), &name) {
+                    return Err(self.denied(&name));
+                }
                 let db = self.need_db()?;
                 let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
                 let mut rows = Vec::new();
@@ -1614,6 +1743,9 @@ impl Session<'_> {
     /// COM_FIELD_LIST (old clients' tab completion): the table's columns, then the end.
     fn field_list(&self, c: &mut C, body: &[u8]) -> R<()> {
         let name = String::from_utf8_lossy(body.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
+        if !Self::sees(&self.grants(&self.db_name.clone().unwrap_or_default()), &name) {
+            return Err(self.denied(&name));
+        }
         let db = self.need_db()?;
         let tb = db.table(&name).ok_or_else(|| MyErr::new(1146, "42S02", format!("Table '{}.{name}' doesn't exist", self.db_name.clone().unwrap_or_default())))?;
         for col in &tb.columns {
@@ -1708,6 +1840,7 @@ impl Session<'_> {
         let (sqls, cols) = match virt {
             Some(sql) => {
                 let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+                self.limit_role(&info);
                 let cols = info.describe(&sql).map_err(|e| mysql_error(&e, Some("information_schema")))?;
                 (vec![sql], cols)
             }
@@ -1720,6 +1853,11 @@ impl Session<'_> {
             }
         };
 
+        // MySQL's max_prepared_stmt_count (16382), here for each connection: statements a client
+        // prepares and never closes can't fill the memory.
+        if self.stmts.len() >= 16_382 {
+            return Err(MyErr::new(1461, "42000", "Can't create more than max_prepared_stmt_count statements (current value: 16382)"));
+        }
         let id = self.next_stmt;
         self.next_stmt += 1;
         let ncols = cols.as_ref().map_or(0, Vec::len);
@@ -1746,7 +1884,7 @@ impl Session<'_> {
                 c.write(&eof_packet(self.status(false), 0)).map_err(io_err)?;
             }
         }
-        self.stmts.insert(id, Prepared { sqls, params: nparams, types: vec![(T_VAR_STRING, false); nparams], long: HashMap::new(), info: info_stmt });
+        self.stmts.insert(id, Prepared { sqls, params: nparams, types: vec![(T_VAR_STRING, false); nparams], long: HashMap::new(), too_long: false, info: info_stmt });
         Ok(())
     }
 
@@ -1758,6 +1896,14 @@ impl Session<'_> {
         let param = usize::from(u16::from_le_bytes([body[4], body[5]]));
         if let Some(p) = self.stmts.get_mut(&id) {
             if param < p.params {
+                // No more than max_allowed_packet for all of a statement's long data, as MySQL
+                // keeps it: past that the data is dropped and the execute fails (error 1153).
+                let had: usize = p.long.values().map(Vec::len).sum();
+                if p.too_long || had + body.len() - 6 > MAX_PACKET {
+                    p.too_long = true;
+                    p.long.clear();
+                    return;
+                }
                 p.long.entry(param).or_default().extend_from_slice(&body[6..]);
             }
         }
@@ -1781,10 +1927,14 @@ impl Session<'_> {
                     p.types[k] = (ty, flag & 0x80 != 0);
                 }
             }
+            if p.too_long {
+                p.too_long = false;
+                return Err(MyErr::new(1153, "HY000", "Got a packet bigger than 'max_allowed_packet' bytes"));
+            }
             for k in 0..p.params {
-                if nulls[k / 8] & (1 << (k % 8)) != 0 {
-                    values.push(Value::Null);
-                } else if let Some(data) = p.long.remove(&k) {
+                // Long data first: a client sends it for a parameter it binds as NULL (PHP's
+                // bind_param('b', $null) then send_long_data), and MySQL takes the data then.
+                if let Some(data) = p.long.remove(&k) {
                     values.push(if (249..=252).contains(&p.types[k].0) {
                         Value::Blob(data)
                     } else {
@@ -1793,6 +1943,8 @@ impl Session<'_> {
                             Err(e) => Value::Blob(e.into_bytes()),
                         }
                     });
+                } else if nulls[k / 8] & (1 << (k % 8)) != 0 {
+                    values.push(Value::Null);
                 } else {
                     let (ty, unsigned) = p.types[k];
                     values.push(binary_param(&mut r, ty, unsigned).map_err(bad)?);
@@ -1802,6 +1954,7 @@ impl Session<'_> {
         let sqls = p.sqls.clone();
         if p.info {
             let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+            self.limit_role(&info);
             return self.rows(c, &info, &sqls[0], &values, false, true, Some("information_schema"));
         }
         self.engine(c, &sqls, false, Some(&values))

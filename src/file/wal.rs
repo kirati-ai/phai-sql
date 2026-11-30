@@ -346,7 +346,10 @@ impl Wal {
 
     fn writer(&mut self) -> Result<&FileStorage> {
         if self.wal_w.is_none() {
-            self.wal_w = Some(FileStorage::open_or_create(&self.wal_path)?);
+            let w = FileStorage::open_or_create(&self.wal_path)?;
+            // As SQLite opens its WAL (UNIXFILE_DIRSYNC): the folder flushed with the first flush.
+            w.sync_dir_later(&self.wal_path);
+            self.wal_w = Some(w);
         }
         Ok(self.wal_w.as_ref().expect("opened"))
     }
