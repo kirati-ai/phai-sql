@@ -32,10 +32,8 @@ fn explicit_collation() {
     p.finish();
 }
 
-/// A column's declared collation: needs the compiler (exec.rs) to hand the stage's collations
-/// to window.rs, which it doesn't yet.
+/// A column's declared collation: the compiler hands the stage's collations to window.rs.
 #[test]
-#[ignore = "needs exec.rs to pass the window stage's column collations"]
 fn column_collation() {
     let p = pair("r4c-colcoll");
     p.same("SELECT x, count(*) OVER (PARTITION BY y), rank() OVER (ORDER BY y) FROM t2 ORDER BY rowid");

@@ -57,6 +57,25 @@ pub(crate) fn has_window(e: &Expr) -> bool {
     }
 }
 
+/// The name of the first window function in `e` (not in its subqueries).
+fn first_window(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Window { func, .. } => match &**func {
+            Expr::Func { name, .. } => Some(name.clone()),
+            _ => None,
+        },
+        Expr::Unary(_, a) | Expr::Cast(a, _) | Expr::Collate(a, _) => first_window(a),
+        Expr::Bin(_, a, b) | Expr::Is { l: a, r: b, .. } => first_window(a).or_else(|| first_window(b)),
+        Expr::Between { e, lo, hi, .. } => first_window(e).or_else(|| first_window(lo)).or_else(|| first_window(hi)),
+        Expr::InList { e, list, .. } => first_window(e).or_else(|| list.iter().find_map(first_window)),
+        Expr::InSelect { e, .. } => first_window(e),
+        Expr::Like { e, pat, esc, .. } => first_window(e).or_else(|| first_window(pat)).or_else(|| esc.as_deref().and_then(first_window)),
+        Expr::Case { base, whens, otherwise } => base.as_deref().and_then(first_window).or_else(|| whens.iter().find_map(|(a, b)| first_window(a).or_else(|| first_window(b)))).or_else(|| otherwise.as_deref().and_then(first_window)),
+        Expr::Func { args, .. } | Expr::Row(args) => args.iter().find_map(first_window),
+        _ => None,
+    }
+}
+
 /// Named windows (WINDOW w AS (...)) put in place of the names, each spec built on its base.
 pub(crate) fn resolve_named(e: &mut Expr, defs: &[(String, WindowSpec)]) -> Result<()> {
     let each = |x: &mut Expr| resolve_named(x, defs);
@@ -159,17 +178,13 @@ impl Rw {
     }
 
     /// The same, the inner column named `alias` (so HAVING may use the alias); the stage still
-    /// calls it `_win_c<k>`, followed by `#` and the collation of an explicit COLLATE (the stage
-    /// gets no collations from the compiler, so the name carries it: see `coll_of`).
+    /// calls it `_win_c<k>`.
     fn leaf_as(&mut self, e: &Expr, alias: Option<&str>) -> String {
         let key = format!("{e:?}");
         if let Some((_, n)) = self.seen.iter().find(|(k, _)| *k == key) {
             return n.clone();
         }
-        let n = match e {
-            Expr::Collate(_, c) if Coll::from_name(c).is_some() => format!("_win_c{}#{c}", self.seen.len()),
-            _ => format!("_win_c{}", self.seen.len()),
-        };
+        let n = format!("_win_c{}", self.seen.len());
         let shown = alias.map_or_else(|| n.clone(), str::to_string);
         self.inner.push(ResultCol::Expr(e.clone(), Some(shown.clone()), shown));
         self.seen.push((key, n.clone()));
@@ -227,7 +242,15 @@ impl Rw {
                 whens: whens.iter().map(|(x, y)| Ok((self.rw(x)?, self.rw(y)?))).collect::<Result<_>>()?,
                 otherwise: otherwise.as_deref().map(|x| self.rw(x).map(b)).transpose()?,
             },
-            Expr::Func { name, args, star, distinct } => Expr::Func { name: name.clone(), args: args.iter().map(|x| self.rw(x)).collect::<Result<_>>()?, star: *star, distinct: *distinct },
+            Expr::Func { name, args, star, distinct } => {
+                // A window inside an aggregate's arguments (resolve.c: NC_AllowWin is off there).
+                if super::func::is_aggregate(name, args.len(), *star) {
+                    if let Some(w) = args.iter().find_map(first_window) {
+                        return Err(sql_err(format!("misuse of window function {w}()")));
+                    }
+                }
+                Expr::Func { name: name.clone(), args: args.iter().map(|x| self.rw(x)).collect::<Result<_>>()?, star: *star, distinct: *distinct }
+            }
             Expr::Row(p) => Expr::Row(p.iter().map(|x| self.rw(x)).collect::<Result<_>>()?),
             other => other.clone(),
         })
@@ -349,13 +372,14 @@ pub(crate) struct Bound {
     pub partition: Vec<usize>,
     pub order: Vec<(usize, bool, Option<bool>)>,
     pub filter: Option<usize>,
+    /// Each stage column's collation (an explicit COLLATE's or the column's own), as the
+    /// compiler worked it out for the input's results.
+    pub colls: Vec<Option<Coll>>,
 }
 
-/// The collation of a stage column, by its name: an explicit COLLATE's, which `Rw::leaf_as`
-/// writes after a `#`; BINARY otherwise. (A column's declared collation doesn't reach the stage:
-/// that needs the compiler to hand over the stage's collations.)
-fn coll_of(name: &str) -> Coll {
-    name.rsplit_once('#').and_then(|(_, c)| Coll::from_name(c)).unwrap_or(Coll::Binary)
+/// The collation of stage column `col`: BINARY unless it has one.
+fn coll_of(w: &Bound, col: usize) -> Coll {
+    w.colls.get(col).copied().flatten().unwrap_or(Coll::Binary)
 }
 
 /// One key column: the stage column, DESC, NULLS FIRST as written, its collation.
@@ -474,9 +498,9 @@ fn lag_target(rowid: i64, off: &Value, lag: bool) -> Option<i64> {
 fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
     let n = rows.len();
     let mut out = vec![Value::Null; n];
-    let pcols: Vec<KeyCol> = w.partition.iter().zip(&w.def.partition).map(|(&col, name)| KeyCol { col, desc: false, nulls_first: None, coll: coll_of(name) }).collect();
-    let ocols: Vec<KeyCol> = w.order.iter().zip(&w.def.order).map(|(&(col, desc, nulls_first), (name, ..))| KeyCol { col, desc, nulls_first, coll: coll_of(name) }).collect();
-    let acoll = w.def.args.first().map_or(Coll::Binary, |a| coll_of(a));
+    let pcols: Vec<KeyCol> = w.partition.iter().map(|&col| KeyCol { col, desc: false, nulls_first: None, coll: coll_of(w, col) }).collect();
+    let ocols: Vec<KeyCol> = w.order.iter().map(|&(col, desc, nulls_first)| KeyCol { col, desc, nulls_first, coll: coll_of(w, col) }).collect();
+    let acoll = w.args.first().map_or(Coll::Binary, |&a| coll_of(w, a));
     let mut idx: Vec<usize> = (0..n).collect();
     idx.sort_by(|&a, &b| cmp_keys(&rows[a], &rows[b], &pcols).then_with(|| cmp_keys(&rows[a], &rows[b], &ocols)));
     let name = w.def.func.as_str();

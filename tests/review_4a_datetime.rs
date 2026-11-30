@@ -72,6 +72,7 @@ fn confirmed_differences() {
         "SELECT strftime('%J','2024-03-10 14:07:09.123'), strftime('%J','2000-01-01'), strftime('%J', 2460375.088300035)",
         "SELECT strftime('%F','-0001-06-01'), strftime('%Y','-0001-06-01'), date('-0001-06-01'), strftime('%g','-0001-06-01')",
         "SELECT strftime('%Y'), strftime(NULL), strftime('%Y', NULL), strftime('x', '2024-01-01', NULL)",
+        "SELECT strftime(), typeof(strftime())",
     ]));
 }
 

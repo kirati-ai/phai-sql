@@ -14,7 +14,7 @@ const RESERVED: &[&str] = &[
 ];
 
 pub fn parse(sql: &str) -> Result<Stmt> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     let stmt = p.statement()?;
     while p.eat_op(";") {}
     if p.peek().k != K::End {
@@ -25,7 +25,7 @@ pub fn parse(sql: &str) -> Result<Stmt> {
 
 /// A trigger's definition from its CREATE TRIGGER text (as sqlite_schema keeps it).
 pub(crate) fn trigger_def(sql: &str) -> Result<TriggerDef> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     p.expect_kw("CREATE")?;
     if !p.eat_kw("TEMP") {
         p.eat_kw("TEMPORARY");
@@ -40,7 +40,7 @@ pub(crate) fn trigger_def(sql: &str) -> Result<TriggerDef> {
 
 /// Every statement in `sql`, separated by `;`.
 pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     let mut out = Vec::new();
     loop {
         while p.eat_op(";") {}
@@ -58,7 +58,7 @@ pub fn parse_all(sql: &str) -> Result<Vec<Stmt>> {
 /// at the `;` that end statements, not at those in a string or a trigger's `BEGIN ... END`. The
 /// whole script is parsed first, so a syntax error anywhere fails it all.
 pub fn statement_texts(sql: &str) -> Result<Vec<&str>> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     let mut out = Vec::new();
     loop {
         while p.eat_op(";") {}
@@ -78,6 +78,8 @@ pub fn statement_texts(sql: &str) -> Result<Vec<&str>> {
 struct Parser<'a> {
     /// The last core's named windows (WINDOW w AS ...), for its SELECT's ORDER BY.
     windows: Vec<(String, WindowSpec)>,
+    /// The tables named with their schema (main.t), which no WITH name stands for.
+    qualified: Vec<String>,
     sql: &'a str,
     toks: Vec<Token>,
     pos: usize,
@@ -757,6 +759,17 @@ impl<'a> Parser<'a> {
     }
 
     fn select(&mut self) -> Result<Select> {
+        let q0 = self.qualified.len();
+        let sel = self.select_body()?;
+        // main.t is the table t even where a WITH names t (searchWith skips a name with its
+        // schema); the compiler can't tell them apart, so refused.
+        if let Some(c) = sel.with.iter().find(|c| self.qualified[q0..].iter().any(|q| q.eq_ignore_ascii_case(&c.name))) {
+            return Err(Error::Unsupported(format!("the table {} named with its schema where a WITH name {} stands for another", c.name, c.name)));
+        }
+        Ok(sel)
+    }
+
+    fn select_body(&mut self) -> Result<Select> {
         let mut with = Vec::new();
         if self.eat_kw("WITH") {
             let recursive = self.eat_kw("RECURSIVE");
@@ -806,6 +819,10 @@ impl<'a> Parser<'a> {
                 break;
             };
             rest.push((op, self.core()?));
+        }
+        // ORDER BY and LIMIT belong to a SELECT: after VALUES they are a syntax error (parse.y).
+        if matches!(rest.last().map_or(&first, |r| &r.1), Core::Values(_)) && (self.is_kw("ORDER") || self.is_kw("LIMIT")) {
+            return Err(self.syntax());
         }
         let mut order = Vec::new();
         if self.eat_kw("ORDER") {
@@ -1049,6 +1066,7 @@ impl<'a> Parser<'a> {
             if !schema.eq_ignore_ascii_case("main") && !schema.eq_ignore_ascii_case("temp") {
                 return Err(Error::Sql(format!("unknown database {schema}")));
             }
+            self.qualified.push(name.clone());
         }
         if self.eat_op("(") {
             let args = if self.is_op(")") { Vec::new() } else { self.expr_list()? };
@@ -1325,7 +1343,8 @@ impl<'a> Parser<'a> {
                         let sel = self.select()?;
                         self.expect_op(")")?;
                         l = match l {
-                            Expr::Row(parts) => row_in_select(parts, sel, not)?,
+                            // (a, b) IN (SELECT x, y ...): compared row by row when it runs.
+                            l @ Expr::Row(_) => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
                             l => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
                         };
                     } else {
@@ -1381,6 +1400,12 @@ impl<'a> Parser<'a> {
                 let lo = self.comparison()?;
                 self.expect_kw("AND")?;
                 let hi = self.comparison()?;
+                if [&l, &lo, &hi].iter().any(|x| matches!(x, Expr::Row(_))) {
+                    // Row values: x >= lo AND x <= hi, each compared as rows (exprCodeBetween).
+                    let both = and(compare_rows(BinOp::Ge, l.clone(), lo)?, compare_rows(BinOp::Le, l, hi)?);
+                    l = if not { Expr::Unary(UnOp::Not, Box::new(both)) } else { both };
+                    continue;
+                }
                 l = Expr::Between { e: Box::new(l), lo: Box::new(lo), hi: Box::new(hi), not };
                 continue;
             }
@@ -1595,6 +1620,12 @@ impl<'a> Parser<'a> {
                         }
                         let otherwise = if self.eat_kw("ELSE") { Some(Box::new(self.expr()?)) } else { None };
                         self.expect_kw("END")?;
+                        // CASE (a, b) WHEN (1, 2): each WHEN a comparison of rows.
+                        if let Some(b) = base.as_deref().filter(|b| matches!(b, Expr::Row(_)) || whens.iter().any(|(w, _)| matches!(w, Expr::Row(_)))) {
+                            let b = b.clone();
+                            let whens = whens.into_iter().map(|(w, t)| Ok((compare_rows(BinOp::Eq, b.clone(), w)?, t))).collect::<Result<Vec<_>>>()?;
+                            return Ok(Expr::Case { base: None, whens, otherwise });
+                        }
                         return Ok(Expr::Case { base, whens, otherwise });
                     }
                     "CAST" => {
@@ -1738,7 +1769,7 @@ impl<'a> Parser<'a> {
 /// with their constraints, then the table constraints and options. A word the grammar doesn't
 /// take there is SQLite's syntax error.
 pub(crate) fn table_def(sql: &str) -> Result<TableDef> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     p.expect_kw("CREATE")?;
     if !p.eat_kw("TEMP") {
         p.eat_kw("TEMPORARY");
@@ -2089,7 +2120,7 @@ impl Parser<'_> {
 
 /// A view's column names (if given) and its SELECT, from `CREATE VIEW name [(cols)] AS select`.
 pub fn parse_view(sql: &str) -> Result<(Vec<String>, Select)> {
-    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0 };
+    let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     p.expect_kw("CREATE")?;
     if !p.eat_kw("TEMP") {
         p.eat_kw("TEMPORARY");
@@ -2214,6 +2245,8 @@ fn misused() -> Error {
 fn row_parts(e: Expr, n: usize) -> Result<Vec<Expr>> {
     let parts = match e {
         Expr::Row(p) => p,
+        // A subquery of another number of columns (its last SELECT's, which SQLite counts).
+        Expr::Subquery(sel) if result_count(&sel).is_some_and(|k| k != n) => return Err(misused()),
         Expr::Subquery(sel) => {
             let sel = name_columns(*sel)?;
             (0..n).map(|i| Expr::Subquery(Box::new(pick_column(sel.clone(), i)))).collect()
@@ -2225,6 +2258,14 @@ fn row_parts(e: Expr, n: usize) -> Result<Vec<Expr>> {
         return Err(misused());
     }
     Ok(parts)
+}
+
+/// How many columns a SELECT gives, when its text says (no `*`).
+fn result_count(sel: &Select) -> Option<usize> {
+    match sel.rest.last().map_or(&sel.first, |r| &r.1) {
+        Core::Values(rows) => rows.first().map(Vec::len),
+        Core::Select { cols, .. } => cols.iter().all(|c| matches!(c, ResultCol::Expr(..))).then_some(cols.len()),
+    }
 }
 
 /// A subquery's result columns named `_rv0`, `_rv1` ... (to be picked from outside).
@@ -2305,32 +2346,4 @@ fn is_rows(l: Expr, r: Expr, not: bool) -> Result<Expr> {
     let is = |i: usize| Expr::Is { l: Box::new(a[i].clone()), r: Box::new(b[i].clone()), not: false };
     let all = (1..n).fold(is(0), |acc, i| and(acc, is(i)));
     Ok(if not { Expr::Unary(UnOp::Not, Box::new(all)) } else { all })
-}
-
-/// `(a, b) [NOT] IN (SELECT x, y ...)`: whether a row of the subquery equals it.
-fn row_in_select(parts: Vec<Expr>, sel: Select, not: bool) -> Result<Expr> {
-    let sel = name_columns(sel)?;
-    let cond = parts
-        .iter()
-        .enumerate()
-        .map(|(i, p)| Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some("_rv".into()), name: format!("_rv{i}"), dq: false }), Box::new(p.clone())))
-        .reduce(and)
-        .ok_or_else(misused)?;
-    let exists = Select {
-        with: Vec::new(),
-        first: Core::Select {
-            distinct: false,
-            cols: vec![ResultCol::Expr(Expr::Lit(Value::Integer(1)), None, "1".into())],
-            from: Some(From { first: Source::Sub { sel: Box::new(sel), alias: Some("_rv".into()) }, joins: Vec::new() }),
-            filter: Some(cond),
-            group: Vec::new(),
-            having: None,
-        },
-        rest: Vec::new(),
-        order: Vec::new(),
-        limit: None,
-        offset: None,
-    };
-    let e = Expr::Exists(Box::new(exists));
-    Ok(if not { Expr::Unary(UnOp::Not, Box::new(e)) } else { e })
 }
