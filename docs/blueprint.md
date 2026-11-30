@@ -364,20 +364,23 @@ difference and its decision.
 
 ## Stages
 
-### Where each stage stands (2026-11-29, night)
+### Where each stage stands (2026-12-01)
 
 Every stage of this blueprint is done; what is left in each is in the last column. The details
-are in HANDOFF.md (its sections of the same date), the measured numbers in docs/facts.md.
+are in HANDOFF.md (its sections of the same dates), the measured numbers in docs/facts.md. Since
+2026-11-29 Fable 5.2 has reviewed the code in four steps (1 Gemini's fast paths, 2 the storage
+code, 3 the server, 4 the SQL layer) and every confirmed finding was fixed or refused clearly;
+what each step left is in its HANDOFF section.
 
 | Stage | State | Left |
 |---|---|---|
 | 1 Read any SQLite file | Done | nothing |
-| 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong | Phai Studio browsing a .phdb (outside this repo) |
-| 3 Writing, rollback journal | Done; spilling, the 100M-row insert within 35 MB | speed: inserts ~1.4x SQLite's time, UPDATE 2-4x (docs/update-speed.md) |
-| 4 WAL, more than one user | Done on Windows | the unix locks are written but never run (no Linux here) |
-| 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too | nothing |
-| AI agents and private data | Done: limits, safe mode, the audit log, backup_to, private columns masked, roles, the tables chosen per AI, Share a copy | field encryption with the user's key (set aside by the owner) |
-| 5 The server (MySQL's protocol) | Done: handshake, caching_sha2 (fast and full, the password a slow salted hash on disk), TLS by SChannel, COM_QUERY, prepared statements; mysqldump round trip | TLS on unix; client certificates; still called a preview |
+| 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong (again after review step 4, 2026-12-01); reads 0.3-0.6x SQLite's time at 10M rows (2026-11-30) | Phai Studio browsing a .phdb (outside this repo); review step 4's silent differences: UPDATE's SET worked out during the scan, changes() in a few cases, 'now' per call (HANDOFF 2026-12-01) |
+| 3 Writing, rollback journal | Done; spilling, the 100M-row insert within 35 MB; at 10M rows insert 0.85x SQLite's time, update a tenth 0.39x, delete a tenth 0.26x (2026-11-30, one run: not for the website yet) | peak memory 51 MB against SQLite's 15 MB |
+| 4 WAL, more than one user | Done on Windows; on Linux the server runs in an Alpine VM (fdatasync, folder sync, a unix socket) | Unix: two connections in one process can take the -shm's DMS lock (fcntl locks are a process's) and clear a live -shm; the hour-long test and the crash tests not run on Linux |
+| 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too | the ORDER BY sorter's run files are plain for an encrypted database |
+| AI agents and private data | Done: limits, safe mode, the audit log, backup_to, private columns masked, roles, the tables chosen per AI, Share a copy; review step 4 closed leaks of the masking (views of `SELECT *`, result aliases, GROUP BY by position) | field encryption with the user's key (set aside by the owner) |
+| 5 The server (MySQL's protocol) | Done: phai-sql-server (PhaiSQL Server) with a version; handshake, caching_sha2 (fast and full, the password a slow salted hash on disk), TLS by SChannel, COM_QUERY, prepared statements; mysqldump round trip; runs on Linux (review step 3 fixed its security findings) | TLS on unix (a crate: a download); client certificates; MySQL functions clients send (REPEAT...); other clients (HeidiSQL, DBeaver); still called a preview |
 | 6 phpMyAdmin | Done (2026-11-29): every page, user accounts included; 5.2.3 from `D:\DesktopServer` (Docker not needed, the owner's word) | its Tracking page needs phpMyAdmin's own configuration storage (the same on MySQL) |
 | After that, when people ask | Window functions, triggers, WITH RECURSIVE, COLLATE THAI (in queries) done | Thai word splitting for full-text search (a word list: a download), an index on COLLATE THAI (the owner's call), a bytecode executor if needed |
 
