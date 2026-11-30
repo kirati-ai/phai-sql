@@ -3681,7 +3681,8 @@ The owner, stuck with a foreign key typed half-way (Save greyed, "needs as many 
 columns as columns"): there should be Execute, or Cancel. Save is now **Execute** (it runs the
 SQL shown under the grids; greyed while there is a mistake or nothing to run), and **Cancel**
 throws the edits away - the design as the database has it, back in the grids - clickable whenever
-anything was changed, a mistake too.
+anything was changed, a mistake too. Both sit at the bottom, under the SQL they run, with
+what it will do beside them (the owner: at the top they did not say what they act on).
 
 Tests: the structure scenario adds a foreign key with no columns of its own, checks Execute
 greyed and Cancel clickable, renames a field, Cancel, and finds the foreign key gone, the field's
