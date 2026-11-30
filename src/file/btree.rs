@@ -289,6 +289,88 @@ impl<'a> Scan<'a> {
         self.next_payload()
     }
 
+    /// Visits every row of a table B-tree leaf-by-leaf in a tight monomorphized inner loop,
+    /// avoiding per-row stack/header dispatch across multi-million-row scans. Stops early and
+    /// returns `Ok(false)` when `visit` returns `Ok(false)`.
+    pub(crate) fn for_each_table_row<F>(&mut self, mut visit: F) -> Result<bool>
+    where
+        F: FnMut(i64, &[u8]) -> Result<bool>,
+    {
+        debug_assert!(!self.index);
+        if !self.started {
+            self.started = true;
+            self.enter(self.root)?;
+        }
+        let max_local = self.usable - 35;
+        let short = || corrupt("a cell is cut short");
+        loop {
+            let is_leaf = match self.stack.last() {
+                Some(f) => f.leaf,
+                None => return Ok(true),
+            };
+            if !is_leaf {
+                let f = self.stack.last_mut().expect("non-empty");
+                let child = if f.next < f.cells {
+                    let off = f.cell_offset(f.next)?;
+                    u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+                } else if f.next == f.cells {
+                    u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+                } else {
+                    self.stack.pop();
+                    continue;
+                };
+                f.next += 1;
+                self.enter(child)?;
+                continue;
+            }
+            let f = self.stack.pop().expect("leaf");
+            let page: &[u8] = &f.page;
+            let page_len = page.len();
+            let ptr_base = f.hdr + 8;
+            for i in f.next..f.cells {
+                let ptr_at = ptr_base + 2 * i;
+                let off = usize::from(u16::from_be_bytes([page[ptr_at], page[ptr_at + 1]]));
+                if off < ptr_at || off >= page_len {
+                    return Err(corrupt(format!("a cell pointer ({off}) points outside the cells")));
+                }
+                let b0 = page[off];
+                if b0 < 0x80 {
+                    let p = usize::from(b0);
+                    let (r, n2) = varint::read(&page[off + 1..]).ok_or_else(short)?;
+                    let start = off + 1 + n2;
+                    let end = start + p;
+                    if end > page_len {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    if !visit(r as i64, &page[start..end])? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                let (p, n1) = varint::read(&page[off..]).ok_or_else(short)?;
+                let (r, n2) = varint::read(page.get(off + n1..).unwrap_or(&[])).ok_or_else(short)?;
+                let start = off + n1 + n2;
+                if (p as usize) <= max_local {
+                    let end = start + p as usize;
+                    if end > page_len {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    if !visit(r as i64, &page[start..end])? {
+                        return Ok(false);
+                    }
+                } else {
+                    let ov = match self.payload(&f.page, start, p, true)? {
+                        Payload::Owned(v) => v,
+                        Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+                    };
+                    if !visit(r as i64, &ov)? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+
     /// The next entry in key order, borrowed as next_row's are: for a table its rowid and record,
     /// for an index (rowid 0) the entry, interior keys included, in order. Follows the same steps
     /// as `step`, so it goes on from a seek.
