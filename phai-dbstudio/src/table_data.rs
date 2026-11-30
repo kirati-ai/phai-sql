@@ -3,7 +3,8 @@
 //! changed cells updated by the primary key, as SQL Server Management Studio's Edit Rows. Someone
 //! else's change to the same rows since they were read stops the save (phai-data's Binding). A
 //! file's table without a primary key is found by its rowid (a hidden column); a server's can only
-//! take new rows. A view is read only. At most 1000 rows are shown. CSV in and out.
+//! take new rows. A view is read only. At most Edit Top <n> Rows' number of rows are shown (Tools >
+//! Options > Object Explorer, 1000 as it starts). CSV in and out.
 //! The window itself is in table_data_ui.rs, which Phai Studio writes from table_data.phf.
 
 use crate::table_data_ui::{TableDataEvents, TableDataUi};
@@ -51,7 +52,8 @@ impl TableData {
 
     /// The rows read again; what was typed and not saved is gone.
     fn load(&mut self, ui: &TableDataUi) {
-        match self.b().load() {
+        let top = crate::options::get().edit_top;
+        match self.b().load_top(top) {
             Ok(rows) => {
                 self.filling = true;
                 ui.rows.suspend_layout();
@@ -60,7 +62,7 @@ impl TableData {
                 self.filling = false;
                 self.dirty = false;
                 let n = rows.len();
-                let what = if n >= phai_data::MAX_ROWS { tf("The first {0} rows", &[&n]) } else { tf("{0} row(s)", &[&n]) };
+                let what = if n >= top { tf("The first {0} rows", &[&n]) } else { tf("{0} row(s)", &[&n]) };
                 ui.status.set_part_text(0, &what);
             }
             Err(e) => ui.status.set_part_text(0, &e),
@@ -104,6 +106,8 @@ impl TableData {
 
 impl TableDataEvents for TableData {
     fn loaded(&mut self, ui: &TableDataUi) {
+        // Tools > Options: the grid's font, its copy with the headings.
+        crate::options::apply_to_results(&[ui.rows], &[]);
         let headings: Vec<(&str, i32)> = self.b().columns.iter().map(|c| (c.as_str(), 140)).collect();
         ui.rows.set_columns(&headings);
         if self.rowid {

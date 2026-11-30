@@ -48,6 +48,12 @@ items = [
   { id = "refresh", label = "Refresh", key = "F5" },
 ]
 
+[[menu]]
+label = "T&ools"
+items = [
+  { id = "options", label = "Options..." },
+]
+
 [[toolbar]]
 id = "add_connection"
 label = "Connect"

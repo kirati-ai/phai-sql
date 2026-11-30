@@ -59,7 +59,10 @@ fn open(path: &str, password: &str) -> Result<Database, String> {
         (Some(k), true) => Database::open_writable_encrypted(path, &k),
         (Some(k), false) => Database::create_encrypted(path, &k),
     };
-    db.map_err(|e| e.to_string())
+    let db = db.map_err(|e| e.to_string())?;
+    // Tools > Options > Query Execution: each statement stopped after so long (none: 0).
+    db.set_time_limit(crate::options::time_limit());
+    Ok(db)
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -109,9 +112,6 @@ impl FileSession for Session {
         statements.iter().map(|s| self.run(s, &[], max)).collect()
     }
 
-    /// A query's plan: phai-sql has none to give yet (EXPLAIN QUERY PLAN is on the engine's list;
-    /// engine-query-plan.patch beside this crate holds a way). Said so, not guessed - SQLite's
-    /// plan would be another engine's.
     /// The plan phai-sql chose for a SELECT (`Database::query_plan`): how it reads each table,
     /// what it sorts, in SQLite's EXPLAIN QUERY PLAN words; anything else is refused by it.
     fn plan(&mut self, sql: &str) -> Result<Vec<(usize, String)>, String> {

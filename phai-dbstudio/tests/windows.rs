@@ -31,6 +31,11 @@ fn run_with(dir: &Path, db: &Path, args: &[&str], vars: &[(&str, &str)]) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let out = Command::new(env!("CARGO_BIN_EXE_phai-dbstudio")).arg(db).args(args).env("PHAI_DBSTUDIO_SETTINGS", dir).envs(vars.iter().copied()).output().unwrap();
     assert!(out.status.success(), "{:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
+    // The scenario ran to its end: the program did not just close before it.
+    if let Some(name) = args.iter().position(|a| *a == "--selftest").and_then(|i| args.get(i + 1)) {
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(&format!("selftest {name}: done")), "the program ended before scenario {name} did: {said}");
+    }
 }
 
 fn sqlite_says(db: &Path) -> String {
@@ -368,5 +373,19 @@ fn a_file_backed_up_and_restored() {
 fn queries_run_are_remembered() {
     let (dir, db) = scratch("history");
     run(&dir, &db, &["--select", "customer", "--selftest", "history"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tools > Options, as SSMS's: settings chosen in its pages, taken at once (the menus in Thai,
+/// Select Top's number, the results' font, results as comma-delimited text) and kept in
+/// settings.txt for the next run.
+#[test]
+fn options_are_chosen_taken_and_kept() {
+    let (dir, db) = scratch("options");
+    run(&dir, &db, &["--select", "customer", "--selftest", "options"]);
+    let kept = std::fs::read_to_string(dir.join("settings.txt")).unwrap();
+    for line in ["option.thai = true", "option.select_top = 7", "option.text_format = comma", "option.to_text = true", "option.grid_font = Consolas", "option.result_rows = 2"] {
+        assert!(kept.lines().any(|l| l == line), "{line} not in {kept:?}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

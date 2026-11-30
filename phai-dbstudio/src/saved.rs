@@ -40,10 +40,16 @@ pub fn setting(name: &str) -> Option<String> {
 
 /// A setting remembered, the others kept.
 pub fn set_setting(name: &str, value: &str) {
+    set_settings(&[(name.to_string(), value.to_string())]);
+}
+
+/// Several settings remembered at once (Tools > Options), the others kept. A value is one line:
+/// a line break in it is kept as a space.
+pub fn set_settings(pairs: &[(String, String)]) {
     let path = folder().join("settings.txt");
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = text.lines().filter(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != name)).map(str::to_string).collect();
-    lines.push(format!("{name} = {value}"));
+    let mut lines: Vec<String> = text.lines().filter(|l| l.split_once('=').is_none_or(|(k, _)| !pairs.iter().any(|(n, _)| k.trim() == n))).map(str::to_string).collect();
+    lines.extend(pairs.iter().map(|(n, v)| format!("{n} = {}", v.replace(['\r', '\n'], " "))));
     let _ = std::fs::create_dir_all(folder());
     let _ = std::fs::write(path, lines.join("\n") + "\n");
 }

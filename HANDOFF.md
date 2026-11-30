@@ -4345,3 +4345,54 @@ tests ok (the SQL tab's scenario checks `SEARCH customer USING INTEGER PRIMARY K
 a DELETE refused with "SELECT only"); clippy clean. No soak: wal.rs, pager.rs and the B-tree writer
 are untouched. dbstudio never named the server `phai-dbserver`; only examples/bench_same_work.rs's
 comments and old HANDOFF sections still do.
+
+## 2026-11-30, night: Phai Database Studio - Tools > Options, as SSMS's; the SQL box framed
+
+The owner asked for a border round the SQL box, then for a Tools menu with Options "to adjust
+things like the font, just as SSMS".
+
+**The SQL box's border**: phai-editor drew a frame, but in the theme's --border (#d4d4d4), which
+can't be seen on white, and inside the client area (the scroll bar outside it). Now (Phai Studio
+2de79ac) the frame is outside the client area, round the scroll bars, in the grey Windows draws
+round an edit box (#7a7a7a, as the Fields and Messages boxes beside it), and the theme's edit:focus
+colour while it has the keyboard. Checked by a picture of the SQL tab (selftest sql_tab, PHAI_SHOT).
+
+**Tools > Options** (options.rs, options_window.phf/.rs; T&ools menu after View, as SSMS's): a
+tree on the left, a page on the right, OK / Cancel / Reset All. Settings are kept in settings.txt
+as `option.<name> = value`. Each is applied as soon as OK is pressed:
+- Environment > General: the language, English or Thai. The menus, tabs and explorer change at
+  once (relabel); `--thai` on the command line still shows Thai for that run.
+- Environment > Fonts and Colors: "Show settings for" Text Editor (the SQL boxes, through
+  phai-editor's prefs and font size), Grid Results (the results' grids, Browse, Search, Edit
+  Rows; WM_SETFONT) and Text Results (results as text and Messages). Each has a font, a size and a
+  sample.
+- Text Editor > SQL: line numbers, the matching bracket, tab size, insert spaces or keep tabs.
+- Query Execution: the rows a result keeps (SET ROWCOUNT, phai-data result_rows; 1000 as before).
+  The execution time-out stops a statement on a phai-sql file (the engine's set_time_limit). It
+  doesn't set a server's timeout; the page says so.
+- Query Results: results to the grid or to text first; a sound when a query is done; the grid's
+  copy with its headings; Results to Text's output format (aligned, comma, tab, space), headings
+  on or off, the most characters per column (60 as before).
+- Object Explorer > Commands: Select Top <n> Rows (its menu item says the number), Edit Top <n>
+  Rows (Binding::load_top), rows on a page of Browse.
+
+The defaults are how the program looked before, so nothing changes until someone changes it. What
+Phai Studio gained for it (a8a679f): tabs `tab_strip = false`, `ui.set_item_text`,
+`win::font_names` / `font_face`, phai-data's result_rows / table_rows_top / Binding::load_top.
+
+**Not done**: an open Query window takes new fonts and its language when it is next opened (the
+SQL box's font follows at once); colours (SSMS's Fonts and Colors also sets them) and a dark theme;
+SSMS's batch separator, script options and designer options (nothing here acts on them yet).
+
+**Found**: phai-ui's `shot::save` on a modal dialog in quiet mode ends the program (exit 0) right
+after the picture. A scenario that took one never reached its end, and its test still passed,
+because the window tests only checked the exit code. Now every scenario says
+"selftest <name>: done" at its end and tests/windows.rs requires it; all 24 scenarios do. The
+shot bug itself is noted in Phai Studio's HANDOFF, not fixed.
+
+**Tests**: options::tests::kept_and_read_back; results::tests::results_as_text_as_options_say;
+window test options_are_chosen_taken_and_kept (a page found by the tree; Thai, results to comma
+text, 2 rows kept, Select Top 7, the grid in Consolas: the Thai menus, "เลือก 7 แถวแรก", the grid's
+font, the query's text with 2 rows of 3, settings.txt; Options again shows them, Reset All then
+Cancel changes nothing); phai-data a_tables_first_rows_as_many_as_asked. dbstudio: 36 unit and 24
+window tests, clippy clean; phai-ui 84, phai-form 57, phai-editor 54, phai-data 27.

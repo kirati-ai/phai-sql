@@ -13,6 +13,7 @@ mod dump;
 mod engine;
 mod main_window;
 mod main_window_ui;
+mod options;
 mod saved;
 mod search;
 mod history;
@@ -82,9 +83,16 @@ mod history_window_ui;
 mod diagram_window;
 #[allow(dead_code)]
 mod diagram_window_ui;
+// OptionsWindow: show it from another window with OptionsWindowUi::show(ui.hwnd, options_window::OptionsWindow::default())
+// (or OptionsWindowUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod options_window;
+#[allow(dead_code)]
+mod options_window_ui;
 
 fn main() {
     text::load();
+    options::load();
     engine::install();
     selftest::start();
     main_window_ui::MainWindowUi::run(main_window::MainWindow::default());

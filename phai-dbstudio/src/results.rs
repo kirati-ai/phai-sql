@@ -28,30 +28,48 @@ pub fn messages(b: &Batch, seconds: f64) -> String {
     lines.join("\r\n")
 }
 
-/// A result set as text, as SSMS's Results to Text: the headings, a line of dashes, the rows -
-/// each column as wide as its widest value - then how many rows.
+/// A result set as text, as SSMS's Results to Text and Tools > Options say: the headings (when
+/// asked for) and a line of dashes, the rows - each value cut at the most characters a column
+/// shows; in columns as wide as their widest value, or between commas, tabs or spaces - then how
+/// many rows.
 fn set_as_text(g: &Grid) -> String {
+    set_as_text_with(g, &crate::options::get())
+}
+
+fn set_as_text_with(g: &Grid, o: &crate::options::Options) -> String {
     if g.columns.is_empty() {
         return said(g);
     }
     let n = g.columns.len();
-    let mut widths: Vec<usize> = g.columns.iter().map(|c| c.chars().count()).collect();
-    for row in &g.rows {
-        for (i, v) in row.iter().enumerate().take(n) {
-            widths[i] = widths[i].max(v.chars().count().min(60));
+    let most = o.text_width.max(1);
+    let cell = |s: &str| -> String { s.replace(['\r', '\n'], " ").chars().take(most).collect() };
+    let mut out = Vec::new();
+    match o.text_format.separator() {
+        Some(sep) => {
+            let line = |cells: &[String]| (0..n).map(|i| cell(cells.get(i).map(String::as_str).unwrap_or(""))).collect::<Vec<_>>().join(sep);
+            if o.text_headers {
+                out.push(line(&g.columns));
+            }
+            out.extend(g.rows.iter().map(|r| line(r)));
+        }
+        None => {
+            let mut widths: Vec<usize> = if o.text_headers { g.columns.iter().map(|c| cell(c).chars().count()).collect() } else { vec![0; n] };
+            for row in &g.rows {
+                for (i, v) in row.iter().enumerate().take(n) {
+                    widths[i] = widths[i].max(cell(v).chars().count());
+                }
+            }
+            let line = |cells: &[String]| -> String {
+                let parts: Vec<String> = (0..n).map(|i| format!("{:<w$}", cell(cells.get(i).map(String::as_str).unwrap_or("")), w = widths[i])).collect();
+                parts.join(" ").trim_end().to_string()
+            };
+            if o.text_headers {
+                out.push(line(&g.columns));
+                out.push(widths.iter().map(|w| "-".repeat(*w)).collect::<Vec<_>>().join(" "));
+            }
+            out.extend(g.rows.iter().map(|r| line(r)));
         }
     }
-    let line = |cells: &[String]| -> String {
-        let parts: Vec<String> = (0..n)
-            .map(|i| {
-                let v: String = cells.get(i).map(|s| s.replace(['\r', '\n'], " ")).unwrap_or_default().chars().take(60).collect();
-                format!("{v:<w$}", w = widths[i])
-            })
-            .collect();
-        parts.join(" ").trim_end().to_string()
-    };
-    let mut out = vec![line(&g.columns), widths.iter().map(|w| "-".repeat(*w)).collect::<Vec<_>>().join(" ")];
-    out.extend(g.rows.iter().map(|r| line(r)));
     out.push(String::new());
     out.push(said(g));
     out.join("\r\n")
@@ -194,5 +212,17 @@ mod tests {
     fn results_as_text_line_up() {
         let b = Batch { sets: vec![grid(&["id", "name"], &[&["1", "Anan"], &["12", "ไทย"]]), Grid { affected: 1, ..Default::default() }], error: None };
         assert_eq!(as_text(&b), "id name\r\n-- ----\r\n1  Anan\r\n12 ไทย\r\n\r\n(2 row(s))\r\n\r\n(1 row(s) affected)");
+    }
+
+    /// Tools > Options > Results to Text: the format, the headings, a column's most characters.
+    #[test]
+    fn results_as_text_as_options_say() {
+        use crate::options::{Options, TextFormat};
+        let g = grid(&["id", "name"], &[&["1", "Anan"], &["12", "ไทยมาก"]]);
+        let with = |o: Options| set_as_text_with(&g, &o);
+        assert_eq!(with(Options { text_format: TextFormat::Comma, ..Options::default() }), "id,name\r\n1,Anan\r\n12,ไทยมาก\r\n\r\n(2 row(s))");
+        assert_eq!(with(Options { text_format: TextFormat::Tab, text_headers: false, ..Options::default() }), "1\tAnan\r\n12\tไทยมาก\r\n\r\n(2 row(s))");
+        assert_eq!(with(Options { text_headers: false, text_width: 3, ..Options::default() }), "1  Ana\r\n12 ไทย\r\n\r\n(2 row(s))");
+        assert_eq!(with(Options { text_width: 2, ..Options::default() }), "id na\r\n-- --\r\n1  An\r\n12 ไท\r\n\r\n(2 row(s))");
     }
 }

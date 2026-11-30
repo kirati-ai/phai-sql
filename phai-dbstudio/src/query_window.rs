@@ -85,6 +85,10 @@ impl QueryWindowEvents for QueryWindow {
         crate::sql_words::Words::of(&self.conn, &self.database).give(ui.sql.hwnd());
         self.say_title(ui);
         ui.status.set_part_text(1, &self.place());
+        // Tools > Options: the results' fonts, the grid's copy, results to text or to the grid.
+        crate::options::apply_to_results(&[ui.results], &[ui.text, ui.messages]);
+        ui.as_text.set_checked(crate::options::get().to_text);
+        self.area(ui).mode();
     }
 
     /// The SQL run, waiting with a Cancel; its result shown.
@@ -100,6 +104,7 @@ impl QueryWindowEvents for QueryWindow {
         let took = began.elapsed().as_secs_f64();
         match answer {
             Some(b) => {
+                crate::options::done_sound();
                 self.area(ui).show(&b, took);
                 ui.status.set_part_text(0, &crate::results::summary(&b, took));
                 crate::history::add(crate::history::Entry { when: crate::history::now(), place: self.place(), seconds: took, result: crate::results::summary(&b, took), sql: sql_run });

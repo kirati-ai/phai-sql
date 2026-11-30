@@ -317,6 +317,12 @@ impl QueryWindowUi {
         phai_ui::form::set_item_checked(self.hwnd, Some(self.toolbar), Self::item_id(item), on)
     }
 
+    /// Menu bar item `item`'s words now `text`, its shortcut kept - Text. (A relabel makes the menu
+    /// again from the form: set it again after one.)
+    pub fn set_item_text(&self, item: &str, text: &str) {
+        phai_ui::form::set_item_text(self.hwnd, Self::item_id(item), text)
+    }
+
     /// Menu item (and toolbar button) `item` usable or greyed - Enabled.
     pub fn set_item_enabled(&self, item: &str, on: bool) {
         phai_ui::form::set_item_enabled(self.hwnd, Some(self.toolbar), Self::item_id(item), on)

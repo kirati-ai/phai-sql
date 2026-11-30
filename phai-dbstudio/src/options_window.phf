@@ -1,0 +1,358 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "OptionsWindow"
+title = "Options"
+size = [720, 500]
+theme = "../theme.css"
+icon = "phai-dbstudio.ico"
+start = "center"
+border = "fixed_dialog"
+accept_button = "ok"
+cancel_button = "cancel"
+maximize_box = false
+minimize_box = false
+
+# The pages, as SSMS's Options has them: chosen in the tree, not by tabs (their strip is not shown
+# when the program runs; in the designer it picks the page to design).
+[[control]]
+kind = "tree"
+id = "pages"
+bounds = [12, 12, 200, 446]
+on_select = "page_chosen"
+
+[[control]]
+kind = "tabs"
+id = "page_tabs"
+bounds = [12, 466, 696, 26]
+tabs = ["General", "Fonts and Colors", "SQL Editor", "Query Execution", "Query Results", "Results to Grid", "Results to Text", "Commands"]
+tab_strip = false
+
+[[control]]
+kind = "label"
+id = "heading"
+bounds = [224, 12, 484, 23]
+bold = true
+
+# Environment > General
+[[control]]
+kind = "label"
+id = "language_label"
+text = "Language"
+bounds = [224, 48, 300, 23]
+page = 0
+
+[[control]]
+kind = "radio"
+id = "english"
+text = "English"
+bounds = [240, 74, 300, 23]
+group = 1
+page = 0
+
+[[control]]
+kind = "radio"
+id = "thai"
+text = "Thai"
+bounds = [240, 100, 300, 23]
+group = 1
+page = 0
+
+[[control]]
+kind = "label"
+id = "language_note"
+text = "Menus and windows change at once; words the program writes as it works change as they are written next."
+bounds = [224, 134, 484, 40]
+class = "muted"
+page = 0
+
+# Environment > Fonts and Colors
+[[control]]
+kind = "label"
+id = "font_for_label"
+text = "Show settings for:"
+bounds = [224, 48, 140, 23]
+page = 1
+
+[[control]]
+kind = "combo"
+id = "font_for"
+bounds = [370, 46, 240, 23]
+items = ["Text Editor", "Grid Results", "Text Results"]
+page = 1
+on_change = "font_for_changed"
+
+[[control]]
+kind = "label"
+id = "font_name_label"
+text = "Font:"
+bounds = [224, 84, 140, 23]
+page = 1
+
+[[control]]
+kind = "combo"
+id = "font_name"
+bounds = [370, 82, 240, 23]
+max_drop_down_items = 20
+page = 1
+on_change = "font_changed"
+
+[[control]]
+kind = "label"
+id = "font_size_label"
+text = "Size:"
+bounds = [224, 118, 140, 23]
+page = 1
+
+[[control]]
+kind = "number"
+id = "font_size"
+bounds = [370, 116, 60, 23]
+min = 6
+max = 40
+value = 10
+page = 1
+on_change = "font_changed"
+
+[[control]]
+kind = "label"
+id = "sample_label"
+text = "Sample"
+bounds = [224, 156, 140, 23]
+page = 1
+
+[[control]]
+kind = "label"
+id = "sample"
+text = "AaBbCcXxYyZz 0123 ภาษาไทย"
+bounds = [224, 180, 484, 70]
+border = "fixed"
+page = 1
+
+# Text Editor > SQL
+[[control]]
+kind = "checkbox"
+id = "line_numbers"
+text = "Line numbers"
+bounds = [224, 48, 400, 23]
+page = 2
+
+[[control]]
+kind = "checkbox"
+id = "braces"
+text = "Highlight the matching bracket"
+bounds = [224, 76, 400, 23]
+page = 2
+
+[[control]]
+kind = "label"
+id = "tab_size_label"
+text = "Tab size:"
+bounds = [224, 112, 120, 23]
+page = 2
+
+[[control]]
+kind = "number"
+id = "tab_size"
+bounds = [350, 110, 60, 23]
+min = 1
+max = 16
+value = 4
+page = 2
+
+[[control]]
+kind = "radio"
+id = "spaces"
+text = "Insert spaces"
+bounds = [240, 142, 300, 23]
+group = 2
+page = 2
+
+[[control]]
+kind = "radio"
+id = "keep_tabs"
+text = "Keep tabs"
+bounds = [240, 168, 300, 23]
+group = 2
+page = 2
+
+# Query Execution > General
+[[control]]
+kind = "label"
+id = "result_rows_label"
+text = "Rows a result keeps at most (SET ROWCOUNT):"
+bounds = [224, 48, 330, 23]
+page = 3
+
+[[control]]
+kind = "number"
+id = "result_rows"
+bounds = [560, 46, 100, 23]
+min = 1
+max = 1000000
+value = 1000
+page = 3
+
+[[control]]
+kind = "label"
+id = "timeout_label"
+text = "Execution time-out, seconds (0 = none):"
+bounds = [224, 82, 330, 23]
+page = 3
+
+[[control]]
+kind = "number"
+id = "timeout"
+bounds = [560, 80, 100, 23]
+min = 0
+max = 86400
+value = 0
+page = 3
+
+[[control]]
+kind = "label"
+id = "timeout_note"
+text = "The time-out stops a statement on a phai-sql file. A server's own limits are set on the server."
+bounds = [224, 114, 484, 40]
+class = "muted"
+page = 3
+
+# Query Results > General
+[[control]]
+kind = "label"
+id = "destination_label"
+text = "Default destination for results:"
+bounds = [224, 48, 220, 23]
+page = 4
+
+[[control]]
+kind = "combo"
+id = "destination"
+bounds = [450, 46, 200, 23]
+items = ["Results to grid", "Results to text"]
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "beep"
+text = "Play a sound when a query is done"
+bounds = [224, 82, 400, 23]
+page = 4
+
+# Query Results > Results to Grid
+[[control]]
+kind = "checkbox"
+id = "copy_headers"
+text = "Include column headers when copying"
+bounds = [224, 48, 400, 23]
+page = 5
+
+# Query Results > Results to Text
+[[control]]
+kind = "label"
+id = "text_format_label"
+text = "Output format:"
+bounds = [224, 48, 220, 23]
+page = 6
+
+[[control]]
+kind = "combo"
+id = "text_format"
+bounds = [450, 46, 200, 23]
+items = ["Column aligned", "Comma delimited", "Tab delimited", "Space delimited"]
+page = 6
+
+[[control]]
+kind = "checkbox"
+id = "text_headers"
+text = "Include column headers in the result set"
+bounds = [224, 82, 400, 23]
+page = 6
+
+[[control]]
+kind = "label"
+id = "text_width_label"
+text = "Most characters shown in each column:"
+bounds = [224, 116, 220, 23]
+page = 6
+
+[[control]]
+kind = "number"
+id = "text_width"
+bounds = [450, 114, 80, 23]
+min = 1
+max = 8192
+value = 60
+page = 6
+
+# Object Explorer > Commands
+[[control]]
+kind = "label"
+id = "select_top_label"
+text = "Value for Select Top <n> Rows command:"
+bounds = [224, 48, 300, 23]
+page = 7
+
+[[control]]
+kind = "number"
+id = "select_top"
+bounds = [530, 46, 100, 23]
+min = 1
+max = 1000000
+value = 1000
+page = 7
+
+[[control]]
+kind = "label"
+id = "edit_top_label"
+text = "Value for Edit Top <n> Rows command:"
+bounds = [224, 82, 300, 23]
+page = 7
+
+[[control]]
+kind = "number"
+id = "edit_top"
+bounds = [530, 80, 100, 23]
+min = 1
+max = 1000000
+value = 1000
+page = 7
+
+[[control]]
+kind = "label"
+id = "browse_page_label"
+text = "Rows on a page of Browse:"
+bounds = [224, 116, 300, 23]
+page = 7
+
+[[control]]
+kind = "number"
+id = "browse_page"
+bounds = [530, 114, 100, 23]
+min = 5
+max = 1000
+value = 25
+page = 7
+
+[[control]]
+kind = "button"
+id = "reset"
+text = "Reset All"
+bounds = [224, 430, 100, 28]
+on_click = "reset_clicked"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [540, 430, 80, 28]
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [628, 430, 80, 28]
+on_click = "cancel_clicked"

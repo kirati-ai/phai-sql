@@ -81,10 +81,14 @@ pub fn start() {
             "script_as" => script_as(),
             "diagram" => diagram(),
             "backup" => backup(),
+            "options" => options(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
             Ok(()) => {
+                // Said, so a program that ended before its scenario did is not taken for one
+                // that passed (tests/windows.rs looks for it).
+                eprintln!("selftest {name}: done");
                 // The main window closed as a person closes it; the program ends on its own.
                 if let Ok(main) = window("Phai Database Studio") {
                     post_close(main);
@@ -1210,4 +1214,90 @@ fn values_paging() -> Result<(), String> {
     let w = main_window()?;
     phai_ui::ctl::TabControl(ctl(w, "field_tabs")?).select_tab(1);
     page_through(w, "fc_values", "52")
+}
+
+/// A choice in a list, as a person makes it: chosen, and its window told (CBN_SELCHANGE).
+fn choose(form: HWND, id: &str, i: usize) -> Result<(), String> {
+    let h = ctl(form, id)?;
+    phai_ui::ctl::ComboBox(h).set_selected_index(Some(i));
+    let cid = unsafe { wm::GetDlgCtrlID(h) } as usize;
+    let parent = unsafe { wm::GetParent(h) }.map_err(|e| e.to_string())?;
+    unsafe { wm::SendMessageW(parent, wm::WM_COMMAND, Some(WPARAM(cid | (1 << 16))), Some(LPARAM(h.0 as isize))) };
+    Ok(())
+}
+
+/// The face of the font a control draws with.
+fn font_face(h: HWND) -> String {
+    use windows::Win32::Graphics::Gdi;
+    unsafe {
+        let f = Gdi::HFONT(wm::SendMessageW(h, wm::WM_GETFONT, None, None).0 as *mut _);
+        let mut lf = Gdi::LOGFONTW::default();
+        Gdi::GetObjectW(f.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+        let n = lf.lfFaceName.iter().position(|c| *c == 0).unwrap_or(32);
+        String::from_utf16_lossy(&lf.lfFaceName[..n])
+    }
+}
+
+/// Tools > Options: a page found by the tree; the language, results to text in comma-delimited
+/// columns, Select Top's number and the grid's font changed and kept with OK - the menus in Thai
+/// at once, the number in the menu, the results' grid in its font, a query's text as asked; the
+/// window again shows them as kept, and Reset All then Cancel leaves them so.
+fn options() -> Result<(), String> {
+    let w = main_window()?;
+    menu(w, "Options...")?;
+    let o = window("Options")?;
+    let tree = ctl(o, "pages")?;
+    let page = |name: &str| tree_nodes(tree).into_iter().find(|(_, s)| s == name).map(|(n, _)| n).ok_or(format!("no page {name}"));
+    phai_ui::ctl::TreeView(tree).select(page("Results to Text")?);
+    wait_text(o, "heading", "Query Results > Results to Text")?;
+    if !shown(ctl(o, "text_width")?) || shown(ctl(o, "timeout")?) {
+        return Err("Results to Text's page is not the one shown".into());
+    }
+    choose(o, "text_format", 1)?;
+    phai_ui::ctl::TreeView(tree).select(page("Fonts and Colors")?);
+    wait_text(o, "heading", "Environment > Fonts and Colors")?;
+    choose(o, "font_for", 1)?;
+    let fonts = phai_ui::ctl::ComboBox(ctl(o, "font_name")?);
+    let consolas = fonts.find_string_exact("Consolas").ok_or("no Consolas on this computer")?;
+    choose(o, "font_name", consolas)?;
+    phai_ui::ctl::NumericUpDown(ctl(o, "select_top")?).set_value(7);
+    phai_ui::ctl::NumericUpDown(ctl(o, "result_rows")?).set_value(2);
+    choose(o, "destination", 1)?;
+    phai_ui::ctl::RadioButton(ctl(o, "english")?).set_checked(false);
+    phai_ui::ctl::RadioButton(ctl(o, "thai")?).set_checked(true);
+    click(o, "ok")?;
+    gone("Options")?;
+    wait_status(w, "บันทึกตัวเลือกแล้ว")?;
+    for item in ["ตัวเลือก...", "เลือก 7 แถวแรก"] {
+        if win::menu_command(w, item).is_none() {
+            return Err(format!("no menu item {item} after Options"));
+        }
+    }
+    if font_face(ctl(w, "sql_results")?) != "Consolas" {
+        return Err(format!("the results' grid draws in {}", font_face(ctl(w, "sql_results")?)));
+    }
+    if !phai_ui::ctl::CheckBox(ctl(w, "sql_as_text")?).checked() {
+        return Err("results are not to text after Options".into());
+    }
+    phai_ui::ctl::TabControl(ctl(w, "detail_tabs")?).select_tab(2);
+    type_into(w, "sql", "SELECT id, name FROM customer ORDER BY id")?;
+    click(w, "run_sql")?;
+    // Two rows kept of three (SET ROWCOUNT), as comma-delimited text.
+    let said = wait_text(w, "sql_text", "id,name\r\n1,a\r\n2,b\r\n\r\n")?;
+    if said.contains("Narin") {
+        return Err(format!("more rows than the result keeps: {said:?}"));
+    }
+    // Again: as kept; Reset All, then Cancel - nothing changes.
+    menu(w, "ตัวเลือก...")?;
+    let o = window("ตัวเลือก")?;
+    let top = phai_ui::ctl::NumericUpDown(ctl(o, "select_top")?);
+    wait_until("Select Top's number as kept", || (top.value() == 7).then_some(()))?;
+    click(o, "reset")?;
+    wait_until("Select Top's number reset", || (top.value() == 1000).then_some(()))?;
+    click(o, "cancel")?;
+    gone("ตัวเลือก")?;
+    if win::menu_command(w, "เลือก 7 แถวแรก").is_none() {
+        return Err("Cancel changed the settings".into());
+    }
+    Ok(())
 }

@@ -805,6 +805,22 @@ impl MainWindow {
         }
     }
 
+    /// Tools > Options taken by this window: the results' fonts and the grids' copy, Select Top's
+    /// number in its menu, Browse's page; with `destination`, results to text or to the grid.
+    fn apply_options(&self, ui: &MainWindowUi, destination: bool) {
+        let o = crate::options::get();
+        crate::options::apply_to_results(&[ui.sql_results, ui.db_sql_results, ui.search_results, ui.browse], &[ui.sql_text, ui.db_sql_text, ui.sql_messages, ui.db_sql_messages]);
+        ui.set_item_text("select_rows", &tf("Select Top {0} Rows", &[&o.select_top]));
+        ui.browse.set_page_size(o.browse_page);
+        if destination {
+            for db_tab in [false, true] {
+                let area = Self::sql_area(ui, db_tab);
+                area.as_text.set_checked(o.to_text);
+                area.mode();
+            }
+        }
+    }
+
     /// The table's SQL tab's results, or the database's.
     fn sql_area(ui: &MainWindowUi, db_tab: bool) -> crate::results::Area {
         if db_tab {
@@ -831,6 +847,7 @@ impl MainWindow {
         match phai_ui::dialogs::wait_for(Some(ui.hwnd), t("SQL"), t("Running..."), move |_| c.query_sets(Some(&db), &sql)) {
             Some(b) => {
                 let took = began.elapsed().as_secs_f64();
+                crate::options::done_sound();
                 Self::sql_area(ui, db_tab).show(&b, took);
                 said.set_text(&crate::results::summary(&b, took));
                 crate::history::add(crate::history::Entry { when: crate::history::now(), place: self.place_label(i, &db_name), seconds: took, result: crate::results::summary(&b, took), sql: sql_run });
@@ -933,6 +950,7 @@ impl MainWindowEvents for MainWindow {
         }
         self.temporary = self.connections.len();
         self.connections.extend(crate::saved::load());
+        self.apply_options(ui, true);
         self.fill(ui, None);
         if !missing.is_empty() {
             ui.status.set_part_text(0, &tf("No such file: {0}", &[&missing.join(", ")]));
@@ -1114,7 +1132,7 @@ impl MainWindowEvents for MainWindow {
             return;
         };
         let c = &self.connections[i];
-        let sql = format!("SELECT * FROM {} LIMIT 1000", c.table_ref(&db, &name));
+        let sql = format!("SELECT * FROM {} LIMIT {}", c.table_ref(&db, &name), crate::options::get().select_top);
         self.query(ui, i, &db, &sql);
     }
 
@@ -1190,6 +1208,22 @@ impl MainWindowEvents for MainWindow {
 
     /// View > Database Diagram (Ctrl+G): the chosen database's tables and their foreign keys, in
     /// a window of its own.
+    /// Tools > Options: the settings changed there kept and taken at once - the language
+    /// (menus, tabs and the explorer in it again), fonts, the rest as options.rs says.
+    fn options(&mut self, ui: &MainWindowUi) {
+        let was = crate::options::get();
+        let (_, w) = crate::options_window_ui::OptionsWindowUi::show_dialog_for(ui.hwnd, crate::options_window::OptionsWindow::new(was.clone()));
+        let Some(o) = w.and_then(|w| w.chosen) else { return };
+        crate::options::set(o.clone());
+        if o.thai != was.thai {
+            ui.relabel();
+            let keep = self.chosen(ui);
+            self.fill(ui, keep.as_ref());
+        }
+        self.apply_options(ui, o.to_text != was.to_text);
+        ui.status.set_part_text(0, t("Options saved"));
+    }
+
     fn database_diagram(&mut self, ui: &MainWindowUi) {
         let Some((i, db)) = self.place(ui) else {
             ui.alert(t("Choose a connection or a database first"));
