@@ -78,6 +78,7 @@ pub fn start() {
             "values_paging" => values_paging(),
             "sql_tab" => sql_tab(),
             "history" => history(),
+            "script_as" => script_as(),
             other => Err(format!("no scenario {other}")),
         };
         match r {
@@ -768,6 +769,77 @@ fn history() -> Result<(), String> {
     click(h, "use_query")?;
     gone("Query History")?;
     wait_text(w, "sql", "SELECT name FROM customer WHERE id = 3")?;
+    Ok(())
+}
+
+/// The explorer's menu opened on the node chosen, as a right-click or the menu key opens it; the
+/// item chosen is the next of PHAI_MENU_ANSWERS (popup.rs).
+fn explorer_menu(w: HWND) -> Result<(), String> {
+    let tree = ctl(w, "explorer")?;
+    unsafe { wm::PostMessageW(Some(w), wm::WM_CONTEXTMENU, WPARAM(tree.0 as usize), LPARAM(-1)) }.map_err(|e| e.to_string())
+}
+
+/// A Query window's SQL, read once it is open; the window closed after.
+fn query_says(words: &str) -> Result<String, String> {
+    let q = window("Query -")?;
+    let sql = wait_text(q, "sql", words)?;
+    post_close(q);
+    gone("Query -")?;
+    Ok(sql)
+}
+
+/// The explorer's node named `name` chosen.
+fn choose_node(w: HWND, name: &str) -> Result<(), String> {
+    let tree = ctl(w, "explorer")?;
+    let n = tree_nodes(tree).into_iter().find(|(_, t)| t == name).map(|(n, _)| n).ok_or_else(|| format!("no {name} in the explorer"))?;
+    phai_ui::ctl::TreeView(tree).select(n);
+    Ok(())
+}
+
+/// Script Table as, and a table's indexes and triggers in the explorer (SSMS's): the menu's
+/// answers are, in order, `Script as CREATE To New Query` (not offered on a table: nothing
+/// happens), `CREATE To New Query`, `INSERT To New Query`, `Script as CREATE To New Query` (on the
+/// index) and `Delete...` (on the trigger).
+fn script_as() -> Result<(), String> {
+    let w = main_window()?;
+    let tree = ctl(w, "explorer")?;
+    let names: Vec<String> = tree_nodes(tree).into_iter().map(|(_, t)| t).collect();
+    for want in ["Indexes (1)", "ix_customer_name", "Triggers (1)", "customer_added"] {
+        if !names.iter().any(|n| n == want) {
+            return Err(format!("{want} is not in the explorer: {names:?}"));
+        }
+    }
+    // On the table, an index's item is not there: the first answer chooses nothing.
+    explorer_menu(w)?;
+    std::thread::sleep(Duration::from_millis(400));
+    if find_window("Query -").is_some() {
+        return Err("Script as CREATE ran on a table".into());
+    }
+    explorer_menu(w)?;
+    let create = query_says("CREATE TABLE customer")?;
+    for part in ["CREATE INDEX ix_customer_name ON customer (name);", "CREATE TRIGGER customer_added AFTER INSERT ON customer"] {
+        if !create.contains(part) {
+            return Err(format!("CREATE has no {part}: {create}"));
+        }
+    }
+    explorer_menu(w)?;
+    let insert = query_says("INSERT INTO")?;
+    if !insert.contains("(\"name\", \"phone\")") || !insert.contains("<name, TEXT>") || insert.contains("<id,") {
+        return Err(format!("INSERT: {insert}"));
+    }
+    // The index: the table's Structure, and its own statement.
+    choose_node(w, "ix_customer_name")?;
+    wait_until("the Structure tab", || (phai_ui::ctl::TabControl(ctl(w, "detail_tabs").ok()?).selected_index() == 1).then_some(()))?;
+    explorer_menu(w)?;
+    query_says("CREATE INDEX ix_customer_name ON customer (name);")?;
+    // The trigger deleted, once the person says so.
+    choose_node(w, "customer_added")?;
+    explorer_menu(w)?;
+    answer("Delete customer_added", true)?;
+    wait_status(w, "customer_added deleted")?;
+    if tree_nodes(tree).iter().any(|(_, t)| t == "customer_added" || t == "Triggers (1)") {
+        return Err("the trigger still in the explorer".into());
+    }
     Ok(())
 }
 

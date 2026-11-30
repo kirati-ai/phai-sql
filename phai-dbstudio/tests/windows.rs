@@ -23,8 +23,13 @@ static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The program run on `db` with `args`; it must end 0 (the scenario got through).
 fn run(dir: &Path, db: &Path, args: &[&str]) {
+    run_with(dir, db, args, &[]);
+}
+
+/// [`run`], with these in its environment too.
+fn run_with(dir: &Path, db: &Path, args: &[&str], vars: &[(&str, &str)]) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let out = Command::new(env!("CARGO_BIN_EXE_phai-dbstudio")).arg(db).args(args).env("PHAI_DBSTUDIO_SETTINGS", dir).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_phai-dbstudio")).arg(db).args(args).env("PHAI_DBSTUDIO_SETTINGS", dir).envs(vars.iter().copied()).output().unwrap();
     assert!(out.status.success(), "{:?}: {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
 }
 
@@ -307,6 +312,22 @@ fn a_fields_values_are_paged() {
 fn the_sql_tab_writes_with_the_tables_fields() {
     let (dir, db) = scratch("sql-tab");
     run(&dir, &db, &["--select", "customer", "--selftest", "sql_tab"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Script Table as and the explorer's indexes and triggers: a table scripted into Query windows,
+/// an index's own statement, a trigger deleted from the explorer's menu.
+#[test]
+fn a_table_scripted_and_its_indexes_and_triggers() {
+    let (dir, db) = scratch("script-as");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE INDEX ix_customer_name ON customer (name); CREATE TABLE log (what TEXT); CREATE TRIGGER customer_added AFTER INSERT ON customer BEGIN INSERT INTO log VALUES (new.name); END;").unwrap();
+    let answers = "Script as CREATE To New Query|CREATE To New Query|INSERT To New Query|Script as CREATE To New Query|Delete...";
+    run_with(&dir, &db, &["--select", "customer", "--selftest", "script_as"], &[("PHAI_MENU_ANSWERS", answers)]);
+    let c = rusqlite::Connection::open(&db).unwrap();
+    let left: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'trigger'", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0, "the trigger deleted");
+    drop(c);
+    assert_eq!(sqlite_says(&db), "ok");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

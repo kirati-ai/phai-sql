@@ -3937,3 +3937,49 @@ every 20 s that no build or test ran). docs/facts.md has the tables and their li
 
 Not done: WAL mode and other table shapes not measured; many writers at once against MySQL not
 measured; one run of each set, so not for the website yet.
+
+## 2026-11-30, afternoon: as SSMS (5): indexes and triggers in the explorer, Script Table as
+
+### What it does
+
+- Under each table in the explorer, after its fields: **Indexes (n)** with each index (its columns,
+  "unique") and **Triggers (n)** with each trigger, as SSMS's folders; a folder is there only when
+  the table has some. An index chosen shows the table's Structure tab (where its indexes are).
+- The explorer's menu: **Script Table as** > CREATE / DROP / DROP And CREATE / SELECT / INSERT /
+  UPDATE / DELETE To New Query, each opening a Query window with the script. On an index or a
+  trigger: **Script as CREATE To New Query** and **Delete...** (asked first). Each item is offered
+  only where it fits (the menu's `opening` event).
+- What the scripts are, as SSMS writes them: CREATE is the table and then its indexes and
+  triggers - a file's statements as they were written (sqlite_master), MySQL's SHOW CREATE TABLE
+  (indexes and foreign keys in it) and its triggers, PostgreSQL's design (columns, defaults,
+  identity, primary and foreign keys) with pg_get_indexdef and pg_get_triggerdef; a view's CREATE
+  VIEW. INSERT and UPDATE are templates: `<name, TYPE>` where each value goes and
+  `WHERE <search condition>`, so they do not run until written (an identity column, and SQLite's
+  lone INTEGER PRIMARY KEY, left out of INSERT as SSMS leaves an identity out).
+
+### How
+
+- Phai Studio: phai-data `script.rs` (`triggers`, `index_script`, `drop_index_script`,
+  `drop_trigger_script`, `create_script`, `drop_script`, `drop_create_script`, `select_script`,
+  `insert_script`, `update_script`, `delete_script`); phai-ui's glyphs INDEX and TRIGGER;
+  `popup::answer` - a test's menu answer (PHAI_MENU_ANSWERS) chooses only what a person could:
+  an item the program hid or greyed is not there.
+- dbstudio: `Item::Part` (the folders, an index, a trigger) in main_window.rs; the menu items and
+  `explorer_menu_opening` in main_window.phf, its code written again by `phai-studio --gen`.
+
+### Not done
+
+- MySQL triggers with BEGIN ... END are scripted as one statement; the Query window sends a
+  script to a server as it is, so it runs, but `mysql` the client would need DELIMITER.
+- PostgreSQL's CREATE leaves out CHECK constraints and comments (the design holds neither).
+- Script as ALTER, and scripting to a file or the clipboard (SSMS's other targets), are not here.
+
+### Tests
+
+phai-data `templates_in_ssms_shape`, `a_sqlite_table_scripted_and_made_again` (a table with an
+index and a trigger scripted; DROP And CREATE run: the index and the trigger are back and the
+trigger works; a template does not run); phai-ui `an_answer_is_only_what_a_person_could_choose`;
+window test `a_table_scripted_and_its_indexes_and_triggers` (the folders in the explorer; the
+index's item not offered on a table; CREATE with the index and trigger; INSERT without the key;
+the index's own CREATE; the trigger deleted, integrity_check ok). dbstudio 28 unit and 21 window
+tests ok.

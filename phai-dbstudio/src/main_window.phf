@@ -88,6 +88,18 @@ items = [
   "new_table | New Table...",
   "drop_table | Delete Table...",
   "-",
+  "script_table | Script Table as",
+  "  script_create | CREATE To New Query",
+  "  script_drop | DROP To New Query",
+  "  script_drop_create | DROP And CREATE To New Query",
+  "  -",
+  "  script_select | SELECT To New Query",
+  "  script_insert | INSERT To New Query",
+  "  script_update | UPDATE To New Query",
+  "  script_delete | DELETE To New Query",
+  "script_part | Script as CREATE To New Query",
+  "drop_part | Delete...",
+  "-",
   "run_sql_file | Run SQL File...",
   "export_sql | Export as SQL...",
   "key_slots | Key Slots...",
@@ -95,6 +107,8 @@ items = [
   "refresh | Refresh",
   "remove_connection | Remove Connection",
 ]
+[control.events]
+opening = "explorer_menu_opening"
 
 [[control]]
 kind = "contextmenu"
@@ -156,7 +170,7 @@ id = "explorer"
 bounds = [0, 33, 276, 527]
 anchor = "all"
 context_menu = "explorer_menu"
-icons = "DATABASE #d42a3c, MONITOR #d42a3c, DATABASE #d42a3c, TABLE #b4445a, SEARCH #8a5cb8, FIELD #8a7474, KEY #e08a00"
+icons = "DATABASE #d42a3c, MONITOR #d42a3c, DATABASE #d42a3c, TABLE #b4445a, SEARCH #8a5cb8, FIELD #8a7474, KEY #e08a00, FOLDER #c8963c, INDEX #3c78c8, TRIGGER #d4a017"
 on_select = "explorer_selected"
 
 [[control]]

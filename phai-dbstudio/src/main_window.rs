@@ -55,14 +55,26 @@ enum Item {
     Table(usize, String, String, bool),
     /// A field of a table: its connection, database, table, and whether the table is a view.
     Field(usize, String, String, bool),
+    /// What is under a table below its fields, as SSMS's folders: its connection, database,
+    /// table, whether the table is a view, and which part.
+    Part(usize, String, String, bool, Part),
     /// A message where a branch could not be read.
     Message(usize),
+}
+
+/// A table's indexes and triggers in the explorer: their folders, and each by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Part {
+    Indexes,
+    Index(String),
+    Triggers,
+    Trigger(String),
 }
 
 impl Item {
     fn connection(&self) -> usize {
         match self {
-            Item::Connection(i) | Item::Database(i, _) | Item::Table(i, ..) | Item::Field(i, ..) | Item::Message(i) => *i,
+            Item::Connection(i) | Item::Database(i, _) | Item::Table(i, ..) | Item::Field(i, ..) | Item::Part(i, ..) | Item::Message(i) => *i,
         }
     }
 }
@@ -117,7 +129,7 @@ impl MainWindow {
     /// The table chosen - or the table of the field chosen: connection, database, name, view.
     fn chosen_table(&self, ui: &MainWindowUi) -> Option<(usize, String, String, bool)> {
         match self.chosen(ui)? {
-            Item::Table(i, db, t, v) | Item::Field(i, db, t, v) => Some((i, db, t, v)),
+            Item::Table(i, db, t, v) | Item::Field(i, db, t, v) | Item::Part(i, db, t, v, _) => Some((i, db, t, v)),
             _ => None,
         }
     }
@@ -131,7 +143,8 @@ impl MainWindow {
         ui.explorer.nodes_clear();
         self.nodes.clear();
         for (i, s) in self.connections.iter().enumerate() {
-            // The pictures, in the form's `icons` order: a file, a server, a database, a table, a view.
+            // The pictures, in the form's `icons` order: a file, a server, a database, a table, a
+            // view, a field, a key, a folder, an index, a trigger.
             let top = ui.explorer.nodes_add_with_icon(&crate::source::label(s), if s.kind == Kind::Sqlite { 0 } else { 1 });
             self.nodes.push((top.0, Item::Connection(i)));
             let databases = match s.databases() {
@@ -162,6 +175,25 @@ impl MainWindow {
                                 for col in &d.columns {
                                     let f = ui.explorer.nodes_add_under_with_icon(n, &format!("{}  {}", col.name, col.ty.to_lowercase()), if col.pk { 6 } else { 5 });
                                     self.nodes.push((f.0, Item::Field(i, db.clone(), name.clone(), view)));
+                                }
+                                // Then its indexes and its triggers, each in a folder, as SSMS has them.
+                                let part = |p: Part| Item::Part(i, db.clone(), name.clone(), view, p);
+                                if !d.indexes.is_empty() {
+                                    let g = ui.explorer.nodes_add_under_with_icon(n, &tf("Indexes ({0})", &[&d.indexes.len()]), 7);
+                                    self.nodes.push((g.0, part(Part::Indexes)));
+                                    for ix in &d.indexes {
+                                        let how = if ix.unique { format!("{}, {}", ix.columns.join(", "), t("unique")) } else { ix.columns.join(", ") };
+                                        let x = ui.explorer.nodes_add_under_with_icon(g, &format!("{}  ({how})", ix.name), 8);
+                                        self.nodes.push((x.0, part(Part::Index(ix.name.clone()))));
+                                    }
+                                }
+                                if let Some(tr) = s.triggers(&db, &name).ok().filter(|tr| !tr.is_empty()) {
+                                    let g = ui.explorer.nodes_add_under_with_icon(n, &tf("Triggers ({0})", &[&tr.len()]), 7);
+                                    self.nodes.push((g.0, part(Part::Triggers)));
+                                    for x in tr {
+                                        let h = ui.explorer.nodes_add_under_with_icon(g, &x.name, 9);
+                                        self.nodes.push((h.0, part(Part::Trigger(x.name))));
+                                    }
                                 }
                             }
                             self.nodes.push((n.0, Item::Table(i, db.clone(), name, view)));
@@ -198,7 +230,7 @@ impl MainWindow {
         let item = self.chosen(ui)?;
         let i = item.connection();
         let db = match item {
-            Item::Database(_, db) | Item::Table(_, db, ..) | Item::Field(_, db, ..) => db,
+            Item::Database(_, db) | Item::Table(_, db, ..) | Item::Field(_, db, ..) | Item::Part(_, db, ..) => db,
             _ if self.connections[i].kind == Kind::Sqlite => "main".to_string(),
             _ if !self.connections[i].database.is_empty() => self.connections[i].database.clone(),
             _ => return None,
@@ -263,6 +295,36 @@ impl MainWindow {
         self.fill(ui, keep.as_ref());
     }
 
+    /// The chosen table scripted by `how` into a new Query window.
+    fn script_into_query(&mut self, ui: &MainWindowUi, how: fn(&Connection, &str, &str, bool) -> Result<String, String>) {
+        let Some((i, db, name, view)) = self.chosen_table(ui) else {
+            ui.alert(t("Choose a table first"));
+            return;
+        };
+        match how(&self.connections[i], &db, &name, view) {
+            Ok(sql) => self.query(ui, i, &db, &sql),
+            Err(e) => ui.alert(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    /// The index or trigger chosen: its connection, database, table and part.
+    fn chosen_part(&self, ui: &MainWindowUi) -> Option<(usize, String, String, Part)> {
+        match self.chosen(ui)? {
+            Item::Part(i, db, table, _, p @ (Part::Index(_) | Part::Trigger(_))) => Some((i, db, table, p)),
+            _ => None,
+        }
+    }
+
+    /// The statement that makes the index or trigger chosen.
+    fn part_script(&self, i: usize, db: &str, table: &str, part: &Part) -> Result<String, String> {
+        let c = &self.connections[i];
+        match part {
+            Part::Index(name) => c.index_script(db, table, name),
+            Part::Trigger(name) => c.triggers(db, table)?.into_iter().find(|x| &x.name == name).map(|x| x.sql).ok_or_else(|| tf("{0} is not there any more", &[name])),
+            Part::Indexes | Part::Triggers => Err(t("Choose an index or a trigger first").to_string()),
+        }
+    }
+
     // ------------------------------------------------------------ the right pane
 
     /// The right pane for what the explorer has chosen: a table's tabs, or a database's tables.
@@ -279,6 +341,13 @@ impl MainWindow {
         self.clear_details(ui);
         match chosen {
             Some(Item::Table(i, db, table, view)) => self.show_table(ui, i, db, table, view),
+            // An index's: the table's Structure, where its indexes are.
+            Some(Item::Part(i, db, table, view, part)) => {
+                self.show_table(ui, i, db, table, view);
+                if matches!(part, Part::Indexes | Part::Index(_)) {
+                    ui.detail_tabs.select_tab(STRUCTURE);
+                }
+            }
             Some(Item::Database(..) | Item::Connection(_)) => {
                 if let Some((i, db)) = self.place(ui) {
                     self.show_database(ui, i, &db);
@@ -1067,6 +1136,77 @@ impl MainWindowEvents for MainWindow {
 
     fn browse_table(&mut self, ui: &MainWindowUi) {
         ui.detail_tabs.select_tab(BROWSE);
+    }
+
+    // ------------------------------------------------------------ Script Table as
+
+    /// What the explorer's menu offers for the node chosen: Script Table as for a table (or what
+    /// is under one), Script as CREATE and Delete for an index or a trigger.
+    fn explorer_menu_opening(&mut self, ui: &MainWindowUi) {
+        let table = self.chosen_table(ui).is_some();
+        let part = self.chosen_part(ui).is_some();
+        ui.set_menu_item_visible("script_table", table);
+        ui.set_menu_item_visible("script_part", part);
+        ui.set_menu_item_visible("drop_part", part);
+    }
+
+    fn script_create(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, v| c.create_script(db, t, v));
+    }
+
+    fn script_drop(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, v| Ok(c.drop_script(db, t, v)));
+    }
+
+    fn script_drop_create(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, v| c.drop_create_script(db, t, v));
+    }
+
+    fn script_select(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, _| c.select_script(db, t));
+    }
+
+    fn script_insert(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, _| c.insert_script(db, t));
+    }
+
+    fn script_update(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, _| c.update_script(db, t));
+    }
+
+    fn script_delete(&mut self, ui: &MainWindowUi) {
+        self.script_into_query(ui, |c, db, t, _| Ok(c.delete_script(db, t)));
+    }
+
+    /// Script as CREATE: the index's or trigger's statement in a new Query window.
+    fn script_part(&mut self, ui: &MainWindowUi) {
+        let Some((i, db, table, part)) = self.chosen_part(ui) else { return };
+        match self.part_script(i, &db, &table, &part) {
+            Ok(sql) => self.query(ui, i, &db, &(sql + "\n")),
+            Err(e) => ui.alert(&tf("Error: {0}", &[&e])),
+        }
+    }
+
+    /// The index or trigger chosen dropped, once the person says so; its table chosen after.
+    fn drop_part(&mut self, ui: &MainWindowUi) {
+        let Some((i, db, table, part)) = self.chosen_part(ui) else { return };
+        let c = self.connections[i].clone();
+        let (sql, name) = match &part {
+            Part::Index(n) => (c.drop_index_script(&db, &table, n), n.clone()),
+            Part::Trigger(n) => (c.drop_trigger_script(&db, &table, n), n.clone()),
+            Part::Indexes | Part::Triggers => return,
+        };
+        if !ui.confirm(&tf("Delete {0}? This cannot be undone.", &[&name])) {
+            return;
+        }
+        let view = matches!(self.chosen(ui), Some(Item::Part(_, _, _, true, _)));
+        match c.query(Some(&db), &sql) {
+            Ok(_) => {
+                self.fill(ui, Some(&Item::Table(i, db, table, view)));
+                ui.status.set_part_text(0, &tf("{0} deleted", &[&name]));
+            }
+            Err(e) => ui.alert(&e),
+        }
     }
 
     fn export_page_csv(&mut self, ui: &MainWindowUi) {

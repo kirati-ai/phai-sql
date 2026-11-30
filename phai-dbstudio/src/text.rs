@@ -339,6 +339,23 @@ pub static THAI: &[(&str, &str)] = &[
     ("Plan: {0} step(s)", "แผนการรัน: {0} ขั้น"),
     ("The plan the database chose for the query; the query was not run.", "แผนที่ฐานข้อมูลเลือกใช้กับคำสั่งนี้ (ยังไม่ได้รันคำสั่ง)"),
     ("The plan the database chooses for the query, without running it (Ctrl+L)", "แผนที่ฐานข้อมูลจะใช้กับคำสั่ง โดยไม่รันจริง (Ctrl+L)"),
+    ("Script Table as", "สร้างสคริปต์ของตาราง"),
+    ("CREATE To New Query", "CREATE ในหน้าคิวรีใหม่"),
+    ("DROP To New Query", "DROP ในหน้าคิวรีใหม่"),
+    ("DROP And CREATE To New Query", "DROP แล้ว CREATE ในหน้าคิวรีใหม่"),
+    ("SELECT To New Query", "SELECT ในหน้าคิวรีใหม่"),
+    ("INSERT To New Query", "INSERT ในหน้าคิวรีใหม่"),
+    ("UPDATE To New Query", "UPDATE ในหน้าคิวรีใหม่"),
+    ("DELETE To New Query", "DELETE ในหน้าคิวรีใหม่"),
+    ("Script as CREATE To New Query", "สคริปต์ CREATE ในหน้าคิวรีใหม่"),
+    ("Delete...", "ลบ..."),
+    ("Indexes ({0})", "ดัชนี ({0})"),
+    ("Triggers ({0})", "ทริกเกอร์ ({0})"),
+    ("unique", "ไม่ซ้ำ"),
+    ("{0} is not there any more", "ไม่มี {0} แล้ว"),
+    ("Choose an index or a trigger first", "เลือกดัชนีหรือทริกเกอร์ก่อน"),
+    ("Delete {0}? This cannot be undone.", "ลบ {0} ไหม? ย้อนกลับไม่ได้"),
+    ("{0} deleted", "ลบ {0} แล้ว"),
 ];
 
 /// Names, the same in Thai.
