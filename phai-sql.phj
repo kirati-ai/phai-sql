@@ -1,5 +1,5 @@
 # Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
-name = "phai-sql"
+name = "Phai SQL"
 about = "ฐานข้อมูลของ Phai: ไฟล์ SQLite, เข้ารหัสแบบ SQLCipher และเซิร์ฟเวอร์ MySQL"
 cargo = "Cargo.toml"
 open = "src/lib.rs"
