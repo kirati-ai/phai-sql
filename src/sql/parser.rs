@@ -184,7 +184,26 @@ impl<'a> Parser<'a> {
     }
 
     fn statement(&mut self) -> Result<Stmt> {
-        if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+        if self.is_kw("WITH") {
+            // parse.y's cmd ::= with insert / update / delete, or a SELECT's own WITH.
+            let q0 = self.qualified.len();
+            let with = self.with_clause()?;
+            let mut st = if self.is_kw("INSERT") || self.is_kw("REPLACE") {
+                self.insert()?
+            } else if self.eat_kw("UPDATE") {
+                self.update()?
+            } else if self.eat_kw("DELETE") {
+                self.delete()?
+            } else {
+                return Ok(Stmt::Select(self.select_tail(with, q0)?));
+            };
+            self.no_qualified_cte(&with, q0)?;
+            if let Stmt::Insert { with: w, .. } | Stmt::Update { with: w, .. } | Stmt::Delete { with: w, .. } = &mut st {
+                *w = with;
+            }
+            return Ok(st);
+        }
+        if self.is_kw("SELECT") || self.is_kw("VALUES") {
             return Ok(Stmt::Select(self.select()?));
         }
         if self.is_kw("SHOW") {
@@ -209,23 +228,10 @@ impl<'a> Parser<'a> {
             return self.insert();
         }
         if self.eat_kw("UPDATE") {
-            let conflict = self.conflict()?;
-            let table = self.table_name()?;
-            self.no_dml_alias("UPDATE")?;
-            self.expect_kw("SET")?;
-            let sets = self.sets()?;
-            let from = if self.eat_kw("FROM") { Some(self.from()?) } else { None };
-            let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
-            let returning = self.returning();
-            return Ok(Stmt::Update { conflict, table, sets, from, filter, returning });
+            return self.update();
         }
         if self.eat_kw("DELETE") {
-            self.expect_kw("FROM")?;
-            let table = self.table_name()?;
-            self.no_dml_alias("DELETE")?;
-            let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
-            let returning = self.returning();
-            return Ok(Stmt::Delete { table, filter, returning });
+            return self.delete();
         }
         if self.is_kw("CREATE") {
             return self.create();
@@ -461,6 +467,29 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// UPDATE (the keyword read) ...
+    fn update(&mut self) -> Result<Stmt> {
+        let conflict = self.conflict()?;
+        let table = self.table_name()?;
+        self.no_dml_alias("UPDATE")?;
+        self.expect_kw("SET")?;
+        let sets = self.sets()?;
+        let from = if self.eat_kw("FROM") { Some(self.from()?) } else { None };
+        let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
+        let returning = self.returning();
+        Ok(Stmt::Update { with: Vec::new(), conflict, table, sets, from, filter, returning })
+    }
+
+    /// DELETE (the keyword read) FROM ...
+    fn delete(&mut self) -> Result<Stmt> {
+        self.expect_kw("FROM")?;
+        let table = self.table_name()?;
+        self.no_dml_alias("DELETE")?;
+        let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
+        let returning = self.returning();
+        Ok(Stmt::Delete { with: Vec::new(), table, filter, returning })
+    }
+
     fn insert(&mut self) -> Result<Stmt> {
         let conflict = if self.eat_kw("REPLACE") {
             Conflict::Replace
@@ -527,7 +556,7 @@ impl<'a> Parser<'a> {
             }
         }
         let returning = self.returning();
-        Ok(Stmt::Insert { conflict, table, alias, columns, source, upsert, returning })
+        Ok(Stmt::Insert { with: Vec::new(), conflict, table, alias, columns, source, upsert, returning })
     }
 
     fn create(&mut self) -> Result<Stmt> {
@@ -673,7 +702,8 @@ impl<'a> Parser<'a> {
             }
             let s = self.pos;
             self.trigger_cmd_check()?;
-            let st = self.statement()?;
+            // trigger_cmd takes a WITH only as a SELECT's: WITH ... INSERT is a syntax error there.
+            let st = if self.is_kw("WITH") { Stmt::Select(self.select()?) } else { self.statement()? };
             // An INSERT's RETURNING is in trigger_cmd's grammar (refused by sqlite3AddReturning);
             // an UPDATE's or DELETE's is not.
             if matches!(&st, Stmt::Insert { returning: Some(_), .. }) {
@@ -764,47 +794,63 @@ impl<'a> Parser<'a> {
 
     fn select(&mut self) -> Result<Select> {
         let q0 = self.qualified.len();
-        let sel = self.select_body()?;
-        // main.t is the table t even where a WITH names t (searchWith skips a name with its
-        // schema); the compiler can't tell them apart, so refused.
-        if let Some(c) = sel.with.iter().find(|c| self.qualified[q0..].iter().any(|q| q.eq_ignore_ascii_case(&c.name))) {
-            return Err(Error::Unsupported(format!("the table {} named with its schema where a WITH name {} stands for another", c.name, c.name)));
-        }
+        let with = if self.is_kw("WITH") { self.with_clause()? } else { Vec::new() };
+        self.select_tail(with, q0)
+    }
+
+    /// The rest of a SELECT whose WITH (if any) has been read; `q0`: where the names written
+    /// with their schema began before it.
+    fn select_tail(&mut self, with: Vec<Cte>, q0: usize) -> Result<Select> {
+        let sel = self.select_body(with)?;
+        self.no_qualified_cte(&sel.with, q0)?;
         Ok(sel)
     }
 
-    fn select_body(&mut self) -> Result<Select> {
+    /// main.t is the table t even where a WITH names t (searchWith skips a name with its
+    /// schema); the compiler can't tell them apart, so refused.
+    fn no_qualified_cte(&self, with: &[Cte], q0: usize) -> Result<()> {
+        if let Some(c) = with.iter().find(|c| self.qualified[q0..].iter().any(|q| q.eq_ignore_ascii_case(&c.name))) {
+            return Err(Error::Unsupported(format!("the table {} named with its schema where a WITH name {} stands for another", c.name, c.name)));
+        }
+        Ok(())
+    }
+
+    /// WITH [RECURSIVE] name [(columns)] AS (select), ...
+    fn with_clause(&mut self) -> Result<Vec<Cte>> {
         let mut with = Vec::new();
-        if self.eat_kw("WITH") {
-            let recursive = self.eat_kw("RECURSIVE");
-            loop {
-                let name = self.name()?;
-                let mut columns = Vec::new();
-                if self.eat_op("(") {
-                    loop {
-                        columns.push(self.name()?);
-                        if !self.eat_op(",") {
-                            break;
-                        }
+        self.expect_kw("WITH")?;
+        let recursive = self.eat_kw("RECURSIVE");
+        loop {
+            let name = self.name()?;
+            let mut columns = Vec::new();
+            if self.eat_op("(") {
+                loop {
+                    columns.push(self.name()?);
+                    if !self.eat_op(",") {
+                        break;
                     }
-                    self.expect_op(")")?;
                 }
-                self.expect_kw("AS")?;
-                self.eat_kw("NOT");
-                self.eat_kw("MATERIALIZED");
-                self.expect_op("(")?;
-                let sel = self.select()?;
                 self.expect_op(")")?;
-                // sqlite3WithAdd: one name once.
-                if with.iter().any(|c: &Cte| c.name.eq_ignore_ascii_case(&name)) {
-                    return Err(Error::Sql(format!("duplicate WITH table name: {name}")));
-                }
-                with.push(Cte { name, columns, sel, recursive });
-                if !self.eat_op(",") {
-                    break;
-                }
+            }
+            self.expect_kw("AS")?;
+            self.eat_kw("NOT");
+            self.eat_kw("MATERIALIZED");
+            self.expect_op("(")?;
+            let sel = self.select()?;
+            self.expect_op(")")?;
+            // sqlite3WithAdd: one name once.
+            if with.iter().any(|c: &Cte| c.name.eq_ignore_ascii_case(&name)) {
+                return Err(Error::Sql(format!("duplicate WITH table name: {name}")));
+            }
+            with.push(Cte { name, columns, sel, recursive });
+            if !self.eat_op(",") {
+                break;
             }
         }
+        Ok(with)
+    }
+
+    fn select_body(&mut self, with: Vec<Cte>) -> Result<Select> {
         let first = self.core()?;
         let first_windows = std::mem::take(&mut self.windows);
         let mut rest = Vec::new();

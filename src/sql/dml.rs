@@ -982,6 +982,10 @@ pub(super) struct W<'d> {
     row_hint: std::cell::Cell<crate::file::write::Hint>,
     /// Reused scratch buffer for encoding index entries without allocating per row.
     ix_buf: RefCell<Vec<u8>>,
+    /// The WITH written before the INSERT, UPDATE or DELETE running now (empty for a trigger's
+    /// statement or a foreign key's action, which never see it): the queries made from the
+    /// statement's own expressions are compiled inside it.
+    pub(super) with: RefCell<Vec<Cte>>,
 }
 
 /// What `update_fast` works out once for a statement.
@@ -1034,7 +1038,7 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 impl<'d> W<'d> {
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()), with: RefCell::new(Vec::new()) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -1063,6 +1067,8 @@ impl<'d> W<'d> {
         let stmts = parsed(self.db, &sql)?;
         let Some(Stmt::Select(sel)) = stmts.first() else { return Err(sql_err("RETURNING")) };
         let mut sel = sel.clone();
+        // The statement's WITH is seen by its RETURNING too.
+        sel.with = self.with.borrow().clone();
         if let Core::Select { cols: items, .. } = &mut sel.first {
             let mut out = Vec::with_capacity(items.len());
             for item in items.drain(..) {
@@ -1308,6 +1314,20 @@ impl<'d> W<'d> {
     }
 
     fn change_here_inner(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
+        let (Stmt::Insert { with, table, .. } | Stmt::Update { with, table, .. } | Stmt::Delete { with, table, .. }) = st else { return self.change_stmt(st, params) };
+        // The table changed is always the schema's, but the queries made here read it by name
+        // inside the WITH: a WITH name that is the table's would stand for it there.
+        let reads_target = !matches!(st, Stmt::Insert { upsert, .. } if upsert.iter().all(|u| u.update.is_none()));
+        if reads_target && with.iter().any(|c| c.name.eq_ignore_ascii_case(table)) {
+            return Err(Error::Unsupported(format!("a WITH name that is also the name of the table changed ({table})")));
+        }
+        let saved = self.with.replace(with.clone());
+        let r = self.change_stmt(st, params);
+        self.with.replace(saved);
+        r
+    }
+
+    fn change_stmt(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
         if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
             if self.db.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
                 return self.view_change(table, st, params);
@@ -1315,7 +1335,7 @@ impl<'d> W<'d> {
         }
         match st {
             Stmt::CreateTrigger { def, if_not_exists, sql, .. } => self.create_trigger(def, *if_not_exists, sql),
-            Stmt::Insert { conflict, table, alias, columns, source, upsert, returning } => {
+            Stmt::Insert { conflict, table, alias, columns, source, upsert, returning, .. } => {
                 self.start_returning(table, returning.as_deref())?;
                 let up = if upsert.is_empty() { None } else { Some(Rc::new((table.clone(), upsert.clone(), alias.clone(), self.upsert_targets(table, alias.as_deref(), upsert)?))) };
                 let saved = self.upsert.replace(up);
@@ -1323,11 +1343,11 @@ impl<'d> W<'d> {
                 self.upsert.replace(saved);
                 r
             }
-            Stmt::Update { conflict, table, sets, from, filter, returning } => {
+            Stmt::Update { conflict, table, sets, from, filter, returning, .. } => {
                 self.start_returning(table, returning.as_deref())?;
                 self.update(*conflict, table, sets.clone(), from.as_ref(), filter.clone(), params)
             }
-            Stmt::Delete { table, filter, returning } => {
+            Stmt::Delete { table, filter, returning, .. } => {
                 self.start_returning(table, returning.as_deref())?;
                 self.delete(table, filter.clone(), params)
             }
@@ -2631,7 +2651,7 @@ impl<'d> W<'d> {
             InsertSource::Defaults => vec![Vec::new()],
             InsertSource::Select(s) => match plain_values(s, params) {
                 Some(rows) => rows,
-                None => super::exec::select_rows(self.db, s, params)?,
+                None => super::exec::select_rows_in(self.db, &self.with.borrow(), s, params)?,
             },
         };
         let mut n = 0;
@@ -3509,7 +3529,7 @@ impl<'d> W<'d> {
             joins.extend(f.joins.iter().cloned());
         }
         Select {
-            with: Vec::new(),
+            with: self.with.borrow().clone(),
             first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
@@ -4316,7 +4336,7 @@ impl W<'_> {
         let mut cols: Vec<ResultCol> = extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new())).collect();
         cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         let sel = Select {
-            with: Vec::new(),
+            with: self.with.borrow().clone(),
             first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
@@ -4778,8 +4798,8 @@ fn quoted_text(sql: &str, at: usize, q: u8) -> Option<(String, usize)> {
 /// values as those parameters. Its plan is then kept once for the shape, not made again for every
 /// row's text. The values are only those the kept plan takes as written (compile_src_expr).
 fn literal_insert(st: &Stmt, params: &[Value]) -> Option<(String, Stmt, Vec<Value>)> {
-    let Stmt::Insert { conflict, table, columns, source: InsertSource::Select(s), upsert, returning, .. } = st else { return None };
-    if !params.is_empty() || !upsert.is_empty() || returning.is_some() || !s.with.is_empty() || !s.rest.is_empty() || !s.order.is_empty() || s.limit.is_some() || s.offset.is_some() {
+    let Stmt::Insert { with, conflict, table, columns, source: InsertSource::Select(s), upsert, returning, .. } = st else { return None };
+    if !with.is_empty() || !params.is_empty() || !upsert.is_empty() || returning.is_some() || !s.with.is_empty() || !s.rest.is_empty() || !s.order.is_empty() || s.limit.is_some() || s.offset.is_some() {
         return None;
     }
     let Core::Values(rows) = &s.first else { return None };
@@ -4852,6 +4872,12 @@ fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]
 
 /// The fast plan of an INSERT, UPDATE or DELETE, if it can have one.
 fn compile_dml(db: &Database, st: &Stmt) -> Result<Option<FastDml>> {
+    // A statement with a WITH before it goes the usual way (its queries are made inside it).
+    if let Stmt::Insert { with, .. } | Stmt::Update { with, .. } | Stmt::Delete { with, .. } = st {
+        if !with.is_empty() {
+            return Ok(None);
+        }
+    }
     Ok(Some(match st {
         Stmt::Insert { conflict, table, columns, source, upsert, returning, .. } => {
             match compile_fast_insert(db, *conflict, table, columns, source, upsert, returning) {
@@ -4860,7 +4886,7 @@ fn compile_dml(db: &Database, st: &Stmt) -> Result<Option<FastDml>> {
                 Err(e) => return Err(e),
             }
         }
-        Stmt::Update { conflict, table, sets, from, filter, returning } => {
+        Stmt::Update { conflict, table, sets, from, filter, returning, .. } => {
             if db.safe_mode() && filter.is_none() && from.is_none() {
                 return Ok(None);
             }
@@ -4870,7 +4896,7 @@ fn compile_dml(db: &Database, st: &Stmt) -> Result<Option<FastDml>> {
                 Err(e) => return Err(e),
             }
         }
-        Stmt::Delete { table, filter, returning } => {
+        Stmt::Delete { table, filter, returning, .. } => {
             if db.safe_mode() && filter.is_none() {
                 return Ok(None);
             }

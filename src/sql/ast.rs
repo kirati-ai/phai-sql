@@ -298,10 +298,12 @@ pub enum Stmt {
     /// MySQL's SHOW COLUMNS FROM t, DESCRIBE t.
     ShowColumns(String),
     /// `returning`: the text after RETURNING (its expressions), worked out on each row changed.
-    Insert { conflict: Conflict, table: String, alias: Option<String>, columns: Vec<String>, source: InsertSource, upsert: Vec<Upsert>, returning: Option<String> },
+    /// `with`: the WITH written before the statement (WITH ... INSERT): its names are seen by
+    /// the statement's own expressions and queries, never by its triggers or the table changed.
+    Insert { with: Vec<Cte>, conflict: Conflict, table: String, alias: Option<String>, columns: Vec<String>, source: InsertSource, upsert: Vec<Upsert>, returning: Option<String> },
     /// `from`: UPDATE ... FROM, the other tables joined to the one updated.
-    Update { conflict: Conflict, table: String, sets: Vec<(String, Expr)>, from: Option<From>, filter: Option<Expr>, returning: Option<String> },
-    Delete { table: String, filter: Option<Expr>, returning: Option<String> },
+    Update { with: Vec<Cte>, conflict: Conflict, table: String, sets: Vec<(String, Expr)>, from: Option<From>, filter: Option<Expr>, returning: Option<String> },
+    Delete { with: Vec<Cte>, table: String, filter: Option<Expr>, returning: Option<String> },
     /// `sql` is the statement as sqlite_schema keeps it: "CREATE TABLE name(...)".
     /// `temp`: CREATE TEMP TABLE (in the connection's temporary database).
     CreateTable { name: String, if_not_exists: bool, sql: String, temp: bool },

@@ -5001,3 +5001,53 @@ this change (c527a21) passed its own soak between them. This change touches roll
 in the size of a write (256 KB runs instead of 4 MB, and the soak's transactions are a few pages):
 taken as the machine, not the code, but a reader starved for 10 s by two busy writers is worth
 watching if it comes back.
+
+## 2026-12-02: WITH before INSERT, UPDATE and DELETE; a view no longer sees the WITH around it
+
+The owner said "ทำต่อ". The next item of the 2026-11-29 end-of-day list that needs no idle
+machine was its "small gaps": `WITH ... INSERT` (the column after a table constraint was fixed in
+6588b86). `WITH c AS (...) INSERT / REPLACE / UPDATE / DELETE` was a syntax error here; SQLite
+takes all four (parse.y's `cmd ::= with insert / update / delete`).
+
+### As SQLite does it
+
+- The WITH's names are seen by the statement's own queries and expressions: an INSERT's SELECT or
+  VALUES, UPDATE's SET, FROM and WHERE, DELETE's WHERE, an upsert's DO UPDATE, RETURNING.
+- The table changed is always the schema's (`WITH t AS (...) INSERT INTO t SELECT * FROM t` puts
+  the WITH's rows into the table t).
+- A trigger's statements and a foreign key's actions never see it: they read the schema's tables.
+- An INSERT's SELECT may have a WITH of its own: it is nearer (shadows the outer names), and the
+  outer WITH's queries don't see its names.
+- Inside a trigger's body a WITH may only be a SELECT's (`WITH ... INSERT` there is
+  `near "INSERT": syntax error`, as SQLite says).
+
+### The change
+
+- ast.rs: `Stmt::Insert / Update / Delete` carry `with: Vec<Cte>`.
+- parser.rs: `with_clause` (the WITH list, taken out of `select_body`), `select_tail`,
+  `no_qualified_cte` (main.t where the WITH names t, refused as for a SELECT), `update` and
+  `delete` as functions; `statement` reads a WITH, then the DML or the rest of the SELECT. The
+  trigger body reads a WITH only as a SELECT.
+- dml.rs: `W::with` holds the running statement's WITH; `change_here_inner` sets it for the
+  statement and puts back what was there after (a trigger statement or an action runs with its
+  own, empty). `pick_select`, `wr_pick`, RETURNING's SELECT and view_change's SELECT (trigger.rs)
+  are made inside it; the INSERT's SELECT through `exec::select_rows_in` (a compiler whose
+  outermost scope is the WITH, so the SELECT's own WITH is nested inside it). Such a statement
+  takes no fast plan and no literal-insert shape.
+- exec.rs: `Compiler::with_outer`, `select_rows_in`. **A view is compiled with no WITH in sight**:
+  before, `WITH t AS (SELECT 42 AS a) SELECT * FROM v` (v over the table t) gave 42; SQLite reads
+  the table (a silent difference, found while testing this, older than this change).
+
+### Refused, not done
+
+- A WITH name that is the name of the table an UPDATE or DELETE changes, or an INSERT with
+  DO UPDATE changes: Unsupported. The queries made for the statement read that table by name
+  inside the WITH, and the compiler can't tell the table from the WITH's name there (SQLite
+  reads the table). Rare; it needs the target marked as never a CTE (Source::Table has no room).
+- `WITH c AS (...) UPDATE main.c ...`: SQLite says "no such table: main.c", phai-sql
+  "no such table: c" (only the message's prefix).
+
+Tests: tests/with_dml.rs (8 tests, Pair against SQLite: INSERT / REPLACE / RECURSIVE / nested
+WITH, UPDATE ... FROM, DELETE, RETURNING, upsert, WITHOUT ROWID, triggers and a cascade that
+must read the tables, views, the refusals, the same statement again and with a parameter); the
+whole suite (59 test binaries, all pass). sqllogictest NOT run (the parser and exec changed: run it when the owner says).

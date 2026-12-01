@@ -479,6 +479,17 @@ impl<'d> Compiler<'d> {
         Compiler { db, ctes: Vec::new(), cte_ends: Vec::new(), busy: Vec::new(), rec: Vec::new(), depth: 0, order_colls: Vec::new(), arm_types: Vec::new() }
     }
 
+    /// A compiler that sees `with` around everything it compiles: the WITH written before an
+    /// INSERT, whose SELECT may have a WITH of its own inside it.
+    fn with_outer(db: &'d Database, with: &[Cte]) -> Compiler<'d> {
+        let mut c = Compiler::new(db);
+        for cte in with {
+            c.ctes.push(Rc::new(cte.clone()));
+            c.cte_ends.push(with.len());
+        }
+        c
+    }
+
     fn select(&mut self, s: &Select, parent: Option<&Scope>) -> Result<Rc<SelPlan>> {
         if let Some(r) = super::window::rewrite(s)? {
             return self.select(&r, parent);
@@ -744,7 +755,16 @@ impl<'d> Compiler<'d> {
         if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
             let (vcols, sel) = super::parser::parse_view(&v.sql)?;
             let _ = parent;
-            let plan = self.select(&sel, None)?;
+            // A view sees no WITH of the query that reads it: its names are the schema's
+            // (SQLite: WITH t AS (...) SELECT * FROM v reads the table t in v).
+            let ctes = std::mem::take(&mut self.ctes);
+            let ends = std::mem::take(&mut self.cte_ends);
+            let rec = std::mem::take(&mut self.rec);
+            let plan = self.select(&sel, None);
+            self.ctes = ctes;
+            self.cte_ends = ends;
+            self.rec = rec;
+            let plan = plan?;
             if !vcols.is_empty() && vcols.len() != plan.names.len() {
                 return Err(sql_err(format!("expected {} columns for '{}' but got {}", vcols.len(), v.name, plan.names.len())));
             }
@@ -4510,6 +4530,21 @@ pub(crate) fn select_rows(db: &Database, s: &Select, params: &[Value]) -> Result
     let r = Runner::new(db);
     let mut out = Vec::new();
     r.run_select(&plan, None, params, &mut |row| {
+        out.push(row);
+        Ok(true)
+    })?;
+    Ok(out)
+}
+
+/// Every row of a SELECT inside the WITH written before its statement (WITH ... INSERT ...
+/// SELECT).
+pub(crate) fn select_rows_in(db: &Database, with: &[Cte], s: &Select, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+    if with.is_empty() {
+        return select_rows(db, s, params);
+    }
+    let plan = Compiler::with_outer(db, with).select(s, None)?;
+    let mut out = Vec::new();
+    Runner::new(db).run_select(&plan, None, params, &mut |row| {
         out.push(row);
         Ok(true)
     })?;

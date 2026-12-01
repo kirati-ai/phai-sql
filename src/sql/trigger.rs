@@ -276,8 +276,9 @@ impl W<'_> {
                 self.start_returning_on(view, &cols, false, text)?;
             }
         }
+        let with = self.with.borrow().clone();
         let from = |filter: Option<Expr>, extra: Vec<Expr>| Select {
-            with: Vec::new(),
+            with: with.clone(),
             first: Core::Select {
                 distinct: false,
                 cols: std::iter::once(ResultCol::Star).chain(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new()))).collect(),
@@ -301,7 +302,7 @@ impl W<'_> {
                 };
                 let rows = match source {
                     InsertSource::Defaults => vec![Vec::new()],
-                    InsertSource::Select(s) => super::exec::select_rows(self.db, s, params)?,
+                    InsertSource::Select(s) => super::exec::select_rows_in(self.db, &with, s, params)?,
                 };
                 for r in rows {
                     if !r.is_empty() && r.len() != map.len() {
