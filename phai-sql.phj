@@ -1,0 +1,6 @@
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "phai-sql"
+about = "ฐานข้อมูลของ Phai: ไฟล์ SQLite, เข้ารหัสแบบ SQLCipher และเซิร์ฟเวอร์ MySQL"
+cargo = "Cargo.toml"
+open = "src/lib.rs"
+repository = "https://github.com/kirati-ai/phai-sql"
