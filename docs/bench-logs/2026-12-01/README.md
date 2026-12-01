@@ -9,6 +9,8 @@ buffer pool from MYSQL_POOL, binary log off, a fresh data folder each run).
 | start.txt, end.txt | when the Windows embedded runs began and ended, the commit and the working tree |
 | run-all.sh | the runner for the three Windows parts (reads, writes, and the first server run) |
 | read-10m.txt | `bench_db 10000000`, 3 runs (SQLite with an 8,000 KiB cache) |
+| write-temp.txt | ours alone at temp_memory 64 MB and 8 MB, 3 pairs (no difference) |
+| write-heap.txt | ours alone with the Rust heap counter, at 10, 1 and 3 million rows |
 | write-10m.txt | `bench_write 10000000 --only sqlite` / `--only ours`, 3 pairs |
 | server-mysql-fresh.txt | PhaiSQL Server against MySQL 8.0.27, a fresh data folder each run, pool 8M ×3 then 128M ×3 (server2-start/end.txt, mysqld.log of the last run) |
 | server-mysql-reused-data.txt | the first server run, MySQL's data folder reused across runs: not used |

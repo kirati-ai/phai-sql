@@ -1,0 +1,27 @@
+Tue Dec  1 10:50:58 SEAST 2026
+5632068 Benchmarks on equal terms (2026-12-01): SQLite's page cache set to phai-sql's 8,000 KiB in bench_db and bench_write; run.sh gives MySQL a fresh data folder each run, no binary log, and the buffer pool from MYSQL_POOL (8M, or 128M for its default); facts.md's new section with reads and writes against SQLite, PhaiSQL Server against MySQL 8.0.27 (Windows) and MariaDB 11.8.9 (Linux VM) at an 8 MB and a 128 MB pool, where PhaiSQL loses (insert and read every row against MariaDB, memory against SQLite); raw logs in docs/bench-logs/2026-12-01
+=== ours temp 64 MB run 1 10:50:58
+peak memory after the insert: 33 MB
+peak memory after the update: 54 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 137378 ms, update a tenth 13197 ms, delete a tenth 6275 ms, peak memory 54 MB
+=== ours temp 8 MB run 1 10:53:35
+peak memory after the insert: 30 MB
+peak memory after the update: 51 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 8 MB), SQLite 3.54.1: insert 137535 ms, update a tenth 13276 ms, delete a tenth 6407 ms, peak memory 53 MB
+=== ours temp 64 MB run 2 10:56:12
+peak memory after the insert: 29 MB
+peak memory after the update: 51 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 139595 ms, update a tenth 14620 ms, delete a tenth 6318 ms, peak memory 52 MB
+=== ours temp 8 MB run 2 10:58:53
+peak memory after the insert: 30 MB
+peak memory after the update: 51 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 8 MB), SQLite 3.54.1: insert 152753 ms, update a tenth 18338 ms, delete a tenth 8133 ms, peak memory 52 MB
+=== ours temp 64 MB run 3 11:01:53
+peak memory after the insert: 30 MB
+peak memory after the update: 51 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 158818 ms, update a tenth 15514 ms, delete a tenth 8851 ms, peak memory 51 MB
+=== ours temp 8 MB run 3 11:04:56
+peak memory after the insert: 30 MB
+peak memory after the update: 52 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 8 MB), SQLite 3.54.1: insert 156862 ms, update a tenth 16535 ms, delete a tenth 7696 ms, peak memory 52 MB
+Tue Dec  1 11:07:57 SEAST 2026
