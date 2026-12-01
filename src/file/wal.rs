@@ -47,6 +47,9 @@ const NOT_USED: u32 = 0xffff_ffff;
 const SHM_DATA: usize = 120;
 /// Where the first block's page numbers start.
 const SHM_HEADER: u64 = 136;
+/// How many bytes of frames are put together before each write (frames whole: one at least).
+const WRITE_CHUNK: usize = 256 * 1024;
+
 /// The wal-index in blocks of 32 KB: page numbers of 4,096 frames (4,062 in the first, after the
 /// header), then 8,192 two-byte hash slots.
 const BLOCK: u64 = 32_768;
@@ -210,7 +213,7 @@ pub(crate) struct Wal {
     /// The -shm's header and read marks as memory (Windows), made once the file holds them.
     #[cfg(windows)]
     head_map: std::cell::RefCell<Option<crate::storage::MappedHead>>,
-    /// Reused staging buffer for assembling WAL frames across commits/spills.
+    /// Reused staging buffer for assembling WAL frames across commits/spills (a chunk long).
     write_buf: Vec<u8>,
     /// Salts and highest frame number already flushed by this connection (`sync()`), so an
     /// immediate `autocheckpoint` in the same connection skips a redundant WAL `sync()`.
@@ -225,8 +228,9 @@ struct Pending {
     salts: [u8; 8],
     big: bool,
     sum: (u32, u32),
-    /// The page in each frame, in order.
-    frames: Vec<u32>,
+    /// Frames written so far (each already in the wal-index, as SQLite puts them there as it
+    /// writes them: readers look at no entry past the last commit).
+    count: u32,
     /// Page number to its newest frame among them.
     map: HashMap<u32, u32>,
 }
@@ -734,8 +738,9 @@ impl Wal {
     }
 
     /// Puts frame `f` (holding page `pgno`) into the wal-index: its page number, then its hash
-    /// slot. `committed` is where the WAL ended before this transaction: entries past it, left by
-    /// a transaction that never committed, are cleared first.
+    /// slot. `committed` is the last frame that stays: the WAL's last commit and the frames this
+    /// transaction already wrote. Entries past it, left by a transaction that never committed,
+    /// are cleared first.
     /// Changes the block in memory only; the caller writes each block it touched once, with
     /// `write_block`, after all its frames (one write for page numbers, one for the hash slots,
     /// instead of two small writes per frame). Rewriting the entries other readers use with the
@@ -838,7 +843,7 @@ impl Wal {
         let h = self.hdr.ok_or_else(|| corrupt("writing without a wal-index"))?;
         let committed = le(&h, 16);
         if committed > 0 {
-            return Ok(Pending { base: committed, salts: h[32..40].try_into().expect("8 bytes"), big: h[13] == 1, sum: (le(&h, 24), le(&h, 28)), frames: Vec::new(), map: HashMap::new() });
+            return Ok(Pending { base: committed, salts: h[32..40].try_into().expect("8 bytes"), big: h[13] == 1, sum: (le(&h, 24), le(&h, 28)), count: 0, map: HashMap::new() });
         }
         let ps = self.page_size;
         let w = self.writer()?;
@@ -856,56 +861,60 @@ impl Wal {
         wh[24..28].copy_from_slice(&s.0.to_be_bytes());
         wh[28..32].copy_from_slice(&s.1.to_be_bytes());
         w.write_at(0, &wh)?;
-        Ok(Pending { base: 0, salts: wh[16..24].try_into().expect("8 bytes"), big: false, sum: s, frames: Vec::new(), map: HashMap::new() })
+        Ok(Pending { base: 0, salts: wh[16..24].try_into().expect("8 bytes"), big: false, sum: s, count: 0, map: HashMap::new() })
     }
 
     /// Appends frames after `p`'s, one write per frame as SQLite writes them (a power cut tears at
     /// most the frame being written, which its checksum then shows). The last is marked as the
     /// commit, with the database's size, when `commit` is given. `p` moves on only once all are
-    /// written.
+    /// written. The frames are put together and written a chunk at a time (WRITE_CHUNK), in one
+    /// buffer kept between calls, never all of them at once.
     fn write_frames(&mut self, p: &mut Pending, pages: &[(u32, Rc<[u8]>)], commit: Option<u32>) -> Result<()> {
         let ps = self.page_size;
         let frame = FRAME_HEADER as usize + ps;
-        let first = p.base + p.frames.len() as u32 + 1;
-        let at = self.frame_at(first);
-        let needed = pages.len() * frame;
+        let first = p.base + p.count + 1;
+        let per_chunk = (WRITE_CHUNK / frame).max(1);
         let mut buf = std::mem::take(&mut self.write_buf);
         buf.clear();
-        if buf.capacity() < needed {
-            buf.reserve(needed - buf.capacity());
-        }
+        buf.reserve(per_chunk.min(pages.len()) * frame);
         let mut sum = p.sum;
-        for (k, (pgno, data)) in pages.iter().enumerate() {
-            let mut fh = [0u8; FRAME_HEADER as usize];
-            fh[0..4].copy_from_slice(&pgno.to_be_bytes());
-            let mark = if k + 1 == pages.len() { commit.unwrap_or(0) } else { 0 };
-            fh[4..8].copy_from_slice(&mark.to_be_bytes());
-            fh[8..16].copy_from_slice(&p.salts);
-            sum = checksum(p.big, &fh[..8], sum);
-            sum = checksum(p.big, data, sum);
-            fh[16..20].copy_from_slice(&sum.0.to_be_bytes());
-            fh[20..24].copy_from_slice(&sum.1.to_be_bytes());
-            buf.extend_from_slice(&fh);
-            buf.extend_from_slice(data);
-        }
         let res = (|| -> Result<()> {
-            let w = self.writer()?;
-            let mut off = at;
-            for chunk in buf.chunks((16 * 1024 * 1024 / frame).max(1) * frame) {
-                crate::storage::write_run(w, off, chunk, frame)?;
-                off += chunk.len() as u64;
+            let mut off = self.frame_at(first);
+            for (k, (pgno, data)) in pages.iter().enumerate() {
+                let mut fh = [0u8; FRAME_HEADER as usize];
+                fh[0..4].copy_from_slice(&pgno.to_be_bytes());
+                let mark = if k + 1 == pages.len() { commit.unwrap_or(0) } else { 0 };
+                fh[4..8].copy_from_slice(&mark.to_be_bytes());
+                fh[8..16].copy_from_slice(&p.salts);
+                sum = checksum(p.big, &fh[..8], sum);
+                sum = checksum(p.big, data, sum);
+                fh[16..20].copy_from_slice(&sum.0.to_be_bytes());
+                fh[20..24].copy_from_slice(&sum.1.to_be_bytes());
+                buf.extend_from_slice(&fh);
+                buf.extend_from_slice(data);
+                if buf.len() >= per_chunk * frame || k + 1 == pages.len() {
+                    crate::storage::write_run(self.writer()?, off, &buf, frame)?;
+                    off += buf.len() as u64;
+                    buf.clear();
+                }
             }
             Ok(())
         })();
         buf.clear();
-        if buf.capacity() > 8 * 1024 * 1024 {
-            buf.shrink_to(8 * 1024 * 1024);
-        }
         self.write_buf = buf;
         res?;
-        p.sum = sum;
+        // Into the wal-index now, as SQLite's walFrames does: entries left past `first - 1` by a
+        // writer that never committed are cleared on the way (`index_frame`).
+        let mut cur = None;
         for (k, (pgno, _)) in pages.iter().enumerate() {
-            p.frames.push(*pgno);
+            self.index_frame(&mut cur, first + k as u32, *pgno, first - 1)?;
+        }
+        if let Some(done) = cur.take() {
+            self.write_block(&done)?;
+        }
+        p.sum = sum;
+        p.count += pages.len() as u32;
+        for (k, (pgno, _)) in pages.iter().enumerate() {
             p.map.insert(*pgno, first + k as u32);
         }
         Ok(())
@@ -945,15 +954,8 @@ impl Wal {
             return Err(e.into());
         }
         self.synced_salts = p.salts;
-        self.synced_upto = committed + p.frames.len() as u32;
-        let mut cur = None;
-        for (k, pgno) in p.frames.iter().enumerate() {
-            self.index_frame(&mut cur, committed + 1 + k as u32, *pgno, committed)?;
-        }
-        if let Some(done) = cur.take() {
-            self.write_block(&done)?;
-        }
-        let mx = committed + p.frames.len() as u32;
+        self.synced_upto = committed + p.count;
+        let mx = committed + p.count;
         let (sum, salts, big) = (p.sum, p.salts, p.big);
         h[13] = big as u8;
         h[16..20].copy_from_slice(&mx.to_le_bytes());
@@ -976,8 +978,8 @@ impl Wal {
             self.map.clear();
             self.map_salts = salts;
         }
-        for (k, pgno) in p.frames.iter().enumerate() {
-            self.map.insert(*pgno, committed + 1 + k as u32);
+        for (&pgno, &f) in &p.map {
+            self.map.insert(pgno, f);
         }
         self.map_upto = mx;
         self.scanned = None;

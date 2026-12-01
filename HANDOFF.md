@@ -4945,3 +4945,59 @@ ENGINE-NEEDS.md lists what it wants from the engine.
 
 **Tests**: there, 42 unit and 26 window tests pass against this folder as it is now, and clippy is
 clean. Nothing in the engine changed here.
+
+## 2026-12-01, night: WAL mode's memory
+
+WAL mode took nearly twice rollback mode's memory (3M rows: 43 MB against 25; heap during the
+insert 41.7 MB). bench_write got `PHAI_BIG_ALLOC_KB=N`: every allocation of N KB or more printed
+with its backtrace (build with CARGO_PROFILE_RELEASE_DEBUG=1 for names), and each phase now also
+prints the heap held after it. It showed three things.
+
+### What was found and changed
+
+- **wal.rs `write_frames` doubled its buffer.** It put every frame of a spill (about 2,000) into
+  one buffer kept between calls and shrunk back to 8 MB; the next spill needed a little more, so
+  the Vec doubled to 16 MB, with 24 MB held during the copy. Now the frames are put together and
+  written WRITE_CHUNK (256 KB) at a time from one buffer of that size. The bytes and the order of
+  the frames are the same; under the crash test each frame is still its own write.
+- **The transaction's frame list.** `Pending.frames` held the page of every frame the
+  transaction wrote, to index them at the commit; a big transaction rewrites its index pages
+  spill after spill, so at 3M rows that list ran into millions and doubled like the buffer. Now
+  each write_frames puts its frames into the wal-index as soon as they are written, as SQLite's
+  walFrames does (readers look at no entry past the last commit's mxFrame); `Pending` keeps a
+  count and the page-to-newest-frame map. `index_frame`'s `committed` is now the last frame that
+  stays (the last commit and the frames this transaction already wrote), so entries left by a
+  writer that never committed are cleared as before, never this transaction's own. A rollback
+  leaves its entries past mxFrame in the -shm, as SQLite's do; the next writer, phai-sql or
+  SQLite, clears them on its way.
+- **The rollback mode's run buffer.** The spill and the commit each built runs of pages side by
+  side up to 4 MB; one function, `pager::write_runs`, does it for both now, 256 KB at a time
+  (RUN_CHUNK).
+
+Heap (the allocator counter, which the machine's other work doesn't change): WAL 3M rows, insert
+41.7 -> 10.3 MB, UPDATE 25.7 -> 16.8 MB; WAL 1M, insert 31.7 -> 9.6 MB; rollback 3M, insert
+13.2 -> 9.4 MB. The owner was using the machine for other work during the timing runs and said not
+to keep those numbers: speed and the process's peak after this change are not measured on a quiet
+machine, and SQLite in WAL mode not measured alongside.
+
+### Not done yet
+
+- Timings after this change, on a quiet machine; SQLite in WAL mode beside it.
+- The UPDATE / DELETE fast paths' batch of index changes grows by doubling (1.2 -> 2.5 MB,
+  1.5 -> 3 MB in the trace); it could be made its full size at once.
+- sqllogictest not run (the change is below the SQL layer; the owner says when).
+
+Tests: spill.rs `a_rolled_back_wal_spill_with_sqlite_alongside` (new: phai-sql spills in WAL
+mode and rolls back with SQLite holding the file open; SQLite writes over the frames, small and
+then big enough to spill, and rolls back a spill of its own; each side reads the other's commits;
+integrity_check ok); the wal, spill, concurrency, crash_encrypted, journal and savepoint files,
+then the whole suite (all pass); the 10-minute soak, which passed on the third run (rollback 26,436
+and WAL 8,905 phai-sql commits beside SQLite; integrity_check ok in both). The first two runs
+stopped at 3.8 and 1.2 minutes on the same thing: the phai-sql reader of the rollback-mode file
+waited out its 10-second busy timeout ("database is locked"); no wrong read, no bad file. The
+machine was busy with the owner's other work then (the rollback writer made 745 commits in the
+second run's first minute, against about 2,900 a minute on a quiet machine), and the build before
+this change (c527a21) passed its own soak between them. This change touches rollback mode only
+in the size of a write (256 KB runs instead of 4 MB, and the soak's transactions are a few pages):
+taken as the machine, not the code, but a reader starved for 10 s by two busy writers is worth
+watching if it comes back.

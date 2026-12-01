@@ -156,6 +156,49 @@ fn a_reader_in_the_way() {
     assert_eq!(n, 4500);
 }
 
+/// In WAL mode a spill's frames go into the wal-index as they are written, as SQLite's do. One
+/// transaction spills and rolls back while SQLite has the same file open: SQLite sees none of its
+/// frames, writes over them (small, then big enough to spill itself), and each side reads the
+/// other's commits; then phai-sql spills and commits over SQLite's leftovers the same way.
+#[test]
+fn a_rolled_back_wal_spill_with_sqlite_alongside() {
+    let p = common::temp("spill-wal-sqlite");
+    let db = Database::create(&p).unwrap();
+    db.execute("PRAGMA journal_mode = WAL", &[]).unwrap();
+    db.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, k TEXT, v BLOB); CREATE INDEX t_k ON t(k);", &[]).unwrap();
+    db.execute("INSERT INTO t(k, v) SELECT 'เดิม' || value, zeroblob(100) FROM (WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < 500) SELECT value FROM s)", &[]).unwrap();
+    db.execute("PRAGMA cache_size = 10", &[]).unwrap();
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch("PRAGMA cache_size = 10").unwrap();
+    let ours = |db: &Database| match db.query("SELECT count(*) FROM t WHERE k > ''", &[]).unwrap().rows[0][0] {
+        Value::Integer(n) => n,
+        ref v => panic!("{v:?}"),
+    };
+    let theirs = |c: &Connection| c.query_row("SELECT count(*) FROM t WHERE k > ''", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(theirs(&c), 500);
+
+    spills("ours, rolled back", || db.execute(&format!("BEGIN; {FILL}; DELETE FROM t WHERE id % 2 = 0;"), &[]).unwrap());
+    db.execute("ROLLBACK", &[]).unwrap();
+    assert_eq!(theirs(&c), 500);
+    c.execute_batch("INSERT INTO t(k, v) VALUES ('ใหม่1', x'01'), ('ใหม่2', x'02'), ('ใหม่3', x'03')").unwrap();
+    assert_eq!(ours(&db), 503);
+    c.execute_batch(&format!("BEGIN; {FILL}; COMMIT;")).unwrap();
+    assert_eq!(ours(&db), 4503);
+
+    // SQLite spills and rolls back, then phai-sql writes over its frames.
+    c.execute_batch(&format!("BEGIN; {FILL}; {FILL};")).unwrap();
+    c.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(ours(&db), 4503);
+    spills("ours, committed", || db.execute(&format!("BEGIN; {FILL}; COMMIT;"), &[]).unwrap());
+    assert_eq!(theirs(&c), 8503);
+    db.execute("INSERT INTO t(k, v) VALUES ('ท้าย', x'04')", &[]).unwrap();
+    assert_eq!(theirs(&c), 8504);
+    assert_eq!(db.query("PRAGMA integrity_check", &[]).unwrap().rows[0][0], Value::Text("ok".into()));
+    drop(c);
+    drop(db);
+    integrity(&p);
+}
+
 #[test]
 fn encrypted_spills() {
     let key = Key::Raw([0x42; 32]);

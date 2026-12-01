@@ -1915,28 +1915,7 @@ impl Database {
                 db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
             }
         } else {
-            let max_batch_pages = (4 * 1024 * 1024 / ps).max(1);
-            let mut run_buf: Vec<u8> = Vec::new();
-            let mut idx = 0;
-            while idx < dirty.len() {
-                let start_pg = dirty[idx].0;
-                let mut end = idx + 1;
-                while end < dirty.len() && (end - idx) < max_batch_pages && dirty[end].0 == start_pg + (end - idx) as u32 {
-                    end += 1;
-                }
-                let off = u64::from(start_pg - 1) * ps as u64;
-                if end == idx + 1 {
-                    db.write_at(off, &dirty[idx].1)?;
-                } else {
-                    run_buf.clear();
-                    run_buf.reserve((end - idx) * ps);
-                    for (_, data) in &dirty[idx..end] {
-                        run_buf.extend_from_slice(data);
-                    }
-                    crate::storage::write_run(db, off, &run_buf, ps)?;
-                }
-                idx = end;
-            }
+            crate::file::pager::write_runs(db, ps, &dirty)?;
         }
         let want = u64::from(self.pager.page_count()) * ps as u64;
         if db.len()? != want {

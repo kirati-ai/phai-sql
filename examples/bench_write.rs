@@ -6,6 +6,8 @@
 //! 8,000 KiB; SQLite's own default is 2,000 KiB); `--sqlite-cache-mb N` sets it to N MB instead.
 //! `--temp-mb N`: phai-sql's temp_memory (rows an UPDATE / DELETE / sort holds before spilling to a
 //! temporary file) set to N MB instead of its default 64 MB.
+//! `PHAI_BIG_ALLOC_KB=N` (with `--only ours`): every allocation of N KB or more is printed with
+//! its backtrace, to find where memory goes (build with `CARGO_PROFILE_RELEASE_DEBUG=1` for names).
 //! One transaction inserting the rows into a table with an index, then an UPDATE and a DELETE of a
 //! tenth of them each, each in its own transaction.
 
@@ -24,6 +26,16 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
         if !p.is_null() {
             let now = LIVE.fetch_add(l.size(), std::sync::atomic::Ordering::Relaxed) + l.size();
             PEAK.fetch_max(now, std::sync::atomic::Ordering::Relaxed);
+            let big = BIG.load(std::sync::atomic::Ordering::Relaxed);
+            if big > 0 && l.size() >= big {
+                IN_TRACE.with(|t| {
+                    if !t.get() {
+                        t.set(true);
+                        eprintln!("TRACE big alloc {} KB, live {} KB\n{}", l.size() >> 10, now >> 10, std::backtrace::Backtrace::force_capture());
+                        t.set(false);
+                    }
+                });
+            }
         }
         p
     }
@@ -34,6 +46,8 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 }
 #[global_allocator]
 static ALLOC: Counting = Counting;
+static BIG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! { static IN_TRACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 /// The most bytes held at once since the last call, in MB, and the count restarted from now.
 fn heap_peak_mb() -> f64 {
@@ -104,6 +118,9 @@ fn main() {
     }
     db.execute(&format!("PRAGMA journal_mode = {mode}"), &[]).unwrap();
     db.execute(schema, &[]).unwrap();
+    if let Some(kb) = std::env::var("PHAI_BIG_ALLOC_KB").ok().and_then(|v| v.parse::<usize>().ok()) {
+        BIG.store(kb << 10, std::sync::atomic::Ordering::Relaxed);
+    }
     let t = Instant::now();
     db.execute("BEGIN", &[]).unwrap();
     for i in 0..rows {
@@ -112,19 +129,19 @@ fn main() {
     db.execute("COMMIT", &[]).unwrap();
     p_insert = t.elapsed().as_secs_f64() * 1000.0;
     if only.is_some() {
-        println!("peak memory after the insert: {:.0} MB (Rust heap at most {:.1} MB during it)", peak_mb(), heap_peak_mb());
+        println!("peak memory after the insert: {:.0} MB (Rust heap at most {:.1} MB during it, {:.1} MB held after)", peak_mb(), heap_peak_mb(), LIVE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1_048_576.0);
     }
     let t = Instant::now();
     db.execute("UPDATE items SET price = price * 2, name = name || 'x' WHERE id % 10 = 0", &[]).unwrap();
     p_update = t.elapsed().as_secs_f64() * 1000.0;
     if only.is_some() {
-        println!("peak memory after the update: {:.0} MB (Rust heap at most {:.1} MB during it)", peak_mb(), heap_peak_mb());
+        println!("peak memory after the update: {:.0} MB (Rust heap at most {:.1} MB during it, {:.1} MB held after)", peak_mb(), heap_peak_mb(), LIVE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1_048_576.0);
     }
     let t = Instant::now();
     db.execute("DELETE FROM items WHERE id % 10 = 1", &[]).unwrap();
     p_delete = t.elapsed().as_secs_f64() * 1000.0;
     if only.is_some() {
-        println!("peak memory after the delete: {:.0} MB (Rust heap at most {:.1} MB during it)", peak_mb(), heap_peak_mb());
+        println!("peak memory after the delete: {:.0} MB (Rust heap at most {:.1} MB during it, {:.1} MB held after)", peak_mb(), heap_peak_mb(), LIVE.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1_048_576.0);
     }
     drop(db);
     }

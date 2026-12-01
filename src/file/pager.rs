@@ -38,6 +38,9 @@ use crate::storage::{Lock, Storage};
 /// Pages read at once when reading goes forward page by page (256 KB with 4 KB pages).
 const READ_AHEAD: u32 = 64;
 
+/// The most bytes of pages side by side written at once (a spill, a commit).
+const RUN_CHUNK: usize = 256 * 1024;
+
 /// The fewest pages a transaction keeps before it spills (SQLite's cache has at least 10).
 const MIN_SPILL: usize = 10;
 
@@ -186,6 +189,34 @@ pub(crate) struct Pager {
     /// Cached spill threshold (`usize::MAX` when `SpillTo::Off`) so `page()` avoids borrowing
     /// `spill` on every page lookup.
     spill_at: Cell<usize>,
+}
+
+/// Writes `pages` (in page order) into `file`: pages side by side in one write each, up to
+/// RUN_CHUNK bytes at a time, from one buffer of that size.
+pub(crate) fn write_runs(file: &dyn Storage, ps: usize, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
+    let max_batch_pages = (RUN_CHUNK / ps).max(1);
+    let mut run_buf: Vec<u8> = Vec::new();
+    let mut idx = 0;
+    while idx < pages.len() {
+        let start_pg = pages[idx].0;
+        let mut end = idx + 1;
+        while end < pages.len() && (end - idx) < max_batch_pages && pages[end].0 == start_pg + (end - idx) as u32 {
+            end += 1;
+        }
+        let off = u64::from(start_pg - 1) * ps as u64;
+        if end == idx + 1 {
+            file.write_at(off, &pages[idx].1)?;
+        } else {
+            run_buf.clear();
+            run_buf.reserve((end - idx) * ps);
+            for (_, data) in &pages[idx..end] {
+                run_buf.extend_from_slice(data);
+            }
+            crate::storage::write_run(file, off, &run_buf, ps)?;
+        }
+        idx = end;
+    }
+    Ok(())
 }
 
 /// The page SQLite never uses: the one holding the byte at 1 GB, where its locks live.
@@ -1082,28 +1113,7 @@ impl Pager {
                 self.storage.write_at(u64::from(*n - 1) * ps as u64, &self.to_disk(*n, data)?)?;
             }
         } else {
-            let max_batch_pages = (4 * 1024 * 1024 / ps).max(1);
-            let mut run_buf: Vec<u8> = Vec::new();
-            let mut idx = 0;
-            while idx < pages.len() {
-                let start_pg = pages[idx].0;
-                let mut end = idx + 1;
-                while end < pages.len() && (end - idx) < max_batch_pages && pages[end].0 == start_pg + (end - idx) as u32 {
-                    end += 1;
-                }
-                let off = u64::from(start_pg - 1) * ps as u64;
-                if end == idx + 1 {
-                    self.storage.write_at(off, &pages[idx].1)?;
-                } else {
-                    run_buf.clear();
-                    run_buf.reserve((end - idx) * ps);
-                    for (_, data) in &pages[idx..end] {
-                        run_buf.extend_from_slice(data);
-                    }
-                    crate::storage::write_run(&*self.storage, off, &run_buf, ps)?;
-                }
-                idx = end;
-            }
+            write_runs(&*self.storage, ps, pages)?;
         }
         Ok(())
     }
