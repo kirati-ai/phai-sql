@@ -2,8 +2,8 @@
 //! `cargo run --release --example bench_write -- [rows, default 100000] [--wal]`
 //! (`--wal`: both files in WAL mode.)
 //! `--only sqlite` / `--only ours`: one side alone, in this process, with its peak memory (so
-//! each side's peak is its own). `--sqlite-cache-mb N`: SQLite's page cache set to N MB (its
-//! default is 2 MB; phai-sql's is 2,000 pages, 8 MB with 4 KB pages).
+//! each side's peak is its own). SQLite's page cache is set to phai-sql's (2,000 pages of 4 KB,
+//! 8,000 KiB; SQLite's own default is 2,000 KiB); `--sqlite-cache-mb N` sets it to N MB instead.
 //! One transaction inserting the rows into a table with an index, then an UPDATE and a DELETE of a
 //! tenth of them each, each in its own transaction.
 
@@ -46,9 +46,7 @@ fn main() {
     let (mut s_insert, mut s_update, mut s_delete, mut p_insert, mut p_update, mut p_delete) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     if only.as_deref() != Some("ours") {
     let c = Connection::open(&a).unwrap();
-    if let Some(mb) = cache_mb {
-        c.execute_batch(&format!("PRAGMA cache_size = -{}", mb * 1024)).unwrap();
-    }
+    c.execute_batch(&format!("PRAGMA cache_size = -{}", cache_mb.map_or(8000, |mb| mb * 1024))).unwrap();
     c.execute_batch(&format!("PRAGMA journal_mode = {mode}; {schema}")).unwrap();
     let t = Instant::now();
     c.execute_batch("BEGIN").unwrap();
@@ -92,7 +90,7 @@ fn main() {
     }
     if let Some(side) = &only {
         let (i, u, d) = if side == "sqlite" { (s_insert, s_update, s_delete) } else { (p_insert, p_update, p_delete) };
-        let cache = if side == "sqlite" { cache_mb.map_or("default 2 MB cache".to_string(), |m| format!("{m} MB cache")) } else { "8 MB cache".to_string() };
+        let cache = if side == "sqlite" { cache_mb.map_or("8,000 KiB cache, as ours".to_string(), |m| format!("{m} MB cache")) } else { "8,000 KiB cache".to_string() };
         println!("{rows} rows, {mode} mode, {side} alone ({cache}), SQLite {}: insert {i:.0} ms, update a tenth {u:.0} ms, delete a tenth {d:.0} ms, peak memory {:.0} MB", rusqlite::version(), peak_mb());
         return;
     }

@@ -1,0 +1,156 @@
+=== pool 8M run 1 10:10:33
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      14.399 s
+500 single-row commits          0.295 s
+20,000 lookups by id            3.122 s
+5,000 lookups by index          0.761 s
+count, sum, avg x5              0.036 s
+GROUP BY x5                     0.139 s
+read every row                  0.220 s
+UPDATE every row                0.067 s
+DELETE half                     0.114 s
+peak memory: 29.84765625 MB
+== MySQL 8.0
+buffer pool 8.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      15.337 s
+500 single-row commits          0.273 s
+20,000 lookups by id            3.950 s
+5,000 lookups by index          2.418 s
+count, sum, avg x5              0.122 s
+GROUP BY x5                     0.363 s
+read every row                  0.219 s
+UPDATE every row                0.321 s
+DELETE half                     1.025 s
+peak memory: 38.51953125 MB
+DONE
+=== pool 8M run 2 10:13:21
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      15.357 s
+500 single-row commits          0.155 s
+20,000 lookups by id            1.521 s
+5,000 lookups by index          0.409 s
+count, sum, avg x5              0.022 s
+GROUP BY x5                     0.084 s
+read every row                  0.123 s
+UPDATE every row                0.040 s
+DELETE half                     0.074 s
+peak memory: 29.9765625 MB
+== MySQL 8.0
+buffer pool 8.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      12.237 s
+500 single-row commits          0.300 s
+20,000 lookups by id            2.853 s
+5,000 lookups by index          1.858 s
+count, sum, avg x5              0.106 s
+GROUP BY x5                     0.364 s
+read every row                  0.141 s
+UPDATE every row                0.316 s
+DELETE half                     0.980 s
+peak memory: 38.51171875 MB
+DONE
+=== pool 8M run 3 10:15:58
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      10.029 s
+500 single-row commits          0.183 s
+20,000 lookups by id            1.754 s
+5,000 lookups by index          0.424 s
+count, sum, avg x5              0.025 s
+GROUP BY x5                     0.101 s
+read every row                  0.136 s
+UPDATE every row                0.041 s
+DELETE half                     0.073 s
+peak memory: 29.99609375 MB
+== MySQL 8.0
+buffer pool 8.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      15.250 s
+500 single-row commits          0.374 s
+20,000 lookups by id            3.755 s
+5,000 lookups by index          2.367 s
+count, sum, avg x5              0.126 s
+GROUP BY x5                     0.423 s
+read every row                  0.163 s
+UPDATE every row                0.295 s
+DELETE half                     1.088 s
+peak memory: 38.53125 MB
+DONE
+=== pool 128M run 1 10:18:17
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction       8.501 s
+500 single-row commits          0.137 s
+20,000 lookups by id            1.516 s
+5,000 lookups by index          0.384 s
+count, sum, avg x5              0.021 s
+GROUP BY x5                     0.085 s
+read every row                  0.124 s
+UPDATE every row                0.037 s
+DELETE half                     0.067 s
+peak memory: 30.0390625 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      14.856 s
+500 single-row commits          0.264 s
+20,000 lookups by id            3.255 s
+5,000 lookups by index          0.829 s
+count, sum, avg x5              0.084 s
+GROUP BY x5                     0.276 s
+read every row                  0.126 s
+UPDATE every row                0.233 s
+DELETE half                     0.226 s
+peak memory: 38.5234375 MB
+DONE
+=== pool 128M run 2 10:20:21
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      15.739 s
+500 single-row commits          0.314 s
+20,000 lookups by id            3.024 s
+5,000 lookups by index          0.544 s
+count, sum, avg x5              0.020 s
+GROUP BY x5                     0.079 s
+read every row                  0.137 s
+UPDATE every row                0.041 s
+DELETE half                     0.075 s
+peak memory: 30.27734375 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      17.981 s
+500 single-row commits          0.272 s
+20,000 lookups by id            3.786 s
+5,000 lookups by index          1.259 s
+count, sum, avg x5              0.084 s
+GROUP BY x5                     0.395 s
+read every row                  0.197 s
+UPDATE every row                0.272 s
+DELETE half                     0.268 s
+peak memory: 38.53515625 MB
+DONE
+=== pool 128M run 3 10:22:57
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      13.731 s
+500 single-row commits          0.168 s
+20,000 lookups by id            2.399 s
+5,000 lookups by index          0.644 s
+count, sum, avg x5              0.027 s
+GROUP BY x5                     0.090 s
+read every row                  0.154 s
+UPDATE every row                0.058 s
+DELETE half                     0.077 s
+peak memory: 29.8828125 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      15.496 s
+500 single-row commits          0.324 s
+20,000 lookups by id            3.952 s
+5,000 lookups by index          1.030 s
+count, sum, avg x5              0.114 s
+GROUP BY x5                     0.307 s
+read every row                  0.139 s
+UPDATE every row                0.295 s
+DELETE half                     0.365 s
+peak memory: 38.53125 MB
+DONE

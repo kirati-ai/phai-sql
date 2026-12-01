@@ -1,0 +1,11 @@
+2026-12-01T03:24:04.425555Z 0 [System] [MY-010116] [Server] D:\DesktopServer\mysql80\bin\mysqld.exe (mysqld 8.0.27) starting as process 41176
+2026-12-01T03:24:04.449612Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-01T03:24:05.047971Z 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.
+2026-12-01T03:24:05.340097Z 0 [Warning] [MY-013746] [Server] A deprecated TLS version TLSv1 is enabled for channel mysql_main
+2026-12-01T03:24:05.340120Z 0 [Warning] [MY-013746] [Server] A deprecated TLS version TLSv1.1 is enabled for channel mysql_main
+2026-12-01T03:24:05.341806Z 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.
+2026-12-01T03:24:05.341855Z 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.
+2026-12-01T03:24:05.415637Z 0 [System] [MY-010931] [Server] D:\DesktopServer\mysql80\bin\mysqld.exe: ready for connections. Version: '8.0.27'  socket: ''  port: 3310  MySQL Community Server - GPL.
+2026-12-01T03:25:23.562430Z 13 [System] [MY-013172] [Server] Received SHUTDOWN from user root. Shutting down mysqld (Version: 8.0.27).
+2026-12-01T03:25:23.562628Z 0 [System] [MY-013105] [Server] D:\DesktopServer\mysql80\bin\mysqld.exe: Normal shutdown.
+2026-12-01T03:25:24.331374Z 0 [System] [MY-010910] [Server] D:\DesktopServer\mysql80\bin\mysqld.exe: Shutdown complete (mysqld 8.0.27)  MySQL Community Server - GPL.

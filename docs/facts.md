@@ -71,6 +71,125 @@
 Windows 11, rustc 1.100.0, release build (LTO) ตัวเลขเป็นมิลลิวินาที ค่าดีที่สุดจาก 3 รอบ
 ratio = เวลา phai-sql / เวลา SQLite (ต่ำกว่า 1 คือ phai-sql เร็วกว่า)
 
+### รอบ 2026-12-01: ตั้งค่าให้เท่ากันทุกตัว (ตัวเลขล่าสุด ใช้ชุดนี้)
+
+main ที่ b050926 (หลังรีวิวรอบ 4 ของ Fable) ไฟล์ log ดิบทั้งหมดอยู่ใน `docs/bench-logs/2026-12-01/`
+ก่อนวัดตรวจว่าเครื่องว่าง (CPU ราว 5%, ไม่มี build / test / soak อื่น) และไม่มีเซสชันอื่นรันระหว่างวัด
+
+**กติกาที่เท่ากัน:**
+- page cache 8 MB ทุกตัว: phai-sql ใช้ 2,000 หน้า × 4 KB (ค่าปกติของมัน), SQLite ตั้ง
+  `PRAGMA cache_size = -8000` (ค่าปกติของ SQLite คือ 2 MB), MySQL / MariaDB ตั้ง
+  `innodb_buffer_pool_size=8M` (ค่าปกติ 128 MB)
+- flush ลงดิสก์ทุก commit ทุกตัว (phai-sql ทำแบบ synchronous FULL เสมอ, SQLite โหมด rollback
+  journal ค่าปกติ, InnoDB `innodb_flush_log_at_trx_commit=1` ค่าปกติ)
+- ไม่มี binary log (phai-sql ไม่มี, MySQL 8.0 ปิดด้วย `--disable-log-bin`, MariaDB ปิดอยู่แล้ว)
+- ฐานข้อมูลใหม่ทุกรอบทุกตัว และรันทีละตัวสลับกัน
+
+**ข้อควรรู้เรื่อง cache 8 MB:** InnoDB ออกแบบมาให้ใช้ buffer pool ใหญ่ ที่ 8 MB มันช้าลงมาก
+(MariaDB ลบครึ่งตาราง 140 วินาที เทียบกับ 0.8 วินาทีที่ 128 MB) ตาราง "cache เท่ากัน" จึงไม่ใช่
+MySQL / MariaDB ในสภาพที่ดีที่สุด จึงวัดแบบที่ให้ MySQL / MariaDB ใช้ค่าปกติ 128 MB ไว้คู่กันด้วย
+(ทั้งสองแบบยัง flush ทุก commit และไม่มี binary log) **ถ้าจะอ้างตัวเลขเทียบกับ MySQL / MariaDB
+ให้ใช้แถว 128 MB**
+
+#### อ่าน 10 ล้านแถว กับ SQLite 3.54.1 (Windows, ไฟล์เดียวกัน, ms)
+
+`bench_db 10000000` 3 ครั้ง แต่ละครั้งเป็นค่าดีที่สุดจาก 3 รอบ ตารางเอาค่าต่ำสุดของแต่ละฝั่ง
+ratio เป็นช่วงที่ 3 ครั้งได้
+
+| query | SQLite 3.54.1 | phai-sql | ratio |
+|---|---:|---:|---:|
+| ค้นด้วย id | 0.06 | 0.03 | 0.5x |
+| ค้นด้วยชื่อ (index) | 0.05 | 0.03 | 0.4–0.5x |
+| ช่วงของชื่อ (index range) | 3.80 | 4.03 | 0.9–1.1x |
+| หน้าจอแรก 50 แถว | 0.15 | 0.06 | 0.4x |
+| กระโดดไปกลางตาราง | 0.15 | 0.06 | 0.4x |
+| count(*) | 189 | 66 | 0.3–0.4x |
+| sum และ avg ทั้งตาราง | 1,126 | 566 | 0.5x |
+| กรองโดยไม่มี index | 897 | 587 | 0.6–0.7x |
+| group by เดือน | 8,524 | 2,311 | 0.3x |
+| เรียงโดยไม่มี index (10 แถวแรก) | 1,153 | 473 | 0.4x |
+
+- ช่วงของชื่อ (index range) **พอๆ กับ SQLite** (รอบก่อนที่ SQLite ใช้ cache 2 MB ได้ 0.6x
+  ส่วนต่างนั้นมาจาก cache ไม่ใช่จากโค้ด)
+- ข้ออื่นเร็วกว่า 1.5–3.5 เท่า query ต่ำกว่า 1 ms ส่วนหนึ่งมาจาก phai-sql เก็บแผน query ไว้ใช้ซ้ำ
+  ส่วน SQLite ในการวัดนี้ prepare ใหม่ทุกครั้ง
+
+#### เขียน 10 ล้านแถว กับ SQLite 3.54.1 (Windows, cache 8 MB ทั้งคู่)
+
+`bench_write 10000000 --only sqlite` และ `--only ours` สลับกัน 3 คู่ (โปรเซสแยก)
+
+| | insert | update 1/10 | delete 1/10 | RAM สูงสุด |
+|---|---:|---:|---:|---:|
+| SQLite 3.54.1 (3 ครั้ง) | 207.8 / 206.1 / 223.8 s | 36.0 / 37.2 / 32.4 s | 25.6 / 25.2 / 21.8 s | 16 MB |
+| phai-sql (3 ครั้ง) | 180.4 / 188.8 / 161.6 s | 15.9 / 16.9 / 16.8 s | 7.4 / 7.8 / 7.1 s | 51–53 MB |
+| ratio (ค่าดีที่สุดของแต่ละฝั่ง) | **0.78** | **0.49** | **0.33** | 3.2 เท่า |
+
+- เทียบทีละคู่ที่รันติดกัน: insert เร็วกว่า 1.1–1.4 เท่า, UPDATE 1.9–2.3 เท่า, DELETE 3.1–3.5 เท่า
+- **phai-sql ใช้ RAM มากกว่า SQLite 3.2 เท่า** (52 MB กับ 16 MB)
+- ยังไม่ได้วัดโหมด WAL แบบฝังในโปรแกรม และตารางแบบอื่น
+
+#### ผ่านเซิร์ฟเวอร์ บน Windows: PhaiSQL Server กับ MySQL 8.0.27
+
+PHP 8.2 mysqli ผ่าน TCP ทั้งคู่, `docs/bench-mysql/run.sh` (เรียก `bench.php`, 100,000 แถว)
+MySQL เป็น instance ของเราเอง (port 3310, data folder ใหม่ทุกรอบ) ไม่แตะ MySQL ของเครื่อง (3306)
+3 รอบต่อชุด แต่ละรอบรัน PhaiSQL Server แล้วตามด้วย MySQL วินาที ค่าดีที่สุดของแต่ละฝั่ง
+คอลัมน์สุดท้ายเป็นช่วงที่ได้เมื่อเทียบทีละรอบ (คู่ที่รันติดกัน) ของชุด 128 MB
+
+| งาน | PhaiSQL Server | MySQL pool 8 MB | MySQL pool 128 MB (ค่าปกติ) | PhaiSQL เร็วกว่า 128 MB (ทีละรอบ) |
+|---|---:|---:|---:|---:|
+| insert ใน transaction เดียว | 8.50 s | 12.24 s | 14.86 s | 1.1–1.7 เท่า |
+| commit ทีละแถว 500 ครั้ง | 0.137 s | 0.273 s | 0.264 s | 0.9–1.9 เท่า |
+| ค้นด้วย id 20,000 ครั้ง | 1.52 s | 2.85 s | 3.26 s | 1.3–2.1 เท่า |
+| ค้นผ่าน index 5,000 ครั้ง | 0.384 s | 1.86 s | 0.829 s | 1.6–2.3 เท่า |
+| count, sum, avg ×5 | 0.020 s | 0.106 s | 0.084 s | ราว 4 เท่า |
+| GROUP BY ×5 | 0.079 s | 0.363 s | 0.276 s | 3.2–5 เท่า |
+| อ่านทุกแถว | 0.124 s | 0.141 s | 0.126 s | **พอๆ กัน (0.9–1.4)** |
+| UPDATE ทุกแถว | 0.037 s | 0.295 s | 0.233 s | 5–6.6 เท่า |
+| DELETE ครึ่งตาราง | 0.067 s | 0.980 s | 0.226 s | 3.4–4.7 เท่า |
+| หน่วยความจำสูงสุด (peak working set) | 30 MB | 38.5 MB | 38.5 MB | |
+
+- คอลัมน์ PhaiSQL Server เป็นค่าดีที่สุดของชุดที่จับคู่กับ MySQL 128 MB (ชุด 8 MB ได้ใกล้กัน:
+  insert 10.0 s, ค้นด้วย id 1.52 s, DELETE 0.073 s)
+- **ความแกว่งสูง:** insert ของ PhaiSQL ได้ 8.5–15.7 s ในชุดเดียวกัน (MySQL 14.9–18.0 s)
+  ค่าดีที่สุดจึงดูดีกว่าความจริง ให้อ่านช่วงในคอลัมน์สุดท้าย
+- MySQL ที่ 128 MB ใช้ RAM 38.5 MB เท่ากับที่ 8 MB เพราะข้อมูล 100,000 แถวยังไม่เต็ม pool
+- รอบเช้าวันเดียวกันใช้ data folder ของ MySQL ซ้ำข้ามรอบ ไม่ใช้ตัวเลขชุดนั้น
+  (`server-mysql-reused-data.txt`)
+- ผู้เขียนคนเดียว: การเขียนพร้อมกันหลาย connection ซึ่งเป็นจุดแข็งของ MySQL / MariaDB
+  ยังไม่ได้วัด
+
+#### ผ่านเซิร์ฟเวอร์ บน Linux: PhaiSQL Server กับ MariaDB 11.8.9
+
+VM VirtualBox (Alpine 3.24.4, 1 CPU) บนเครื่องเดียวกัน, PHP 8.5.12 mysqli ผ่าน unix socket
+ทั้งคู่, งานเดียวกับข้อ MySQL (`bench.php`, 100,000 แถว) MariaDB เป็น instance ของเราเอง
+(`mariadbd --no-defaults`, data folder ใหม่ทุกรอบ) ไม่แตะ MariaDB ของ VM วินาที ค่าดีที่สุดจาก 3 รอบ
+แต่ละชุด PhaiSQL Server รันสลับกับ MariaDB ในชุดเดียวกัน
+
+| งาน | PhaiSQL Server | MariaDB pool 8 MB | MariaDB pool 128 MB (ค่าปกติ) | เทียบกับ 128 MB |
+|---|---:|---:|---:|---:|
+| insert ใน transaction เดียว | 17.1 s | 16.9 s | 11.1 s | **MariaDB เร็วกว่า 1.55 เท่า** |
+| commit ทีละแถว 500 ครั้ง | 1.86 s | 3.83 s | 1.76 s | พอๆ กัน (MariaDB 1.05 เท่า) |
+| ค้นด้วย id 20,000 ครั้ง | 1.94 s | 6.98 s | 2.75 s | PhaiSQL 1.4 เท่า |
+| ค้นผ่าน index 5,000 ครั้ง | 0.429 s | 11.5 s | 1.06 s | PhaiSQL 2.5 เท่า |
+| count, sum, avg ×5 | 0.052 s | 2.21 s | 0.320 s | PhaiSQL 6 เท่า |
+| GROUP BY ×5 | 0.526 s | 3.59 s | 1.41 s | PhaiSQL 2.7 เท่า |
+| อ่านทุกแถว | 0.526 s | 0.627 s | 0.312 s | **MariaDB เร็วกว่า 1.7 เท่า** |
+| UPDATE ทุกแถว | 0.498 s | 1.72 s | 0.849 s | PhaiSQL 1.7 เท่า |
+| DELETE ครึ่งตาราง | 0.246 s | 140 s | 0.807 s | PhaiSQL 3.3 เท่า |
+| หน่วยความจำสูงสุด (VmHWM) | 22.8 MB | 135 MB | 194 MB | PhaiSQL ใช้น้อยกว่า 8 เท่า |
+
+- คอลัมน์ PhaiSQL Server เป็นค่าจากชุดที่จับคู่กับ MariaDB 128 MB ชุดที่จับคู่กับ 8 MB ได้ใกล้กัน
+  (insert 17.8 s, ค้นด้วย id 1.84 s, DELETE 0.225 s)
+- **ที่ PhaiSQL แพ้บน Linux:** insert ทีละคำสั่งใน transaction เดียว และอ่านทุกแถว (เข้ากับรอบ
+  2026-11-30 ที่ใช้ MariaDB ของ VM: 11.97 / 8.93 s และ 0.30 / 0.21 s) ยังไม่ได้หาว่าเวลาไปอยู่ที่ไหน
+  (โปรโตคอล, การแปลงแถว หรือการเขียน)
+- เวลาของ PhaiSQL บน VM ช้ากว่าบน Windows ราวเท่าตัว (insert 17 s กับ 9–14 s) VM มี 1 CPU
+  และดิสก์ผ่าน VirtualBox ให้เทียบเฉพาะคู่ใน VM เดียวกัน
+- insert ของ PhaiSQL รอบนี้ (17–19 s) ช้ากว่ารอบ 2026-11-30 (11.97 s) มากกว่าที่ MariaDB ช้าลง
+  (11.1 กับ 8.9 s) ยังไม่ได้หาสาเหตุ
+- รอบแรกของวันนี้ใช้ data folder ของ MariaDB ซ้ำข้ามรอบ insert รอบ 2–3 จึงช้าลงเป็น 241–259 s
+  (งานลบที่ค้างจากรอบก่อน) ไม่ใช้ตัวเลขชุดนั้น log อยู่ใน `vm-maria-reused-data.txt`
+
 ### อ่าน 10 ล้านแถว (กับ SQLite 3.54.1, ไฟล์ 658 MB)
 
 ตาราง `items(id INTEGER PRIMARY KEY, name TEXT, price REAL, day TEXT)` มี index บน `name`
@@ -337,7 +456,9 @@ cargo run --release --example slt -- <โฟลเดอร์ test ของ sq
 cargo test --release
 cargo run --release --example bench_db -- 10000000
 cargo run --release --example bench_db -- 10000000 --mem
-BENCH_DIR=<scratch folder> bash docs/bench-mysql/run.sh   (phai-sql-server against MySQL 8.0)
+BENCH_DIR=<scratch folder> bash docs/bench-mysql/run.sh   (phai-sql-server against MySQL 8.0, pool 8 MB)
+MYSQL_POOL=128M BENCH_DIR=<scratch folder> bash docs/bench-mysql/run.sh   (MySQL's own default pool)
+sh vm_bench_eq.sh 3 8M | 128M   (in the Linux VM; docs/bench-logs/2026-12-01/vm_bench_eq.sh)
 cargo run --release --example bench_write -- 10000000 --only sqlite
 cargo run --release --example bench_write -- 10000000 --only sqlite --sqlite-cache-mb 8
 cargo run --release --example bench_write -- 10000000 --only sqlite --sqlite-cache-mb 1400

@@ -1,0 +1,6 @@
+Tue Dec  1 07:07:50 SEAST 2026
+b050926 blueprint: where each stage stands on 2026-12-01 - review steps 1-4, Linux, the server's name, measured speed, and what each stage still leaves
+ M docs/bench-mysql/run.sh
+ M examples/bench_db.rs
+ M examples/bench_write.rs
+?? slt-failures.txt

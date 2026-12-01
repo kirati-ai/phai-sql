@@ -1,0 +1,75 @@
+=== run 1 07:34:12
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction       9.341 s
+500 single-row commits          0.172 s
+20,000 lookups by id            1.570 s
+5,000 lookups by index          0.406 s
+count, sum, avg x5              0.022 s
+GROUP BY x5                     0.083 s
+read every row                  0.133 s
+UPDATE every row                0.040 s
+DELETE half                     0.072 s
+peak memory: 29.8125 MB
+== MySQL 8.0
+insert in one transaction      15.118 s
+500 single-row commits          0.312 s
+20,000 lookups by id            3.297 s
+5,000 lookups by index          1.896 s
+count, sum, avg x5              0.137 s
+GROUP BY x5                     0.340 s
+read every row                  0.146 s
+UPDATE every row                0.251 s
+DELETE half                     0.947 s
+peak memory: 38.51171875 MB
+DONE
+=== run 2 07:36:10
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      13.479 s
+500 single-row commits          0.213 s
+20,000 lookups by id            2.354 s
+5,000 lookups by index          0.615 s
+count, sum, avg x5              0.034 s
+GROUP BY x5                     0.109 s
+read every row                  0.155 s
+UPDATE every row                0.048 s
+DELETE half                     0.080 s
+peak memory: 29.7109375 MB
+== MySQL 8.0
+insert in one transaction      15.064 s
+500 single-row commits          0.291 s
+20,000 lookups by id            3.216 s
+5,000 lookups by index          1.877 s
+count, sum, avg x5              0.138 s
+GROUP BY x5                     0.355 s
+read every row                  0.157 s
+UPDATE every row                0.306 s
+DELETE half                     1.024 s
+peak memory: 38.54296875 MB
+DONE
+=== run 3 07:38:21
+== phai-sql-server (b050926)
+admin: password set
+insert in one transaction      13.634 s
+500 single-row commits          0.213 s
+20,000 lookups by id            2.313 s
+5,000 lookups by index          0.619 s
+count, sum, avg x5              0.032 s
+GROUP BY x5                     0.116 s
+read every row                  0.152 s
+UPDATE every row                0.057 s
+DELETE half                     0.080 s
+peak memory: 29.97265625 MB
+== MySQL 8.0
+insert in one transaction      14.795 s
+500 single-row commits          0.308 s
+20,000 lookups by id            3.265 s
+5,000 lookups by index          1.895 s
+count, sum, avg x5              0.148 s
+GROUP BY x5                     0.350 s
+read every row                  0.138 s
+UPDATE every row                0.314 s
+DELETE half                     1.010 s
+peak memory: 38.51171875 MB
+DONE

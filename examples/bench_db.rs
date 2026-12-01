@@ -73,6 +73,10 @@ fn main() {
         c.execute_batch("COMMIT; CREATE INDEX items_name ON items(name);").unwrap();
     }
     let c = Connection::open(&path).unwrap();
+    // The same page cache on both sides: phai-sql's 2,000 pages of 4 KB (8,000 KiB); SQLite's own
+    // default is 2,000 KiB.
+    c.execute_batch("PRAGMA cache_size = -8000").unwrap();
+    println!("both with an 8,000 KiB page cache");
     let db = Database::open(&path).unwrap();
     // --exclusive: both keep their locks between statements (locking_mode = EXCLUSIVE), as a
     // program that has the file to itself may.

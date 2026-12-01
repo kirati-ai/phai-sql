@@ -1,0 +1,15 @@
+=== sqlite run 1 07:10:32
+10000000 rows, DELETE mode, sqlite alone (8,000 KiB cache, as ours), SQLite 3.54.1: insert 207759 ms, update a tenth 36004 ms, delete a tenth 25608 ms, peak memory 16 MB
+=== ours run 1 07:15:02
+peak memory after the insert: 30 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache), SQLite 3.54.1: insert 180360 ms, update a tenth 15899 ms, delete a tenth 7432 ms, peak memory 53 MB
+=== sqlite run 2 07:18:25
+10000000 rows, DELETE mode, sqlite alone (8,000 KiB cache, as ours), SQLite 3.54.1: insert 206084 ms, update a tenth 37217 ms, delete a tenth 25195 ms, peak memory 16 MB
+=== ours run 2 07:22:54
+peak memory after the insert: 29 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache), SQLite 3.54.1: insert 188758 ms, update a tenth 16871 ms, delete a tenth 7811 ms, peak memory 51 MB
+=== sqlite run 3 07:26:28
+10000000 rows, DELETE mode, sqlite alone (8,000 KiB cache, as ours), SQLite 3.54.1: insert 223781 ms, update a tenth 32381 ms, delete a tenth 21785 ms, peak memory 16 MB
+=== ours run 3 07:31:06
+peak memory after the insert: 29 MB
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache), SQLite 3.54.1: insert 161568 ms, update a tenth 16809 ms, delete a tenth 7102 ms, peak memory 52 MB

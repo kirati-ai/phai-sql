@@ -1,0 +1,71 @@
+== 3.24.4 6.18.63-0-lts, 1 CPU, PHP 8.5.12, PhaiSQL Server 0.1.0 (phai-sql-server; MySQL protocol, reported as 8.0.27-PhaiSQL-0.1.0), MariaDB 11.8.9-MariaDB
+=== round 1 PhaiSQL Server, unix socket
+insert in one transaction      19.390 s
+500 single-row commits          2.054 s
+20,000 lookups by id            2.190 s
+5,000 lookups by index          0.563 s
+count, sum, avg x5              0.051 s
+GROUP BY x5                     0.673 s
+read every row                  0.551 s
+UPDATE every row                0.626 s
+DELETE half                     0.247 s
+peak memory: 24.8 MB
+=== round 1 MariaDB (own instance), unix socket
+buffer pool 8.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      18.719 s
+500 single-row commits          4.476 s
+20,000 lookups by id            7.565 s
+5,000 lookups by index         11.740 s
+count, sum, avg x5              2.312 s
+GROUP BY x5                     3.588 s
+read every row                  0.780 s
+UPDATE every row                2.424 s
+DELETE half                   140.068 s
+peak memory: 136.1 MB
+=== round 2 PhaiSQL Server, unix socket
+insert in one transaction      18.139 s
+500 single-row commits          1.920 s
+20,000 lookups by id            1.978 s
+5,000 lookups by index          0.508 s
+count, sum, avg x5              0.062 s
+GROUP BY x5                     0.615 s
+read every row                  0.661 s
+UPDATE every row                0.474 s
+DELETE half                     0.250 s
+peak memory: 22.8 MB
+=== round 2 MariaDB (own instance), unix socket
+buffer pool 8.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction     240.894 s
+500 single-row commits          3.935 s
+20,000 lookups by id            7.835 s
+5,000 lookups by index         11.852 s
+count, sum, avg x5              2.541 s
+GROUP BY x5                     3.452 s
+read every row                  0.907 s
+UPDATE every row                2.028 s
+DELETE half                   158.411 s
+peak memory: 133.2 MB
+=== round 3 PhaiSQL Server, unix socket
+insert in one transaction      18.907 s
+500 single-row commits          2.168 s
+20,000 lookups by id            2.218 s
+5,000 lookups by index          0.627 s
+count, sum, avg x5              0.065 s
+GROUP BY x5                     0.556 s
+read every row                  0.498 s
+UPDATE every row                0.665 s
+DELETE half                     0.270 s
+peak memory: 22.8 MB
+=== round 3 MariaDB (own instance), unix socket
+buffer pool 8.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction     259.401 s
+500 single-row commits          4.475 s
+20,000 lookups by id            7.775 s
+5,000 lookups by index         11.620 s
+count, sum, avg x5              2.319 s
+GROUP BY x5                     3.398 s
+read every row                  0.847 s
+UPDATE every row                2.536 s
+DELETE half                   134.958 s
+peak memory: 134.3 MB
+DONE

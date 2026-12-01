@@ -1,0 +1,45 @@
+=== run 1 07:07:50
+both with an 8,000 KiB page cache
+10000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.06           0.03    0.5x
+look up by indexed name                  0.05           0.03    0.5x
+names in a range (index range)           3.80           4.03    1.1x
+first screen of 50                       0.15           0.06    0.4x
+jump to the middle (id range)            0.15           0.06    0.4x
+count(*)                               222.25          74.21    0.3x
+sum and avg over all                  1302.10         712.87    0.5x
+filter without an index               1066.42         754.35    0.7x
+group by month                        9026.95        2638.86    0.3x
+sort without an index, top 10         1433.57         558.90    0.4x
+=== run 2 07:08:51
+both with an 8,000 KiB page cache
+10000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.08           0.04    0.5x
+look up by indexed name                  0.10           0.04    0.4x
+names in a range (index range)           6.01           5.78    1.0x
+first screen of 50                       0.23           0.09    0.4x
+jump to the middle (id range)            0.22           0.10    0.4x
+count(*)                               201.91          66.86    0.3x
+sum and avg over all                  1275.54         630.73    0.5x
+filter without an index               1006.35         586.86    0.6x
+group by month                        8523.66        2327.83    0.3x
+sort without an index, top 10         1152.68         473.31    0.4x
+=== run 3 07:09:42
+both with an 8,000 KiB page cache
+10000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.08           0.04    0.5x
+look up by indexed name                  0.07           0.04    0.5x
+names in a range (index range)           4.94           4.52    0.9x
+first screen of 50                       0.17           0.07    0.4x
+jump to the middle (id range)            0.16           0.07    0.4x
+count(*)                               188.93          66.33    0.4x
+sum and avg over all                  1126.06         565.71    0.5x
+filter without an index                896.74         610.88    0.7x
+group by month                        8608.90        2310.52    0.3x
+sort without an index, top 10         1215.11         502.11    0.4x
