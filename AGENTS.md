@@ -44,8 +44,7 @@ That includes AI: Phai AI is to be a local AI, so the work never depends on any 
 |---|---|
 | D:\Project.NET\phai-studio | Phai Studio: design Windows programs in Rust (phai-ui, phai-form, phai-data, phai-editor...) |
 | D:\Project.Rust\phai-sql | phai-sql: Phai's database engine (SQLite files, SQLCipher encryption, a MySQL server); Phai Database Studio |
-| D:\Project.Rust\phai-server | Phai OS, server edition (Alpine + Rust); later home of Phai AI and Phai Security |
-| D:\Project.Rust\phai-desktop | Phai OS, desktop edition: one install, everything, in Thai ("anything") |
+| D:\Project.Rust\phai-os | Phai OS (Alpine + Rust), two editions: server/ (later home of Phai AI and Phai Security) and desktop/ (one install, everything, in Thai: "anything") |
 | D:\Project.Rust\phai-desk | Phai Desk: remote support and IT assets (Rust agent, console made with Studio) |
 | D:\Project.NET\phai-suite | Phai Suite: a server plus all Phai programs, installed in one go |
 | Phai ERP (phai-erp.monrak.net) | Thai ERP on the web (PHP), MIT |
