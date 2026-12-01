@@ -43,7 +43,8 @@ That includes AI: Phai AI is to be a local AI, so the work never depends on any 
 | Repository | What it is |
 |---|---|
 | D:\Project.NET\phai-studio | Phai Studio: design Windows programs in Rust (phai-ui, phai-form, phai-data, phai-editor...) |
-| D:\Project.Rust\phai-sql | phai-sql: Phai's database engine (SQLite files, SQLCipher encryption, a MySQL server); Phai Database Studio |
+| D:\Project.Rust\phai-sql | phai-sql: Phai's database engine (SQLite files, SQLCipher encryption, a MySQL server) |
+| D:\Project.Rust\phai-database-studio | Phai Database Studio: design and look into phai-sql files and MySQL / PostgreSQL servers, as SSMS does (made with Studio) |
 | D:\Project.Rust\phai-os | Phai OS (Alpine + Rust), two editions: server/ (later home of Phai AI and Phai Security) and desktop/ (one install, everything, in Thai: "anything") |
 | D:\Project.Rust\phai-desk | Phai Desk: remote support and IT assets (Rust agent, console made with Studio) |
 | D:\Project.NET\phai-suite | Phai Suite: a server plus all Phai programs, installed in one go |

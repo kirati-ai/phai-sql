@@ -61,10 +61,10 @@ item, and commit.
 - **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
   `--only sqlite|ours` so each side's peak memory is its own). docs/facts.md has the commands.
 
-- **Phai Database Studio** (`phai-dbstudio/`, its own workspace): `cargo test` there (unit tests,
-  and tests/windows.rs, which drives the real windows quietly through `--selftest`). Every window
-  is a `.phf` form designed in Phai Studio; after changing one, `phai-studio --gen src` writes its
-  `_ui.rs`. What Studio can't do is fixed in `D:\Project.NET\phai-studio`, not worked around here.
+- **Phai Database Studio** is its own repository since 2026-12-01:
+  `D:\Project.Rust\phai-database-studio` (its CLAUDE.md, HANDOFF.md and ENGINE-NEEDS.md, what it
+  wants from this engine). It builds on this folder by path, so a change to the engine's public
+  API shows there; `cargo test` there checks it still builds and runs.
 
 ## Editing tips that saved time
 

@@ -4925,3 +4925,23 @@ at 3M and 10M; phai-sql now takes 1.6x its memory at 10M rows (it was 3.2x this 
 Tests: spill, journal_modes, journal_sqlite, savepoint, wal, crash_encrypted, then the whole suite
 (all pass); the 10-minute soak (rollback 29,201 and WAL 8,169 phai-sql commits beside SQLite;
 integrity_check ok in both).
+
+## 2026-12-01: Phai Database Studio moved to its own repository
+
+The owner asked for Phai Database Studio to be a project of its own. It is now
+`D:\Project.Rust\phai-database-studio` (github.com/kirati-ai/phai-database-studio, pushed at the
+owner's word), with its 33 commits from here kept: each phai-sql commit that changed
+`phai-dbstudio/`, as a commit of that folder alone, same author, dates and message. Its last tree is
+the folder's tree here, byte for byte.
+
+**Here**: `phai-dbstudio/` taken out. CLAUDE.md points to the new repository. docs/brand/make_logos.py
+writes the program's icon into `../phai-database-studio`. AGENTS.md's garden has its row (as in
+Phai Studio's and Phai OS's). The sections above about the program stay as they were written; the
+new repository's HANDOFF.md starts with copies of them.
+
+**What ties them**: the program builds on this folder by path (`phai-sql = { path =
+"D:/Project.Rust/phai-sql" }`), so a change to the engine's public API is felt there; its
+ENGINE-NEEDS.md lists what it wants from the engine.
+
+**Tests**: there, 42 unit and 26 window tests pass against this folder as it is now, and clippy is
+clean. Nothing in the engine changed here.

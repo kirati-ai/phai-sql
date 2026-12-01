@@ -7,7 +7,8 @@ of bamboo - its joints across it - with a leaf growing from the top. phai-sql is
 cylinder itself; Phai Database Studio puts it, white, on a green tile with a small table beside it
 (the studio where tables are designed), which is also the program's icon.
 
-Run: python docs/brand/make_logos.py   (needs Pillow; writes into docs/brand and phai-dbstudio)
+Run: python docs/brand/make_logos.py   (needs Pillow; writes into docs/brand and
+     Phai Database Studio's repository beside this one, ../phai-database-studio)
 """
 import math
 import os
@@ -263,6 +264,6 @@ if __name__ == "__main__":
     for n, im in zip(sizes, images):
         if n in (16, 24, 32, 48):
             im.save(os.path.join(brand, f"phai-dbstudio-icon-{n}.png"))
-    ico = os.path.join(ROOT, "phai-dbstudio", "phai-dbstudio.ico")
+    ico = os.path.join(os.path.dirname(ROOT), "phai-database-studio", "phai-dbstudio.ico")
     write_ico(ico, images)
     print("written")
