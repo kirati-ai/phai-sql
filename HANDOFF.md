@@ -5050,4 +5050,5 @@ takes all four (parse.y's `cmd ::= with insert / update / delete`).
 Tests: tests/with_dml.rs (8 tests, Pair against SQLite: INSERT / REPLACE / RECURSIVE / nested
 WITH, UPDATE ... FROM, DELETE, RETURNING, upsert, WITHOUT ROWID, triggers and a cascade that
 must read the tables, views, the refusals, the same statement again and with a parameter); the
-whole suite (59 test binaries, all pass). sqllogictest NOT run (the parser and exec changed: run it when the owner says).
+whole suite (59 test binaries, all pass). sqllogictest at the owner's word afterwards: 622 of 622 files clean, 0 statements and 0 queries
+wrong (210,786 statements, 5,729,093 queries, 90.8 s).
