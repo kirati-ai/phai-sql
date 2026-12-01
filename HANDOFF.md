@@ -4823,3 +4823,60 @@ reproduced.
 Tests: tests/review_4a.rs, review_4a_datetime.rs (about 6,000 date queries compared), review_4b.rs,
 review_4c.rs, review_4c_window.rs (192 RANGE frame queries), review_4d.rs, review_4d_fk.rs,
 review_4d_guard.rs, all Pair against SQLite with integrity checks; the whole suite on HEAD.
+
+## 2026-12-01, afternoon: benchmarks on equal terms, and where the write memory went
+
+The owner asked for every database measured on the same terms, then why phai-sql takes three
+times SQLite's memory when writing.
+
+### Equal terms (5632068, logs in docs/bench-logs/2026-12-01/)
+
+- SQLite's page cache set to phai-sql's 8,000 KiB in bench_db and bench_write (its default is
+  2,000 KiB; the earlier "0.6x on the index range" was the cache, not the code: equal, it is 1.0x).
+- docs/bench-mysql/run.sh: MySQL gets a fresh data folder every run (it reused one before), no
+  binary log, and its buffer pool from MYSQL_POOL (8M as ours, or 128M, its default).
+- The Linux VM: vm_bench_eq.sh runs a MariaDB instance of its own (`--no-defaults`, a fresh data
+  folder each round), the VM's own MariaDB untouched.
+- InnoDB at an 8 MB pool falls apart (MariaDB: DELETE half 140 s against 0.8 s at 128 MB), so
+  facts.md gives both and says to quote the 128 MB column. Against MariaDB at 128 MB PhaiSQL Server
+  loses the insert in one transaction (1.55x slower) and reading every row (1.7x); against MySQL 8.0
+  it ties reading every row. facts.md has every number with its spread.
+
+### Where the memory went (36b91b5, then this change)
+
+bench_write got `--temp-mb` and a counting global allocator (the Rust heap's peak per phase).
+At 1, 3 and 10 million rows alike: insert 16.3 MB of heap (the cache's 8 MB and the dirty pages'
+8 MB, kept apart; SQLite counts dirty pages inside its cache), UPDATE / DELETE 38 MB. temp_memory
+was not it (8 MB or 64 MB: the same peak and time; the leaf-by-leaf UPDATE / DELETE batches its
+index changes in 1.5 MB instead). The fixed ~22 MB came from each spill and commit:
+`spill_to_file` read every original page into a Vec (up to 8 MB), `journal::write_part` then
+copied them all into one buffer (another 8 MB) before writing, and the run buffer (up to 4 MB).
+
+### The change
+
+- journal.rs: `write`, `Writer::create`, `Writer::append` take the page numbers and a closure
+  (`Original`) that reads a page's original straight into the journal's buffer; `write_part`
+  writes the buffer every 256 KB (CHUNK) and reuses it. The order is SQLite's as before: the
+  records with the header's magic and count still zero, flushed, then the header, flushed; a part
+  torn anywhere is not played back. The bytes on disk are the same.
+- pager.rs: `original` / `original_page` replaced by `original_page_into` (and `original_into`
+  with the reuse-the-cache decision made before the spill borrows its state); spill_to_file and
+  the commit in database.rs pass the page list and the closure.
+
+Measured (bench_write --only ours, the old and the new build alternating; logs
+write-journal-fix.txt, write-journal-fix-3m.txt): heap during UPDATE / DELETE 38.1 -> 24.9 MB,
+process peak 51-54 -> 36-40 MB at 10M rows and 48-49 -> 34-35 MB at 3M. Speed the same within
+the machine's swing (3M rows, 5 pairs: UPDATE best 3.61 -> 3.52 s, median 4.10 -> 4.11 s;
+DELETE best 1.78 -> 1.74 s, median 2.01 -> 1.94 s).
+
+### Not done yet
+
+- The cache and the dirty pages kept apart (16 MB where SQLite holds 8): counting dirty pages
+  inside the cache changes how often a spill comes, so it needs its own speed measurements.
+- The run buffer of the spill and the commit (4 MB) could be smaller; not measured.
+- The process holds 12-16 MB more than the heap (the program and what Windows' allocator keeps).
+- sqllogictest not run (the change is below the SQL layer; the owner says when).
+
+Tests: the journal / spill / crash / WAL / savepoint test files, then the whole suite (all pass);
+the 10-minute soak (SOAK OK: rollback 29,375 and WAL 8,446 phai-sql commits beside SQLite's
+writer, integrity_check ok on both).

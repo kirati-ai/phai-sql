@@ -27,11 +27,20 @@ fn checksum(init: u32, data: &[u8]) -> u32 {
     sum
 }
 
-/// Writes the journal: the database's size before the transaction and the original of each page
-/// about to change (only pages that existed before it). Flushed before returning. `journal` is
-/// empty (made with create_truncated).
-pub(crate) fn write<B: AsRef<[u8]>>(journal: &dyn Storage, page_size: usize, orig_pages: u32, originals: &[(u32, B)]) -> Result<()> {
-    write_part(journal, 0, new_init(), page_size, orig_pages, originals)
+/// How many bytes of a part go to the disk at a time: each page's original is read straight into
+/// this buffer and the buffer written once it is this full, so a part of thousands of pages never
+/// sits in memory whole (2026-12-01: holding the originals and the part whole took up to 16 MB
+/// during a big UPDATE's spills).
+const CHUNK: usize = 256 * 1024;
+
+/// Fills `buf` (a page long) with page `n` as the database file holds it before the transaction.
+pub(crate) type Original<'a> = dyn FnMut(u32, &mut [u8]) -> Result<()> + 'a;
+
+/// Writes the journal: the database's size before the transaction and the original of each of
+/// `pages` (only pages that existed before it), each read by `original`. Flushed before returning.
+/// `journal` is empty (made with create_truncated).
+pub(crate) fn write(journal: &dyn Storage, page_size: usize, orig_pages: u32, pages: &[u32], original: &mut Original) -> Result<()> {
+    write_part(journal, 0, new_init(), page_size, orig_pages, pages, original)
 }
 
 /// A journal's checksum start value, new for each journal.
@@ -46,24 +55,34 @@ fn new_init() -> u32 {
 /// are flushed. A part cut off before that ends the playback there, so a record torn by a power
 /// cut is never played back over a page the database still holds intact; and a part's header is
 /// never written again once pages it guards may be in the database.
-fn write_part<B: AsRef<[u8]>>(journal: &dyn Storage, at: u64, init: u32, page_size: usize, orig_pages: u32, originals: &[(u32, B)]) -> Result<()> {
-    let mut out = vec![0u8; SECTOR];
+fn write_part(journal: &dyn Storage, at: u64, init: u32, page_size: usize, orig_pages: u32, pages: &[u32], original: &mut Original) -> Result<()> {
+    let mut out = Vec::with_capacity(SECTOR + CHUNK + page_size + 8);
+    out.resize(SECTOR, 0);
     out[12..16].copy_from_slice(&init.to_be_bytes());
     out[16..20].copy_from_slice(&orig_pages.to_be_bytes());
     out[20..24].copy_from_slice(&(SECTOR as u32).to_be_bytes());
     out[24..28].copy_from_slice(&(page_size as u32).to_be_bytes());
-    out.reserve(originals.len() * (page_size + 8));
-    for (n, data) in originals {
-        let b = data.as_ref();
+    let mut pos = at;
+    for &n in pages {
         out.extend_from_slice(&n.to_be_bytes());
-        out.extend_from_slice(b);
-        out.extend_from_slice(&checksum(init, b).to_be_bytes());
+        let s = out.len();
+        out.resize(s + page_size, 0);
+        original(n, &mut out[s..])?;
+        let sum = checksum(init, &out[s..]);
+        out.extend_from_slice(&sum.to_be_bytes());
+        if out.len() >= CHUNK {
+            journal.write_at(pos, &out)?;
+            pos += out.len() as u64;
+            out.clear();
+        }
     }
-    journal.write_at(at, &out)?;
+    if !out.is_empty() {
+        journal.write_at(pos, &out)?;
+    }
     journal.sync()?;
     let mut head = [0u8; 12];
     head[..8].copy_from_slice(&MAGIC);
-    head[8..].copy_from_slice(&(originals.len() as u32).to_be_bytes());
+    head[8..].copy_from_slice(&(pages.len() as u32).to_be_bytes());
     journal.write_at(at, &head)?;
     journal.sync()?;
     Ok(())
@@ -88,12 +107,12 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    /// Starts the journal at `file` (made empty) with these originals, flushed.
-    pub(crate) fn create<B: AsRef<[u8]>>(file: crate::storage::FileStorage, page_size: usize, orig_pages: u32, originals: &[(u32, B)]) -> Result<Writer> {
+    /// Starts the journal at `file` (made empty) with the originals of `pages`, flushed.
+    pub(crate) fn create(file: crate::storage::FileStorage, page_size: usize, orig_pages: u32, pages: &[u32], original: &mut Original) -> Result<Writer> {
         let init = new_init();
-        write_part(&file, 0, init, page_size, orig_pages, originals)?;
-        let mut w = Writer { file, page_size, orig_pages, init, end: SECTOR as u64, at: std::collections::HashMap::with_capacity(originals.len()) };
-        for (n, _) in originals {
+        write_part(&file, 0, init, page_size, orig_pages, pages, original)?;
+        let mut w = Writer { file, page_size, orig_pages, init, end: SECTOR as u64, at: std::collections::HashMap::with_capacity(pages.len()) };
+        for n in pages {
             w.at.insert(*n, w.end + 4);
             w.end += page_size as u64 + 8;
         }
@@ -106,15 +125,15 @@ impl Writer {
 
     /// Adds originals of pages not journaled yet: a new part at the next sector boundary,
     /// flushed.
-    pub(crate) fn append<B: AsRef<[u8]>>(&mut self, originals: &[(u32, B)]) -> Result<()> {
-        let originals: Vec<&(u32, B)> = originals.iter().filter(|(n, _)| !self.at.contains_key(n)).collect();
-        if originals.is_empty() {
+    pub(crate) fn append(&mut self, pages: &[u32], original: &mut Original) -> Result<()> {
+        let pages: Vec<u32> = pages.iter().copied().filter(|n| !self.at.contains_key(n)).collect();
+        if pages.is_empty() {
             return Ok(());
         }
         let part = self.end.div_ceil(SECTOR as u64) * SECTOR as u64;
-        write_part(&self.file, part, self.init, self.page_size, self.orig_pages, &originals.iter().map(|(n, d)| (*n, d.as_ref())).collect::<Vec<_>>())?;
+        write_part(&self.file, part, self.init, self.page_size, self.orig_pages, &pages, original)?;
         self.end = part + SECTOR as u64;
-        for (n, _) in &originals {
+        for n in &pages {
             self.at.insert(*n, self.end + 4);
             self.end += self.page_size as u64 + 8;
         }

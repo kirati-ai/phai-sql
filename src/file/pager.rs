@@ -746,22 +746,25 @@ impl Pager {
         !self.dirty.borrow().is_empty() || self.spill.borrow().spilled
     }
 
-    /// Page `n` as the file holds it, before this transaction (only for a page no spill wrote).
-    pub(crate) fn original(&self, n: u32) -> Result<Vec<u8>> {
-        let mut buf = vec![0u8; self.page_size];
-        self.storage.read_at(u64::from(n - 1) * self.page_size as u64, &mut buf)?;
-        Ok(buf)
+    /// Page `n` as the file holds it before this transaction (only for a page no spill wrote),
+    /// into `buf` (a page long), for the journal: the clean page in `cache` when the file is
+    /// unencrypted and unspilled, else read; nothing allocated.
+    pub(crate) fn original_page_into(&self, n: u32, buf: &mut [u8]) -> Result<()> {
+        let reuse_cache = self.codec.is_none() && !self.spill.borrow().spilled && !self.is_wal();
+        self.original_into(n, buf, reuse_cache)
     }
 
-    /// `original(n)` as shared bytes, reusing the clean pre-transaction page in `cache` without
-    /// disk reads or allocations when the file is unencrypted and unspilled.
-    pub(crate) fn original_page(&self, n: u32) -> Result<Rc<[u8]>> {
-        if self.codec.is_none() && !self.spill.borrow().spilled && !self.is_wal() {
+    /// Page `n` as the file holds it into `buf`: from the cache when `reuse_cache` says the
+    /// cached page is still the file's (unencrypted, nothing spilled, not WAL), else read.
+    fn original_into(&self, n: u32, buf: &mut [u8], reuse_cache: bool) -> Result<()> {
+        if reuse_cache {
             if let Some(p) = self.cache.borrow().get(n) {
-                return Ok(p.clone());
+                buf.copy_from_slice(&p);
+                return Ok(());
             }
         }
-        Ok(Rc::from(self.original(n)?))
+        self.storage.read_at(u64::from(n - 1) * self.page_size as u64, buf)?;
+        Ok(())
     }
 
     /// The transaction's spill state is over: no journal, no sub-journal, nothing spilled.
@@ -1037,25 +1040,14 @@ impl Pager {
         let orig = self.orig_count.get();
         let mut s = self.spill.borrow_mut();
         let reuse_cache = !s.spilled && self.codec.is_none() && !self.is_wal();
-        let mut originals: Vec<(u32, Rc<[u8]>)> = Vec::new();
-        for (n, _) in pages {
-            if *n <= orig && !s.journal.as_ref().is_some_and(|j| j.has(*n)) {
-                let orig_rc = if reuse_cache {
-                    match self.cache.borrow().get(*n) {
-                        Some(p) => p.clone(),
-                        None => Rc::from(self.original(*n)?),
-                    }
-                } else {
-                    Rc::from(self.original(*n)?)
-                };
-                originals.push((*n, orig_rc));
-            }
-        }
+        let need: Vec<u32> = pages.iter().map(|(n, _)| *n).filter(|&n| n <= orig && !s.journal.as_ref().is_some_and(|j| j.has(n))).collect();
+        // Each original read straight into the journal's buffer, a chunk at a time.
+        let mut original = |n: u32, buf: &mut [u8]| self.original_into(n, buf, reuse_cache);
         match s.journal.as_mut() {
-            Some(j) => j.append(&originals)?,
+            Some(j) => j.append(&need, &mut original)?,
             None => {
                 let f = crate::storage::FileStorage::create_truncated(path)?;
-                s.journal = Some(crate::file::journal::Writer::create(f, ps, orig, &originals)?);
+                s.journal = Some(crate::file::journal::Writer::create(f, ps, orig, &need, &mut original)?);
             }
         }
         drop(s);

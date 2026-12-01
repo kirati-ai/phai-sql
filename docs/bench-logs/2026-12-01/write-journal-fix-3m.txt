@@ -1,0 +1,20 @@
+=== before run 1 13:10:10
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 33804 ms, update a tenth 3605 ms, delete a tenth 1782 ms, peak memory 49 MB
+=== after run 1 13:10:49
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 39111 ms, update a tenth 4497 ms, delete a tenth 2180 ms, peak memory 35 MB
+=== before run 2 13:11:35
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 40395 ms, update a tenth 4658 ms, delete a tenth 2405 ms, peak memory 48 MB
+=== after run 2 13:12:23
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 33987 ms, update a tenth 3515 ms, delete a tenth 1735 ms, peak memory 34 MB
+=== before run 3 13:13:02
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 35114 ms, update a tenth 3803 ms, delete a tenth 1804 ms, peak memory 48 MB
+=== after run 3 13:13:43
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 40892 ms, update a tenth 4388 ms, delete a tenth 1938 ms, peak memory 34 MB
+=== before run 4 13:14:31
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 39740 ms, update a tenth 4104 ms, delete a tenth 2362 ms, peak memory 49 MB
+=== after run 4 13:15:17
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 34599 ms, update a tenth 3853 ms, delete a tenth 3587 ms, peak memory 34 MB
+=== before run 5 13:15:59
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 35390 ms, update a tenth 4668 ms, delete a tenth 2011 ms, peak memory 49 MB
+=== after run 5 13:16:41
+3000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 40080 ms, update a tenth 4114 ms, delete a tenth 1840 ms, peak memory 35 MB

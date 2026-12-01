@@ -1894,18 +1894,18 @@ impl Database {
             // Pages a spill already journaled are in the journal (and the file holds them as
             // they will be): only the others' originals go in.
             let fresh = |n: u32| !spilled.as_ref().is_some_and(|j| j.has(n));
-            let mut originals = dirty.iter().filter(|(n, _)| *n <= orig && fresh(*n)).map(|(n, _)| Ok((*n, self.pager.original_page(*n)?))).collect::<Result<Vec<_>>>()?;
+            let mut need: Vec<u32> = dirty.iter().map(|(n, _)| *n).filter(|&n| n <= orig && fresh(n)).collect();
             // A file that shrinks (VACUUM): the pages cut off go into the journal too, or a power
             // cut after the cut couldn't put them back.
             let lock = crate::file::pager::lock_page(ps);
-            for n in (self.pager.page_count() + 1..=orig).filter(|&n| n != lock && fresh(n)) {
-                originals.push((n, self.pager.original_page(n)?));
-            }
+            need.extend((self.pager.page_count() + 1..=orig).filter(|&n| n != lock && fresh(n)));
+            // Each original read straight into the journal's buffer, a chunk at a time.
+            let mut original = |n: u32, buf: &mut [u8]| self.pager.original_page_into(n, buf);
             match spilled {
-                Some(mut j) => j.append(&originals)?,
+                Some(mut j) => j.append(&need, &mut original)?,
                 None => {
                     let jf = retry_io(|| crate::storage::FileStorage::create_truncated(jpath))?;
-                    journal::write(&jf, ps, orig, &originals)?;
+                    journal::write(&jf, ps, orig, &need, &mut original)?;
                     drop(jf);
                 }
             }
