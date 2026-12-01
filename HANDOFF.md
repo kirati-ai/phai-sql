@@ -4880,3 +4880,48 @@ DELETE best 1.78 -> 1.74 s, median 2.01 -> 1.94 s).
 Tests: the journal / spill / crash / WAL / savepoint test files, then the whole suite (all pass);
 the 10-minute soak (SOAK OK: rollback 29,375 and WAL 8,446 phai-sql commits beside SQLite's
 writer, integrity_check ok on both).
+
+## 2026-12-01, evening: dirty pages counted inside the cache
+
+The owner said to go on with the next memory point: phai-sql kept its page cache (8 MB) and the
+write transaction's changed pages (up to 8 MB more) apart, where SQLite counts its dirty pages
+inside the one cache_size.
+
+### As SQLite does it
+
+SQLite's pcache holds cache_size pages in all, clean and dirty. When it needs a page and every
+page it could let go is dirty, it spills (pagerStress), one page at a time. phai-sql still spills
+all its changed pages at once when there are more than the cache holds (the same moment as
+before); what changed is that the clean pages make way for them.
+
+### The change (pager.rs)
+
+- `Cache::room(held)`: the clean pages the cache keeps while `held` changed pages are in memory,
+  `capacity - held`, but never fewer than an eighth of the cache (and 32), so a read still has
+  room until the spill. `insert` and `make_room` take that room; `clean_page` passes
+  `room(dirty.len())`, and reads ahead at most half of it.
+- `store_rc`: a page newly changed evicts clean pages (Clock) down to the room, their buffers
+  recycled for the next change.
+- After a spill or a commit the pages go into the cache with the whole capacity, as before.
+
+Measured (bench_write --only ours, 9b863f1 and the new build alternating; logs
+write-cache-fix*.txt): heap during insert 16.3 -> 13.2 MB, during UPDATE / DELETE 24.9 / 23.6 ->
+18.1 / 16.8 MB; process peak at 10M rows 37 -> 26 MB, at 3M 34-38 -> 24-29 MB, WAL 3M 51-53 ->
+43-44 MB, WAL 1M 40-41 -> 32 MB. Speed the same in rollback mode (3M, 5 pairs; 10M, 2 pairs). WAL
+at 3M swings 2-3x within a set (8 pairs: the new build's median 13-18% slower, its best faster),
+so it was measured again at 1M, 10 pairs with the order alternating: UPDATE best / median 0.668 /
+0.715 -> 0.682 / 0.743 s, DELETE 0.407 / 0.459 -> 0.369 / 0.446 s. SQLite in the same round: 16 MB
+at 3M and 10M; phai-sql now takes 1.6x its memory at 10M rows (it was 3.2x this morning).
+
+### Not done yet
+
+- The spill's run buffer (up to 4 MB) is what the insert's heap still holds above 8 + 1 MB.
+- WAL mode takes more than rollback mode (3M rows: 43 MB against 25; heap during the insert
+  41.7 MB). Not looked into yet: write_frames builds every frame of a spill in one buffer (up to
+  ~8 MB, kept between calls), and the transaction's frame list and map grow with its frames.
+  SQLite in WAL mode not measured alongside.
+- sqllogictest not run (the change is below the SQL layer; the owner says when).
+
+Tests: spill, journal_modes, journal_sqlite, savepoint, wal, crash_encrypted, then the whole suite
+(all pass); the 10-minute soak (rollback 29,201 and WAL 8,169 phai-sql commits beside SQLite;
+integrity_check ok in both).

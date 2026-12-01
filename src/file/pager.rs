@@ -9,7 +9,9 @@
 //!
 //! **A write transaction's pages stay in memory until there are more of them than the cache
 //! holds** (`PRAGMA cache_size`). Then they are all written out before the commit, as SQLite's
-//! pager "spills" them, so a transaction of any size needs no more memory than that:
+//! pager "spills" them, so a transaction of any size needs no more memory than that. The changed
+//! pages count inside the cache, as SQLite's do: each one in memory leaves a clean page less room,
+//! down to an eighth of the cache kept for reading, so the two together stay near `cache_size`:
 //! - **Rollback journal:** the originals of the pages that existed before the transaction go into
 //!   the journal and are flushed, then the pages are written into the database file (not
 //!   flushed). The connection holds EXCLUSIVE from then on, as SQLite does. A power cut leaves
@@ -292,10 +294,18 @@ impl Cache {
         None
     }
 
-    /// A buffer for a new page: an evicted unreferenced page's buffer, if the cache is full and
-    /// nobody else holds it.
-    fn make_room(&mut self, page_size: usize) -> Option<Rc<[u8]>> {
-        while self.map.len() >= self.capacity {
+    /// How many clean pages the cache keeps while `held` changed pages are in memory beside it:
+    /// together no more than `capacity`, as SQLite counts its dirty pages inside its cache, but
+    /// never fewer than an eighth of it (and 32), so reading still has room until the spill.
+    #[inline]
+    fn room(&self, held: usize) -> usize {
+        self.capacity.saturating_sub(held).max((self.capacity / 8).max(32))
+    }
+
+    /// A buffer for a new page: an evicted unreferenced page's buffer, if the cache is full (it
+    /// holds `room` pages) and nobody else holds it.
+    fn make_room(&mut self, page_size: usize, room: usize) -> Option<Rc<[u8]>> {
+        while self.map.len() >= room {
             let mut b = self.evict_one()?;
             if Rc::get_mut(&mut b).is_some() && b.len() == page_size {
                 return Some(b);
@@ -304,14 +314,14 @@ impl Cache {
         None
     }
 
-    /// Keeps a page, evicting via Clock if the cache is full.
-    fn insert(&mut self, n: u32, p: Rc<[u8]>) {
+    /// Keeps a page, evicting via Clock if the cache is full (it holds `room` pages).
+    fn insert(&mut self, n: u32, p: Rc<[u8]>, room: usize) {
         if let Some(&idx) = self.map.get(&n) {
             self.slots[idx].1 = Some(p);
             self.slots[idx].2.set(true);
             return;
         }
-        while self.map.len() >= self.capacity {
+        while self.map.len() >= room {
             if self.evict_one().is_none() {
                 break;
             }
@@ -535,7 +545,21 @@ impl Pager {
                 }
             }
         }
-        let before = self.dirty.borrow_mut().insert(n, data);
+        let (before, held) = {
+            let mut dirty = self.dirty.borrow_mut();
+            (dirty.insert(n, data), dirty.len())
+        };
+        if before.is_none() {
+            // One more changed page in memory: one clean page fewer (see `Cache::room`).
+            let mut c = self.cache.borrow_mut();
+            let room = c.room(held);
+            while c.len() > room {
+                match c.evict_one() {
+                    Some(old) => self.recycle_buf(old),
+                    None => break,
+                }
+            }
+        }
         let mut recycle = None;
         if let Some((pages, _)) = self.undo.borrow_mut().as_mut() {
             if pages.contains_key(&n) {
@@ -786,7 +810,8 @@ impl Pager {
         let mut c = self.cache.borrow_mut();
         for (n, p) in dirty {
             if c.contains_key(&n) || c.len() < c.capacity {
-                c.insert(n, p);
+                let room = c.capacity;
+                c.insert(n, p, room);
             }
         }
         drop(c);
@@ -1026,8 +1051,9 @@ impl Pager {
         // The pages are where readers find them now: from memory into the cache.
         self.dirty.borrow_mut().clear();
         let mut c = self.cache.borrow_mut();
+        let room = c.capacity;
         for (n, p) in pages {
-            c.insert(n, p);
+            c.insert(n, p, room);
         }
         c.next_in_order = 0;
         Ok(())
@@ -1129,10 +1155,11 @@ impl Pager {
         if let Some(p) = c.get(n) {
             return Ok(p.clone());
         }
+        let room = c.room(self.dirty.borrow().len());
         let wal = self.wal.borrow();
         if let Some(w) = wal.as_ref() {
             if let Some(at) = w.frame_of(n) {
-                let mut buf = match c.make_room(self.page_size) {
+                let mut buf = match c.make_room(self.page_size, room) {
                     Some(b) => b,
                     None => Rc::from(vec![0u8; self.page_size]),
                 };
@@ -1144,7 +1171,7 @@ impl Pager {
                     }
                     None => w.read_page(at, Rc::get_mut(&mut buf).expect("unique"))?,
                 }
-                c.insert(n, buf.clone());
+                c.insert(n, buf.clone(), room);
                 c.next_in_order = 0;
                 return Ok(buf);
             }
@@ -1153,7 +1180,7 @@ impl Pager {
         // How many pages to read: more when reading goes forward in order, up to a page that is
         // already here.
         let mut count = 1;
-        let max_ahead = READ_AHEAD.min((c.capacity / 2).max(1) as u32);
+        let max_ahead = READ_AHEAD.min((room / 2).max(1) as u32);
         if n == c.next_in_order {
             let dirty = self.dirty.borrow();
             while count < max_ahead && n + count <= self.orig_count.get() && !c.contains_key(&(n + count)) && !dirty.contains_key(&(n + count)) && !in_wal(n + count) {
@@ -1182,7 +1209,7 @@ impl Pager {
         let mut first = None;
         for k in 0..count {
             let bytes = &scratch[k as usize * ps..(k as usize + 1) * ps];
-            let mut page: Rc<[u8]> = match c.make_room(ps) {
+            let mut page: Rc<[u8]> = match c.make_room(ps, room) {
                 Some(b) => b,
                 None => Rc::from(vec![0u8; ps]),
             };
@@ -1196,7 +1223,7 @@ impl Pager {
                 }
                 None => buf.copy_from_slice(bytes),
             }
-            c.insert(n + k, page.clone());
+            c.insert(n + k, page.clone(), room);
             if k == 0 {
                 first = Some(page);
             }

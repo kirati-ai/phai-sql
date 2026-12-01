@@ -1,0 +1,52 @@
+Tue Dec  1 16:38:10 SEAST 2026
+=== after 3M WAL run 4 16:38:10
+peak memory after the insert: 43 MB (Rust heap at most 41.7 MB during it)
+peak memory after the update: 43 MB (Rust heap at most 25.7 MB during it)
+peak memory after the delete: 43 MB (Rust heap at most 23.4 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 60436 ms, update a tenth 4565 ms, delete a tenth 5083 ms, peak memory 43 MB
+=== before 3M WAL run 4 16:39:23
+peak memory after the insert: 53 MB (Rust heap at most 48.4 MB during it)
+peak memory after the update: 53 MB (Rust heap at most 32.3 MB during it)
+peak memory after the delete: 53 MB (Rust heap at most 30.1 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 49554 ms, update a tenth 4714 ms, delete a tenth 2556 ms, peak memory 53 MB
+=== after 3M WAL run 5 16:40:22
+peak memory after the insert: 44 MB (Rust heap at most 41.7 MB during it)
+peak memory after the update: 44 MB (Rust heap at most 25.7 MB during it)
+peak memory after the delete: 44 MB (Rust heap at most 23.4 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 48863 ms, update a tenth 5766 ms, delete a tenth 4943 ms, peak memory 44 MB
+=== before 3M WAL run 5 16:41:23
+peak memory after the insert: 52 MB (Rust heap at most 48.4 MB during it)
+peak memory after the update: 52 MB (Rust heap at most 32.3 MB during it)
+peak memory after the delete: 52 MB (Rust heap at most 30.1 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 45291 ms, update a tenth 4833 ms, delete a tenth 4085 ms, peak memory 52 MB
+=== after 3M WAL run 6 16:42:20
+peak memory after the insert: 43 MB (Rust heap at most 41.7 MB during it)
+peak memory after the update: 43 MB (Rust heap at most 25.7 MB during it)
+peak memory after the delete: 43 MB (Rust heap at most 23.4 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 52822 ms, update a tenth 8291 ms, delete a tenth 1574 ms, peak memory 43 MB
+=== before 3M WAL run 6 16:43:24
+peak memory after the insert: 52 MB (Rust heap at most 48.4 MB during it)
+peak memory after the update: 52 MB (Rust heap at most 32.3 MB during it)
+peak memory after the delete: 52 MB (Rust heap at most 30.1 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 46687 ms, update a tenth 6913 ms, delete a tenth 3284 ms, peak memory 52 MB
+=== after 3M WAL run 7 16:44:23
+peak memory after the insert: 44 MB (Rust heap at most 41.7 MB during it)
+peak memory after the update: 44 MB (Rust heap at most 25.7 MB during it)
+peak memory after the delete: 44 MB (Rust heap at most 23.4 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 48026 ms, update a tenth 6945 ms, delete a tenth 3101 ms, peak memory 44 MB
+=== before 3M WAL run 7 16:45:23
+peak memory after the insert: 51 MB (Rust heap at most 48.4 MB during it)
+peak memory after the update: 51 MB (Rust heap at most 32.3 MB during it)
+peak memory after the delete: 51 MB (Rust heap at most 30.1 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 50414 ms, update a tenth 4007 ms, delete a tenth 4501 ms, peak memory 51 MB
+=== after 3M WAL run 8 16:46:23
+peak memory after the insert: 43 MB (Rust heap at most 41.7 MB during it)
+peak memory after the update: 43 MB (Rust heap at most 25.7 MB during it)
+peak memory after the delete: 43 MB (Rust heap at most 23.4 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 47149 ms, update a tenth 5303 ms, delete a tenth 3000 ms, peak memory 43 MB
+=== before 3M WAL run 8 16:47:21
+peak memory after the insert: 51 MB (Rust heap at most 48.4 MB during it)
+peak memory after the update: 51 MB (Rust heap at most 32.3 MB during it)
+peak memory after the delete: 51 MB (Rust heap at most 30.1 MB during it)
+3000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 52053 ms, update a tenth 3544 ms, delete a tenth 5313 ms, peak memory 51 MB
+Tue Dec  1 16:48:23 SEAST 2026

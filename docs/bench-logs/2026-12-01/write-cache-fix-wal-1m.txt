@@ -1,0 +1,42 @@
+Tue Dec  1 16:48:44 SEAST 2026
+=== before 1M WAL run 1 16:48:44
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 14171 ms, update a tenth 711 ms, delete a tenth 430 ms, peak memory 40 MB
+=== after 1M WAL run 1 16:49:00
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8288 ms, update a tenth 875 ms, delete a tenth 432 ms, peak memory 32 MB
+=== after 1M WAL run 2 16:49:10
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8172 ms, update a tenth 735 ms, delete a tenth 404 ms, peak memory 32 MB
+=== before 1M WAL run 2 16:49:20
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 13284 ms, update a tenth 719 ms, delete a tenth 487 ms, peak memory 41 MB
+=== before 1M WAL run 3 16:49:35
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8380 ms, update a tenth 706 ms, delete a tenth 454 ms, peak memory 41 MB
+=== after 1M WAL run 3 16:49:45
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 14043 ms, update a tenth 682 ms, delete a tenth 369 ms, peak memory 32 MB
+=== after 1M WAL run 4 16:50:01
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8423 ms, update a tenth 819 ms, delete a tenth 524 ms, peak memory 32 MB
+=== before 1M WAL run 4 16:50:11
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 7804 ms, update a tenth 687 ms, delete a tenth 463 ms, peak memory 41 MB
+=== before 1M WAL run 5 16:50:21
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 11987 ms, update a tenth 668 ms, delete a tenth 407 ms, peak memory 41 MB
+=== after 1M WAL run 5 16:50:34
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8215 ms, update a tenth 687 ms, delete a tenth 539 ms, peak memory 32 MB
+=== after 1M WAL run 6 16:50:44
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 11762 ms, update a tenth 740 ms, delete a tenth 397 ms, peak memory 32 MB
+=== before 1M WAL run 6 16:50:58
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8328 ms, update a tenth 696 ms, delete a tenth 488 ms, peak memory 41 MB
+=== before 1M WAL run 7 16:51:08
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8329 ms, update a tenth 849 ms, delete a tenth 501 ms, peak memory 40 MB
+=== after 1M WAL run 7 16:51:18
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 12379 ms, update a tenth 759 ms, delete a tenth 451 ms, peak memory 32 MB
+=== after 1M WAL run 8 16:51:32
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8602 ms, update a tenth 687 ms, delete a tenth 441 ms, peak memory 32 MB
+=== before 1M WAL run 8 16:51:42
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8662 ms, update a tenth 720 ms, delete a tenth 440 ms, peak memory 40 MB
+=== before 1M WAL run 9 16:51:53
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 13336 ms, update a tenth 740 ms, delete a tenth 438 ms, peak memory 40 MB
+=== after 1M WAL run 9 16:52:08
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 8849 ms, update a tenth 976 ms, delete a tenth 480 ms, peak memory 32 MB
+=== after 1M WAL run 10 16:52:19
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 9127 ms, update a tenth 746 ms, delete a tenth 486 ms, peak memory 32 MB
+=== before 1M WAL run 10 16:52:30
+1000000 rows, WAL mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 12176 ms, update a tenth 906 ms, delete a tenth 475 ms, peak memory 40 MB
+Tue Dec  1 16:52:44 SEAST 2026

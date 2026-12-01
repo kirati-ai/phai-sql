@@ -12,6 +12,8 @@ buffer pool from MYSQL_POOL, binary log off, a fresh data folder each run).
 | write-temp.txt | ours alone at temp_memory 64 MB and 8 MB, 3 pairs (no difference) |
 | write-heap.txt | ours alone with the Rust heap counter, at 10, 1 and 3 million rows |
 | write-journal-fix.txt, write-journal-fix-3m.txt | ours before (36b91b5) and after the chunked journal, alternating: 3 runs at 10M rows, 5 pairs at 3M |
+| write-cache-fix.txt (run-cache-fix.sh) | ours before (9b863f1) and after counting dirty pages inside the cache, alternating: 5 pairs at 3M rollback, 3 pairs at 3M WAL, 2 pairs at 10M, and SQLite alone at 3M and 10M |
+| write-cache-fix-wal-3m.txt, write-cache-fix-wal-1m.txt | the same two builds in WAL mode: 5 more pairs at 3M (the new one first), 10 pairs at 1M (the order alternating) |
 | write-10m.txt | `bench_write 10000000 --only sqlite` / `--only ours`, 3 pairs |
 | server-mysql-fresh.txt | PhaiSQL Server against MySQL 8.0.27, a fresh data folder each run, pool 8M ×3 then 128M ×3 (server2-start/end.txt, mysqld.log of the last run) |
 | server-mysql-reused-data.txt | the first server run, MySQL's data folder reused across runs: not used |
