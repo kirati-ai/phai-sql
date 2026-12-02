@@ -315,6 +315,8 @@ struct SrcInfo {
     /// (or FULL): a USING column named alone is the right table's after a RIGHT JOIN and
     /// coalesce() of both after a FULL JOIN (SQLite's lookupName).
     using: Vec<String>,
+    /// INDEXED BY (Some(name)) or NOT INDEXED (Some("")): the indexes the planner may use.
+    hint: Option<String>,
     jright: bool,
     jleft: bool,
 }
@@ -750,7 +752,7 @@ impl<'d> Compiler<'d> {
             };
             let Core::Select { cols, .. } = &sel.first else { return Err(sql_err("a generated column's expression")) };
             let Some(ResultCol::Expr(e, ..)) = cols.first() else { return Err(sql_err("a generated column's expression")) };
-            let own = Scope { srcs: vec![SrcInfo { name: info.name.clone(), cols: info.cols.clone(), offset: info.offset, rowid: info.rowid, alias: info.alias, using: Vec::new(), jright: false, jleft: false }], parent: None, outer_used: Cell::new(false) };
+            let own = Scope { srcs: vec![SrcInfo { name: info.name.clone(), cols: info.cols.clone(), offset: info.offset, rowid: info.rowid, alias: info.alias, using: Vec::new(), jright: false, jleft: false, hint: None }], parent: None, outer_used: Cell::new(false) };
             let no_aliases: Vec<(String, Expr)> = Vec::new();
             let expanding = RefCell::new(Vec::new());
             let cx = Cx { scope: &own, aggs: None, aliases: &no_aliases, expanding: &expanding };
@@ -928,7 +930,7 @@ impl<'d> Compiler<'d> {
                     Source::Table { name, alias, indexed } => {
                         let (s, cols, rowid) = self.named_source(name, parent)?;
                         // INDEXED BY must name one of the table's indexes (sqlite3IndexedByLookup).
-                        if let Some(ix) = indexed {
+                        if let Some(ix) = indexed.as_ref().filter(|x| !x.is_empty()) {
                             let known = matches!(&s, Src::Table(t) if self.db.schema_for(t.temp).indexes.iter().any(|i| i.name.eq_ignore_ascii_case(ix) && i.table.eq_ignore_ascii_case(&t.name)));
                             if !known {
                                 return Err(sql_err(if matches!(&s, Src::Table(_)) { format!("no such index: {ix}") } else { format!("no such index: \"{ix}\"") }));
@@ -1025,7 +1027,11 @@ impl<'d> Compiler<'d> {
                     }
                 }
                 let n = cols.len();
-                scope.srcs.push(SrcInfo { name: alias, cols, offset: width, rowid, alias: alias_col, using: using_names, jright: right, jleft: left });
+                let hint = match src {
+                    Source::Table { indexed, .. } => indexed.clone(),
+                    _ => None,
+                };
+                scope.srcs.push(SrcInfo { name: alias, cols, offset: width, rowid, alias: alias_col, using: using_names, jright: right, jleft: left, hint });
                 width += n + 1;
                 drafts.push((s, left, right, on));
             }
@@ -1336,14 +1342,17 @@ impl<'d> Compiler<'d> {
                 Expr::Col { name, .. } => is_rowid_name(name) || matches!(&levels[0].src, Src::Table(t) if t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(name))),
                 _ => false,
             });
-            for lv in levels.iter_mut().filter(|l| l.gen.is_empty()) {
+            for (k, lv) in levels.iter_mut().enumerate().filter(|(_, l)| l.gen.is_empty()) {
+                let hint = scope.srcs.get(k).and_then(|s| s.hint.clone());
                 if let Src::Table(t) = &lv.src {
                     // Stored order: t.storage maps each stored value to its column.
                     lv.wanted = Some(t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect());
                     // A covering index read whole instead of the table (whereLoopAddBtree's
                     // "full scan via index"), as SQLite chooses it for one table.
-                    if single && !by_rowid && matches!(lv.access, Access::Scan) && self.db.dml_pick.get() == 0 {
-                        if let Some(a) = self.cover_scan(t, lv.wanted.as_ref().expect("just set")) {
+                    // INDEXED BY with nothing to seek: that index read whole (isIndexedBy).
+                    let forced = hint.as_deref().is_some_and(|h| !h.is_empty());
+                    if (forced || single && !by_rowid && hint.is_none()) && matches!(lv.access, Access::Scan) && self.db.dml_pick.get() == 0 {
+                        if let Some(a) = self.cover_scan(t, lv.wanted.as_ref().expect("just set"), hint.as_deref()) {
                             lv.access = a;
                         }
                     }
@@ -1406,7 +1415,7 @@ impl<'d> Compiler<'d> {
     /// A covering index to read whole in place of the table: one holding every column the query
     /// reads, not partial, narrower than the table by SQLite's estimate (szIdxRow < szTabRow),
     /// the narrowest, the newest on a tie (the first in SQLite's list of the table's indexes).
-    fn cover_scan(&self, t: &Table, wanted: &[bool]) -> Option<Access> {
+    fn cover_scan(&self, t: &Table, wanted: &[bool], forced: Option<&str>) -> Option<Access> {
         if t.without_rowid || t.virtual_module.is_some() || t.root == 0 {
             return None;
         }
@@ -1416,7 +1425,14 @@ impl<'d> Compiler<'d> {
         for ix in schema.indexes.iter().rev().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = ix.columns.as_ref().or_else(|| t.autoindex(&ix.name).map(|a| &a.columns)) else { continue };
             let Some(cols) = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect::<Option<Vec<usize>>>() else { continue };
-            if !t.storage.iter().zip(wanted).all(|(&col, &want)| !want || cols.contains(&col) || t.rowid_alias == Some(col)) {
+            let covers = t.storage.iter().zip(wanted).all(|(&col, &want)| !want || cols.contains(&col) || t.rowid_alias == Some(col));
+            if let Some(f) = forced {
+                if f.eq_ignore_ascii_case(&ix.name) {
+                    return Some(Access::Index { root: ix.root, colls: Vec::new(), descs: Vec::new(), eq: Vec::new(), lo: None, hi: None, cols, covering: covers, like: false });
+                }
+                continue;
+            }
+            if !covers {
                 continue;
             }
             let w = super::dml::log_est(4 * (cols.iter().map(|&c| sz_est(&t.columns[c].decl_type)).sum::<u64>() + 1));
@@ -1535,7 +1551,9 @@ impl<'d> Compiler<'d> {
         // points for each `=` and one for a range.
         let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
         let schema = self.db.schema_for(t.temp);
-        for ix in schema.indexes.iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
+        // INDEXED BY: that index only; NOT INDEXED: none.
+        let allowed = |name: &str| info.hint.as_deref().is_none_or(|h| h.eq_ignore_ascii_case(name));
+        for ix in schema.indexes.iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0 && allowed(&x.name)) {
             // SQLite's own indexes (a PRIMARY KEY's that isn't the rowid, a UNIQUE's) have no
             // CREATE INDEX: their columns are the constraint's.
             let Some(icols) = ix.columns.as_ref().or_else(|| t.autoindex(&ix.name).map(|a| &a.columns)) else { continue };

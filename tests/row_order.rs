@@ -39,6 +39,20 @@ fn covering_index_scans() {
     for q in ["SELECT id, n FROM u", "SELECT name FROM u", "SELECT id FROM u", "SELECT n, id FROM u WHERE n > 2", "SELECT name, id FROM u"] {
         p.same(q);
     }
+    // NOT INDEXED: the table; INDEXED BY: that index, read whole when nothing seeks it.
+    p.run("CREATE TABLE t1(x INTEGER, y VARCHAR(8)); CREATE INDEX t1i1 ON t1(x); INSERT INTO t1 VALUES (1, 'true'), (0, 'false'), (NULL, 'NULL'), (2, 'a'), (2, 'b')");
+    for q in [
+        "SELECT group_concat(x) FROM t1 NOT INDEXED",
+        "SELECT group_concat(x) FROM t1",
+        "SELECT group_concat(DISTINCT x) FROM t1 NOT INDEXED",
+        "SELECT group_concat(x) FROM t1 INDEXED BY t1i1",
+        "SELECT y FROM t1 INDEXED BY t1i1",
+        "SELECT y FROM t1 NOT INDEXED WHERE x = 2",
+        "SELECT y FROM t1 INDEXED BY t1i1 WHERE x = 2",
+    ] {
+        p.same(q);
+    }
+    p.run("SELECT y FROM t1 INDEXED BY nope");
     // UPDATE and DELETE still go by the table.
     p.run("CREATE TABLE log(s); CREATE TRIGGER tl AFTER UPDATE ON u BEGIN INSERT INTO log VALUES (new.id); END");
     p.run("UPDATE u SET n = n + 1");

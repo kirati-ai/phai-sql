@@ -180,7 +180,7 @@ pub enum ResultCol {
 
 #[derive(Clone, Debug)]
 pub enum Source {
-    /// `indexed`: INDEXED BY this index.
+    /// `indexed`: INDEXED BY this index; an empty name for NOT INDEXED.
     Table { name: String, alias: Option<String>, indexed: Option<String> },
     Sub { sel: Box<Select>, alias: Option<String> },
     /// A table-valued function: json_each(...), json_tree(...).

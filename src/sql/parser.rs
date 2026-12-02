@@ -1177,7 +1177,9 @@ impl<'a> Parser<'a> {
             self.expect_kw("BY")?;
             indexed = Some(self.name()?);
         } else if self.is_kw("NOT") && self.is_kw_at(1, "INDEXED") {
+            // NOT INDEXED: kept as an empty name (no index at all).
             self.pos += 2;
+            indexed = Some(String::new());
         }
         Ok(Source::Table { name, alias, indexed })
     }

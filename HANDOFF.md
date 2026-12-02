@@ -5389,3 +5389,18 @@ spill.rs `sealed_runs_hold_no_plain_text_and_refuse_a_change`; tests/plan.rs and
 tests/encrypt.rs as above; the whole suite (62 test runs, all pass); the guide built again,
 every chapter agreeing with SQLite. sqllogictest not run (exec and window changed). No soak
 needed.
+
+## 2026-12-02: sqllogictest after the four batches; NOT INDEXED and INDEXED BY followed
+
+sqllogictest (the owner's word) after the silent differences, ANALYZE and the row order: 621 of
+622 files, 6 wrong results, all in evidence/slt_lang_aggfunc.test: `group_concat(x) FROM t1 NOT
+INDEXED` came back in the index's order. The parser dropped NOT INDEXED, and the new covering
+scan read the index. Now `Source::Table`'s `indexed` keeps NOT INDEXED (an empty name) and the
+planner follows both hints (`SrcInfo::hint`): NOT INDEXED uses no index (rowid lookups still),
+INDEXED BY x uses only x and, when nothing seeks it, reads x whole (covering or not, as SQLite's
+isIndexedBy does). tests/row_order.rs has them. sqllogictest again: 622 of 622 files, 210,786
+statements and 5,729,093 queries, 0 wrong, 96.9 s.
+
+tests/server_security.rs: the guest's endless query is stopped by its 5-second limit; twice,
+while the whole suite ran in parallel, the stop landed past 5.5 s and printed 6 s (alone it
+prints 5). The test now takes 5 or 6. The whole suite otherwise passes (62 test runs).
