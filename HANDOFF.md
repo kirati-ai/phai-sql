@@ -5441,3 +5441,59 @@ The owner's word ("ทำต่อ", then the plan for the night).
 Tests: tests/names_and_dates.rs, tests/json5.rs, tests/vector.rs, guide_found's new test, the
 unit test in vector.rs; the whole suite (65 test runs, all pass). sqllogictest not run (parser
 changed: run it when the owner says).
+
+## 2026-12-02, late night: the 1.0 stabilization run, a crash fuzzing found, the website
+
+**The stabilization run (1.0's first criterion), main at a431513:**
+- sqllogictest: 622 of 622 files, 210,786 statements and 5,729,093 queries, 0 wrong (113 s).
+- The 10-minute soak: OK (rollback journal 27,011 commits, WAL 12,012 commits and 49
+  checkpoints, SQLite writing beside it; integrity_check ok on both files).
+- cargo-fuzz, 15 minutes per target: `sql` 34,880 runs, `mysql` 190,739, `sidecar` 6,501,
+  nothing found. **`file` stopped after 4 minutes on a panic** (below); its crash input was not
+  saved (the panic aborted with STATUS_STACK_BUFFER_OVERRUN before libFuzzer wrote it), so the
+  case was rebuilt by hand.
+
+**The crash, fixed but not yet committed:** a table leaf cell whose payload spills to overflow
+pages but whose first overflow page number is 0 (a damaged file). `Tree::table_leaf_cell`
+returned `ovfl == 0`, which its callers read as "the payload is all on this page", so DELETE's
+scan (`dml.rs`, the `need_payload` path, taken when the table has an index) sliced past the
+page's end and panicked. Now `table_leaf_cell` refuses such a cell as damaged ("an overflow
+chain starts at page 0"). SQLite refuses the same statements as malformed, except a SELECT that
+needs only the row's header (`length(x)` of the blob), which SQLite answers; phai-sql refuses
+that one too, with the clear error, not a different answer. Test: tests/integrity.rs
+`a_spilled_row_whose_chain_starts_at_page_0` (fails with the panic without the fix, passes
+with it; the file has to be opened writable, which is how the fuzz target opens it).
+**Not committed:** the change is in `src/file/write.rs`, so the soak must pass first, and the
+machine was busy (below). Uncommitted in the tree: `src/file/write.rs`, `tests/integrity.rs`.
+
+**The website, phai-sql.monrak.net** (commits aa6a28f, 68e0913, 3cbc31c, 1bfc8c6): `site/`, made
+as phai-database-studio's site is (index.php in Thai and English, build.py, deploy.sh,
+nginx.conf.example, .htaccess for Apache). What it does, how correct it is (docs/facts.md's
+numbers), AI and RAG, the SQL guide at /learn/, installing the server, the Windows preview zip
+with its SHA-256, download and visitor counts. The owner asked for a clear red (the logo's)
+with plain greys, the family's own logos on the cards, and the Phai family apart from "More
+from Monrak Net", as phai-dbstudio's site has it. `python site/build.py --local` copies it to
+D:\DesktopServer\www\phai-sql (http://localhost/phai-sql/) for the owner to approve.
+- DNS: phai-sql.monrak.net points at the VPS (the owner added it). The site was added in
+  aaPanel (site 13, PHP 8.4) through aaPanel's own code (`panelSite.AddSite`, run with the
+  panel's python over SSH), so the panel lists it. **Still to do when the owner approves:** the
+  URL rewrite (nginx.conf.example into /www/server/panel/vhost/rewrite/phai-sql.monrak.net.conf),
+  Let's Encrypt, then `bash site/deploy.sh`. Nothing is uploaded yet.
+
+**Speed on the site:** the owner wants measured speed against SQLite and MySQL on the site, by
+name ("ไม่ต้องห่วงกฎเดิม"), saying where phai-sql is slower that it will be made better. A run
+started tonight was stopped: another session ran `cargo test --release` and a VM at the same
+time (count(*) took 1,615 ms against 66 ms on the idle machine of 2026-12-01). The owner: wait for
+tomorrow morning, when the machine is idle. Nothing from tonight's run is recorded.
+
+### Next, in this order (tomorrow morning, machine idle: check tasklist first)
+1. The soak, then `file` fuzzing for 15 minutes, then the whole suite, with the fix above;
+   commit the fix with its test.
+2. The benchmark (`bench_db 10000000`,
+   `bench_write 10000000 --only sqlite --sqlite-cache-mb 8` / `--only ours` in pairs,
+   `MYSQL_POOL=128M BENCH_DIR=<scratch> bash docs/bench-mysql/run.sh` three times), logs into
+   docs/bench-logs/2026-12-03/ with the machine's load; docs/facts.md; a speed section on the
+   site (both directions, with conditions, and "we'll make it better" where slower).
+3. Show the owner http://localhost/phai-sql/; on their word: rewrite, SSL, deploy, check with curl.
+4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+   DBeaver, the Windows service and the shell, release builds. Then stage 7.
