@@ -44,9 +44,10 @@ fn joins_sorts_and_compounds() {
     assert_eq!(plan(&db, "SELECT t.b, u.n FROM t JOIN u ON u.t_id = t.id"), ["SCAN t", "SEARCH u USING INDEX ut (t_id=?)"]);
     assert_eq!(plan(&db, "SELECT t.b, u.n FROM t LEFT JOIN u ON u.t_id = t.id"), ["SCAN t", "SEARCH u USING INDEX ut (t_id=?) LEFT-JOIN"]);
     assert_eq!(plan(&db, "SELECT * FROM t ORDER BY c"), ["SCAN t", "USE TEMP B-TREE FOR ORDER BY"]);
-    assert_eq!(plan(&db, "SELECT c, count(*) FROM t GROUP BY c"), ["SCAN t", "USE TEMP B-TREE FOR GROUP BY"]);
-    assert_eq!(plan(&db, "SELECT DISTINCT c FROM t"), ["SCAN t", "USE TEMP B-TREE FOR DISTINCT"]);
-    assert_eq!(plan(&db, "SELECT a FROM t UNION SELECT t_id FROM u"), ["COMPOUND QUERY", "  LEFT-MOST SUBQUERY", "    SCAN t", "  UNION USING TEMP B-TREE", "    SCAN u"]);
+    // SQLite reads the narrower covering index whole (its plan, checked).
+    assert_eq!(plan(&db, "SELECT c, count(*) FROM t GROUP BY c"), ["SCAN t USING COVERING INDEX tb", "USE TEMP B-TREE FOR GROUP BY"]);
+    assert_eq!(plan(&db, "SELECT DISTINCT c FROM t"), ["SCAN t USING COVERING INDEX tb", "USE TEMP B-TREE FOR DISTINCT"]);
+    assert_eq!(plan(&db, "SELECT a FROM t UNION SELECT t_id FROM u"), ["COMPOUND QUERY", "  LEFT-MOST SUBQUERY", "    SCAN t USING COVERING INDEX ta", "  UNION USING TEMP B-TREE", "    SCAN u USING COVERING INDEX ut"]);
     assert_eq!(plan(&db, "SELECT * FROM (SELECT a FROM t WHERE a = 2)"), ["SCAN (subquery)", "  SEARCH t USING COVERING INDEX ta (a=?)"], "only a is read: the index covers it");
     assert_eq!(plan(&db, "VALUES (1), (2)"), ["SCAN 2 CONSTANT ROWS"]);
     let _ = std::fs::remove_file(&p);

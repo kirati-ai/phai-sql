@@ -256,6 +256,9 @@ pub struct Database {
     pub(crate) analysis_limit: Cell<i32>,
     /// sqlite_stat1 changed by a statement since SQLite would have read it.
     pub(crate) stat1_stale: Cell<bool>,
+    /// Compiling the row pick of an UPDATE or DELETE (SQLite's WHERE_ONEPASS_DESIRED: no
+    /// covering-index scan for it).
+    pub(crate) dml_pick: Cell<u32>,
     /// How many triggers are running (RAISE() is only for them).
     pub(crate) in_trigger: Cell<u32>,
     /// Foreign key violations outstanding: of immediate keys in the statement running, and of
@@ -845,6 +848,7 @@ impl Database {
             schema_txn: Cell::new(false),
             analysis_limit: Cell::new(0),
             stat1_stale: Cell::new(false),
+            dml_pick: Cell::new(0),
             in_trigger: Cell::new(0),
             fk_statement: Cell::new(0),
             fk_deferred: Cell::new(0),

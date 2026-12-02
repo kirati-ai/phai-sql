@@ -5351,3 +5351,41 @@ every kind and table kinds, the forms of ANALYZE and running it again, 40 tables
 analysis_limit, PRAGMA optimize); the whole suite (61 test runs, all pass; server_security's
 5-second time limit read 6 s once while the suite ran in parallel, and passed alone and in the
 next full run). sqllogictest not run (parser and dml changed). No soak needed.
+
+## 2026-12-02: rows in SQLite's order (covering index scans, window passes); sealed sort runs
+
+Next on the same list. Compared with SQLite in tests/row_order.rs and spill.rs's unit tests.
+
+- **A covering index read whole** (whereLoopAddBtree's "full scan via index"): for a SELECT of
+  one table that no index can seek, when an index (not partial) holds every column the query
+  reads and is narrower than the table by SQLite's estimate (szIdxRow < szTabRow:
+  sqlite3AffinityType's column sizes, 1 for numbers or no type, 5 for TEXT / BLOB, n/4+1 for
+  CHAR(n), 1 more for the rowid, as LogEst), that index is read instead of the table, the
+  narrowest, the newest on a tie. Rows without ORDER BY, DISTINCT, LIMIT, group_concat and the
+  ties ORDER BY leaves now come in SQLite's order. Not for UPDATE / DELETE (SQLite's
+  WHERE_ONEPASS_DESIRED; `Database::dml_pick`), nor with ORDER BY the rowid. tests/plan.rs's
+  plans changed to SQLite's own (checked with EXPLAIN QUERY PLAN); tests/encrypt.rs's tamper
+  check reads a column the index doesn't hold, so the table page is still read.
+- **Window queries** (a real difference in values, not only order): windows alike (PARTITION BY,
+  ORDER BY with their collations, the frame as sqlite3WindowUpdate fixes it for row_number,
+  rank, lag ...; not the FILTER) are one pass; SQLite runs the passes from the last window's to
+  the first's, each sorting stably what the one before gave out. So row_number() over ties
+  follows the later windows' order, and the rows come out in the first window's order (they
+  came in scan order here). `window::compute`.
+- **The ORDER BY sorter's run files are sealed for an encrypted database** (blueprint 4.5's
+  open item): AES-256-GCM (aes-gcm, RustCrypto) in 64 KiB chunks, a key made at random for each
+  sort and kept only in memory (zeroized), a nonce per run and chunk; a run changed on disk
+  fails the sort. A plain database's runs are as before. The DML row lists already stayed in
+  memory for an encrypted file.
+
+Still different (row order only, the rows right): joins (SQLite's planner may choose another
+table order or a covering index for an inner table), `IN (...)` on an index (SQLite looks the
+values up in sorted order), a WITHOUT ROWID table's UNIQUE index for a range, and the
+equal-value pick of a compound that depends on them. Matching those means SQLite's cost-based
+join planner; its own item.
+
+Tests: tests/row_order.rs (two tests: covering scans with 22 queries, window passes with 17);
+spill.rs `sealed_runs_hold_no_plain_text_and_refuse_a_change`; tests/plan.rs and
+tests/encrypt.rs as above; the whole suite (62 test runs, all pass); the guide built again,
+every chapter agreeing with SQLite. sqllogictest not run (exec and window changed). No soak
+needed.

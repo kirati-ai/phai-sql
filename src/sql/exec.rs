@@ -1330,10 +1330,23 @@ impl<'d> Compiler<'d> {
             }
         }
         if !all {
+            let single = levels.len() == 1;
+            // ORDER BY the rowid: the table's own order needs no sort, so SQLite scans it.
+            let by_rowid = order.first().is_some_and(|o| match &o.e {
+                Expr::Col { name, .. } => is_rowid_name(name) || matches!(&levels[0].src, Src::Table(t) if t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(name))),
+                _ => false,
+            });
             for lv in levels.iter_mut().filter(|l| l.gen.is_empty()) {
                 if let Src::Table(t) = &lv.src {
                     // Stored order: t.storage maps each stored value to its column.
                     lv.wanted = Some(t.storage.iter().map(|&col| read[lv.offset + 1 + col]).collect());
+                    // A covering index read whole instead of the table (whereLoopAddBtree's
+                    // "full scan via index"), as SQLite chooses it for one table.
+                    if single && !by_rowid && matches!(lv.access, Access::Scan) && self.db.dml_pick.get() == 0 {
+                        if let Some(a) = self.cover_scan(t, lv.wanted.as_ref().expect("just set")) {
+                            lv.access = a;
+                        }
+                    }
                     if let Access::Index { cols, covering, .. } = &mut lv.access {
                         let w = lv.wanted.as_ref().expect("just set");
                         *covering = !cols.is_empty() && t.storage.iter().zip(w).all(|(&col, &want)| !want || cols.contains(&col) || t.rowid_alias == Some(col));
@@ -1388,6 +1401,31 @@ impl<'d> Compiler<'d> {
             order: order_ce,
         };
         Ok((plan, names, affs, colls, used))
+    }
+
+    /// A covering index to read whole in place of the table: one holding every column the query
+    /// reads, not partial, narrower than the table by SQLite's estimate (szIdxRow < szTabRow),
+    /// the narrowest, the newest on a tie (the first in SQLite's list of the table's indexes).
+    fn cover_scan(&self, t: &Table, wanted: &[bool]) -> Option<Access> {
+        if t.without_rowid || t.virtual_module.is_some() || t.root == 0 {
+            return None;
+        }
+        let tab = super::dml::log_est(4 * (t.columns.iter().map(|c| sz_est(&c.decl_type)).sum::<u64>() + u64::from(t.rowid_alias.is_none())));
+        let schema = self.db.schema_for(t.temp);
+        let mut best: Option<(i32, Access)> = None;
+        for ix in schema.indexes.iter().rev().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
+            let Some(icols) = ix.columns.as_ref().or_else(|| t.autoindex(&ix.name).map(|a| &a.columns)) else { continue };
+            let Some(cols) = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect::<Option<Vec<usize>>>() else { continue };
+            if !t.storage.iter().zip(wanted).all(|(&col, &want)| !want || cols.contains(&col) || t.rowid_alias == Some(col)) {
+                continue;
+            }
+            let w = super::dml::log_est(4 * (cols.iter().map(|&c| sz_est(&t.columns[c].decl_type)).sum::<u64>() + 1));
+            if w >= tab || best.as_ref().is_some_and(|(b, _)| *b <= w) {
+                continue;
+            }
+            best = Some((w, Access::Index { root: ix.root, colls: Vec::new(), descs: Vec::new(), eq: Vec::new(), lo: None, hi: None, cols, covering: true, like: false }));
+        }
+        best.map(|(_, a)| a)
     }
 
     /// The best way into a table at join level `i`, from the conditions usable there, with the
@@ -2801,7 +2839,7 @@ impl<'d> Runner<'d> {
             let small = keep.filter(|&k| k <= 10_000);
             let top: RefCell<Vec<(Vec<Value>, Vec<Value>)>> = RefCell::new(Vec::new());
             let by_keys = |a: &[Value], b: &[Value]| cmp_keys(a, b, &p.sort);
-            let mut sorter = super::spill::Sorter::new(self.db.temp_memory(), &by_keys);
+            let mut sorter = super::spill::Sorter::new(self.db.temp_memory(), &by_keys).sealed(self.db.pager().codec().is_some())?;
             // Top N: a row whose sort keys can't be among the first N is turned away before its
             // result columns are even worked out.
             let want = |keys: &[Value]| -> bool {
@@ -4115,6 +4153,58 @@ impl<'d> Runner<'d> {
         }
         Ok(true)
     }
+}
+
+/// sqlite3AddColumn / sqlite3AffinityType's estimate of a column's size (about 4 bytes a unit):
+/// 1 with no type or a numeric one, 5 for TEXT and BLOB, n/4+1 for CHAR(n) or BLOB(n).
+fn sz_est(decl: &str) -> u64 {
+    let d = decl.trim();
+    if d.is_empty() {
+        return 1;
+    }
+    if d.len() >= 3 {
+        for (std, est) in [("INT", 1), ("INTEGER", 1), ("REAL", 1), ("TEXT", 5), ("BLOB", 5), ("ANY", 1)] {
+            if d.eq_ignore_ascii_case(std) {
+                return est;
+            }
+        }
+    }
+    // The affinity as sqlite3AffinityType rolls the name through four bytes.
+    let (mut h, mut aff, mut zchar): (u32, u8, Option<usize>) = (0, b'C', None);
+    let b = d.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        h = (h << 8).wrapping_add(u32::from(b[i].to_ascii_lowercase()));
+        i += 1;
+        if h == u32::from_be_bytes(*b"char") {
+            aff = b'B';
+            zchar = Some(i);
+        } else if h == u32::from_be_bytes(*b"clob") || h == u32::from_be_bytes(*b"text") {
+            aff = b'B';
+        } else if h == u32::from_be_bytes(*b"blob") && (aff == b'C' || aff == b'E') {
+            aff = b'A';
+            if b.get(i) == Some(&b'(') {
+                zchar = Some(i);
+            }
+        } else if (h == u32::from_be_bytes(*b"real") || h == u32::from_be_bytes(*b"floa") || h == u32::from_be_bytes(*b"doub")) && aff == b'C' {
+            aff = b'E';
+        } else if h & 0x00ff_ffff == u32::from_be_bytes([0, b'i', b'n', b't']) {
+            aff = b'D';
+            break;
+        }
+    }
+    let mut v: u64 = 0;
+    if aff < b'C' {
+        match zchar {
+            Some(z) => {
+                if let Some(k) = b[z..].iter().position(u8::is_ascii_digit) {
+                    v = b[z + k..].iter().take_while(|c| c.is_ascii_digit()).fold(0u64, |a, d| (a * 10 + u64::from(d - b'0')).min(i32::MAX as u64));
+                }
+            }
+            None => v = 16,
+        }
+    }
+    (v / 4 + 1).min(255)
 }
 
 /// The range a LIKE (or GLOB) pattern's fixed start gives (isLikeOrGlob, exprAnalyze): `lo`

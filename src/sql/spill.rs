@@ -2,7 +2,10 @@
 //! sorted and written to a temporary file as a run; at the end the runs are merged. Memory then
 //! follows the budget, not the number of rows.
 //!
-//! The temporary files are not encrypted yet; that comes with encryption (stage 4.5).
+//! For an encrypted database the runs are sealed (`Sorter::sealed`): AES-256-GCM (RustCrypto)
+//! in 64 KiB chunks under a key made at random for that one sort and kept only in memory, so
+//! what the database holds never lies on disk in the clear, and a run changed on disk is
+//! refused, not read.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -10,8 +13,111 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 
-use crate::error::Result;
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
+use zeroize::Zeroize;
+
+use crate::error::{Error, Result};
 use crate::value::Value;
+
+/// Plain bytes sealed at a time in a sorter's run.
+const CHUNK: usize = 64 * 1024;
+
+/// A run's chunk number `chunk` of run `run`: never the same twice under one key.
+fn nonce(run: u32, chunk: u64) -> [u8; 12] {
+    let mut n = [0u8; 12];
+    n[..4].copy_from_slice(&run.to_le_bytes());
+    n[4..].copy_from_slice(&chunk.to_le_bytes());
+    n
+}
+
+/// Writes a run as sealed chunks: each its ciphertext's length and the ciphertext (with its tag).
+struct SealWriter<'s, W: Write> {
+    inner: W,
+    cipher: &'s Aes256Gcm,
+    run: u32,
+    chunk: u64,
+    buf: Vec<u8>,
+}
+
+impl<W: Write> SealWriter<'_, W> {
+    fn seal(&mut self, n: usize) -> std::io::Result<()> {
+        let ct = self.cipher.encrypt(Nonce::from_slice(&nonce(self.run, self.chunk)), &self.buf[..n]).map_err(|_| std::io::Error::other("a sort run could not be sealed"))?;
+        self.inner.write_all(&(ct.len() as u32).to_le_bytes())?;
+        self.inner.write_all(&ct)?;
+        self.buf.drain(..n);
+        self.chunk += 1;
+        Ok(())
+    }
+}
+
+impl<W: Write> Write for SealWriter<'_, W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        while self.buf.len() >= CHUNK {
+            self.seal(CHUNK)?;
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !self.buf.is_empty() {
+            self.seal(self.buf.len())?;
+        }
+        self.inner.flush()
+    }
+}
+
+impl<W: Write> Drop for SealWriter<'_, W> {
+    fn drop(&mut self) {
+        self.buf.zeroize();
+    }
+}
+
+/// Reads a sealed run back, chunk by chunk; a chunk that doesn't open is an error.
+struct SealReader<'s, R: Read> {
+    inner: R,
+    cipher: &'s Aes256Gcm,
+    run: u32,
+    chunk: u64,
+    plain: Vec<u8>,
+    pos: usize,
+}
+
+impl<R: Read> Read for SealReader<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.plain.len() {
+            let mut len = [0u8; 4];
+            let mut got = 0;
+            while got < 4 {
+                let n = self.inner.read(&mut len[got..])?;
+                if n == 0 {
+                    if got == 0 {
+                        return Ok(0);
+                    }
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a sort run was cut short"));
+                }
+                got += n;
+            }
+            let mut ct = vec![0u8; u32::from_le_bytes(len) as usize];
+            self.inner.read_exact(&mut ct)?;
+            self.plain.zeroize();
+            self.plain = self.cipher.decrypt(Nonce::from_slice(&nonce(self.run, self.chunk)), ct.as_slice()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "a sort run was changed on disk"))?;
+            self.chunk += 1;
+            self.pos = 0;
+        }
+        let n = out.len().min(self.plain.len() - self.pos);
+        out[..n].copy_from_slice(&self.plain[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl<R: Read> Drop for SealReader<'_, R> {
+    fn drop(&mut self) {
+        self.plain.zeroize();
+    }
+}
 
 type Item = (Vec<Value>, Vec<Value>);
 
@@ -21,6 +127,8 @@ pub(crate) struct Sorter<'a> {
     bytes: usize,
     budget: usize,
     runs: Vec<Run>,
+    /// For an encrypted database: the key its runs are sealed with.
+    seal: Option<Aes256Gcm>,
 }
 
 struct Run {
@@ -139,7 +247,19 @@ impl Eq for Head<'_> {}
 
 impl<'a> Sorter<'a> {
     pub(crate) fn new(budget: usize, cmp: &'a dyn Fn(&[Value], &[Value]) -> Ordering) -> Sorter<'a> {
-        Sorter { cmp, buf: Vec::new(), bytes: 0, budget: budget.max(1 << 16), runs: Vec::new() }
+        Sorter { cmp, buf: Vec::new(), bytes: 0, budget: budget.max(1 << 16), runs: Vec::new(), seal: None }
+    }
+
+    /// Runs sealed under a key made at random now (for an encrypted database).
+    pub(crate) fn sealed(mut self, on: bool) -> Result<Sorter<'a>> {
+        if on {
+            let mut k = [0u8; 32];
+            getrandom::getrandom(&mut k).map_err(|e| Error::Io(std::io::Error::other(format!("no random numbers: {e}"))))?;
+            let c = Aes256Gcm::new_from_slice(&k).map_err(|_| Error::Io(std::io::Error::other("a sort key")));
+            k.zeroize();
+            self.seal = Some(c?);
+        }
+        Ok(self)
     }
 
     pub(crate) fn push(&mut self, keys: Vec<Value>, vals: Vec<Value>) -> Result<()> {
@@ -163,7 +283,11 @@ impl<'a> Sorter<'a> {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("phai-sort-{}-{n}.tmp", std::process::id()));
         let run = Run { path };
-        let mut w = BufWriter::new(File::create(&run.path)?);
+        let file = BufWriter::new(File::create(&run.path)?);
+        let mut w: Box<dyn Write + '_> = match &self.seal {
+            Some(c) => Box::new(SealWriter { inner: file, cipher: c, run: self.runs.len() as u32, chunk: 0, buf: Vec::with_capacity(CHUNK) }),
+            None => Box::new(file),
+        };
         for (k, v) in self.buf.drain(..) {
             w.write_all(&(k.len() as u32).to_le_bytes())?;
             w.write_all(&(v.len() as u32).to_le_bytes())?;
@@ -172,6 +296,7 @@ impl<'a> Sorter<'a> {
             }
         }
         w.flush()?;
+        drop(w);
         self.runs.push(run);
         self.bytes = 0;
         Ok(())
@@ -196,7 +321,20 @@ impl<'a> Sorter<'a> {
         }
         crate::counters::add(&crate::counters::SORT_MERGES, 1);
         crate::counters::add(&crate::counters::TMP_DISK_TABLES, 1);
-        let mut readers = self.runs.iter().map(|r| File::open(&r.path).map(BufReader::new)).collect::<std::io::Result<Vec<_>>>()?;
+        let seal = self.seal.as_ref();
+        let mut readers = self
+            .runs
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                File::open(&r.path).map(BufReader::new).map(|f| -> Box<dyn Read + '_> {
+                    match seal {
+                        Some(c) => Box::new(SealReader { inner: f, cipher: c, run: i as u32, chunk: 0, plain: Vec::new(), pos: 0 }),
+                        None => Box::new(f),
+                    }
+                })
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
         let mut heap = BinaryHeap::new();
         for (i, r) in readers.iter_mut().enumerate() {
             if let Some(item) = read_item(r)? {
@@ -335,6 +473,50 @@ impl Iterator for RowIter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sealed_runs_hold_no_plain_text_and_refuse_a_change() {
+        let cmp = |a: &[Value], b: &[Value]| match (&a[0], &b[0]) {
+            (Value::Integer(x), Value::Integer(y)) => x.cmp(y),
+            _ => std::cmp::Ordering::Equal,
+        };
+        let secret = "ความลับของร้าน";
+        let fill = |s: &mut Sorter| {
+            for i in (0..20_000).rev() {
+                s.push(vec![Value::Integer(i)], vec![Value::Text(format!("{secret}-{i}"))]).unwrap();
+            }
+        };
+        let mut s = Sorter::new(0, &cmp).sealed(true).unwrap();
+        fill(&mut s);
+        assert!(s.spilled() > 1);
+        let needle = secret.as_bytes();
+        for r in &s.runs {
+            let bytes = std::fs::read(&r.path).unwrap();
+            assert!(!bytes.windows(needle.len()).any(|w| w == needle), "plain text in a sealed run");
+        }
+        let mut got = Vec::new();
+        s.finish(&mut |v| {
+            got.push(v);
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(got.len(), 20_000);
+        assert_eq!(got[0][0], Value::Text(format!("{secret}-0")));
+        assert_eq!(got[19_999][0], Value::Text(format!("{secret}-19999")));
+        // One byte changed in a run: the sort fails rather than giving it back.
+        let mut s = Sorter::new(0, &cmp).sealed(true).unwrap();
+        fill(&mut s);
+        let path = s.runs[0].path.clone();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[40] ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        assert!(s.finish(&mut |_| Ok(true)).is_err());
+        // Unsealed, the same rows are on disk in the clear (what the seal is for).
+        let mut s = Sorter::new(0, &cmp);
+        fill(&mut s);
+        let bytes = std::fs::read(&s.runs[0].path).unwrap();
+        assert!(bytes.windows(needle.len()).any(|w| w == needle));
+    }
 
     #[test]
     fn rows_keep_their_order_through_the_file() {

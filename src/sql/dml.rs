@@ -23,7 +23,7 @@ use crate::schema::{self, Affinity, Table};
 use crate::value::Value;
 
 mod analyze;
-pub(crate) use analyze::TblHash;
+pub(crate) use analyze::{log_est, TblHash};
 
 /// PRAGMA optimize: its rows (only with the 0x01 mask: the ANALYZE statements it would run).
 pub(crate) fn optimize_pragma(db: &Database, arg: Option<&str>) -> Result<QueryResult> {
@@ -3676,7 +3676,10 @@ impl<'d> W<'d> {
         let sel = self.pick_select(t, extra, from, filter, whole);
         // Kept out of memory past temp_memory (in memory for an encrypted file).
         let mut rows = super::spill::RowList::new(self.db.temp_memory(), self.pager().codec().is_none());
-        super::exec::select_each_ref(self.db, &sel, params, &mut |r| rows.push_slice(r).map(|()| true))?;
+        self.db.dml_pick.set(self.db.dml_pick.get() + 1);
+        let r = super::exec::select_each_ref(self.db, &sel, params, &mut |r| rows.push_slice(r).map(|()| true));
+        self.db.dml_pick.set(self.db.dml_pick.get() - 1);
+        r?;
         rows.into_rows()
     }
 
@@ -5195,7 +5198,10 @@ fn compile_fast_update(
         Some(super::exec::compile_select(db, sel)?)
     };
     let sel = w.pick_select(t, exprs, None, filter.cloned(), false);
-    let sel_plan = super::exec::compile_select(db, &sel)?;
+    db.dml_pick.set(db.dml_pick.get() + 1);
+    let sel_plan = super::exec::compile_select(db, &sel);
+    db.dml_pick.set(db.dml_pick.get() - 1);
+    let sel_plan = sel_plan?;
     Ok(Some(FastUpdatePlan {
         info,
         plan,
@@ -5236,7 +5242,10 @@ fn compile_fast_delete(
         None => None,
         Some(f) => {
             let sel = w.pick_select(t, Vec::new(), None, Some(f.clone()), false);
-            Some(super::exec::compile_select(db, &sel)?)
+            db.dml_pick.set(db.dml_pick.get() + 1);
+            let plan = super::exec::compile_select(db, &sel);
+            db.dml_pick.set(db.dml_pick.get() - 1);
+            Some(plan?)
         }
     };
     Ok(Some(FastDeletePlan {

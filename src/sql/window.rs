@@ -481,11 +481,60 @@ fn num(v: &Value) -> Option<f64> {
 
 /// Adds each window's value to the rows, as a column after theirs.
 pub(crate) fn compute(rows: &mut [Vec<Value>], wins: &[Bound]) -> Result<()> {
-    for w in wins {
-        let vals = one(rows, w)?;
-        for (r, v) in rows.iter_mut().zip(vals) {
-            r.push(v);
+    // Windows alike (sqlite3WindowLink's sqlite3WindowCompare: PARTITION BY, ORDER BY with
+    // their collations, the frame; not the FILTER) are one pass. SQLite runs the passes from the
+    // last window's to the first's, each sorting what the one before gave out (stably): that
+    // order decides ties, and the rows come out in the first pass's order.
+    let key = |w: &Bound| {
+        let pc: Vec<Coll> = w.partition.iter().map(|&c| coll_of(w, c)).collect();
+        let oc: Vec<Coll> = w.order.iter().map(|&(c, ..)| coll_of(w, c)).collect();
+        let f = |u: FrameUnit, s: FrameBound, e: FrameBound| format!("{u:?}|{s:?}|{e:?}|{:?}", Exclude::NoOthers);
+        let one = || Expr::Lit(Value::Integer(1));
+        // sqlite3WindowUpdate: the built-in window functions' own frames; none given is RANGE
+        // BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW.
+        let frame = match w.def.func.as_str() {
+            "row_number" | "lag" => f(FrameUnit::Rows, FrameBound::UnboundedPreceding, FrameBound::CurrentRow),
+            "rank" | "dense_rank" => f(FrameUnit::Range, FrameBound::UnboundedPreceding, FrameBound::CurrentRow),
+            "percent_rank" => f(FrameUnit::Groups, FrameBound::CurrentRow, FrameBound::UnboundedFollowing),
+            "cume_dist" => f(FrameUnit::Groups, FrameBound::Following(one()), FrameBound::UnboundedFollowing),
+            "ntile" => f(FrameUnit::Rows, FrameBound::CurrentRow, FrameBound::UnboundedFollowing),
+            "lead" => f(FrameUnit::Rows, FrameBound::UnboundedPreceding, FrameBound::UnboundedFollowing),
+            _ => match &w.def.frame {
+                Some(fr) => format!("{:?}|{:?}|{:?}|{:?}", fr.unit, fr.start, fr.end, fr.exclude),
+                None => f(FrameUnit::Range, FrameBound::UnboundedPreceding, FrameBound::CurrentRow),
+            },
+        };
+        format!("{:?}|{:?}|{:?}|{:?}|{frame}", w.partition, pc, w.order, oc)
+    };
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, w) in wins.iter().enumerate() {
+        let k = key(w);
+        match groups.iter_mut().find(|g| g.0 == k) {
+            Some(g) => g.1.push(i),
+            None => groups.push((k, vec![i])),
         }
+    }
+    let mut arrangement: Vec<usize> = (0..rows.len()).collect();
+    let mut vals: Vec<Vec<Value>> = vec![Vec::new(); wins.len()];
+    for (_, members) in groups.iter().rev() {
+        let mut sorted = None;
+        for &i in members {
+            let (v, idx) = one(rows, &wins[i], &arrangement)?;
+            vals[i] = v;
+            sorted = Some(idx);
+        }
+        if let Some(s) = sorted {
+            arrangement = s;
+        }
+    }
+    for v in vals {
+        for (r, x) in rows.iter_mut().zip(v) {
+            r.push(x);
+        }
+    }
+    let out: Vec<Vec<Value>> = arrangement.iter().map(|&i| std::mem::take(&mut rows[i])).collect();
+    for (k, r) in out.into_iter().enumerate() {
+        rows[k] = r;
     }
     Ok(())
 }
@@ -508,13 +557,15 @@ fn lag_target(rowid: i64, off: &Value, lag: bool) -> Option<i64> {
     }
 }
 
-fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
+/// One window's values (by row), and the rows in its order: `input` stably sorted by its
+/// PARTITION BY and ORDER BY.
+fn one(rows: &[Vec<Value>], w: &Bound, input: &[usize]) -> Result<(Vec<Value>, Vec<usize>)> {
     let n = rows.len();
     let mut out = vec![Value::Null; n];
     let pcols: Vec<KeyCol> = w.partition.iter().map(|&col| KeyCol { col, desc: false, nulls_first: None, coll: coll_of(w, col) }).collect();
     let ocols: Vec<KeyCol> = w.order.iter().map(|&(col, desc, nulls_first)| KeyCol { col, desc, nulls_first, coll: coll_of(w, col) }).collect();
     let acoll = w.args.first().map_or(Coll::Binary, |&a| coll_of(w, a));
-    let mut idx: Vec<usize> = (0..n).collect();
+    let mut idx: Vec<usize> = input.to_vec();
     idx.sort_by(|&a, &b| cmp_keys(&rows[a], &rows[b], &pcols).then_with(|| cmp_keys(&rows[a], &rows[b], &ocols)));
     let name = w.def.func.as_str();
     let uses_frame = !matches!(name, "row_number" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile" | "lag" | "lead");
@@ -657,7 +708,7 @@ fn one(rows: &[Vec<Value>], w: &Bound) -> Result<Vec<Value>> {
         }
         start = end;
     }
-    Ok(out)
+    Ok((out, idx))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -47,7 +47,8 @@ fn encrypted_round_trip_wrong_key_and_tampering() {
     let q = temp("tampered");
     std::fs::write(&q, &bad).unwrap();
     let db = Database::open_encrypted(&q, &key).unwrap();
-    assert!(db.query("SELECT sum(length(name)) FROM t", &[]).is_err());
+    // (price is in no index: the table itself is read, as SQLite would read it.)
+    assert!(db.query("SELECT sum(length(name)), sum(price) FROM t", &[]).is_err());
 }
 
 #[test]
