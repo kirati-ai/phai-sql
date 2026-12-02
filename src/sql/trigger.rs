@@ -292,7 +292,6 @@ impl W<'_> {
             limit: None,
             offset: None,
         };
-        let mut count = 0;
         match st {
             Stmt::Insert { columns, source, .. } => {
                 let map: Vec<usize> = if columns.is_empty() {
@@ -315,7 +314,6 @@ impl W<'_> {
                         }
                     }
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Insert, None, Some((&vals, Value::Null)), &[])? {
-                        count += 1;
                         self.returned_of(view, &vals, 0)?;
                     }
                 }
@@ -333,7 +331,6 @@ impl W<'_> {
                         new[i] = r[n + k].clone();
                     }
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Update, Some((old, Value::Null)), Some((&new, Value::Null)), &targets)? {
-                        count += 1;
                         self.returned_of(view, &new, 0)?;
                     }
                 }
@@ -342,13 +339,14 @@ impl W<'_> {
             Stmt::Delete { filter, .. } => {
                 for r in super::exec::select_rows(self.db, &from(filter.clone(), Vec::new()), params)? {
                     if self.fire(view, &cols, Timing::InsteadOf, Ev::Delete, Some((&r[..n], Value::Null)), None, &[])? {
-                        count += 1;
                         self.returned_of(view, &r[..n], 0)?;
                     }
                 }
             }
             _ => unreachable!("INSERT, UPDATE or DELETE"),
         }
-        Ok(count)
+        // The rows INSTEAD OF triggers ran for are not counted: changes() is 0 after them, as
+        // SQLite counts (only what the triggers themselves change goes into total_changes).
+        Ok(0)
     }
 }

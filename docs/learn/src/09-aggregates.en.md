@@ -140,14 +140,14 @@ SELECT string_agg(name, ' / ') AS drinks FROM product WHERE category_id = 1;
 
 `DISTINCT` works in `group_concat` as in `count`, but then the brackets may hold only the one value (no separator of your own: you always get commas).
 
-Since version 3.44, SQLite also takes `ORDER BY` inside the brackets, to set the order of the values in the text. From cheapest to dearest gives `Orange Juice, Green Tea, Coffee`:
+`ORDER BY` inside the brackets (SQLite since version 3.44, and phai-sql) sets the order of the values in the text. From cheapest to dearest:
 
-```sql norun
+```sql
 SELECT string_agg(name, ', ' ORDER BY price) FROM product WHERE category_id = 1;
 ```
 
-> [!NOTE]
-> phai-sql doesn't take `ORDER BY` inside an aggregate's brackets yet (a syntax error), so this example isn't run here. Without `ORDER BY`, the values come in the order the database reads the rows, which nothing promises.
+> [!TIP]
+> Without `ORDER BY`, the values come in the order the database reads the rows, which nothing promises. When the order matters, always put `ORDER BY` inside the brackets; it works in `group_concat` and `json_group_array` too.
 
 ## Why plain columns don't mix with aggregates
 

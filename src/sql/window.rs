@@ -242,19 +242,32 @@ impl Rw {
                 whens: whens.iter().map(|(x, y)| Ok((self.rw(x)?, self.rw(y)?))).collect::<Result<_>>()?,
                 otherwise: otherwise.as_deref().map(|x| self.rw(x).map(b)).transpose()?,
             },
-            Expr::Func { name, args, star, distinct } => {
+            Expr::Func { name, args, star, distinct, order, filter } => {
                 // A window inside an aggregate's arguments (resolve.c: NC_AllowWin is off there).
                 if super::func::is_aggregate(name, args.len(), *star) {
                     if let Some(w) = args.iter().find_map(first_window) {
                         return Err(sql_err(format!("misuse of window function {w}()")));
                     }
                 }
-                Expr::Func { name: name.clone(), args: args.iter().map(|x| self.rw(x)).collect::<Result<_>>()?, star: *star, distinct: *distinct }
+                Expr::Func {
+                    name: name.clone(),
+                    args: args.iter().map(|x| self.rw(x)).collect::<Result<_>>()?,
+                    star: *star,
+                    distinct: *distinct,
+                    order: order.iter().map(|t| Ok(OrderTerm { e: self.rw(&t.e)?, desc: t.desc, nulls_first: t.nulls_first })).collect::<Result<_>>()?,
+                    filter: filter.as_deref().map(|x| self.rw(x).map(Box::new)).transpose()?,
+                }
             }
             Expr::Row(p) => Expr::Row(p.iter().map(|x| self.rw(x)).collect::<Result<_>>()?),
             other => other.clone(),
         })
     }
+}
+
+/// `name` is the alias of a window function among the first SELECT's results.
+pub(crate) fn is_window_alias(s: &Select, name: &str) -> bool {
+    let Core::Select { cols, .. } = &s.first else { return false };
+    cols.iter().any(|c| matches!(c, ResultCol::Expr(e, Some(a), _) if a.eq_ignore_ascii_case(name) && has_window(e)))
 }
 
 /// The SELECT rewritten around its windows (see the module comment), or None if it has none.

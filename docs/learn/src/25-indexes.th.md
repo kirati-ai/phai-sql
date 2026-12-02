@@ -154,6 +154,9 @@ SEARCH orders USING COVERING INDEX idx_orders_ordered (ordered>? AND ordered<?)
 | `price * 1.07 > 100` | `price > 100 / 1.07` |
 | `name LIKE '%Chaiya'` (ขึ้นต้นด้วย `%`) | แก้ไม่ได้ ค้นจากต้นข้อความแทน หรือใช้เครื่องมือค้นข้อความ |
 
+> [!TIP]
+> `LIKE 'Pim%'` (ข้อความคงที่ขึ้นก่อน `%`) ใช้ index ได้ แต่ต้องเป็น index ที่เทียบแบบไม่สนตัวพิมพ์เล็กใหญ่ `COLLATE NOCASE` เพราะ `LIKE` ไม่สนตัวพิมพ์ เช่น `CREATE INDEX idx_customer_city ON customer (city COLLATE NOCASE)` แล้ว `city LIKE 'Chiang%'` จะไปตรงช่วงนั้นเลย แผนของ SQLite บอกว่า `SEARCH ... (city>? AND city<?)` ส่วน `GLOB 'Chiang*'` สนตัวพิมพ์ จึงใช้ index ธรรมดาได้
+
 ถ้าต้องค้นด้วยนิพจน์จริงๆ index เก็บตัวนิพจน์ได้เลย:
 
 ```sql

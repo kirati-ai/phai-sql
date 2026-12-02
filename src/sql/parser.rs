@@ -854,7 +854,13 @@ impl<'a> Parser<'a> {
         let first = self.core()?;
         let first_windows = std::mem::take(&mut self.windows);
         let mut rest = Vec::new();
+        // parse.y's oneselect takes an ORDER BY and a LIMIT; one before a UNION, INTERSECT or
+        // EXCEPT is an error once the whole SELECT is read (parserDoubleLinkSelect, which reports
+        // the one nearest the end).
+        let mut misplaced: Option<String> = None;
         loop {
+            let (has_order, has_limit) = (self.is_kw("ORDER"), self.is_kw("LIMIT"));
+            let at = self.pos;
             let op = if self.eat_kw("UNION") {
                 if self.eat_kw("ALL") {
                     Compound::UnionAll
@@ -865,6 +871,30 @@ impl<'a> Parser<'a> {
                 Compound::Intersect
             } else if self.eat_kw("EXCEPT") {
                 Compound::Except
+            } else if (has_order || has_limit) && !matches!(rest.last().map_or(&first, |r: &(Compound, Core)| &r.1), Core::Values(_)) {
+                // Read the clauses; if a compound follows they were misplaced, else they are
+                // the SELECT's own: go back and read them below.
+                if self.eat_kw("ORDER") {
+                    self.expect_kw("BY")?;
+                    self.order_terms()?;
+                }
+                if self.eat_kw("LIMIT") {
+                    self.expr()?;
+                    if self.eat_op(",") || self.eat_kw("OFFSET") {
+                        self.expr()?;
+                    }
+                }
+                if !(self.is_kw("UNION") || self.is_kw("INTERSECT") || self.is_kw("EXCEPT")) {
+                    self.pos = at;
+                    break;
+                }
+                let name = if self.is_kw("UNION") && self.peek_at(1).k == K::Word && self.peek_at(1).text.eq_ignore_ascii_case("ALL") {
+                    "UNION ALL".to_string()
+                } else {
+                    self.peek().text.to_ascii_uppercase()
+                };
+                misplaced = Some(format!("{} clause should come after {name} not before", if has_order { "ORDER BY" } else { "LIMIT" }));
+                continue;
             } else {
                 break;
             };
@@ -897,6 +927,9 @@ impl<'a> Parser<'a> {
                     offset = Some(self.expr()?);
                 }
             }
+        }
+        if let Some(m) = misplaced {
+            return Err(Error::Sql(m));
         }
         Ok(Select { with, first, rest, order, limit, offset })
     }
@@ -1532,7 +1565,7 @@ impl<'a> Parser<'a> {
             } else if self.is_op("->") || self.is_op("->>") {
                 let op = self.next().text;
                 let r = self.unary()?;
-                l = Expr::Func { name: op, args: vec![l, r], star: false, distinct: false };
+                l = Expr::Func { name: op, args: vec![l, r], star: false, distinct: false, order: Vec::new(), filter: None };
             } else {
                 return Ok(l);
             }
@@ -1654,7 +1687,7 @@ impl<'a> Parser<'a> {
                             "CURRENT_DATE" => "date",
                             _ => "datetime",
                         };
-                        return Ok(Expr::Func { name: f.into(), args: vec![Expr::Lit(Value::Text("now".into()))], star: false, distinct: false });
+                        return Ok(Expr::Func { name: f.into(), args: vec![Expr::Lit(Value::Text("now".into()))], star: false, distinct: false, order: Vec::new(), filter: None });
                     }
                     "CASE" => {
                         self.pos += 1;
@@ -1741,11 +1774,28 @@ impl<'a> Parser<'a> {
                     }
                     if self.eat_op("*") {
                         star = true;
-                    } else if !self.is_op(")") {
+                    } else if !self.is_op(")") && !self.is_kw("ORDER") {
                         args = self.expr_list()?;
+                    }
+                    // f(args ORDER BY ...): parse.y's aggregate ORDER BY (not after *).
+                    let mut order = Vec::new();
+                    if !star && self.eat_kw("ORDER") {
+                        self.expect_kw("BY")?;
+                        order = self.order_terms()?;
                     }
                     self.expect_op(")")?;
                     let name = t.text.to_ascii_lowercase();
+                    if !order.is_empty() {
+                        if args.is_empty() {
+                            // sqlite3ExprAddFunctionOrderBy: ignored on a call with no arguments.
+                            order.clear();
+                        } else if !super::func::is_aggregate(&name, args.len(), false) || self.is_kw_at(0, "OVER") || (self.is_kw("FILTER") && self.filter_then_over()) {
+                            // resolve.c, as it says it of a call that isn't an aggregate's (a
+                            // window function's included).
+                            let known = super::func::exists(&name) || super::func::is_aggregate(&name, args.len(), false) || super::window::window_only(&name);
+                            return Err(Error::Sql(if known { format!("ORDER BY may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
+                        }
+                    }
                     let mut filter = None;
                     if self.eat_kw("FILTER") {
                         self.expect_op("(")?;
@@ -1753,8 +1803,12 @@ impl<'a> Parser<'a> {
                         filter = Some(Box::new(self.expr()?));
                         self.expect_op(")")?;
                     }
-                    let func = Expr::Func { name: name.clone(), args, star, distinct };
+                    let func = Expr::Func { name: name.clone(), args, star, distinct, order, filter: None };
                     if self.eat_kw("OVER") {
+                        // sqlite3WindowAttach: FILTER on a window function that is not an aggregate.
+                        if filter.is_some() && super::window::window_only(&name) {
+                            return Err(Error::Sql("FILTER clause may only be used with aggregate window functions".into()));
+                        }
                         let over = if self.eat_op("(") { WindowOver::Spec(Box::new(self.window_spec()?)) } else { WindowOver::Named(self.name()?) };
                         return Ok(Expr::Window { func: Box::new(func), filter, over });
                     }
@@ -1762,22 +1816,13 @@ impl<'a> Parser<'a> {
                         return Err(Error::Sql(format!("misuse of window function {name}()")));
                     }
                     if let Some(f) = filter {
-                        // An aggregate's FILTER: only the rows it lets through are counted, the
-                        // same as passing NULL for the others (which aggregates skip).
-                        let Expr::Func { name, mut args, star, distinct } = func else { unreachable!() };
-                        if star {
-                            args = vec![Expr::Lit(crate::value::Value::Integer(1))];
-                        }
-                        if args.is_empty() {
-                            return Err(Error::Sql(format!("FILTER clause may only be used with aggregate window functions")));
-                        }
+                        // An aggregate's FILTER: only the rows it lets through are given to it.
+                        let Expr::Func { name, args, star, distinct, order, .. } = func else { unreachable!() };
                         // As SQLite's resolver says it of a function that isn't an aggregate.
                         if !super::func::is_aggregate(&name, 1, true) && !super::func::is_aggregate(&name, 2, false) {
                             return Err(Error::Sql(if super::func::exists(&name) { format!("FILTER may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
                         }
-                        let a0 = args.remove(0);
-                        args.insert(0, Expr::Case { base: None, whens: vec![(*f, a0)], otherwise: None });
-                        return Ok(Expr::Func { name, args, star: false, distinct });
+                        return Ok(Expr::Func { name, args, star, distinct, order, filter: Some(f) });
                     }
                     return Ok(func);
                 }
@@ -1788,6 +1833,27 @@ impl<'a> Parser<'a> {
             }
             K::Quoted => self.column(),
             _ => Err(self.syntax()),
+        }
+    }
+
+    /// At FILTER (WHERE ...): whether OVER follows its closing parenthesis.
+    fn filter_then_over(&self) -> bool {
+        let mut depth = 0usize;
+        let mut i = 1;
+        loop {
+            let t = self.peek_at(i);
+            if t.k == K::End {
+                return false;
+            }
+            if t.k == K::Op && t.text == "(" {
+                depth += 1;
+            } else if t.k == K::Op && t.text == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    return self.is_kw_at(i + 1, "OVER");
+                }
+            }
+            i += 1;
         }
     }
 

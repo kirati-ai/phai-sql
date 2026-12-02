@@ -137,6 +137,16 @@ struct AggSpec {
     args: Vec<CE>,
     distinct: bool,
     coll: Coll,
+    /// The aggregate's own ORDER BY: each row's keys, and how they sort. Its rows are kept per
+    /// group and given to it sorted when the group ends (SQLite's iOBTab, ties in the order
+    /// they came, its OP_Sequence).
+    order: Vec<CE>,
+    order_spec: Vec<SortSpec>,
+    /// DISTINCT on one argument ordered by itself (bOBUnique): equal rows are one, the last kept
+    /// (an ephemeral index's insert replaces an equal key), instead of the first.
+    ob_unique: bool,
+    /// FILTER (WHERE ...): a row is given to the aggregate only when this is true.
+    filter: Option<CE>,
 }
 
 /// A recursive CTE's queue: the row the recursive part reads.
@@ -192,6 +202,10 @@ enum Access {
         cols: Vec<usize>,
         /// The entry holds every column the query reads: no visit to the table.
         covering: bool,
+        /// The bounds are a LIKE's or GLOB's prefix (`lo` <= column < `hi`, text): the range is
+        /// read again with them as BLOBs, which sort after all text and can match too
+        /// (SQLite's iLikeRepCntr). The LIKE itself is still checked on each row.
+        like: bool,
     },
 }
 
@@ -472,11 +486,54 @@ pub(crate) struct Compiler<'d> {
     /// Each result column's affinity, data type (sqlite3ExprDataType) and whether it is a
     /// CAST, handed from `core` to `select` for a compound's affinities.
     arm_types: Vec<(Option<Affinity>, u8, bool)>,
+    /// A compound's ORDER BY terms not yet matched to a result column (None: matched, or a
+    /// number), handed to `core` for one arm; `cmp_found` hands back the columns it matched.
+    cmp_terms: Vec<Option<Expr>>,
+    cmp_found: Vec<Option<usize>>,
 }
 
 impl<'d> Compiler<'d> {
     pub(crate) fn new(db: &'d Database) -> Compiler<'d> {
-        Compiler { db, ctes: Vec::new(), cte_ends: Vec::new(), busy: Vec::new(), rec: Vec::new(), depth: 0, order_colls: Vec::new(), arm_types: Vec::new() }
+        Compiler { db, ctes: Vec::new(), cte_ends: Vec::new(), busy: Vec::new(), rec: Vec::new(), depth: 0, order_colls: Vec::new(), arm_types: Vec::new(), cmp_terms: Vec::new(), cmp_found: Vec::new() }
+    }
+
+    /// One arm's core compiled, with the compound's ORDER BY terms still unmatched matched
+    /// against its results (resolveCompoundOrderBy's step for this arm).
+    fn arm(&mut self, c: &Core, parent: Option<&Scope>, order: &[OrderTerm], found: &mut [Option<usize>]) -> Result<(CorePlan, Vec<String>, Vec<Option<Affinity>>, Vec<Option<Coll>>, bool)> {
+        self.cmp_terms = order
+            .iter()
+            .zip(found.iter())
+            .map(|(t, f)| {
+                let e = match &t.e {
+                    Expr::Collate(inner, _) => &**inner,
+                    e => e,
+                };
+                (f.is_none() && !matches!(e, Expr::Lit(Value::Integer(_)))).then(|| e.clone())
+            })
+            .collect();
+        self.cmp_found = vec![None; order.len()];
+        let r = self.core(c, parent, &[]);
+        self.cmp_terms.clear();
+        for (f, g) in found.iter_mut().zip(std::mem::take(&mut self.cmp_found)) {
+            if f.is_none() {
+                *f = g;
+            }
+        }
+        r
+    }
+
+    /// `e` with each column it names written as the place it resolves to in `cx` ("#depth.idx"),
+    /// so two expressions naming one column by different spellings compare equal
+    /// (sqlite3ExprCompare after resolving).
+    fn canonical(&self, e: &Expr, cx: &Cx) -> String {
+        let m = super::dml::map_expr(e, &|x| match x {
+            Expr::Col { table, name, .. } => match self.resolve(table.as_deref(), name, cx) {
+                Ok(Res::Found(Typed { e: CE::Col { depth, idx }, .. })) => Some(Expr::Col { table: None, name: format!("#{depth}.{idx}"), dq: false }),
+                _ => None,
+            },
+            _ => None,
+        });
+        format!("{m:?}")
     }
 
     /// A compiler that sees `with` around everything it compiles: the WITH written before an
@@ -492,7 +549,14 @@ impl<'d> Compiler<'d> {
 
     fn select(&mut self, s: &Select, parent: Option<&Scope>) -> Result<Rc<SelPlan>> {
         if let Some(r) = super::window::rewrite(s)? {
-            return self.select(&r, parent);
+            return match self.select(&r, parent) {
+                // A window function's alias read in WHERE, GROUP BY or HAVING (resolve.c's
+                // resolveAlias): the rewrite leaves it out of the rows those clauses read.
+                Err(Error::Sql(m)) if m.strip_prefix("no such column: ").is_some_and(|n| super::window::is_window_alias(s, n)) => {
+                    Err(sql_err(format!("misuse of aliased window function {}", &m["no such column: ".len()..])))
+                }
+                r => r,
+            };
         }
         self.depth += 1;
         if self.depth > 64 {
@@ -515,13 +579,14 @@ impl<'d> Compiler<'d> {
         let single = s.rest.is_empty();
         let mut correlated = false;
         let mut cores = Vec::new();
-        let (first, names, mut affs, colls, used) = self.core(&s.first, parent, if single { &s.order } else { &[] })?;
+        let mut found: Vec<Option<usize>> = vec![None; s.order.len()];
+        let (first, names, mut affs, colls, used) = if single { self.core(&s.first, parent, &s.order)? } else { self.arm(&s.first, parent, &s.order, &mut found)? };
         let mut arms = vec![std::mem::take(&mut self.arm_types)];
         let mut arm_colls = vec![colls.clone()];
         correlated |= used;
         cores.push((None, first));
         for (op, c) in &s.rest {
-            let (plan, n, _, c_colls, used) = self.core(c, parent, &[])?;
+            let (plan, n, _, c_colls, used) = self.arm(c, parent, &s.order, &mut found)?;
             arms.push(std::mem::take(&mut self.arm_types));
             arm_colls.push(c_colls);
             if n.len() != names.len() {
@@ -550,7 +615,8 @@ impl<'d> Compiler<'d> {
                 _ => Coll::Binary,
             };
             if !single {
-                // In a compound, ORDER BY names a result column: by number, alias or same text.
+                // In a compound, ORDER BY names a result column: by number, or by an alias or
+                // an expression of the first arm that has it (`arm`).
                 let nomatch = || sql_err(format!("{} ORDER BY term does not match any column in the result set", ordinal(oi + 1)));
                 let inner = match &t.e {
                     Expr::Collate(inner, _) => &**inner,
@@ -559,8 +625,7 @@ impl<'d> Compiler<'d> {
                 let idx = match inner {
                     Expr::Lit(Value::Integer(k)) if *k >= 1 && (*k as usize) <= names.len() => *k as usize - 1,
                     Expr::Lit(Value::Integer(_)) => return Err(sql_err(format!("{} ORDER BY term out of range - should be between 1 and {}", ordinal(oi + 1), names.len()))),
-                    Expr::Col { table: None, name, .. } => names.iter().position(|n| n.eq_ignore_ascii_case(name)).ok_or_else(nomatch)?,
-                    _ => return Err(nomatch()),
+                    _ => found[oi].ok_or_else(nomatch)?,
                 };
                 sort_cols.push(idx);
                 let coll = if matches!(t.e, Expr::Collate(..)) { coll } else { ccolls[idx] };
@@ -798,6 +863,7 @@ impl<'d> Compiler<'d> {
         if let Some(better) = super::joinorder::reorder(self.db, c, &|n| ctes.iter().any(|c| c.eq_ignore_ascii_case(n))) {
             return self.core(&better, parent, order);
         }
+        let cmp_terms = std::mem::take(&mut self.cmp_terms);
         let no_aliases: Vec<(String, Expr)> = Vec::new();
         let expanding = RefCell::new(Vec::new());
         let (distinct, cols, from, filter, group, having) = match c {
@@ -1035,7 +1101,11 @@ impl<'d> Compiler<'d> {
                     if let Err(e @ Error::Unsupported(_)) = self.expr(&p, &row_cx) {
                         return Err(e);
                     }
-                    return Err(sql_err(format!("misuse of aggregate: {}()", agg_name(&p))));
+                    // resolve.c refuses it in a query that is no aggregate ("misuse of aggregate
+                    // function f()"); in one that is, it lets it through and the code generator
+                    // finds it ("misuse of aggregate: f()"), as it does an alias of one.
+                    let n = agg_name(&p);
+                    return Err(sql_err(if is_agg { format!("misuse of aggregate: {n}()") } else { format!("misuse of aggregate function {n}()") }));
                 }
                 conds.push((self.expr(&p, &row_cx)?.e, None));
             }
@@ -1066,6 +1136,25 @@ impl<'d> Compiler<'d> {
             affs.push(t.aff);
             colls.push(t.coll.map(|c| c.0));
             result.push(t.e);
+        }
+        // A compound's ORDER BY terms: an AS name of this arm's, else an expression equal to
+        // one of its results once both are resolved here (resolveAsName, then
+        // resolveOrderByTermToExprList, whose errors only mean "not this arm").
+        if cmp_terms.iter().any(Option::is_some) {
+            let mut got = vec![None; cmp_terms.len()];
+            let item_canon: Vec<String> = items.iter().map(|(e, _, _)| self.canonical(e, &agg_cx)).collect();
+            for (i, t) in cmp_terms.iter().enumerate() {
+                let Some(t) = t else { continue };
+                if let Expr::Col { table: None, name, .. } = t {
+                    if let Some(k) = items.iter().position(|(_, a, _)| a.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(name))) {
+                        got[i] = Some(k);
+                        continue;
+                    }
+                }
+                let c = self.canonical(t, &agg_cx);
+                got[i] = item_canon.iter().position(|x| *x == c);
+            }
+            self.cmp_found = got;
         }
         let group_cx = Cx { scope: &scope, aggs: None, aliases: &aliases, expanding: &expanding };
         let mut group_ce = Vec::new();
@@ -1203,7 +1292,7 @@ impl<'d> Compiler<'d> {
                 mark(e);
             }
             for a in &aggs {
-                for e in &a.args {
+                for e in a.args.iter().chain(&a.order).chain(a.filter.iter()) {
                     mark(e);
                 }
             }
@@ -1311,22 +1400,52 @@ impl<'d> Compiler<'d> {
             cmp: Cmp,
             col_left: bool,
             cond: *const CE,
+            /// One of the two bounds a LIKE or GLOB gives (used only as a pair).
+            like: bool,
         }
-        // `col op key` where the key reads only earlier levels.
-        let mut terms: Vec<Term> = Vec::new();
-        let earlier_of = |e: &CE| keyable(e) && max_level(e, level_of, last).is_none_or(|m| m < i);
         let mine_of = |e: &CE| match e {
             CE::Col { depth: 0, idx } if *idx >= info.offset && *idx <= info.offset + info.cols.len() => Some(*idx - info.offset),
             _ => None,
         };
+        // `col LIKE 'abc%'` / `col GLOB 'abc*'` on a TEXT column (whereexpr.c's LIKE
+        // optimization): the range 'ABC' <= col < 'abd' under NOCASE ('abc' .. 'abd' under BINARY
+        // for GLOB), on an index of that collation. Only TEXT columns, so no number is missed;
+        // only UTF-8 files, whose text sorts as its code points.
+        let mut like_keys: Vec<(usize, CE, CE, Coll)> = Vec::new();
+        if self.db.cached_header().text_encoding == crate::file::header::TextEncoding::Utf8 {
+            for &c in conds {
+                let CE::Like { e, pat, esc, not: false, glob } = c else { continue };
+                let Some(slot) = mine_of(e) else { continue };
+                if slot == 0 || t.columns.get(slot - 1).is_none_or(|col| col.affinity != Affinity::Text) {
+                    continue;
+                }
+                let CE::Lit(Value::Text(p)) = &**pat else { continue };
+                let esc_c = match esc.as_deref() {
+                    None => None,
+                    Some(CE::Lit(Value::Text(s))) if s.chars().count() == 1 => s.chars().next(),
+                    Some(_) => continue,
+                };
+                if let Some((lo, hi)) = like_bounds(func::until_nul(p), *glob, esc_c) {
+                    like_keys.push((slot, CE::Lit(Value::Text(lo)), CE::Lit(Value::Text(hi)), if *glob { Coll::Binary } else { Coll::NoCase }));
+                }
+            }
+        }
+        // `col op key` where the key reads only earlier levels.
+        let mut terms: Vec<Term> = Vec::new();
+        for (slot, lo, hi, coll) in &like_keys {
+            let cmp = Cmp { l: None, r: None, coll: *coll };
+            terms.push(Term { slot: *slot, op: BinOp::Ge, key: lo, cmp, col_left: true, cond: std::ptr::null(), like: true });
+            terms.push(Term { slot: *slot, op: BinOp::Lt, key: hi, cmp, col_left: true, cond: std::ptr::null(), like: true });
+        }
+        let earlier_of = |e: &CE| keyable(e) && max_level(e, level_of, last).is_none_or(|m| m < i);
         let mut rowid_in: Option<Vec<CE>> = None;
         for &c in conds {
             // `col BETWEEN lo AND hi`: a range of two terms. Its condition stays checked (it is not
             // marked as enforced), so a seek using one end only still checks the other.
             if let CE::Between(a, lo, hi, false, c1, c2) = c {
                 if let (Some(slot), true, true) = (mine_of(a), earlier_of(lo), earlier_of(hi)) {
-                    terms.push(Term { slot, op: BinOp::Ge, key: lo, cmp: *c1, col_left: true, cond: std::ptr::null() });
-                    terms.push(Term { slot, op: BinOp::Le, key: hi, cmp: *c2, col_left: true, cond: std::ptr::null() });
+                    terms.push(Term { slot, op: BinOp::Ge, key: lo, cmp: *c1, col_left: true, cond: std::ptr::null(), like: false });
+                    terms.push(Term { slot, op: BinOp::Le, key: hi, cmp: *c2, col_left: true, cond: std::ptr::null(), like: false });
                 }
                 continue;
             }
@@ -1348,7 +1467,7 @@ impl<'d> Compiler<'d> {
                 _ => None,
             };
             if let (Some(slot), true) = (mine(a), earlier(b)) {
-                terms.push(Term { slot, op: *op, key: b, cmp: *cmp, col_left: true, cond: c as *const CE });
+                terms.push(Term { slot, op: *op, key: b, cmp: *cmp, col_left: true, cond: c as *const CE, like: false });
             } else if let (Some(slot), true) = (mine(b), earlier(a)) {
                 let flipped = match op {
                     BinOp::Lt => BinOp::Gt,
@@ -1357,7 +1476,7 @@ impl<'d> Compiler<'d> {
                     BinOp::Ge => BinOp::Le,
                     o => *o,
                 };
-                terms.push(Term { slot, op: flipped, key: a, cmp: *cmp, col_left: false, cond: c as *const CE });
+                terms.push(Term { slot, op: flipped, key: a, cmp: *cmp, col_left: false, cond: c as *const CE, like: false });
             }
         }
         // An index is in the order of the stored values, so a term can steer a seek only when the
@@ -1379,17 +1498,20 @@ impl<'d> Compiler<'d> {
         let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
         let schema = self.db.schema_for(t.temp);
         for ix in schema.indexes.iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
-            let Some(icols) = &ix.columns else { continue };
+            // SQLite's own indexes (a PRIMARY KEY's that isn't the rowid, a UNIQUE's) have no
+            // CREATE INDEX: their columns are the constraint's.
+            let Some(icols) = ix.columns.as_ref().or_else(|| t.autoindex(&ix.name).map(|a| &a.columns)) else { continue };
             let all_cols: Option<Vec<usize>> = icols.iter().map(|ic| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name))).collect();
             let mut eq = Vec::new();
             let mut colls = Vec::new();
             let mut descs = Vec::new();
             let (mut lo, mut hi) = (None, None);
             let mut used = Vec::new();
+            let mut like = false;
             for ic in icols {
                 let Some(ci) = t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(&ic.name)) else { break };
                 let coll = coll_of(&ic.collation.clone().or(t.columns[ci].collation.clone()))?.unwrap_or(Coll::Binary);
-                let usable = |op: BinOp| terms.iter().find(|tm| tm.slot == ci + 1 && tm.op == op && tm.cmp.coll == coll);
+                let usable = |op: BinOp| terms.iter().find(|tm| tm.slot == ci + 1 && tm.op == op && tm.cmp.coll == coll && !tm.like);
                 if let Some(tm) = usable(BinOp::Eq) {
                     eq.push((clone_key(tm.key)?, key_aff(tm)));
                     used.push(tm.cond);
@@ -1398,8 +1520,17 @@ impl<'d> Compiler<'d> {
                     continue;
                 }
                 if !ic.desc {
-                    let l = usable(BinOp::Gt).map(|tm| (tm, true)).or_else(|| usable(BinOp::Ge).map(|tm| (tm, false)));
-                    let h = usable(BinOp::Lt).map(|tm| (tm, true)).or_else(|| usable(BinOp::Le).map(|tm| (tm, false)));
+                    let mut l = usable(BinOp::Gt).map(|tm| (tm, true)).or_else(|| usable(BinOp::Ge).map(|tm| (tm, false)));
+                    let mut h = usable(BinOp::Lt).map(|tm| (tm, true)).or_else(|| usable(BinOp::Le).map(|tm| (tm, false)));
+                    // A LIKE's two bounds, both or neither, when nothing else bounds the column.
+                    if l.is_none() && h.is_none() {
+                        let pair = |op: BinOp| terms.iter().find(|tm| tm.slot == ci + 1 && tm.op == op && tm.cmp.coll == coll && tm.like);
+                        if let (Some(a), Some(b)) = (pair(BinOp::Ge), pair(BinOp::Lt)) {
+                            l = Some((a, false));
+                            h = Some((b, true));
+                            like = true;
+                        }
+                    }
                     if l.is_some() || h.is_some() {
                         if let Some((tm, excl)) = l {
                             lo = Some((clone_key(tm.key)?, key_aff(tm), excl));
@@ -1417,7 +1548,7 @@ impl<'d> Compiler<'d> {
             }
             let score = eq.len() * 2 + usize::from(lo.is_some() || hi.is_some());
             if score > 0 && best.as_ref().is_none_or(|(n, ..)| score > *n) {
-                best = Some((score, Access::Index { root: ix.root, colls, descs, eq, lo, hi, cols: all_cols.unwrap_or_default(), covering: false }, used));
+                best = Some((score, Access::Index { root: ix.root, colls, descs, eq, lo, hi, cols: all_cols.unwrap_or_default(), covering: false, like }, used));
             }
         }
         match best {
@@ -1656,7 +1787,7 @@ impl<'d> Compiler<'d> {
                 t.coll = Some((coll_of(&Some(c.clone()))?.expect("named"), true));
                 t
             }
-            Expr::Func { name, args, star, distinct } => {
+            Expr::Func { name, args, star, distinct, order, filter } => {
                 let name = match name.as_str() {
                     // string_agg(X, SEP) is group_concat(X, SEP); with another count it is neither.
                     "string_agg" if args.len() == 2 => "group_concat".to_string(),
@@ -1697,8 +1828,33 @@ impl<'d> Compiler<'d> {
                     if *distinct && ce_args.len() != 1 {
                         return Err(sql_err(format!("DISTINCT aggregates must have exactly one argument")));
                     }
+                    let mut ob = Vec::new();
+                    let mut ob_spec = Vec::new();
+                    for t in order {
+                        if has_agg(&t.e) {
+                            return Err(sql_err(format!("misuse of aggregate function {}()", agg_name(&t.e))));
+                        }
+                        let k = self.expr(&t.e, &inner)?;
+                        ob_spec.push(SortSpec { desc: t.desc, nulls_first: t.nulls_first.unwrap_or(!t.desc), coll: k.coll.map_or(Coll::Binary, |c| c.0) });
+                        ob.push(k.e);
+                    }
+                    // min() and max() take no notice of it (SQLITE_FUNC_NEEDCOLL).
+                    if matches!(name.as_str(), "min" | "max") {
+                        ob.clear();
+                        ob_spec.clear();
+                    }
+                    let ob_unique = *distinct && !ob.is_empty() && order.len() == 1 && args.len() == 1 && format!("{:?}", order[0].e) == format!("{:?}", args[0]);
+                    let filter = match filter {
+                        Some(f) => {
+                            if has_agg(f) {
+                                return Err(sql_err(format!("misuse of aggregate function {}()", agg_name(f))));
+                            }
+                            Some(self.expr(f, &inner)?.e)
+                        }
+                        None => None,
+                    };
                     let mut v = slots.borrow_mut();
-                    v.push(AggSpec { name: name.clone(), args: ce_args, distinct: *distinct, coll });
+                    v.push(AggSpec { name: name.clone(), args: ce_args, distinct: *distinct, coll, order: ob, order_spec: ob_spec, ob_unique, filter });
                     // An aggregate's value has no affinity, min() and max() too (sqlite3ExprAffinity
                     // of TK_AGG_FUNCTION).
                     let _ = aff;
@@ -2935,13 +3091,16 @@ impl<'d> Runner<'d> {
             states: Vec<AggState>,
             distinct: Vec<Option<BTreeSet<Key>>>,
             rep: Vec<Value>,
+            /// The rows of each aggregate with its own ORDER BY: (keys, arguments).
+            ordered: Vec<Vec<(Vec<Value>, Vec<Value>)>>,
         }
         let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
         let mut probe = Key { vals: Vec::with_capacity(c.group.len()), colls: c.group_colls.clone() };
         let new_group = |rep: Vec<Value>| Group {
             states: c.aggs.iter().map(|a| AggState::new(&a.name)).collect(),
-            distinct: c.aggs.iter().map(|a| a.distinct.then(BTreeSet::new)).collect(),
+            distinct: c.aggs.iter().map(|a| (a.distinct && !a.ob_unique).then(BTreeSet::new)).collect(),
             rep,
+            ordered: c.aggs.iter().map(|_| Vec::new()).collect(),
         };
         // count(*) of a whole table: count the cells, read no rows.
         let count_only = pre_ok
@@ -2953,6 +3112,7 @@ impl<'d> Runner<'d> {
             && c.aggs.len() == 1
             && c.aggs[0].name == "count"
             && c.aggs[0].args.is_empty()
+            && c.aggs[0].filter.is_none()
             // A bare column (`SELECT b, count(*) FROM t`) needs a row: the first, as SQLite.
             && !c.needs_rep;
         // count(*) over an index seek, every condition enforced by the seek: count the entries.
@@ -2965,6 +3125,7 @@ impl<'d> Runner<'d> {
             && c.aggs.len() == 1
             && c.aggs[0].name == "count"
             && c.aggs[0].args.is_empty()
+            && c.aggs[0].filter.is_none()
             // A bare column (`SELECT b, count(*) FROM t`) needs a row: the first, as SQLite.
             && !c.needs_rep;
         if count_seek {
@@ -3050,7 +3211,7 @@ impl<'d> Runner<'d> {
             .aggs
             .iter()
             .map(|a| {
-                if !a.distinct && a.args.len() == 1 {
+                if !a.distinct && a.order.is_empty() && a.args.len() == 1 {
                     if let CE::Col { depth: 0, idx } = &a.args[0] {
                         return Some(*idx);
                     }
@@ -3130,7 +3291,12 @@ impl<'d> Runner<'d> {
                 // SQLite gives them; with a min() / max(), from the row that holds it.
                 let mut rep_now = false;
                 for (i, a) in c.aggs.iter().enumerate() {
-                    if !a.distinct && a.args.len() <= 1 {
+                    if let Some(f) = &a.filter {
+                        if truth(&self.eval(f, &env)?) != Some(true) {
+                            continue;
+                        }
+                    }
+                    if !a.distinct && a.order.is_empty() && a.args.len() <= 1 {
                         let changed = if let Some(ci) = fast_agg_col[i] {
                             g.states[i].step(&a.name, std::slice::from_ref(&r[ci]), a.coll)
                         } else {
@@ -3152,6 +3318,11 @@ impl<'d> Runner<'d> {
                         if matches!(args.first(), Some(Value::Null)) || !set.insert(Key { vals: args.clone(), colls: Rc::new(vec![a.coll]) }) {
                             continue;
                         }
+                    }
+                    if !a.order.is_empty() {
+                        let keys = a.order.iter().map(|e| self.eval(e, &env)).collect::<Result<Vec<_>>>()?;
+                        g.ordered[i].push((keys, args));
+                        continue;
                     }
                     let changed = g.states[i].step(&a.name, &args, a.coll);
                     if c.minmax == Some(i) && changed {
@@ -3181,7 +3352,20 @@ impl<'d> Runner<'d> {
         } else {
             groups.into_iter().collect()
         };
-        for (_, g) in final_groups {
+        for (_, mut g) in final_groups {
+            for (i, a) in c.aggs.iter().enumerate() {
+                if a.order.is_empty() {
+                    continue;
+                }
+                let mut rows = std::mem::take(&mut g.ordered[i]);
+                rows.sort_by(|x, y| cmp_keys(&x.0, &y.0, &a.order_spec));
+                for k in 0..rows.len() {
+                    if a.ob_unique && rows.get(k + 1).is_some_and(|n| cmp_keys(&n.0, &rows[k].0, &a.order_spec) == Ordering::Equal) {
+                        continue;
+                    }
+                    g.states[i].step(&a.name, &rows[k].1, a.coll);
+                }
+            }
             let finished = g.states.iter().map(AggState::finish).collect::<Result<Vec<_>>>()?;
             let rep_slice = if g.rep.is_empty() && c.width > 0 { &empty_row_fallback[..] } else { &g.rep[..] };
             let env = Env { row: rep_slice, aggs: &finished, outer, params };
@@ -3223,7 +3407,7 @@ impl<'d> Runner<'d> {
         // `(Option<(storage_slot, is_real_col)>, Coll)`
         let mut agg_cols: Vec<(Option<(usize, bool)>, Coll)> = Vec::with_capacity(c.aggs.len());
         for a in &c.aggs {
-            if a.distinct || !matches!(a.name.as_str(), "count" | "sum" | "total" | "avg" | "min" | "max") {
+            if a.distinct || !a.order.is_empty() || a.filter.is_some() || !matches!(a.name.as_str(), "count" | "sum" | "total" | "avg" | "min" | "max") {
                 return Ok(None);
             }
             if a.args.is_empty() {
@@ -3770,7 +3954,7 @@ impl<'d> Runner<'d> {
                             }
                         }
                     }
-                    Access::Index { root, colls, descs, eq, lo, hi, cols, covering } => {
+                    Access::Index { root, colls, descs, eq, lo, hi, cols, covering, like } => {
                         // Taken before the bounds are worked out: a subquery in them runs scans
                         // of its own, which must not count.
                         let counting = self.counting.replace(false);
@@ -3809,6 +3993,11 @@ impl<'d> Runner<'d> {
                                 }
                                 Ok(o)
                             };
+                            // A LIKE's range is read twice: as text, then as BLOBs (whose bytes
+                            // the LIKE reads as text).
+                            let blob = |b: &Option<(Value, bool)>| b.as_ref().map(|(v, x)| (if let Value::Text(s) = v { Value::Blob(s.as_bytes().to_vec()) } else { v.clone() }, *x));
+                            let passes = if *like { vec![(lo_v.clone(), hi_v.clone()), (blob(&lo_v), blob(&hi_v))] } else { vec![(lo_v.clone(), hi_v.clone())] };
+                            for (lo_v, hi_v) in passes {
                             let mut start = key.clone();
                             if let Some((l, _)) = &lo_v {
                                 start.push(l.clone());
@@ -3899,6 +4088,7 @@ impl<'d> Runner<'d> {
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -3925,6 +4115,41 @@ impl<'d> Runner<'d> {
         }
         Ok(true)
     }
+}
+
+/// The range a LIKE (or GLOB) pattern's fixed start gives (isLikeOrGlob, exprAnalyze): `lo`
+/// <= any value it matches < `hi`, as text under NOCASE for LIKE (`lo` in upper case, `hi` in
+/// lower case with its last character the next one) or BINARY for GLOB. None when the pattern
+/// starts with a wildcard.
+fn like_bounds(pat: &str, glob: bool, esc: Option<char>) -> Option<(String, String)> {
+    let mut prefix = String::new();
+    let mut it = pat.chars();
+    while let Some(c) = it.next() {
+        if if glob { matches!(c, '*' | '?' | '[') } else { matches!(c, '%' | '_') } {
+            break;
+        }
+        if !glob && Some(c) == esc {
+            // An escaped character is itself; a lone escape at the end ends the prefix.
+            match it.next() {
+                Some(n) => prefix.push(n),
+                None => break,
+            }
+            continue;
+        }
+        prefix.push(c);
+    }
+    // A text read from a BLOB of bad UTF-8 holds U+FFFD where its bytes don't: no range then.
+    if prefix.is_empty() || prefix.contains('\u{FFFD}') {
+        return None;
+    }
+    let (lo, mut hi) = if glob { (prefix.clone(), prefix) } else { (prefix.to_ascii_uppercase(), prefix.to_ascii_lowercase()) };
+    let last = hi.pop()?;
+    let next = match last {
+        '\u{D7FF}' => '\u{E000}',
+        c => char::from_u32(c as u32 + 1)?,
+    };
+    hi.push(next);
+    Some((lo, hi))
 }
 
 /// Marks the columns of this query that an expression reads; `all` if it can't tell.

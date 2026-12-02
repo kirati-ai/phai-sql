@@ -71,14 +71,14 @@ ORDER BY city, contact;
 
 **3. ORDER BY and LIMIT once, at the very end.** They sort the whole stacked result. An `ORDER BY` after the first `SELECT` (before `UNION`) is refused. This is wrong:
 
-```sql norun
+```sql error
 SELECT city FROM customer ORDER BY city   -- wrong: ORDER BY before UNION
 UNION
 SELECT city FROM supplier;
 ```
 
 > [!WARN]
-> In `ORDER BY`, use the column names of the first `SELECT` (or column numbers, such as `ORDER BY 1`). SQLite sometimes accepts names from the other `SELECT`s as well, but phai-sql and many other databases don't. Written this way, it works everywhere.
+> In `ORDER BY`, use the column names of the first `SELECT` (or column numbers, such as `ORDER BY 1`). SQLite and phai-sql accept names from the other `SELECT`s as well, but many other databases don't. Written this way, it works everywhere.
 
 ## INTERSECT and EXCEPT
 

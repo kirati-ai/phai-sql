@@ -71,14 +71,14 @@ ORDER BY city, contact;
 
 **3. ORDER BY และ LIMIT อยู่ท้ายสุดที่เดียว** มันเรียงผลที่รวมแล้วทั้งก้อน จะใส่ `ORDER BY` ไว้หลัง `SELECT` ตัวแรก (ก่อน `UNION`) ไม่ได้ ฐานข้อมูลจะปฏิเสธคำสั่ง แบบนี้ผิด:
 
-```sql norun
+```sql error
 SELECT city FROM customer ORDER BY city   -- ผิด: ORDER BY ก่อน UNION
 UNION
 SELECT city FROM supplier;
 ```
 
 > [!WARN]
-> ให้ `ORDER BY` ใช้ชื่อคอลัมน์จาก `SELECT` แรก (หรือเลขลำดับคอลัมน์ เช่น `ORDER BY 1`) SQLite ยอมให้ใช้ชื่อจาก `SELECT` อื่นด้วยในบางกรณี แต่ phai-sql และฐานข้อมูลอื่นหลายตัวไม่ยอม เขียนแบบนี้จะใช้ได้ทุกที่
+> ให้ `ORDER BY` ใช้ชื่อคอลัมน์จาก `SELECT` แรก (หรือเลขลำดับคอลัมน์ เช่น `ORDER BY 1`) SQLite และ phai-sql ยอมให้ใช้ชื่อจาก `SELECT` อื่นด้วย แต่ฐานข้อมูลอื่นหลายตัวไม่ยอม เขียนแบบนี้จะใช้ได้ทุกที่
 
 ## INTERSECT และ EXCEPT
 

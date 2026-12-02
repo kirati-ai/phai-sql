@@ -5086,17 +5086,17 @@ letters, the same look as Phai Studio's help.
 1. (Fixed the same day, see the next section.) **A recursive CTE without an end ignores the outer LIMIT and never returns**:
    `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) SELECT x FROM n LIMIT 5`
    (SQLite: 5 rows). Chapter 27 has a WARN box to take out when fixed.
-2. Through a view's INSTEAD OF trigger, `execute` returns 1 row changed; SQLite's changes() is 0.
-3. ORDER BY inside an aggregate (`string_agg(name, ', ' ORDER BY price)`): a syntax error here
+2. (Fixed, see "the differences the guide found" below.) Through a view's INSTEAD OF trigger, `execute` returns 1 row changed; SQLite's changes() is 0.
+3. (Fixed, see below.) ORDER BY inside an aggregate (`string_agg(name, ', ' ORDER BY price)`): a syntax error here
    (known since review 4); chapter 9 shows it as norun.
-4. A compound's ORDER BY matches only the first SELECT's names (SQLite also takes the column
+4. (Fixed, see below.) A compound's ORDER BY matches only the first SELECT's names (SQLite also takes the column
    and a later arm's alias) (known since review 4).
-5. Messages: `WHERE price > avg(price)` in a non-aggregate query ("misuse of aggregate function
+5. (Fixed, see below.) Messages: `WHERE price > avg(price)` in a non-aggregate query ("misuse of aggregate function
    avg()" in SQLite, "misuse of aggregate: avg()" here); ORDER BY before UNION ("ORDER BY clause
    should come after UNION not before" / a syntax error); a window's alias in WHERE ("misuse of
    aliased window function place" / "no such column: place").
-6. `PRAGMA optimize`: Unsupported (SQLite takes it).
-7. Speed, not results: `LIKE 'abc%'` never uses an index (SQLite does with a NOCASE index); a
+6. `PRAGMA optimize`: Unsupported (SQLite takes it). Still so: it needs ANALYZE (see below).
+7. (Fixed, see below.) Speed, not results: `LIKE 'abc%'` never uses an index (SQLite does with a NOCASE index); a
    composite primary key's index isn't used for `WHERE order_id = 9` (rows come in rowid order).
 
 ### The README
@@ -5146,3 +5146,83 @@ sqllogictest (the owner's word, 2026-12-02): 622 of 622 files clean, 210,786 sta
 5,729,093 queries, 0 wrong, 57.7 s. The guide: chapter 27's
 warning replaced by a runnable example of the outer LIMIT and a warning about ORDER BY and
 aggregates; the builder rebuilt with the fixed engine; the site written again.
+
+## 2026-12-02: the differences the guide found, fixed (five of six); FILTER as a real filter
+
+The owner's word ("Fix them") on the list in "เรียน SQL กับ Phai" above. Each is compared with
+SQLite in tests/guide_found.rs.
+
+1. **changes() after an INSTEAD OF trigger is 0** (`trigger.rs` `view_change` returns 0): the
+   rows of a view the triggers ran for aren't counted, as SQLite counts; what the triggers
+   themselves change still goes into total_changes.
+2. **Three error messages, as SQLite gives them.**
+   - An aggregate written in WHERE: resolve.c refuses it in a query that is no aggregate
+     ("misuse of aggregate function avg()"); in one that is (GROUP BY, or an aggregate among
+     the results) it lets it through and the code generator finds it ("misuse of aggregate:
+     avg()"). `exec.rs` picks the message by `is_agg`. The guide's chapter 9 caught the second
+     form the first time round.
+   - ORDER BY or LIMIT before UNION / UNION ALL / INTERSECT / EXCEPT: "ORDER BY clause should
+     come after UNION not before" (parserDoubleLinkSelect: the one nearest the end named, ORDER
+     BY before LIMIT). `parser.rs` `select_body` reads the clauses after each SELECT of a
+     compound and reports when the whole SELECT is read; after VALUES they are still a syntax
+     error.
+   - A window function's alias in WHERE or GROUP BY: "misuse of aliased window function rn"
+     (`window::is_window_alias`, the rewritten query's "no such column" turned into it).
+3. **A compound's ORDER BY by a later SELECT's names** (resolveCompoundOrderBy): each term is
+   tried on each SELECT from the first: a number; an AS name of that SELECT; or an expression
+   equal to one of its results once both are resolved there (`Compiler::arm`, `canonical`:
+   the expression with each column written as the place it resolves to, compared as text).
+   `ORDER BY u.c`, `ORDER BY t.a`, `ORDER BY a + 1`, `ORDER BY count(*)` all as SQLite.
+4. **An aggregate's own ORDER BY** (`string_agg(x, ',' ORDER BY y)`, SQLite 3.44+). `Expr::Func`
+   has `order`; the aggregate's rows are kept per group as (keys, arguments) and given to it
+   sorted when the group ends, ties in the order they came (SQLite's sequence number). min()
+   and max() take no notice of it (NEEDCOLL). DISTINCT on one argument ordered by itself keeps
+   one of equal keys, the last (bOBUnique); other DISTINCTs drop repeats before sorting. A
+   number in it is a constant. Errors as SQLite: on a function that isn't an aggregate or with
+   OVER ("ORDER BY may not be used with non-aggregate f()"), after `*` (a syntax error); on a
+   call with no arguments it is ignored. Not done: the rows are held in memory (SQLite's
+   ephemeral table can spill to disk).
+5. **FILTER is a real filter now** (found while doing 4): it was rewritten as `CASE WHEN f THEN
+   x END`, which json_group_array turned into `[null,3,null]` where SQLite gives `[3]`.
+   `Expr::Func` has `filter`; a row the FILTER doesn't let through is not given to the
+   aggregate at all. `count() FILTER (...)` is taken (it was refused), and `row_number()
+   FILTER (...) OVER ()` refused as SQLite refuses it ("FILTER clause may only be used with
+   aggregate window functions").
+6. **Indexes a PRIMARY KEY or UNIQUE makes are used** (`access`: their columns from
+   `Table::autoindex`). `WHERE order_id = 9` on `PRIMARY KEY(order_id, product_id)` used to
+   read the whole table, the rows in rowid order; now a search, the rows in the key's order
+   as SQLite gives them.
+7. **`col LIKE 'abc%'` and `col GLOB 'abc*'` steer an index** (whereexpr.c's LIKE
+   optimization): the range 'ABC' <= col < 'abd' on an index under NOCASE for LIKE ('abc' ..
+   'abd' under BINARY for GLOB); the range is read again as BLOBs, which sort after all text and
+   can match (SQLite's second pass); the LIKE is still checked on every row, so the result can't
+   change. Only TEXT columns (no number missed), only UTF-8 files, the pattern a literal, the
+   ESCAPE a literal of one character. The upper bound's last character is the next code point
+   (a Rust string must be UTF-8; the range is still a superset). One run on a busy machine,
+   not for docs/facts.md: 300,000 rows, `LIKE 'abc%'` 0.028 ms against 8.6 ms for `LIKE
+   '%abc%'`; `WHERE o = 77` on a two-column key 0.011 ms against 26 ms for a full scan.
+
+**Not done: `PRAGMA optimize`** stays refused (Unsupported). In SQLite 3.54.1 it runs ANALYZE
+on the tables it picks (a table with an index that has no statistics and is not empty; with
+0x10000 every table, by a size check), writing sqlite_stat1 and sqlite_stat4 into the file.
+Taking it means ANALYZE first, exactly (stat1's numbers, stat4's 24 samples, analysis_limit),
+then optimize's choice of tables. Its own item, for the owner to order.
+
+Found while testing, not fixed (row order only; the rows are right):
+- A window query with no ORDER BY of its own gives its rows in table order; SQLite gives them
+  in the window's order (`SELECT a, sum(a) OVER (ORDER BY a) FROM t`).
+- SQLite reads a covering index whole when it is narrower than the table (`SELECT y FROM t`
+  with an index on y gives y's order); phai-sql reads the table. Matching it means SQLite's
+  width estimates (estimateTableWidth / estimateIndexWidth).
+- `WHERE order_id IN (9, 2)` on an index and a WITHOUT ROWID table's UNIQUE index for `sku >
+  'b'`: SQLite reads the index, phai-sql the table.
+
+The guide: chapter 9's `string_agg(name, ', ' ORDER BY price)` runs (it was `norun` with a
+note); chapter 14's ORDER BY before UNION is an `error` block showing SQLite's message, and its
+warning says phai-sql takes the later SELECT's names too; chapter 25 has a tip on `LIKE
+'Chiang%'` and a NOCASE index (SQLite's plan checked: `SEARCH ... (city>? AND city<?)`). The
+site written again; every chapter agrees with SQLite.
+
+Tests: tests/guide_found.rs (six tests, Pair against SQLite with integrity checks); the whole
+suite (59 test runs, all pass). sqllogictest not run (parser and exec changed: run it when
+the owner says).

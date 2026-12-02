@@ -154,6 +154,9 @@ The usual culprits, and their cures:
 | `price * 1.07 > 100` | `price > 100 / 1.07` |
 | `name LIKE '%Chaiya'` (starts with `%`) | no cure: search the start of the text, or a text search tool |
 
+> [!TIP]
+> `LIKE 'Pim%'` (fixed text before the `%`) can use an index, but only one that compares without case, `COLLATE NOCASE`, because `LIKE` ignores case. With `CREATE INDEX idx_customer_city ON customer (city COLLATE NOCASE)`, `city LIKE 'Chiang%'` goes straight to that stretch; SQLite's plan says `SEARCH ... (city>? AND city<?)`. `GLOB 'Chiang*'` minds case, so it can use a plain index.
+
 When you really do search by an expression, the index can hold the expression itself:
 
 ```sql

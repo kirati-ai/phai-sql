@@ -1014,7 +1014,7 @@ pub(super) struct Returning {
 }
 
 /// `e` with each part `f` gives a replacement for replaced (subqueries left as they are).
-fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
+pub(super) fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
     if let Some(x) = f(e) {
         return x;
     }
@@ -1029,7 +1029,14 @@ fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
         Expr::Like { e, pat, esc, not, glob } => Expr::Like { e: m(e), pat: m(pat), esc: esc.as_deref().map(m), not: *not, glob: *glob },
         Expr::Case { base, whens, otherwise } => Expr::Case { base: base.as_deref().map(m), whens: whens.iter().map(|(a, b)| (map_expr(a, f), map_expr(b, f))).collect(), otherwise: otherwise.as_deref().map(m) },
         Expr::Cast(a, t) => Expr::Cast(m(a), t.clone()),
-        Expr::Func { name, args, star, distinct } => Expr::Func { name: name.clone(), args: args.iter().map(|x| map_expr(x, f)).collect(), star: *star, distinct: *distinct },
+        Expr::Func { name, args, star, distinct, order, filter } => Expr::Func {
+            filter: filter.as_deref().map(|x| Box::new(map_expr(x, f))),
+            name: name.clone(),
+            args: args.iter().map(|x| map_expr(x, f)).collect(),
+            star: *star,
+            distinct: *distinct,
+            order: order.iter().map(|t| OrderTerm { e: map_expr(&t.e, f), desc: t.desc, nulls_first: t.nulls_first }).collect(),
+        },
         Expr::Collate(a, c) => Expr::Collate(m(a), c.clone()),
         other => other.clone(),
     }

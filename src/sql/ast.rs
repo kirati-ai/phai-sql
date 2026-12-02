@@ -51,7 +51,10 @@ pub enum Expr {
     Like { e: Box<Expr>, pat: Box<Expr>, esc: Option<Box<Expr>>, not: bool, glob: bool },
     Case { base: Option<Box<Expr>>, whens: Vec<(Expr, Expr)>, otherwise: Option<Box<Expr>> },
     Cast(Box<Expr>, String),
-    Func { name: String, args: Vec<Expr>, star: bool, distinct: bool },
+    /// `order`: an aggregate's own ORDER BY (`string_agg(x, ',' ORDER BY y)`), the order its
+    /// rows are given to it in; empty for any other call.
+    /// `filter`: an aggregate's FILTER (WHERE ...), the rows it is given; None for any other call.
+    Func { name: String, args: Vec<Expr>, star: bool, distinct: bool, order: Vec<OrderTerm>, filter: Option<Box<Expr>> },
     Exists(Box<Select>),
     Subquery(Box<Select>),
     Collate(Box<Expr>, String),
