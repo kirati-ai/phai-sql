@@ -364,7 +364,7 @@ difference and its decision.
 
 ## Stages
 
-### Where each stage stands (2026-12-01)
+### Where each stage stands (2026-12-02)
 
 Every stage of this blueprint is done; what is left in each is in the last column. The details
 are in HANDOFF.md (its sections of the same dates), the measured numbers in docs/facts.md. Since
@@ -375,14 +375,14 @@ what each step left is in its HANDOFF section.
 | Stage | State | Left |
 |---|---|---|
 | 1 Read any SQLite file | Done | nothing |
-| 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong (again after review step 4, 2026-12-01); reads 0.3-0.6x SQLite's time at 10M rows (2026-11-30) | Phai Studio browsing a .phdb (outside this repo); review step 4's silent differences: UPDATE's SET worked out during the scan, changes() in a few cases, 'now' per call (HANDOFF 2026-12-01) |
+| 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong (2026-12-02, after the day's changes); reads 0.3-0.6x SQLite's time at 10M rows (2026-11-30). 2026-12-02: review step 4's silent differences fixed; ANALYZE (stat1, stat4) and PRAGMA optimize; rows in SQLite's order for one-table scans (covering indexes) and window queries; JSON5; timediff(); keywords as names | Phai Studio browsing a .phdb (outside this repo); row order of joins and IN on an index (SQLite's join planner); PRAGMA optimize where SQLite's answer hangs on its planner |
 | 3 Writing, rollback journal | Done; spilling, the 100M-row insert within 35 MB; at 10M rows insert 0.85x SQLite's time, update a tenth 0.39x, delete a tenth 0.26x (2026-11-30, one run: not for the website yet) | peak memory 51 MB against SQLite's 15 MB |
 | 4 WAL, more than one user | Done on Windows; on Linux the server runs in an Alpine VM (fdatasync, folder sync, a unix socket) | Unix: two connections in one process can take the -shm's DMS lock (fcntl locks are a process's) and clear a live -shm; the hour-long test and the crash tests not run on Linux |
-| 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too | the ORDER BY sorter's run files are plain for an encrypted database |
+| 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too; the ORDER BY sorter's runs sealed (AES-256-GCM, a key per sort) since 2026-12-02 | nothing |
 | AI agents and private data | Done: limits, safe mode, the audit log, backup_to, private columns masked, roles, the tables chosen per AI, Share a copy; review step 4 closed leaks of the masking (views of `SELECT *`, result aliases, GROUP BY by position) | field encryption with the user's key (set aside by the owner) |
 | 5 The server (MySQL's protocol) | Done: phai-sql-server (PhaiSQL Server) with a version; handshake, caching_sha2 (fast and full, the password a slow salted hash on disk), TLS by SChannel, COM_QUERY, prepared statements; mysqldump round trip; runs on Linux (review step 3 fixed its security findings) | TLS on unix (a crate: a download); client certificates; MySQL functions clients send (REPEAT...); other clients (HeidiSQL, DBeaver); still called a preview |
 | 6 phpMyAdmin | Done (2026-11-29): every page, user accounts included; 5.2.3 from `D:\DesktopServer` (Docker not needed, the owner's word) | its Tracking page needs phpMyAdmin's own configuration storage (the same on MySQL) |
-| After that, when people ask | Window functions, triggers, WITH RECURSIVE, COLLATE THAI (in queries) done | Thai word splitting for full-text search (a word list: a download), an index on COLLATE THAI (the owner's call), a bytecode executor if needed |
+| After that, when people ask | Window functions, triggers, WITH RECURSIVE, COLLATE THAI (in queries) done | stage 7 below (2026-12-02): FTS5 (trigram first), vectors and RAG that keeps to each user's rights, Thai word splitting (the word list's download approved 2026-12-02); an index on COLLATE THAI (the owner's call: proposed as an opt-in, Phai-only file); a bytecode executor only when a benchmark asks for it |
 
 The order after this depends on docs/positioning.md's open questions (who first, which picture
 of phai-sql).
@@ -609,6 +609,31 @@ All of this works with no error on any page.
   table or index until the owner decides.)
 - Full-text search that splits Thai words
 - The bytecode executor, if the iterators are too slow
+
+### Stage 7: search and AI retrieval (proposed 2026-12-02, the owner's order)
+
+1. FTS5 as SQLite's, the trigram tokenizer first: Thai is found without splitting words, and
+   the tables stay SQLite's both ways (reading and querying SQLite's FTS5 tables first; writing
+   them byte for byte after).
+2. Vectors: embeddings as BLOBs of f32 in ordinary tables, distance functions, exact search
+   (with a benchmark before any claim); an index (HNSW) in ordinary tables when exact search is
+   too slow.
+3. Hybrid search (FTS and vectors, fused by rank) and retrieval that keeps to the reader's
+   rights: the roles, masked columns and audit log of "AI agents and private data" apply to
+   what is handed to a model.
+4. A Thai word-splitting tokenizer (a dictionary; SQLite can't query such a table, so it is
+   Phai's own).
+5. **Phai AI inside SQL** (the owner, 2026-12-02: phai-sql and Phai AI work as one). The models
+   (embedding, answering) and running them live in Phai AI's Rust crate `phai-ai`; phai-sql
+   calls it in the same process, no network, no cloud:
+   - `ai_embed(text)`: the vector of a text, as a BLOB of f32 (for UPDATE or a trigger);
+   - `rag_search(collection, query_vector, query_text, k)`: the k chunks nearest, by the hybrid
+     search of 3, only what the reader may see;
+   - `ai_answer(question, collection)`: rag_search, then Phai AI answers from what was found.
+   Built with the cargo feature `ai`; without it these give a clear error and phai-sql stays the
+   small database. Vectors stay ordinary BLOBs, so the file stays SQLite's; `ai_embed()` belongs
+   in triggers or UPDATEs rather than in a generated column (another SQLite couldn't write that
+   table). The models to download were approved on 2026-12-02.
 
 ## Inside Studio and phai-data
 

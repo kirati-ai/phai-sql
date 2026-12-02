@@ -1096,7 +1096,90 @@ fn strftime(fmt: &[u8], x: &mut DateTime) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// timediffFunc: the time from B to A as "+YYYY-MM-DD HH:MM:SS.SSS", so that
+/// datetime(B, timediff(A, B)) is A.
+fn timediff(args: &[Value]) -> Result<Value> {
+    let Some(mut d1) = is_date(&args[..1])? else { return Ok(Value::Null) };
+    let Some(mut d2) = is_date(&args[1..2])? else { return Ok(Value::Null) };
+    compute_ymd_hms(&mut d1);
+    compute_ymd_hms(&mut d2);
+    let sign;
+    let (mut y, mut m);
+    let again = |d: &mut DateTime| {
+        d.valid_jd = false;
+        compute_jd(d);
+    };
+    if d1.i_jd >= d2.i_jd {
+        sign = '+';
+        y = d1.y - d2.y;
+        if y != 0 {
+            d2.y = d1.y;
+            again(&mut d2);
+        }
+        m = d1.mo - d2.mo;
+        if m < 0 {
+            y -= 1;
+            m += 12;
+        }
+        if m != 0 {
+            d2.mo = d1.mo;
+            again(&mut d2);
+        }
+        while d1.i_jd < d2.i_jd {
+            m -= 1;
+            if m < 0 {
+                m = 11;
+                y -= 1;
+            }
+            d2.mo -= 1;
+            if d2.mo < 1 {
+                d2.mo = 12;
+                d2.y -= 1;
+            }
+            again(&mut d2);
+        }
+        d1.i_jd -= d2.i_jd;
+    } else {
+        sign = '-';
+        y = d2.y - d1.y;
+        if y != 0 {
+            d2.y = d1.y;
+            again(&mut d2);
+        }
+        m = d2.mo - d1.mo;
+        if m < 0 {
+            y -= 1;
+            m += 12;
+        }
+        if m != 0 {
+            d2.mo = d1.mo;
+            again(&mut d2);
+        }
+        while d1.i_jd > d2.i_jd {
+            m -= 1;
+            if m < 0 {
+                m = 11;
+                y -= 1;
+            }
+            d2.mo += 1;
+            if d2.mo > 12 {
+                d2.mo = 1;
+                d2.y += 1;
+            }
+            again(&mut d2);
+        }
+        d1.i_jd = d2.i_jd - d1.i_jd;
+    }
+    d1.i_jd += 1_486_995_408 * 100_000;
+    clear_ymd_hms_tz(&mut d1);
+    compute_ymd_hms(&mut d1);
+    Ok(Value::Text(format!("{sign}{:04}-{:02}-{:02} {:02}:{:02}:{}", y, m, d1.d - 1, d1.h, d1.mi, printf_real("%06.3f", d1.s))))
+}
+
 pub fn call(name: &str, args: &[Value]) -> Result<Value> {
+    if name == "timediff" {
+        return timediff(args);
+    }
     if name == "strftime" {
         let Some(fmt) = args.first().and_then(arg_bytes) else { return Ok(Value::Null) };
         let Some(mut x) = is_date(&args[1..])? else { return Ok(Value::Null) };

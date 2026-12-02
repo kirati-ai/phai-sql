@@ -199,3 +199,30 @@ fn constraint_indexes_and_like_prefixes() {
     }
     p.finish();
 }
+
+/// A `?` in ORDER BY (or LIMIT) kept its number. Reading ahead for "ORDER BY before UNION"
+/// numbered it twice, so `ORDER BY f(x, ?)` sorted by NULL (2026-12-02, found by tests/vector.rs).
+#[test]
+fn parameters_in_order_by_and_limit() {
+    use rusqlite::types::Value as SV;
+    let db = phai_sql::Database::in_memory().unwrap();
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    let setup = "CREATE TABLE t(a, b); INSERT INTO t VALUES (1, 'x'), (5, 'y'), (3, 'z'), (4, 'w'), (2, 'v')";
+    db.execute(setup, &[]).unwrap();
+    c.execute_batch(setup).unwrap();
+    for (sql, params) in [
+        ("SELECT a FROM t ORDER BY abs(a - ?)", vec![3i64]),
+        ("SELECT a FROM t ORDER BY abs(a - ?) LIMIT 2", vec![4]),
+        ("SELECT a FROM t ORDER BY abs(a - ?1) DESC, a LIMIT ?2", vec![2, 3]),
+        ("SELECT a FROM t WHERE a > ? ORDER BY a * ? LIMIT ? OFFSET ?", vec![1, -1, 2, 1]),
+        ("SELECT a FROM t ORDER BY a LIMIT ? OFFSET ?", vec![2, 2]),
+        ("SELECT a FROM t ORDER BY abs(a - :p), :q", vec![3, 1]),
+        ("SELECT a FROM t UNION SELECT a + ? FROM t ORDER BY 1 LIMIT ?", vec![10, 7]),
+    ] {
+        let ours: Vec<i64> = db.query(sql, &params.iter().map(|p| phai_sql::Value::Integer(*p)).collect::<Vec<_>>()).unwrap().rows.iter().map(|r| match r[0] { phai_sql::Value::Integer(i) => i, _ => -1 }).collect();
+        let mut st = c.prepare(sql).unwrap();
+        let ps: Vec<SV> = params.iter().map(|p| SV::Integer(*p)).collect();
+        let theirs: Vec<i64> = st.query_map(rusqlite::params_from_iter(ps), |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(ours, theirs, "{sql}");
+    }
+}

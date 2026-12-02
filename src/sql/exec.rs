@@ -2013,7 +2013,7 @@ fn json_arg(name: &str, a: &Expr, e: CE) -> CE {
 fn probe_arity(name: &str, n: usize) -> Result<()> {
     let ok = match name {
         "abs" | "length" | "char_length" | "character_length" | "octet_length" | "lower" | "upper" | "lcase" | "ucase" | "hex" | "quote" | "typeof" | "sign" | "unicode" | "zeroblob" | "likely" | "unlikely" | "randomblob" => n == 1,
-        "ifnull" | "nullif" | "glob" | "instr" | "likelihood" | "left" | "right" => n == 2,
+        "ifnull" | "nullif" | "glob" | "instr" | "likelihood" | "left" | "right" | "timediff" => n == 2,
         "replace" => n == 3,
         // iif(X, Y) is iif(X, Y, NULL); more arguments are pairs, as CASE (SQLite 3.48+).
         "iif" => n >= 2,
@@ -2025,6 +2025,7 @@ fn probe_arity(name: &str, n: usize) -> Result<()> {
         "random" => n == 0,
         "concat" => n >= 1,
         "concat_ws" => n >= 2,
+        n2 if super::vector::is_vec(n2) => super::vector::arity_ok(n2, n),
 
         _ => true,
     };

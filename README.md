@@ -44,11 +44,12 @@ phai-sql คือเครื่องฐานข้อมูล (database eng
 
 | | |
 |---|---|
-| **SQL** | SELECT ทุกแบบ, JOIN ทุกชนิด, subquery, `WITH` และ `WITH RECURSIVE`, window function, UPSERT, `RETURNING`, view, trigger, generated column, ตาราง `STRICT`, JSON, ฟังก์ชันวันที่ และ `printf` |
+| **SQL** | SELECT ทุกแบบ, JOIN ทุกชนิด, subquery, `WITH` และ `WITH RECURSIVE`, window function, UPSERT, `RETURNING`, view, trigger, generated column, ตาราง `STRICT`, JSON และ JSON5, ฟังก์ชันวันที่ (รวม `timediff`) และ `printf`, `ANALYZE` (`sqlite_stat1`, `sqlite_stat4` เหมือน SQLite) |
 | **การเขียน** | transaction, savepoint, โหมด rollback journal และ WAL, อ่านพร้อมกันหลายคนกับเขียนทีละคน, ใช้ไฟล์เดียวกับโปรแกรม SQLite อื่นพร้อมกันได้ (lock แบบเดียวกัน) |
 | **การเข้ารหัส** | รูปแบบเดียวกับ SQLCipher 4 (AES-256, HMAC-SHA512), รหัสผ่านแยกต่อคน (key slot), recovery key, เปลี่ยนกุญแจได้ (cryptography จาก RustCrypto) |
 | **ให้ AI ใช้อย่างปลอดภัย** | connection ของ AI อ่านอย่างเดียว, คอลัมน์ส่วนตัวถูก mask (`081*****78`) และใช้เดาค่าไม่ได้, จำกัดแถวและเวลาต่อคำสั่ง, safe mode, audit log, ทำสำเนาเพื่อแชร์ที่ mask แล้ว |
 | **ภาษาไทย** | `COLLATE THAI` เรียงตามพจนานุกรม (สระหน้าเรียงตามพยัญชนะที่ตามมา) ใช้ใน query |
+| **vector สำหรับ AI** | เก็บ embedding เป็น BLOB ในตารางธรรมดา (ไฟล์ยังเป็นของ SQLite), `vec_distance_cosine`, `vec_distance_l2`, `vec_dot` และอื่นๆ, ค้นแถวที่ใกล้ที่สุดได้ โดยข้อมูลลับยังถูกบังเมื่อ AI เป็นคนค้น |
 | **เซิร์ฟเวอร์** | `phai-sql-server` พูดโปรโตคอลของ MySQL: ใช้กับ `mysql`, `mysqldump`, PHP (mysqli, PDO) และ phpMyAdmin ได้, TLS บน Windows, รันบน Linux ได้ (ยังเป็นรุ่นทดลอง) |
 
 ### ถูกต้องแค่ไหน
@@ -158,11 +159,12 @@ published specification of the SQLite file format. It wraps no one else's code.
 
 | | |
 |---|---|
-| **SQL** | every kind of SELECT and JOIN, subqueries, `WITH` and `WITH RECURSIVE`, window functions, UPSERT, `RETURNING`, views, triggers, generated columns, `STRICT` tables, JSON, date functions and `printf` |
+| **SQL** | every kind of SELECT and JOIN, subqueries, `WITH` and `WITH RECURSIVE`, window functions, UPSERT, `RETURNING`, views, triggers, generated columns, `STRICT` tables, JSON and JSON5, date functions (`timediff` too) and `printf`, `ANALYZE` (`sqlite_stat1`, `sqlite_stat4` as SQLite writes them) |
 | **Writing** | transactions, savepoints, rollback-journal and WAL modes, many readers and one writer, the same file shared at once with other SQLite programs (the same locks) |
 | **Encryption** | SQLCipher 4's format (AES-256, HMAC-SHA512), a password for each person (key slots), a recovery key, re-keying (cryptography from RustCrypto) |
 | **Safe for AI** | an AI's connection only reads; private columns come masked (`081*****78`) and can't be used to guess values; row and time limits per statement, safe mode, an audit log, a masked copy to share |
 | **Thai** | `COLLATE THAI`: Thai dictionary order (a leading vowel sorts by the consonant after it), in queries |
+| **Vectors for AI** | embeddings as BLOBs in ordinary tables (the file stays SQLite's), `vec_distance_cosine`, `vec_distance_l2`, `vec_dot` and more, nearest-neighbour search, with private columns still masked when an AI searches |
 | **Server** | `phai-sql-server` speaks MySQL's protocol: works with `mysql`, `mysqldump`, PHP (mysqli, PDO) and phpMyAdmin; TLS on Windows; runs on Linux (still a preview) |
 
 ### How correct it is

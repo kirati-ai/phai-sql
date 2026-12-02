@@ -5404,3 +5404,40 @@ statements and 5,729,093 queries, 0 wrong, 96.9 s.
 tests/server_security.rs: the guest's endless query is stopped by its 5-second limit; twice,
 while the whole suite ran in parallel, the stop landed past 5.5 s and printed 6 s (alone it
 prints 5). The test now takes 5 or 6. The whole suite otherwise passes (62 test runs).
+
+## 2026-12-02, night: keywords as names, timediff(), JSON5, vectors; a parameter bug found and fixed
+
+The owner's word ("ทำต่อ", then the plan for the night).
+
+- **Keywords as names** (parse.y's %fallback ID): OFFSET, ASC, DESC, END, NULLS, LIKE and GLOB
+  were reserved here; now, like SQLite, they are names wherever its grammar has no other use for
+  them (`CREATE TABLE nulls`, a column `desc`, an alias `end`, `CREATE INDEX desc ON t(asc)`).
+  The places that give them meaning (ORDER BY's DESC, CASE's END, LIMIT's OFFSET, LIKE after an
+  expression) look for them first. An index term that is a lone ASC / DESC is that column.
+- **timediff(A, B)** (date.c's timediffFunc), "+YYYY-MM-DD HH:MM:SS.SSS", checked on 100 date
+  pairs and datetime(B, timediff(A, B)) = A.
+- **JSON5** (json.c): every JSON function reads it (comments,   and the Unicode spaces,
+  unquoted keys, single quotes, trailing commas, hex, +, a "." with no digit beside it,
+  Infinity / NaN, JSON5's string escapes) and writes it back as SQLite writes canonical JSON;
+  json_valid(X, FLAGS): 1 JSON, 2 JSON5, out of 1..15 an error.
+- **Vectors** (blueprint stage 7, item 2): src/sql/vector.rs, vec_f32, vec_to_json, vec_length,
+  vec_dot, vec_distance_l2, vec_distance_cosine, vec_normalize (BLOBs of little-endian f32;
+  sums in f64; arguments borrowed, not copied per row). Exact nearest-neighbour search is
+  `ORDER BY vec_distance_cosine(emb, ?) LIMIT k` (checked against a brute force in Rust, 3,000
+  vectors); the file stays SQLite's. Retrieval under the AI role keeps private columns masked
+  and refuses them in conditions; reciprocal rank fusion of a keyword list and the vector order
+  is plain SQL (tests/vector.rs). No benchmark yet.
+- **A bug of this morning's, fixed:** the "ORDER BY before UNION" message (commit fbd5389) read
+  an ORDER BY ahead and went back, numbering its `?` twice, so `ORDER BY f(x, ?)` sorted by NULL
+  and `LIMIT ?` could read the wrong parameter. Pushed at the time. The parser now puts back its
+  parameter count, named parameters and schema names when it goes back; tests/guide_found.rs
+  `parameters_in_order_by_and_limit` compares seven such queries with SQLite.
+- blueprint.md: the stage table as of tonight, stage 7 written out (FTS5, vectors, hybrid and
+  rights, Thai tokenizer, and Phai AI inside SQL: ai_embed, rag_search, ai_answer through the
+  `phai-ai` crate). README: the feature table.
+- dist/ (not in git): phai-sql-server.exe as a preview for the owner, with Thai instructions and
+  its SHA-256. phai-sql.monrak.net has no DNS record yet: the site is still to be made.
+
+Tests: tests/names_and_dates.rs, tests/json5.rs, tests/vector.rs, guide_found's new test, the
+unit test in vector.rs; the whole suite (65 test runs, all pass). sqllogictest not run (parser
+changed: run it when the owner says).

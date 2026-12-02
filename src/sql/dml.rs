@@ -631,7 +631,8 @@ fn index_parts(sql: &str) -> Result<(Vec<Term>, Option<String>)> {
     let mut out = Vec::new();
     for (a, mut b) in items {
         let mut desc = false;
-        if b > a && (word(b - 1, "DESC") || word(b - 1, "ASC")) {
+        // A term is an expression first: a lone ASC or DESC is a column of that name (fallback).
+        if b > a + 1 && (word(b - 1, "DESC") || word(b - 1, "ASC")) {
             desc = word(b - 1, "DESC");
             b -= 1;
         }

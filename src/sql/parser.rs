@@ -6,10 +6,13 @@ use super::lexer::{tokenize, Token, K};
 use crate::error::{Error, Result};
 use crate::value::Value;
 
-/// Words that end an expression or can't be an alias without AS.
+/// Words that can't be a name or an alias without AS. The keywords parse.y lets fall back to
+/// a name where its grammar has no use for them (%fallback ID: OFFSET, ASC, DESC, END, NULLS,
+/// LIKE, GLOB and the rest) are not here: the places that give them their meaning (ORDER BY's
+/// DESC, CASE's END, LIMIT's OFFSET, LIKE after an expression) look for them first.
 const RESERVED: &[&str] = &[
-    "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "INTERSECT", "EXCEPT", "ON", "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "AS", "AND", "OR", "NOT",
-    "IS", "IN", "LIKE", "GLOB", "BETWEEN", "ESCAPE", "COLLATE", "ASC", "DESC", "SELECT", "VALUES", "WINDOW", "CASE", "WHEN", "THEN", "ELSE", "END", "NULLS", "ISNULL", "NOTNULL", "INDEXED",
+    "FROM", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT", "ON", "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "AS", "AND", "OR", "NOT",
+    "IS", "IN", "BETWEEN", "ESCAPE", "COLLATE", "SELECT", "VALUES", "WINDOW", "CASE", "WHEN", "THEN", "ELSE", "ISNULL", "NOTNULL", "INDEXED",
     "RETURNING",
 ];
 
@@ -875,6 +878,9 @@ impl<'a> Parser<'a> {
         loop {
             let (has_order, has_limit) = (self.is_kw("ORDER"), self.is_kw("LIMIT"));
             let at = self.pos;
+            // What reading ahead changes, put back if it goes back (a `?` read twice would
+            // otherwise be numbered twice).
+            let (at_params, at_named, at_qualified) = (self.params, self.named.len(), self.qualified.len());
             let op = if self.eat_kw("UNION") {
                 if self.eat_kw("ALL") {
                     Compound::UnionAll
@@ -900,6 +906,9 @@ impl<'a> Parser<'a> {
                 }
                 if !(self.is_kw("UNION") || self.is_kw("INTERSECT") || self.is_kw("EXCEPT")) {
                     self.pos = at;
+                    self.params = at_params;
+                    self.named.truncate(at_named);
+                    self.qualified.truncate(at_qualified);
                     break;
                 }
                 let name = if self.is_kw("UNION") && self.peek_at(1).k == K::Word && self.peek_at(1).text.eq_ignore_ascii_case("ALL") {

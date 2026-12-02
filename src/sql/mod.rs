@@ -21,4 +21,5 @@ pub(crate) mod printf;
 pub(crate) mod spill;
 pub(crate) mod tablecheck;
 pub(crate) mod trigger;
+pub(crate) mod vector;
 pub(crate) mod window;

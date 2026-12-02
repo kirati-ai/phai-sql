@@ -61,12 +61,88 @@ enum J {
 struct P<'a> {
     b: &'a [u8],
     i: usize,
+    /// JSON5 was used (SQLite's hasNonstd): what json_valid() without flag 2 refuses.
+    nonstd: bool,
+}
+
+fn at(b: &[u8], i: usize) -> u8 {
+    b.get(i).copied().unwrap_or(0)
+}
+
+/// sqlite3JsonId1 / sqlite3JsonId2: what may start and go on in a JSON5 name.
+fn id1(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_' || c == b'$' || c >= 0x80
+}
+
+fn id2(c: u8) -> bool {
+    id1(c) || c.is_ascii_digit()
+}
+
+/// json5Whitespace: how many bytes of JSON5 whitespace start at `i` (comments, \v, \f, and
+/// the Unicode spaces), 0 when none.
+fn json5_ws(z: &[u8], mut n: usize) -> usize {
+    let start = n;
+    loop {
+        match at(z, n) {
+            0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20 => n += 1,
+            b'/' => {
+                if at(z, n + 1) == b'*' && at(z, n + 2) != 0 {
+                    let mut j = n + 3;
+                    loop {
+                        if at(z, j) == 0 {
+                            return n - start;
+                        }
+                        if at(z, j) == b'/' && at(z, j - 1) == b'*' {
+                            break;
+                        }
+                        j += 1;
+                    }
+                    n = j + 1;
+                } else if at(z, n + 1) == b'/' {
+                    let mut j = n + 2;
+                    loop {
+                        let c = at(z, j);
+                        if c == 0 || c == b'\n' || c == b'\r' {
+                            break;
+                        }
+                        if c == 0xe2 && at(z, j + 1) == 0x80 && matches!(at(z, j + 2), 0xa8 | 0xa9) {
+                            j += 2;
+                            break;
+                        }
+                        j += 1;
+                    }
+                    n = j;
+                    if at(z, n) != 0 {
+                        n += 1;
+                    }
+                } else {
+                    return n - start;
+                }
+            }
+            0xc2 if at(z, n + 1) == 0xa0 => n += 2,
+            0xe1 if at(z, n + 1) == 0x9a && at(z, n + 2) == 0x80 => n += 3,
+            0xe2 if at(z, n + 1) == 0x80 && at(z, n + 2) >= 0x80 && (at(z, n + 2) <= 0x8a || matches!(at(z, n + 2), 0xa8 | 0xa9 | 0xaf)) => n += 3,
+            0xe2 if at(z, n + 1) == 0x81 && at(z, n + 2) == 0x9f => n += 3,
+            0xe3 if at(z, n + 1) == 0x80 && at(z, n + 2) == 0x80 => n += 3,
+            0xef if at(z, n + 1) == 0xbb && at(z, n + 2) == 0xbf => n += 3,
+            _ => return n - start,
+        }
+    }
 }
 
 impl P<'_> {
+    /// Whitespace: JSON's, then JSON5's (which marks the text as JSON5).
     fn ws(&mut self) {
-        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
-            self.i += 1;
+        loop {
+            while matches!(at(self.b, self.i), b' ' | b'\t' | b'\n' | b'\r') {
+                self.i += 1;
+            }
+            let n = json5_ws(self.b, self.i);
+            if n == 0 {
+                return;
+            }
+            self.i += n;
+            self.nonstd = true;
         }
     }
 
@@ -80,28 +156,32 @@ impl P<'_> {
             b'{' => {
                 self.i += 1;
                 let mut out = Vec::new();
-                self.ws();
-                if self.b.get(self.i) == Some(&b'}') {
-                    self.i += 1;
-                    return Ok(J::Obj(out));
-                }
                 loop {
                     self.ws();
-                    if self.b.get(self.i) != Some(&b'"') {
-                        return Err(malformed());
+                    if at(self.b, self.i) == b'}' {
+                        // `{}`, or a trailing comma (JSON5).
+                        if !out.is_empty() {
+                            self.nonstd = true;
+                        }
+                        self.i += 1;
+                        return Ok(J::Obj(out));
                     }
-                    let k = self.string()?;
+                    let k = match at(self.b, self.i) {
+                        b'"' | b'\'' => self.string()?,
+                        c if id1(c) || (c == b'\\' && self.hex4u(self.i + 1)) => self.ident(),
+                        _ => return Err(malformed()),
+                    };
                     self.ws();
-                    if self.b.get(self.i) != Some(&b':') {
+                    if at(self.b, self.i) != b':' {
                         return Err(malformed());
                     }
                     self.i += 1;
                     let v = self.value(depth + 1)?;
                     out.push((k, v));
                     self.ws();
-                    match self.b.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b'}') => {
+                    match at(self.b, self.i) {
+                        b',' => self.i += 1,
+                        b'}' => {
                             self.i += 1;
                             return Ok(J::Obj(out));
                         }
@@ -112,17 +192,20 @@ impl P<'_> {
             b'[' => {
                 self.i += 1;
                 let mut out = Vec::new();
-                self.ws();
-                if self.b.get(self.i) == Some(&b']') {
-                    self.i += 1;
-                    return Ok(J::Arr(out));
-                }
                 loop {
+                    self.ws();
+                    if at(self.b, self.i) == b']' {
+                        if !out.is_empty() {
+                            self.nonstd = true;
+                        }
+                        self.i += 1;
+                        return Ok(J::Arr(out));
+                    }
                     out.push(self.value(depth + 1)?);
                     self.ws();
-                    match self.b.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {
+                    match at(self.b, self.i) {
+                        b',' => self.i += 1,
+                        b']' => {
                             self.i += 1;
                             return Ok(J::Arr(out));
                         }
@@ -130,88 +213,359 @@ impl P<'_> {
                     }
                 }
             }
-            b'"' => Ok(J::Str(self.string()?)),
-            b't' if self.b[self.i..].starts_with(b"true") => {
+            b'"' | b'\'' => Ok(J::Str(self.string()?)),
+            b't' if self.b[self.i..].starts_with(b"true") && !at(self.b, self.i + 4).is_ascii_alphanumeric() => {
                 self.i += 4;
                 Ok(J::True)
             }
-            b'f' if self.b[self.i..].starts_with(b"false") => {
+            b'f' if self.b[self.i..].starts_with(b"false") && !at(self.b, self.i + 5).is_ascii_alphanumeric() => {
                 self.i += 5;
                 Ok(J::False)
             }
-            b'n' if self.b[self.i..].starts_with(b"null") => {
+            b'n' if self.b[self.i..].starts_with(b"null") && !at(self.b, self.i + 4).is_ascii_alphanumeric() => {
                 self.i += 4;
                 Ok(J::Null)
             }
-            b'-' | b'0'..=b'9' => {
-                let s = self.i;
-                if self.b[self.i] == b'-' {
-                    self.i += 1;
-                }
-                let digits = |p: &mut Self| {
-                    let s = p.i;
-                    while p.i < p.b.len() && p.b[p.i].is_ascii_digit() {
-                        p.i += 1;
-                    }
-                    p.i > s
-                };
-                if !digits(self) {
-                    return Err(malformed());
-                }
-                if self.b.get(self.i) == Some(&b'.') {
-                    self.i += 1;
-                    if !digits(self) {
-                        return Err(malformed());
+            b'+' | b'-' | b'.' | b'0'..=b'9' => self.number(),
+            _ => {
+                // aNanInfName: inf, infinity, NaN, QNaN, SNaN in any case.
+                for (word, is_inf) in [("inf", true), ("infinity", true), ("nan", false), ("qnan", false), ("snan", false)] {
+                    let n = word.len();
+                    if self.b.len() >= self.i + n && self.b[self.i..self.i + n].eq_ignore_ascii_case(word.as_bytes()) && !at(self.b, self.i + n).is_ascii_alphanumeric() {
+                        self.i += n;
+                        self.nonstd = true;
+                        return Ok(if is_inf { J::Num("9e999".into()) } else { J::Null });
                     }
                 }
-                if matches!(self.b.get(self.i), Some(b'e' | b'E')) {
-                    self.i += 1;
-                    if matches!(self.b.get(self.i), Some(b'+' | b'-')) {
-                        self.i += 1;
-                    }
-                    if !digits(self) {
-                        return Err(malformed());
-                    }
-                }
-                Ok(J::Num(String::from_utf8_lossy(&self.b[s..self.i]).into_owned()))
+                Err(malformed())
             }
-            _ => Err(malformed()),
         }
     }
 
-    /// A string's text between its quotes, as written (escapes checked, kept).
-    fn string(&mut self) -> Result<String> {
-        self.i += 1;
+    fn hex4u(&self, i: usize) -> bool {
+        at(self.b, i) == b'u' && (1..=4).all(|k| at(self.b, i + k).is_ascii_hexdigit())
+    }
+
+    /// A JSON5 name as an object's key (kept as written: it needs no escaping).
+    fn ident(&mut self) -> String {
+        self.nonstd = true;
         let s = self.i;
+        let mut k = self.i;
         loop {
-            match *self.b.get(self.i).ok_or_else(malformed)? {
-                b'"' => {
-                    let t = String::from_utf8_lossy(&self.b[s..self.i]).into_owned();
-                    self.i += 1;
-                    return Ok(t);
-                }
-                b'\\' => {
-                    match self.b.get(self.i + 1) {
-                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.i += 2,
-                        Some(b'u') if self.b.len() >= self.i + 6 && self.b[self.i + 2..self.i + 6].iter().all(u8::is_ascii_hexdigit) => self.i += 6,
-                        _ => return Err(malformed()),
-                    }
-                }
-                c if c < 0x20 => return Err(malformed()),
-                _ => self.i += 1,
+            let c = at(self.b, k);
+            if c == b'\\' && self.hex4u(k + 1) {
+                k += 6;
+            } else if id2(c) && json5_ws(self.b, k) == 0 {
+                k += 1;
+            } else {
+                break;
             }
         }
+        // The first character was checked by the caller.
+        if k == s {
+            k += 1;
+        }
+        self.i = k;
+        String::from_utf8_lossy(&self.b[s..k]).into_owned()
+    }
+
+    /// A number: JSON's as written; JSON5's (+, hex, a "." with no digit beside it, Infinity)
+    /// as SQLite writes them out (jsonTranslateBlobToText's INT5 and FLOAT5).
+    fn number(&mut self) -> Result<J> {
+        let z = self.b;
+        let i0 = self.i;
+        let c = z[i0];
+        let mut t = 0u8; // 0x01: JSON5, 0x02: a float
+        let mut seen_e = false;
+        if c == b'+' {
+            self.nonstd = true;
+        }
+        let digits_start;
+        if c == b'.' {
+            if !at(z, i0 + 1).is_ascii_digit() {
+                return Err(malformed());
+            }
+            self.nonstd = true;
+            t = 0x03;
+            digits_start = i0;
+        } else {
+            if c == b'0' {
+                if matches!(at(z, i0 + 1), b'x' | b'X') && at(z, i0 + 2).is_ascii_hexdigit() {
+                    self.nonstd = true;
+                    let mut j = i0 + 3;
+                    while at(z, j).is_ascii_hexdigit() {
+                        j += 1;
+                    }
+                    self.i = j;
+                    return Ok(J::Num(hex_text(&z[i0..j])));
+                } else if at(z, i0 + 1).is_ascii_digit() {
+                    return Err(malformed());
+                }
+            } else if c == b'+' || c == b'-' {
+                if !at(z, i0 + 1).is_ascii_digit() {
+                    if z.len() >= i0 + 4 && z[i0 + 1..i0 + 4].eq_ignore_ascii_case(b"inf") {
+                        self.nonstd = true;
+                        let n = if z.len() >= i0 + 9 && z[i0 + 4..i0 + 9].eq_ignore_ascii_case(b"inity") { 9 } else { 4 };
+                        self.i = i0 + n;
+                        return Ok(J::Num(if c == b'-' { "-9e999".into() } else { "9e999".into() }));
+                    }
+                    if at(z, i0 + 1) == b'.' {
+                        self.nonstd = true;
+                        t |= 0x01;
+                    } else {
+                        return Err(malformed());
+                    }
+                } else if at(z, i0 + 1) == b'0' {
+                    if at(z, i0 + 2).is_ascii_digit() {
+                        return Err(malformed());
+                    }
+                    if matches!(at(z, i0 + 2), b'x' | b'X') && at(z, i0 + 3).is_ascii_hexdigit() {
+                        self.nonstd = true;
+                        let mut j = i0 + 4;
+                        while at(z, j).is_ascii_hexdigit() {
+                            j += 1;
+                        }
+                        self.i = j;
+                        return Ok(J::Num(hex_text(&z[i0..j])));
+                    }
+                }
+            }
+            digits_start = i0;
+        }
+        // parse_number_2
+        let mut j = digits_start + 1;
+        loop {
+            let c = at(z, j);
+            if c.is_ascii_digit() {
+                j += 1;
+                continue;
+            }
+            if c == b'.' {
+                if t & 0x02 != 0 {
+                    return Err(malformed());
+                }
+                t |= 0x02;
+                j += 1;
+                continue;
+            }
+            if c == b'e' || c == b'E' {
+                if at(z, j - 1) < b'0' {
+                    if at(z, j - 1) == b'.' && j >= digits_start + 2 && at(z, j - 2).is_ascii_digit() {
+                        self.nonstd = true;
+                        t |= 0x01;
+                    } else {
+                        return Err(malformed());
+                    }
+                }
+                if seen_e {
+                    return Err(malformed());
+                }
+                t |= 0x02;
+                seen_e = true;
+                let mut c2 = at(z, j + 1);
+                if c2 == b'+' || c2 == b'-' {
+                    j += 1;
+                    c2 = at(z, j + 1);
+                }
+                if !c2.is_ascii_digit() {
+                    return Err(malformed());
+                }
+                j += 1;
+                continue;
+            }
+            break;
+        }
+        if at(z, j - 1) < b'0' {
+            if at(z, j - 1) == b'.' && j >= digits_start + 2 && at(z, j - 2).is_ascii_digit() {
+                self.nonstd = true;
+                t |= 0x01;
+            } else {
+                return Err(malformed());
+            }
+        }
+        self.i = j;
+        let from = if c == b'+' { i0 + 1 } else { i0 };
+        let raw = &z[from..j];
+        if t & 0x01 != 0 && t & 0x02 != 0 {
+            // FLOAT5: a 0 before a leading "." and after a trailing one.
+            let mut out = String::new();
+            let mut k = 0;
+            if raw.first() == Some(&b'-') {
+                out.push('-');
+                k = 1;
+            }
+            if raw.get(k) == Some(&b'.') {
+                out.push('0');
+            }
+            while k < raw.len() {
+                out.push(raw[k] as char);
+                if raw[k] == b'.' && (k + 1 == raw.len() || !raw[k + 1].is_ascii_digit()) {
+                    out.push('0');
+                }
+                k += 1;
+            }
+            return Ok(J::Num(out));
+        }
+        Ok(J::Num(String::from_utf8_lossy(raw).into_owned()))
+    }
+
+    /// A string's text between its quotes (" or '), as canonical JSON writes it: JSON's own
+    /// escapes kept; JSON5's (\', \v, \xHH, \0, a line continued, a control character, a " in a
+    /// '-quoted string) turned as jsonTranslateBlobToText's TEXT5 case turns them.
+    fn string(&mut self) -> Result<String> {
+        let delim = self.b[self.i];
+        if delim == b'\'' {
+            self.nonstd = true;
+        }
+        self.i += 1;
+        let s = self.i;
+        let mut five = false;
+        loop {
+            let c = *self.b.get(self.i).ok_or_else(malformed)?;
+            if c == delim {
+                break;
+            }
+            if c == b'\\' {
+                let e = at(self.b, self.i + 1);
+                match e {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => self.i += 2,
+                    b'u' if self.hex4u(self.i + 1) => self.i += 6,
+                    b'\'' | b'v' | b'\n' => {
+                        five = true;
+                        self.i += 2;
+                    }
+                    b'0' if !at(self.b, self.i + 2).is_ascii_digit() => {
+                        five = true;
+                        self.i += 2;
+                    }
+                    0xe2 if at(self.b, self.i + 2) == 0x80 && matches!(at(self.b, self.i + 3), 0xa8 | 0xa9) => {
+                        five = true;
+                        self.i += 4;
+                    }
+                    b'x' if at(self.b, self.i + 2).is_ascii_hexdigit() && at(self.b, self.i + 3).is_ascii_hexdigit() => {
+                        five = true;
+                        self.i += 4;
+                    }
+                    b'\r' => {
+                        five = true;
+                        self.i += if at(self.b, self.i + 2) == b'\n' { 3 } else { 2 };
+                    }
+                    _ => return Err(malformed()),
+                }
+                continue;
+            }
+            if c <= 0x1f {
+                if c == 0 {
+                    return Err(malformed());
+                }
+                five = true;
+            } else if c == b'"' {
+                five = true;
+            }
+            self.i += 1;
+        }
+        let raw = &self.b[s..self.i];
+        self.i += 1;
+        if five {
+            self.nonstd = true;
+        }
+        if !five {
+            return Ok(String::from_utf8_lossy(raw).into_owned());
+        }
+        let mut out: Vec<u8> = Vec::with_capacity(raw.len() + 8);
+        let mut k = 0;
+        while k < raw.len() {
+            let c = raw[k];
+            if c == b'"' {
+                out.extend_from_slice(b"\\\"");
+                k += 1;
+                continue;
+            }
+            if c <= 0x1f {
+                match c {
+                    0x08 => out.extend_from_slice(b"\\b"),
+                    0x09 => out.extend_from_slice(b"\\t"),
+                    0x0a => out.extend_from_slice(b"\\n"),
+                    0x0c => out.extend_from_slice(b"\\f"),
+                    0x0d => out.extend_from_slice(b"\\r"),
+                    _ => out.extend_from_slice(format!("\\u00{:02x}", c).as_bytes()),
+                }
+                k += 1;
+                continue;
+            }
+            if c != b'\\' {
+                out.push(c);
+                k += 1;
+                continue;
+            }
+            let e = at(raw, k + 1);
+            match e {
+                b'\'' => out.push(b'\''),
+                b'v' => out.extend_from_slice(b"\\u000b"),
+                b'x' => {
+                    out.extend_from_slice(b"\\u00");
+                    out.extend_from_slice(&raw[k + 2..k + 4]);
+                    k += 2;
+                }
+                b'0' => out.extend_from_slice(b"\\u0000"),
+                b'\r' => {
+                    if at(raw, k + 2) == b'\n' {
+                        k += 1;
+                    }
+                }
+                b'\n' => {}
+                0xe2 => k += 2,
+                _ => out.extend_from_slice(&raw[k..k + 2]),
+            }
+            k += 2;
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 }
 
-fn parse(text: &str) -> Result<J> {
-    let mut p = P { b: text.as_bytes(), i: 0 };
+/// A JSON5 hex integer as SQLite writes it (INT5): in decimal, its sign kept but a "+", and
+/// "9.0e999" past 60 bits.
+fn hex_text(raw: &[u8]) -> String {
+    let mut out = String::new();
+    let mut k = 2;
+    match raw.first() {
+        Some(b'-') => {
+            out.push('-');
+            k += 1;
+        }
+        Some(b'+') => k += 1,
+        _ => {}
+    }
+    let mut u: u64 = 0;
+    let mut over = false;
+    for &c in &raw[k..] {
+        if u >> 60 != 0 {
+            over = true;
+        } else {
+            u = u * 16 + u64::from((c as char).to_digit(16).unwrap_or(0));
+        }
+    }
+    if over {
+        out.push_str("9.0e999");
+    } else {
+        out.push_str(&u.to_string());
+    }
+    out
+}
+
+/// JSON text parsed (JSON5 taken too), and whether JSON5 was used.
+fn parse5(text: &str) -> Result<(J, bool)> {
+    let mut p = P { b: text.as_bytes(), i: 0, nonstd: false };
     let v = p.value(0)?;
     p.ws();
     if p.i != p.b.len() {
         return Err(malformed());
     }
-    Ok(v)
+    Ok((v, p.nonstd))
+}
+
+fn parse(text: &str) -> Result<J> {
+    parse5(text).map(|(j, _)| j)
 }
 
 /// The JSON an argument holds: text parsed (a marked one too), a number as its text.
@@ -595,9 +949,27 @@ pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
         }
         "json_valid" => {
             arity(name, a.len(), a.len() == 1 || a.len() == 2)?;
+            // FLAGS: 0x01 JSON text, 0x02 JSON5 text (0x04 / 0x08: JSONB, not read here).
+            let flags = match a.get(1) {
+                None => 1,
+                Some(f) => {
+                    let f = match f {
+                        Value::Integer(i) => *i,
+                        v => to_text(v).and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(0),
+                    };
+                    if !(1..=15).contains(&f) {
+                        return Err(sql_err("FLAGS parameter to json_valid() must be between 1 and 15"));
+                    }
+                    f
+                }
+            };
             match &a[0] {
                 Value::Null => Value::Null,
-                Value::Text(t) => Value::Integer(parse(t.strip_prefix(SUB).unwrap_or(t)).is_ok() as i64),
+                _ if flags & 0x03 == 0 => Value::Integer(0),
+                Value::Text(t) => Value::Integer(match parse5(t.strip_prefix(SUB).unwrap_or(t)) {
+                    Ok((_, nonstd)) => !nonstd || flags & 0x02 != 0,
+                    Err(_) => false,
+                } as i64),
                 Value::Integer(_) | Value::Real(_) => Value::Integer(1),
                 Value::Blob(_) => Value::Integer(0),
             }
