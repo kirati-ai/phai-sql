@@ -1,0 +1,83 @@
+"""Builds phai-sql.monrak.net into target/site: this folder, the SQL guide (docs/learn) under
+learn/, the Windows server as a zip under files/, and release.json describing it (version, file,
+size, SHA-256, date).
+
+    python site/build.py            # then: bash site/deploy.sh
+    python site/build.py --serve    # and preview it on http://localhost:8792/
+
+The zip is made from dist/phai-sql-preview-windows (phai-sql-server.exe, built with
+`cargo build --release --bin phai-sql-server`, and its อ่านก่อน.txt). Build the guide first with
+`cargo run --release --example learn`. Uploading keeps the server's storage/ folder (the download
+and visitor counts).
+"""
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+OUT = ROOT / "target" / "site"
+SKIP = {"build.py", "router.php", "deploy.sh", "storage", "__pycache__"}
+PREVIEW = ROOT / "dist" / "phai-sql-preview-windows"
+
+
+def version():
+    m = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)
+    return m.group(1)
+
+
+def main():
+    v = version()
+    exe = PREVIEW / "phai-sql-server.exe"
+    if not exe.exists():
+        sys.exit(f"no {exe}: build the server and put it there first")
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    OUT.mkdir(parents=True)
+    for p in HERE.iterdir():
+        if p.name in SKIP:
+            continue
+        if p.is_dir():
+            shutil.copytree(p, OUT / p.name)
+        else:
+            shutil.copy2(p, OUT / p.name)
+
+    learn = ROOT / "docs" / "learn"
+    shutil.copytree(learn / "th", OUT / "learn" / "th")
+    shutil.copytree(learn / "en", OUT / "learn" / "en")
+    for f in ("index.html", "learn.css", "learn.js", "mark.svg"):
+        shutil.copy2(learn / f, OUT / "learn" / f)
+    (OUT / "learn" / "src").mkdir()
+    shutil.copy2(learn / "src" / "practice.sql", OUT / "learn" / "src" / "practice.sql")
+
+    name = f"phai-sql-{v}-windows-x64.zip"
+    (OUT / "files").mkdir()
+    zpath = OUT / "files" / name
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for p in sorted(PREVIEW.iterdir()):
+            z.write(p, f"phai-sql-{v}/{p.name}")
+    data = zpath.read_bytes()
+    release = {
+        "version": v,
+        "file": name,
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "date": datetime.fromtimestamp(exe.stat().st_mtime).strftime("%Y-%m-%d"),
+        "preview": True,
+    }
+    (OUT / "release.json").write_text(json.dumps(release, indent=2), encoding="utf-8")
+    print(f"built {OUT}: {name}, {len(data)} bytes, sha256 {release['sha256']}")
+    if "--serve" in sys.argv:
+        php = shutil.which("php") or r"D:\DesktopServer\php82\php.exe"
+        subprocess.run([php, "-S", "localhost:8792", "-t", str(OUT), str(HERE / "router.php")])
+
+
+if __name__ == "__main__":
+    main()
