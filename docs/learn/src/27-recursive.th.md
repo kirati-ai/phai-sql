@@ -169,8 +169,15 @@ SELECT level, name FROM up ORDER BY level;
 UPDATE staff SET boss_id = NULL WHERE id = 1;
 ```
 
+`LIMIT` ที่ `SELECT` ข้างนอกก็หยุด CTE ได้ ถ้า `SELECT` นั้นอ่านแถวจาก CTE ตรงๆ ตามลำดับที่สร้าง ฐานข้อมูลจะสร้างแถวทีละแถว พอได้ครบตามจำนวนก็หยุด:
+
+```sql
+WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n)
+SELECT x FROM n LIMIT 5;
+```
+
 > [!WARN]
-> phai-sql ยังไม่หยุด CTE แบบเรียกซ้ำที่ไม่มีวันจบ ถ้า `LIMIT` อยู่แค่ที่ `SELECT` ข้างนอก (`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n LIMIT 5` ทำงานไปไม่หยุด ขณะที่ SQLite ให้ 5 แถว) ให้ใส่จุดหยุดไว้ข้างใน CTE คือ `WHERE` ในส่วนเรียกซ้ำ หรือ `LIMIT` ในวงเล็บ อย่างข้างบน ซึ่งเป็นนิสัยที่ปลอดภัยกว่าในทุกฐานข้อมูลอยู่แล้ว
+> อย่าพึ่ง `LIMIT` ข้างนอกอย่างเดียว ถ้าคำสั่งข้างนอกต้องเห็นทุกแถวก่อนตอบ เช่น มี `ORDER BY`, `count()` หรือ `sum()` ฐานข้อมูลต้องสร้าง CTE ให้ครบก่อน CTE ที่ไม่มีวันจบก็จะทำงานไปไม่หยุด ใส่จุดหยุดไว้ข้างใน CTE (`WHERE` ในส่วนเรียกซ้ำ หรือ `LIMIT` ในวงเล็บ) เป็นนิสัยที่ปลอดภัยที่สุด
 
 > [!TRY]
 > 1. สร้างเลขคู่ตั้งแต่ 2 ถึง 20

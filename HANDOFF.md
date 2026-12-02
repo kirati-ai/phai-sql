@@ -5050,7 +5050,7 @@ takes all four (parse.y's `cmd ::= with insert / update / delete`).
 Tests: tests/with_dml.rs (8 tests, Pair against SQLite: INSERT / REPLACE / RECURSIVE / nested
 WITH, UPDATE ... FROM, DELETE, RETURNING, upsert, WITHOUT ROWID, triggers and a cascade that
 must read the tables, views, the refusals, the same statement again and with a parameter); the
-whole suite (59 test binaries, all pass). sqllogictest at the owner's word afterwards: 622 of 622 files clean, 0 statements and 0 queries
+whole suite (58 test runs, all pass; first written here as 59, a miscount). sqllogictest at the owner's word afterwards: 622 of 622 files clean, 0 statements and 0 queries
 wrong (210,786 statements, 5,729,093 queries, 90.8 s).
 
 ## 2026-12-02: "เรียน SQL กับ Phai", an SQL guide in Thai and English; the README
@@ -5083,7 +5083,7 @@ letters, the same look as Phai Studio's help.
 
 ### What writing it found in phai-sql (not fixed yet; the chapters say so or step around)
 
-1. **A recursive CTE without an end ignores the outer LIMIT and never returns**:
+1. (Fixed the same day, see the next section.) **A recursive CTE without an end ignores the outer LIMIT and never returns**:
    `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) SELECT x FROM n LIMIT 5`
    (SQLite: 5 rows). Chapter 27 has a WARN box to take out when fixed.
 2. Through a view's INSTEAD OF trigger, `execute` returns 1 row changed; SQLite's changes() is 0.
@@ -5109,3 +5109,39 @@ No other product is compared.
 Tests: `cargo test --release --example learn` (the statement splitter on Thai text, reals as
 SQLite writes them); the guide's build is its own test of 36 chapters x 2 against SQLite. The
 engine didn't change.
+
+## 2026-12-02: a recursive CTE stops at the query's LIMIT
+
+Found while writing the guide's chapter 27: `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT
+x + 1 FROM n) SELECT x FROM n LIMIT 5` never returned (SQLite: 5 rows). phai-sql made every row
+of a recursive CTE before the query read the first (`core_subs`), so an endless CTE never ended.
+
+### As SQLite does it
+
+SQLite runs a CTE read by the query's outermost loop as a co-routine: each row taken off the
+queue is handed to the query before the recursive part runs for it, and when the query has
+enough (its LIMIT, or an EXISTS's first row, or a scalar subquery's LIMIT 1) the recursion
+stops. Where the query must see every row first (ORDER BY, an aggregate) the CTE is made whole,
+and an endless one runs on in SQLite too.
+
+### The change (src/sql/exec.rs)
+
+- `Runner::recursive_each`: the queue loop of `recursive`, each row handed to a callback that
+  may say stop; `recursive` collects through it.
+- `core_subs` leaves the outermost level unmade (None) when it is a recursive CTE and the core
+  has no RIGHT JOIN pass; `join_at` streams it through `recursive_each`, filling the level's
+  slots and going on to the next levels for each row. The query's LIMIT stops the emit, which
+  stops the recursion. Any other level is made whole as before.
+- The rows' order and the CTE's own LIMIT / OFFSET are unchanged.
+
+Found while testing: `SELECT a FROM t WHERE EXISTS (SELECT 1 FROM n WHERE x = a + 5)` with an
+endless n: phai-sql now answers; SQLite makes the CTE whole there and never ends (left out of the
+test, nothing to compare with).
+
+Tests: tests/recursive.rs `the_query_limit_ends_an_endless_cte` (Pair against SQLite, a 10 s time
+limit so a hang fails: LIMIT, OFFSET, a join, LIMIT 0, a correlated scalar subquery, the CTE's own
+LIMIT, UNION, dates; and the cases still made whole: aggregate, ORDER BY, the CTE on a LEFT
+JOIN's inner side; WITH ... INSERT ... LIMIT 100); the whole suite (58 test runs, all pass).
+sqllogictest NOT run (exec.rs changed: run it when the owner says). The guide: chapter 27's
+warning replaced by a runnable example of the outer LIMIT and a warning about ORDER BY and
+aggregates; the builder rebuilt with the fixed engine; the site written again.

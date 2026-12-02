@@ -41,3 +41,35 @@ fn walking_trees_and_graphs() {
     p.run("WITH RECURSIVE c(x) AS (SELECT x FROM c) SELECT * FROM c");
     p.finish();
 }
+
+/// A recursive CTE with no end of its own, read by a query with a LIMIT: SQLite runs the CTE as
+/// a co-routine of the query, so the LIMIT ends it. phai-sql streams the CTE's rows when it is
+/// the query's outermost loop (it used to make every row first, and never returned).
+#[test]
+fn the_query_limit_ends_an_endless_cte() {
+    let p = Pair::new("rec-limit");
+    // A time limit turns a hang into a failure.
+    p.db.set_time_limit(Some(std::time::Duration::from_secs(10)));
+    p.run("CREATE TABLE t(a); INSERT INTO t VALUES(1),(2),(3)");
+    let n = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n)";
+    p.same(&format!("{n} SELECT x FROM n LIMIT 5"));
+    p.same(&format!("{n} SELECT x FROM n WHERE x % 3 = 0 LIMIT 4 OFFSET 1"));
+    p.same(&format!("{n} SELECT x * 2 AS y FROM n WHERE x > 10 LIMIT 3"));
+    p.same(&format!("{n} SELECT x, t.a FROM n, t LIMIT 7"));
+    p.same(&format!("{n} SELECT x FROM n LIMIT 0"));
+    // A correlated subquery reading the CTE: each run stops at its own LIMIT.
+    p.same(&format!("{n} SELECT a, (SELECT x FROM n WHERE x > a * 10 LIMIT 1) FROM t"));
+    // (Not EXISTS (SELECT ... FROM n ...): SQLite makes the whole CTE there and never ends.)
+    // The CTE's own LIMIT and the query's together; UNION; dates.
+    p.same("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 6) SELECT x FROM n LIMIT 2");
+    p.same("WITH RECURSIVE n(x) AS (SELECT 1 UNION SELECT x % 4 + 1 FROM n) SELECT x FROM n");
+    p.same("WITH RECURSIVE d(day) AS (SELECT '2026-12-30' UNION ALL SELECT date(day, '+1 day') FROM d) SELECT day FROM d LIMIT 4");
+    // Read whole, as before: an aggregate, a sort, the CTE on the inner side of a join.
+    p.same("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 50) SELECT sum(x), count(*) FROM n");
+    p.same("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 8) SELECT x FROM n ORDER BY x DESC LIMIT 3");
+    p.same("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 4) SELECT a, x FROM t LEFT JOIN n ON n.x = t.a + 1 ORDER BY a");
+    // The rows go into a table: all of them made before the first is written.
+    p.run("CREATE TABLE u(x); WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) INSERT INTO u SELECT x FROM n LIMIT 100");
+    p.same("SELECT count(*), sum(x) FROM u");
+    p.finish();
+}

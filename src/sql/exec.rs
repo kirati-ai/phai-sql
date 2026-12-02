@@ -2526,8 +2526,21 @@ impl<'d> Runner<'d> {
     }
 
     /// Runs a whole SELECT, pushing each result row to `emit` until it returns false.
-    /// A recursive CTE's rows (see RecPlan).
+    /// A recursive CTE's rows (see RecPlan), all of them.
     fn recursive(&self, rp: &RecPlan, outer: Option<&Env>, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+        let mut out = Vec::new();
+        self.recursive_each(rp, outer, params, &mut |r| {
+            out.push(r);
+            Ok(true)
+        })?;
+        Ok(out)
+    }
+
+    /// A recursive CTE's rows handed to `f` one by one as they come off the queue, each before
+    /// the recursive parts run for it, until `f` says stop (false, then returned): what SQLite
+    /// gets by running the CTE as a co-routine of the query that reads it, so a query's LIMIT
+    /// ends a CTE that has no end of its own.
+    fn recursive_each(&self, rp: &RecPlan, outer: Option<&Env>, params: &[Value], f: &mut dyn FnMut(Vec<Value>) -> Result<bool>) -> Result<bool> {
         let env = Env { row: &[], aggs: &[], outer, params };
         let count = |e: &Option<CE>| -> Result<Option<i64>> {
             Ok(match e {
@@ -2555,18 +2568,21 @@ impl<'d> Runner<'d> {
         for r in first {
             add(r, &mut queue);
         }
-        let mut out = Vec::new();
         if limit == Some(0) {
-            return Ok(out);
+            return Ok(true);
         }
+        let mut given = 0i64;
         while let Some(row) = queue.pop_front() {
             // Rows made in memory read no page: the time limit is checked here too.
             self.db.pager().tick()?;
             if skip > 0 {
                 skip -= 1;
             } else {
-                out.push(row.clone());
-                if limit.is_some_and(|l| out.len() as i64 >= l) {
+                given += 1;
+                if !f(row.clone())? {
+                    return Ok(false);
+                }
+                if limit.is_some_and(|l| given >= l) {
                     break;
                 }
             }
@@ -2582,7 +2598,7 @@ impl<'d> Runner<'d> {
                 }
             }
         }
-        Ok(out)
+        Ok(true)
     }
 
     fn run_select(&self, p: &SelPlan, outer: Option<&Env>, params: &[Value], emit: &mut Emit) -> Result<()> {
@@ -2791,6 +2807,9 @@ impl<'d> Runner<'d> {
                     })?;
                     Some(Rc::new(rows))
                 }
+                // The outermost level, read once through: its rows as they are made
+                // (`join_at`), so the query's LIMIT can end the recursion.
+                Src::Rec(_) if subs.is_empty() && c.right.is_empty() => None,
                 Src::Rec(rp) => Some(Rc::new(self.recursive(rp, outer, params)?)),
                 Src::Queue(q) => Some(q.borrow().clone()),
                 Src::Win(p, wins) => {
@@ -3434,6 +3453,17 @@ impl<'d> Runner<'d> {
             Ok(true)
         };
         match &lv.src {
+            Src::Rec(rp) if subs[i].is_none() => {
+                // A recursive CTE streamed (core_subs): its place in the rows isn't needed (no
+                // RIGHT JOIN in this core).
+                return self.recursive_each(rp, outer, params, &mut |r| {
+                    row[lv.offset] = Value::Null;
+                    for (k, v) in r.into_iter().enumerate() {
+                        row[lv.offset + 1 + k] = v;
+                    }
+                    each(row, &mut matched)
+                });
+            }
             Src::Sub(_) | Src::Rec(_) | Src::Queue(_) | Src::Tvf(..) | Src::Win(..) => {
                 let rows = match &lv.src {
                     Src::Tvf(name, args) => {

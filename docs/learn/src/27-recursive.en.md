@@ -169,8 +169,15 @@ The names come round again (Mew at level 0 and level 4): a sure sign of a loop i
 UPDATE staff SET boss_id = NULL WHERE id = 1;
 ```
 
+A `LIMIT` on the outer `SELECT` stops the CTE too, when that `SELECT` reads the CTE's rows directly, in the order they are made: the database makes them one at a time and stops once it has enough:
+
+```sql
+WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n)
+SELECT x FROM n LIMIT 5;
+```
+
 > [!WARN]
-> phai-sql doesn't stop an endless recursive CTE when the `LIMIT` is only on the outer `SELECT` (`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n LIMIT 5` runs on and on, where SQLite gives 5 rows). Put the stop inside the CTE: a `WHERE` in the step, or `LIMIT` inside the brackets, as above. That is the safer habit on every database anyway.
+> Don't lean on the outer `LIMIT` alone. When the outer query must see every row before it answers (an `ORDER BY`, `count()`, `sum()`), the database has to make the whole CTE first, and an endless one runs on and on. A stop inside the CTE (a `WHERE` in the step, or `LIMIT` inside the brackets) is the safest habit.
 
 > [!TRY]
 > 1. Make the even numbers from 2 to 20.
