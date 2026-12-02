@@ -1,0 +1,1 @@
+10000000 rows, DELETE mode, sqlite alone (8 MB cache), SQLite 3.54.1: insert 224277 ms, update a tenth 38766 ms, delete a tenth 29912 ms, peak memory 16 MB

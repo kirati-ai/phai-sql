@@ -121,6 +121,10 @@ $T = $th ? [
         ['ไฟดับได้ทุกจังหวะ', 'จำลองไฟดับทุกขั้นของการบันทึก (รวมเขียนครึ่งหน้า) ทั้งแบบปกติ WAL และเข้ารหัส ไฟล์อยู่ในสภาพก่อนหรือหลังเสมอ'],
         ['ไฟล์เสียไม่ทำให้พัง', 'ทดสอบด้วยไบต์มั่ว (fuzzing) ไฟล์ที่เสียได้คำตอบว่า "ไฟล์เสีย" ไม่ใช่โปรแกรมค้างหรือหลุด'],
     ],
+    'speedH' => 'เร็วแค่ไหน', 'speedSub' => 'วัดจริงบนเครื่องเดียวกัน วันที่ 3 ธันวาคม 2569 ตั้งค่าให้เท่ากันทุกตัว ทั้งข้อที่เร็วกว่าและข้อที่ยังช้ากว่า',
+    'speedCol' => 'งาน', 'speedRes' => 'phai-sql',
+    'speedMachine' => 'เครื่องที่วัด: Intel Core Ultra 7 155H, RAM 32 GB, NVMe SSD, Windows 11 ตัวเลขดิบ คำสั่งที่ใช้ และข้อจำกัดทั้งหมด อยู่ในเอกสารของโปรเจกต์ (docs/facts.md)',
+    'speedPromise' => 'ข้อที่ยังช้ากว่า เราจะทำให้ดีขึ้น: count(*) ทั้งตาราง (พบสาเหตุแล้ว), อ่านทุกแถวผ่านเซิร์ฟเวอร์, ช่วงของ index และ RAM ตอนเขียนที่ยังมากกว่า SQLite ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง',
     'aiH' => 'ข้อมูลของคุณ กับ AI ของคุณ', 'aiP' => 'phai-sql คือส่วนค้นหาของ RAG: เก็บเอกสารและ vector ค้นตามความหมาย และคุมสิทธิ์ว่าใครค้นอะไรได้ ข้อมูลลับถูกบังก่อนถึงมือ AI ทุกครั้ง เมื่อทำงานคู่กับ Phai AI (กำลังสร้าง) จะได้ AI ที่ตอบจากข้อมูลของคุณเอง ทำงานบนเครื่องของคุณ ไม่ต้องส่งข้อมูลออกไปไหน',
     'learnH' => 'เรียน SQL กับ Phai', 'learnP' => 'คู่มือ SQL ภาษาไทยและอังกฤษ 36 บท ตั้งแต่ SELECT แรก จนถึง window function, trigger, JSON และภาษาไทย บนข้อมูลร้านค้าฝึกหัด ทุกตัวอย่างรันจริงและตรวจผลก่อนขึ้นเว็บ', 'learnBtn' => 'เปิดคู่มือ',
     'insH' => 'ติดตั้งเซิร์ฟเวอร์', 'insSub' => 'ไฟล์เดียว ไม่ต้องลงโปรแกรมอื่นเพิ่ม',
@@ -178,6 +182,10 @@ $T = $th ? [
         ['Power cut at any moment', 'a cut simulated at every step of a commit (half-written pages too), plain, WAL and encrypted: the file is always as before or after'],
         ['A damaged file is no crash', 'fuzzed with random bytes: a damaged file gets the answer "damaged", never a hang or a crash'],
     ],
+    'speedH' => 'How fast it is', 'speedSub' => 'Measured on one machine on 3 December 2026, every engine set up alike: where phai-sql is faster and where it is still slower',
+    'speedCol' => 'Task', 'speedRes' => 'phai-sql',
+    'speedMachine' => 'The machine: Intel Core Ultra 7 155H, 32 GB RAM, NVMe SSD, Windows 11. The raw numbers, the commands and every limit are in the project\'s documents (docs/facts.md).',
+    'speedPromise' => 'Where it is still slower, we will make it better: count(*) of a whole table (the cause is found), reading every row through the server, index ranges, and RAM while writing, still above SQLite\'s. Each time it improves, it is measured again and shown here as it is.',
     'aiH' => 'Your data, your AI', 'aiP' => 'phai-sql is the retrieval half of RAG: it keeps the documents and vectors, searches by meaning, and decides who may find what; private data is masked before any AI sees it. Paired with Phai AI (in the making), you get an AI that answers from your own data, on your own machine, with nothing sent away.',
     'learnH' => 'Learn SQL with Phai', 'learnP' => 'An SQL guide in Thai and English, 36 chapters from the first SELECT to window functions, triggers, JSON and Thai text, on a practice shop. Every example is run and its result checked before the site is built.', 'learnBtn' => 'Open the guide',
     'insH' => 'Installing the server', 'insSub' => 'One file, nothing else to install',
@@ -211,6 +219,69 @@ $T = $th ? [
     ],
 ];
 
+// Speed against SQLite and MySQL, measured 2026-12-03 (docs/facts.md, docs/bench-logs/2026-12-03).
+// The owner (2026-12-02): show them by name; where phai-sql is slower, say it will be made better.
+// Each row: label (th, en), phai-sql, the other, verdict kind, factor.
+$speed = [
+    [
+        'h' => ['phai-sql กับ SQLite 3.54.1: อ่านตาราง 10 ล้านแถว', 'phai-sql and SQLite 3.54.1: reading a 10-million-row table'],
+        'cond' => ['ไฟล์เดียวกัน, page cache 8 MB ทั้งคู่, มิลลิวินาที (ค่าดีที่สุดจาก 3 รอบ วัด 2 ครั้ง)', 'The same file, an 8 MB page cache each, milliseconds (best of 3, measured twice)'],
+        'other' => 'SQLite', 'unit' => 'ms',
+        'rows' => [
+            [['ค้นด้วย id', 'Look up by id'], '0.03', '0.05', 'win', '1.7–2'],
+            [['ค้นด้วยชื่อ (index)', 'Look up by an indexed name'], '0.02', '0.05', 'win', '1.7–2.5'],
+            [['ช่วงของชื่อ (index range)', 'A range of names (index range)'], '4.11', '3.72', 'even', ''],
+            [['หน้าจอแรก 50 แถว', 'The first screen of 50'], '0.06', '0.14', 'win', '2.3–2.6'],
+            [['กระโดดไปกลางตาราง', 'Jump to the middle'], '0.06', '0.14', 'win', '2.3–2.5'],
+            [['count(*) ทั้งตาราง', 'count(*) of the whole table'], '519', '141', 'lose', '3.7'],
+            [['sum และ avg ทั้งตาราง', 'sum and avg over all'], '427', '895', 'win', '1.8–2.1'],
+            [['กรองโดยไม่มี index', 'A filter with no index'], '453', '699', 'win', '1.5'],
+            [['group by เดือน', 'Group by month'], '1,782', '6,668', 'win', '3.7–4'],
+            [['เรียงโดยไม่มี index (10 แถวแรก)', 'Sort with no index (top 10)'], '361', '846', 'win', '2.4'],
+        ],
+    ],
+    [
+        'h' => ['phai-sql กับ SQLite 3.54.1: เขียน 10 ล้านแถว', 'phai-sql and SQLite 3.54.1: writing 10 million rows'],
+        'cond' => ['cache 8 MB ทั้งคู่, บันทึกลงดิสก์ทุก commit, วินาที (ค่าดีที่สุดจาก 2 คู่ ผลเทียบเป็นช่วงของแต่ละคู่)', 'An 8 MB cache each, every commit flushed to disk, seconds (best of 2 pairs; the comparison is the range over the pairs)'],
+        'other' => 'SQLite', 'unit' => 's',
+        'rows' => [
+            [['insert 10 ล้านแถว', 'Insert 10 million rows'], '152.8', '224.3', 'win', '1.2–1.5'],
+            [['UPDATE หนึ่งในสิบ', 'UPDATE a tenth'], '16.6', '29.6', 'win', '1.5–2.3'],
+            [['DELETE หนึ่งในสิบ', 'DELETE a tenth'], '7.4', '21.3', 'win', '2.6–4'],
+            [['RAM สูงสุด (MB)', 'Peak RAM (MB)'], '26', '16–20', 'more', '1.3–1.6'],
+        ],
+    ],
+    [
+        'h' => ['PhaiSQL Server กับ MySQL 8.0: ผ่านเครือข่ายจาก PHP', 'PhaiSQL Server and MySQL 8.0: over the network from PHP'],
+        'cond' => ['PHP 8.2 mysqli ผ่าน TCP, 100,000 แถว, MySQL ใช้ค่าปกติ (buffer pool 128 MB, flush ทุก commit), วินาที (ค่าดีที่สุดจาก 3 รอบ ผลเทียบเป็นช่วงของแต่ละรอบ)', 'PHP 8.2 mysqli over TCP, 100,000 rows, MySQL as it comes (128 MB buffer pool, every commit flushed), seconds (best of 3 rounds; the comparison is the range over the rounds)'],
+        'other' => 'MySQL', 'unit' => 's',
+        'rows' => [
+            [['insert ใน transaction เดียว', 'Insert in one transaction'], '10.37', '10.97', 'win', '1.1–1.5'],
+            [['commit ทีละแถว 500 ครั้ง', '500 single-row commits'], '0.159', '0.183', 'even', ''],
+            [['ค้นด้วย id 20,000 ครั้ง', '20,000 lookups by id'], '1.76', '2.40', 'win', '1.4–1.5'],
+            [['ค้นผ่าน index 5,000 ครั้ง', '5,000 lookups by index'], '0.478', '0.804', 'win', '1.7–2.4'],
+            [['count, sum, avg ×5', 'count, sum, avg ×5'], '0.020', '0.099', 'win', '3.9–6.1'],
+            [['GROUP BY ×5', 'GROUP BY ×5'], '0.088', '0.312', 'win', '2.9–4.1'],
+            [['อ่านทุกแถว', 'Read every row'], '0.137', '0.125', 'lose%', '5–13'],
+            [['UPDATE ทุกแถว', 'UPDATE every row'], '0.044', '0.287', 'win', '4.7–9.4'],
+            [['DELETE ครึ่งตาราง', 'DELETE half'], '0.187', '0.320', 'win', '1.7–1.8'],
+            [['หน่วยความจำสูงสุด (MB)', 'Peak memory (MB)'], '26.9', '38.6', 'less%', '30'],
+        ],
+    ],
+];
+$verdict = function (string $kind, string $x) use ($th): string {
+    $t = match ($kind) {
+        'win' => $th ? "เร็วกว่า $x เท่า" : "{$x}× faster",
+        'lose' => $th ? "ช้ากว่า $x เท่า" : "{$x}× slower",
+        'lose%' => $th ? "ช้ากว่า $x%" : "{$x}% slower",
+        'more' => $th ? "มากกว่า $x เท่า" : "{$x}× more",
+        'less%' => $th ? "น้อยกว่า $x%" : "{$x}% less",
+        default => $th ? 'พอๆ กัน' : 'about even',
+    };
+    $c = match ($kind) { 'win', 'less%' => 'win', 'lose', 'lose%', 'more' => 'lose', default => 'even' };
+    return '<span class="' . $c . '">' . e($t) . '</span>';
+};
+
 $base = 'https://phai-sql.monrak.net/';
 ?><!doctype html>
 <html lang="<?= $lang ?>">
@@ -239,6 +310,7 @@ $base = 'https://phai-sql.monrak.net/';
         <nav class="nav">
             <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?= e($T['featH']) ?></a>
             <a class="hide-sm" href="#proof"><i class="ti ti-shield-check"></i> <?= e($T['proofH']) ?></a>
+            <a class="hide-sm" href="#speed"><i class="ti ti-gauge"></i> <?= e($T['speedH']) ?></a>
             <a class="hide-sm" href="<?= $learn ?>"><i class="ti ti-school"></i> <?= e($T['learnH']) ?></a>
             <a class="hide-sm" href="#install"><i class="ti ti-package"></i> <?= e($T['insH']) ?></a>
             <a class="lang" href="?lang=<?= $th ? 'en' : 'th' ?>"><i class="ti ti-world"></i> <?= $th ? 'EN' : 'ไทย' ?></a>
@@ -294,7 +366,33 @@ $base = 'https://phai-sql.monrak.net/';
     </div>
 </section>
 
-<section id="ai" class="section tint">
+<section id="speed" class="section tint">
+    <div class="wrap">
+        <span class="label">Speed</span>
+        <h2><?= e($T['speedH']) ?></h2>
+        <p class="sub"><?= e($T['speedSub']) ?></p>
+        <div class="speed">
+            <?php foreach ($speed as $tb): ?>
+            <article class="card">
+                <h3><?= e($tb['h'][$th ? 0 : 1]) ?></h3>
+                <p class="cond"><?= e($tb['cond'][$th ? 0 : 1]) ?></p>
+                <table>
+                    <thead><tr><th><?= e($T['speedCol']) ?></th><th><?= e($T['speedRes']) ?></th><th><?= e($tb['other']) ?></th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach ($tb['rows'] as [$label, $ours, $theirs, $kind, $x]): ?>
+                        <tr><td><?= e($label[$th ? 0 : 1]) ?></td><td class="us"><?= e($ours) ?></td><td><?= e($theirs) ?></td><td><?= $verdict($kind, $x) ?></td></tr>
+                    <?php endforeach ?>
+                    </tbody>
+                </table>
+            </article>
+            <?php endforeach ?>
+        </div>
+        <p class="speed-promise"><i class="ti ti-trending-up"></i><span><?= e($T['speedPromise']) ?></span></p>
+        <p class="note mt"><i class="ti ti-cpu"></i> <?= e($T['speedMachine']) ?></p>
+    </div>
+</section>
+
+<section id="ai" class="section">
     <div class="wrap">
         <span class="label">AI</span>
         <h2><?= e($T['aiH']) ?></h2>
@@ -302,7 +400,7 @@ $base = 'https://phai-sql.monrak.net/';
     </div>
 </section>
 
-<section id="learn" class="section">
+<section id="learn" class="section tint">
     <div class="wrap">
         <span class="label">Guide</span>
         <h2><?= e($T['learnH']) ?></h2>
@@ -311,7 +409,7 @@ $base = 'https://phai-sql.monrak.net/';
     </div>
 </section>
 
-<section id="install" class="section tint">
+<section id="install" class="section">
     <div class="wrap">
         <span class="label">Install</span>
         <h2><?= e($T['insH']) ?></h2>
@@ -325,7 +423,7 @@ $base = 'https://phai-sql.monrak.net/';
     </div>
 </section>
 
-<section id="download" class="section">
+<section id="download" class="section tint">
     <div class="wrap">
         <span class="label">Download</span>
         <h2><?= e($T['dlH']) ?></h2>

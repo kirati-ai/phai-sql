@@ -5497,3 +5497,36 @@ tomorrow morning, when the machine is idle. Nothing from tonight's run is record
 3. Show the owner http://localhost/phai-sql/; on their word: rewrite, SSL, deploy, check with curl.
 4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.
+
+## 2026-12-03, morning: speed against SQLite and MySQL, recorded as measured
+
+The owner: "ตอนนี้ ว่างแล้ว วัดความเร็ว เทียบ 3 database เลย", then "บันทึก ตามจริงนะ ไม่ต้องแก้ไขใดๆ".
+Measured on main 25a27f8 (plus the uncommitted overflow-0 fix, which only checks a damaged
+cell). Logs: docs/bench-logs/2026-12-03/ (conditions.txt has the load: CPU 3.5-17.6%, two idle
+VMs of another session during the reads and the first write pair). docs/facts.md has the
+tables ("รอบ 2026-12-03 เช้า"); the site has a speed section (#speed) with the same numbers, by
+name, both ways, and the promise to improve where slower (site/index.php `$speed`).
+
+- Reads, 10 million rows, against SQLite: faster 1.5-4 times on every query **but count(*)**,
+  which is **3.7 times slower** (519 ms against 141 ms; 66 ms on 2026-12-01); a second run on a
+  quieter machine gave the same (636 against 169). Index range about even.
+- Writes, 10 million rows, against SQLite (2 pairs): insert 1.2-1.5 times faster, UPDATE 1.5-2.3,
+  DELETE 2.6-4; RAM 26 MB against 16-20 MB (1.3-1.6 times more).
+- Through the server against MySQL 8.0 (128 MB pool, 3 rounds): faster on all but reading every
+  row (5-13% slower) and 500 single commits (about even); 26.9 MB against 38.6 MB.
+
+**count(*)'s cause, found and not fixed (the owner: record it as it is first):** since 6db842e a
+one-table SELECT may read a covering index whole in place of the table, as SQLite plans it, so
+`SELECT count(*) FROM t` is planned as `Access::Index` with no bounds. The shortcut that counts
+cells from the page headers (`exec.rs`, `count_only`) takes only `Access::Scan`, so it no longer
+runs, and every index entry is read. The fix is to let `count_only` take an unbounded
+`Access::Index` too (tried and reverted at the owner's word; not measured).
+
+### Next, in this order
+1. The soak, `file` fuzzing, the suite; commit the overflow-0 fix (src/file/write.rs,
+   tests/integrity.rs, still uncommitted).
+2. Show the owner http://localhost/phai-sql/ (speed section added); on their word: rewrite, SSL,
+   deploy.
+3. When the owner says: the count(*) shortcut above, then measure again and update facts.md and
+   the site. Then reading every row through the server, index ranges, RAM while writing.
+4. The rest of the 1.0 criteria, then stage 7.

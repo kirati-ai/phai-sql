@@ -1,0 +1,14 @@
+both with an 8,000 KiB page cache
+10000000 rows. Times in ms (SQLite first, then phai-sql), each the best of 3:
+
+query                                  SQLite       phai-sql   ratio
+look up by id                            0.05           0.03    0.5x
+look up by indexed name                  0.05           0.02    0.5x
+names in a range (index range)           3.72           4.11    1.1x
+first screen of 50                       0.14           0.06    0.4x
+jump to the middle (id range)            0.14           0.06    0.4x
+count(*)                               140.90         519.30    3.7x
+sum and avg over all                   894.89         427.07    0.5x
+filter without an index                699.44         452.80    0.6x
+group by month                        6668.48        1781.88    0.3x
+sort without an index, top 10          846.02         360.70    0.4x

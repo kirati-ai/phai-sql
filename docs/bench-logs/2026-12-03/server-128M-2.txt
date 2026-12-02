@@ -1,0 +1,25 @@
+== phai-sql-server (25a27f8)
+admin: password set
+insert in one transaction      12.043 s
+500 single-row commits          0.227 s
+20,000 lookups by id            2.036 s
+5,000 lookups by index          0.520 s
+count, sum, avg x5              0.024 s
+GROUP BY x5                     0.117 s
+read every row                  0.155 s
+UPDATE every row                0.056 s
+DELETE half                     0.190 s
+peak memory: 26.91796875 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      17.929 s
+500 single-row commits          0.232 s
+20,000 lookups by id            3.118 s
+5,000 lookups by index          0.918 s
+count, sum, avg x5              0.146 s
+GROUP BY x5                     0.334 s
+read every row                  0.148 s
+UPDATE every row                0.287 s
+DELETE half                     0.324 s
+peak memory: 38.59375 MB
+DONE

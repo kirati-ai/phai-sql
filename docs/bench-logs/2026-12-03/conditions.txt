@@ -1,0 +1,10 @@
+commit 25a27f8 + the overflow-0 fix (src/file/write.rs, uncommitted; a check on a damaged cell only)
+start Thu Dec  3 06:17:17 SEAST 2026, CPU 14.8%, others:       6 "VBoxHeadless.exe" 
+VMs running (another session's, idle): Alpine-Phai Phai-OS-Server-Test 
+== reads Thu Dec  3 06:17:28 SEAST 2026 CPU 17.6%       6 "VBoxHeadless.exe" 
+== write pair 1 Thu Dec  3 06:18:15 SEAST 2026 CPU 15.6%       3 "VBoxHeadless.exe" 
+== write pair 2 Thu Dec  3 06:25:58 SEAST 2026 CPU 3.5% 
+== server round 1 Thu Dec  3 06:34:26 SEAST 2026 CPU 4.8% 
+== server round 2 Thu Dec  3 06:36:16 SEAST 2026 CPU 8.4% 
+== server round 3 Thu Dec  3 06:38:47 SEAST 2026 CPU 8.1% 
+end Thu Dec  3 06:41:24 SEAST 2026 CPU 13.7%
