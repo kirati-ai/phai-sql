@@ -167,6 +167,10 @@ impl W<'_> {
         self.depth.set(depth + 1);
         self.firing.borrow_mut().push(d.name.clone());
         self.db.in_trigger.set(self.db.in_trigger.get() + 1);
+        // changes() inside the body: each of its statements sets it when done; the value
+        // from before the trigger comes back after it (sqlite3VdbeSetChanges in the
+        // sub-program, its frame keeping the caller's nChange).
+        let saved_changes = self.db.changes.get();
         let r = (|| {
             if let Some(w) = &d.when {
                 let sql = format!("SELECT ({})", text_of(w, cols)?);
@@ -193,7 +197,12 @@ impl W<'_> {
                             if let Stmt::Insert { conflict, .. } | Stmt::Update { conflict, .. } = &mut st {
                                 *conflict = oc;
                             }
-                            self.change(&st, params)?;
+                            let n = self.change(&st, params)?;
+                            self.db.changes.set(n as i64);
+                        }
+                        Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. } => {
+                            let n = self.change(st, params)?;
+                            self.db.changes.set(n as i64);
                         }
                         _ => {
                             self.change(st, params)?;
@@ -203,6 +212,7 @@ impl W<'_> {
             }
             Ok(())
         })();
+        self.db.changes.set(saved_changes);
         self.db.in_trigger.set(self.db.in_trigger.get() - 1);
         self.firing.borrow_mut().pop();
         self.depth.set(depth);

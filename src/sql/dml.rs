@@ -152,7 +152,11 @@ pub(crate) fn execute(db: &Database, sql: &str, params: &[Value]) -> Result<usiz
         }
     }
     let mut changed = 0;
-    for st in stmts.iter() {
+    for (i, st) in stmts.iter().enumerate() {
+        // Each statement of a batch has its own 'now' (the first's was cleared by the caller).
+        if i > 0 && db.api_depth.get() == 1 && db.in_trigger.get() == 0 {
+            super::datetime::new_statement();
+        }
         changed = run_one(db, st, params, sql)?;
     }
     Ok(changed)
@@ -342,6 +346,10 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
                 let constraint = raised.is_some() || ["UNIQUE constraint failed", "NOT NULL constraint failed", "CHECK constraint failed"].iter().any(|c| m.starts_with(c));
                 match raised.or(conflict_of(change)) {
                     Some(Conflict::Fail) if constraint => {
+                        // The rows done before the one that failed stay, and count.
+                        if matches!(change, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
+                            count_changes(db, Some(w.progress.get()));
+                        }
                         db.end_statement();
                         if !db.in_explicit() {
                             if let Err(e) = db.commit() {
@@ -352,6 +360,9 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
                         return r;
                     }
                     Some(Conflict::Rollback) if constraint => {
+                        if matches!(change, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
+                            count_changes(db, None);
+                        }
                         db.set_explicit(false);
                         db.rollback()?;
                         return r;
@@ -986,6 +997,9 @@ pub(super) struct W<'d> {
     /// statement or a foreign key's action, which never see it): the queries made from the
     /// statement's own expressions are compiled inside it.
     pub(super) with: RefCell<Vec<Cte>>,
+    /// Rows the statement itself has changed so far (not its triggers' or actions'): what
+    /// changes() is after an OR FAIL that stops it part way (vdbeHalt keeps nChange).
+    pub(super) progress: std::cell::Cell<usize>,
 }
 
 /// What `update_fast` works out once for a statement.
@@ -1043,9 +1057,16 @@ pub(super) fn map_expr(e: &Expr, f: &dyn Fn(&Expr) -> Option<Expr>) -> Expr {
 }
 
 impl<'d> W<'d> {
+    /// One more row changed: counted when it is the statement's own (depth 0).
+    fn progressed(&self) {
+        if self.depth.get() == 0 {
+            self.progress.set(self.progress.get() + 1);
+        }
+    }
+
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()), with: RefCell::new(Vec::new()) }
+        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()), with: RefCell::new(Vec::new()), progress: std::cell::Cell::new(0) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -1859,20 +1880,54 @@ impl<'d> W<'d> {
         let Some(c) = nt.columns.last().filter(|_| nt.columns.len() == t.columns.len() + 1) else {
             return Err(sql_err(format!("near \"{column}\": syntax error")));
         };
+        // The new column read as CREATE TABLE's checks read it: what SQLite finds while it
+        // parses the column (sqlite3AddDefaultValue, sqlite3AddCollateType, sqlite3AddGenerated)
+        // comes first; what it finds when it reads the new schema back (a CHECK's or a
+        // generated column's expression) comes after sqlite3AlterFinishAddColumn's own checks,
+        // as "error in table t after add column: ...".
+        let mut late: Option<String> = None;
+        {
+            if let Ok(def) = super::parser::table_def(&new_sql) {
+                if let Err(e) = super::tablecheck::create_table(self.db, &def) {
+                    let m = e.to_string().trim_start_matches("SQL error: ").to_string();
+                    let early = ["default value of column", "no such collation sequence", "error in generated column", "cannot use DEFAULT", "duplicate column name", "AUTOINCREMENT", "generated columns cannot"];
+                    if early.iter().any(|p| m.starts_with(p)) || !matches!(e, Error::Sql(_)) {
+                        return Err(e);
+                    }
+                    late = Some(format!("error in table {} after add column: {m}", t.name));
+                }
+            }
+        }
         if c.primary_key {
             return Err(sql_err("Cannot add a PRIMARY KEY column"));
         }
         if nt.uniques.len() > t.uniques.len() {
             return Err(sql_err("Cannot add a UNIQUE column"));
         }
-        if c.not_null && c.default.is_none() {
-            return Err(sql_err("Cannot add a NOT NULL column with default value NULL"));
-        }
-        if c.default_unreadable {
-            return Err(sql_err("Cannot add a column with non-constant default"));
-        }
         if t.columns.iter().any(|x| x.name.eq_ignore_ascii_case(&c.name)) {
             return Err(sql_err(format!("duplicate column name: {}", c.name)));
+        }
+        // sqlite3AlterFinishAddColumn's rules, each one only refusing when the table has a row
+        // (sqlite3ErrorIfNotEmpty), in its order. A DEFAULT of a literal NULL is none.
+        let has_rows = crate::file::btree::Scan::new(self.db.pager_for(t.temp), self.usable, t.root, t.without_rowid).next().is_some();
+        if has_rows {
+            if c.generated.is_none() {
+                let dflt = c.default_unreadable || c.default.as_ref().is_some_and(|v| !matches!(v, Value::Null));
+                if self.db.fk_on.get() && nt.foreign_keys.len() > t.foreign_keys.len() && dflt {
+                    return Err(sql_err("Cannot add a REFERENCES column with non-NULL default value"));
+                }
+                if c.not_null && !dflt {
+                    return Err(sql_err("Cannot add a NOT NULL column with default value NULL"));
+                }
+                if c.default_unreadable {
+                    return Err(sql_err("Cannot add a column with non-constant default"));
+                }
+            } else if c.generated == Some(schema::Generated::Stored) {
+                return Err(sql_err("cannot add a STORED column"));
+            }
+        }
+        if let Some(m) = late {
+            return Err(sql_err(m));
         }
         let st = self.tree(1, false);
         for (rowid, mut v) in self.schema_rows()? {
@@ -1882,6 +1937,25 @@ impl<'d> W<'d> {
             }
         }
         self.schema_changed()?;
+        // sqlite3AlterFinishAddColumn: with a CHECK on the table, a generated NOT NULL column or
+        // a STRICT table, the rows are checked against the new definition by quick_check, the
+        // first thing it finds refused in its words (the statement then undone).
+        if !checks_of(&new_sql).is_empty() || (c.not_null && c.generated.is_some()) || nt.strict {
+            let r = super::integrity::check(self.db, Some(&format!("'{}'", t.name.replace('\'', "''"))), true)?;
+            for row in &r.rows {
+                let Some(Value::Text(m)) = row.first() else { continue };
+                let msg = if m.starts_with("CHECK") {
+                    "CHECK constraint failed"
+                } else if m.starts_with("non-") && m.contains(" value in") {
+                    "type mismatch on DEFAULT"
+                } else if m.starts_with("NULL") {
+                    "NOT NULL constraint failed"
+                } else {
+                    continue;
+                };
+                return Err(sql_err(msg));
+            }
+        }
         Ok(0)
     }
 
@@ -2741,7 +2815,12 @@ impl<'d> W<'d> {
             match self.resolve_conflicts(info, &vals, rowid, None, conflict, fresh, true, params)? {
                 Res::Write => {}
                 Res::Skip => return Ok(false),
-                Res::Done(changed) => return Ok(changed),
+                Res::Done(changed) => {
+                    if changed {
+                        self.progressed();
+                    }
+                    return Ok(changed);
+                }
             }
             self.fk_insert(t, &vals, self.multi_write.get())?;
             let (cell, at) = self.record_cell(t, &vals, rowid);
@@ -2752,6 +2831,8 @@ impl<'d> W<'d> {
             if self.db.in_trigger.get() == 0 {
                 self.db.last_rowid.set(rowid);
             }
+            // Counted once written, before its AFTER triggers (a RAISE(FAIL) there keeps it).
+            self.progressed();
             self.returned(t, &vals, rowid)?;
             if trig {
                 self.fire(&t.name, &names, Timing::After, super::trigger::Ev::Insert, None, Some((&vals, Value::Integer(rowid))), &[])?;
@@ -3224,6 +3305,7 @@ impl<'d> W<'d> {
                                         leaf_used += cell_len.max(4) + 2;
                                     }
                                     n += 1;
+                                    self.progressed();
                                     if self.depth.get() == 0 {
                                         let (seen, ch) = self.db.update_rows.get();
                                         self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
@@ -3305,6 +3387,7 @@ impl<'d> W<'d> {
                                         rebuilding = true;
                                     }
                                     n += 1;
+                                    self.progressed();
                                     if self.depth.get() == 0 {
                                         let (seen, ch) = self.db.update_rows.get();
                                         self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
@@ -3374,6 +3457,7 @@ impl<'d> W<'d> {
                                     }
                                 }
                                 n += 1;
+                                self.progressed();
                                 if self.depth.get() == 0 {
                                     let (seen, ch) = self.db.update_rows.get();
                                     self.db.update_rows.set((seen + 1, ch + u64::from(!same)));
@@ -3497,6 +3581,7 @@ impl<'d> W<'d> {
                     self.add_entry(&info.ixs[x], &vals, rowid)?;
                 }
                 n += 1;
+                self.progressed();
                 if self.depth.get() == 0 {
                     let (seen, ch) = self.db.update_rows.get();
                     let same = targets.iter().all(|&c| vals[c] == old[c]);
@@ -3514,6 +3599,7 @@ impl<'d> W<'d> {
                 self.add_entry(&info.ixs[x], &vals, rowid)?;
             }
             n += 1;
+            self.progressed();
             if self.depth.get() == 0 {
                 let (seen, ch) = self.db.update_rows.get();
                 let same = targets.iter().all(|&c| vals[c] == old[c]);
@@ -3597,6 +3683,7 @@ impl<'d> W<'d> {
                     let Some(old) = self.read_row(t, *rowid)? else { continue };
                     if self.delete_full(t, ixs, *rowid)? {
                         n += 1;
+                        self.progressed();
                         // RETURNING is the first of the AFTER triggers (sqlite3TriggerList).
                         if self.ret.borrow().is_some() && self.depth.get() == 0 {
                             self.returned(t, &old, *rowid)?;
@@ -3619,6 +3706,7 @@ impl<'d> W<'d> {
                 let done = if whole { self.delete_with(t, ixs, *rowid, &r[1..])? } else { self.delete_full(t, ixs, *rowid)? };
                 if done {
                     n += 1;
+                    self.progressed();
                     if let Some(old) = ret {
                         self.returned(t, &old, *rowid)?;
                     }
@@ -3812,6 +3900,7 @@ impl<'d> W<'d> {
                                     }
                                 }
                                 n += 1;
+                                self.progressed();
                                 i += 1;
                             }
                             drop(page_opt);
@@ -3874,6 +3963,7 @@ impl<'d> W<'d> {
             if let Some(Value::Integer(rowid)) = r.first() {
                 if self.delete_full(t, &info.ixs, *rowid)? {
                     n += 1;
+                    self.progressed();
                 }
             }
         }
@@ -3912,8 +4002,13 @@ impl<'d> W<'d> {
             exprs.push(e);
         }
         let trig = self.has_triggers(&t.name);
-        if let Some(plan) = self.fast_plan(&info, &targets, from, trig, conflict)? {
-            return self.update_fast(&info, &plan, conflict, &targets, exprs, filter, params);
+        // A SET with a subquery may read rows this UPDATE changes before it gets to the row
+        // (SQLite works each row's SET out when it updates it): not one pass.
+        let reads = exprs.iter().any(reads_subquery);
+        if !reads {
+            if let Some(plan) = self.fast_plan(&info, &targets, from, trig, conflict)? {
+                return self.update_fast(&info, &plan, conflict, &targets, exprs, filter, params);
+            }
         }
         let mut n = 0;
         // The row's values come with the WHERE scan, unless OR REPLACE may delete rows picked
@@ -3923,8 +4018,20 @@ impl<'d> W<'d> {
         // A foreign key's ON UPDATE action may change rows this UPDATE has still to do (a table
         // that refers to itself, or through other tables' triggers): each is read again.
         let actions = fks && super::fkey::children_of(self.db, &t.name).iter().any(|(c, i)| !matches!(c.foreign_keys[*i].on_update, schema::FkAction::NoAction | schema::FkAction::Restrict));
-        let whole = !trig && !actions && conflict != Conflict::Replace && !(conflict == Conflict::Default && info.clauses) && t.columns.iter().all(|c| c.generated.is_none());
+        let whole = !reads && !trig && !actions && conflict != Conflict::Replace && !(conflict == Conflict::Default && info.clauses) && t.columns.iter().all(|c| c.generated.is_none());
         let k = exprs.len();
+        // Not one pass: each row's SET worked out again from the row as it is when its turn
+        // comes (a trigger, an action, a REPLACE or this UPDATE may have changed it since the
+        // WHERE picked it), as SQLite's second pass does. One plan, the rowid a parameter.
+        let again = if !whole && from.is_none() {
+            let rid = ["rowid", "oid", "_rowid_"].into_iter().find(|n| !t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || t.rowid_alias.is_some_and(|a| t.columns[a].name.eq_ignore_ascii_case(n))).unwrap_or("rowid");
+            let at = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(t.name.clone()), name: rid.into(), dq: false }), Box::new(Expr::Param(params.len())));
+            let sel = self.pick_select(t, exprs.clone(), None, Some(at), false);
+            Some(super::exec::compile_select(self.db, &sel)?)
+        } else {
+            None
+        };
+        let runner = super::exec::Runner::new(self.db);
         // With `whole`, the old values the loop needs after the new row is made: the columns
         // set, those of an index that holds one of them, and every one when foreign keys may
         // look (the others move into the new row unchanged rather than being copied).
@@ -3968,6 +4075,21 @@ impl<'d> W<'d> {
                     None => continue,
                 }
             };
+            if let Some(plan) = &again {
+                let mut p = params.to_vec();
+                p.push(Value::Integer(old_id));
+                let mut now = None;
+                // One run for the whole statement: a subquery that reads no column of the row
+                // is worked out once, at its first use (SQLite's OP_Once).
+                super::exec::run_plan_in(&runner, plan, &p, &mut |row| {
+                    now = Some(row.to_vec());
+                    Ok(false)
+                })?;
+                let Some(now) = now else { continue };
+                for k in 0..k {
+                    r[k + 1] = now[k + 1].clone();
+                }
+            }
             // The new row: the SET values moved in, the other columns copied from the old one
             // (moved, when nothing reads the old value again).
             let mut vals: Vec<Value> = old
@@ -4044,6 +4166,7 @@ impl<'d> W<'d> {
             self.fk_actions(pending)?;
             self.returned(t, &vals, new_id)?;
             n += 1;
+            self.progressed();
             if self.depth.get() == 0 {
                 // MySQL counts an UPDATE's rows by those whose values changed (the server asks).
                 let (seen, changed) = self.db.update_rows.get();
@@ -4366,8 +4489,41 @@ impl W<'_> {
         }
         let k = exprs.len();
         let mut n = 0;
+        // A SET with a subquery: each row's SET worked out again when its turn comes, from the
+        // row as it is then (see `update`), by its key.
+        let reads = exprs.iter().any(reads_subquery);
+        let pk: Vec<usize> = t.primary_key.iter().filter_map(|p| t.columns.iter().position(|c| c.name.eq_ignore_ascii_case(p))).collect();
+        let again = if reads {
+            let mut at: Option<Expr> = None;
+            for (j, &c) in pk.iter().enumerate() {
+                let eq = Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(t.name.clone()), name: t.columns[c].name.clone(), dq: false }), Box::new(Expr::Param(params.len() + j)));
+                at = Some(match at {
+                    Some(a) => Expr::Bin(BinOp::And, Box::new(a), Box::new(eq)),
+                    None => eq,
+                });
+            }
+            let mut cols: Vec<ResultCol> = exprs.iter().cloned().map(|e| ResultCol::Expr(e, None, String::new())).collect();
+            cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
+            let sel = Select { with: self.with.borrow().clone(), first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins: Vec::new() }), filter: at, group: Vec::new(), having: None }, rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
+            Some(super::exec::compile_select(self.db, &sel)?)
+        } else {
+            None
+        };
+        let runner = super::exec::Runner::new(self.db);
         for mut r in self.wr_pick(t, exprs, filter, params)? {
-            let old = r.split_off(k);
+            let mut old = r.split_off(k);
+            if let Some(plan) = &again {
+                let mut p = params.to_vec();
+                p.extend(pk.iter().map(|&c| old[c].clone()));
+                let mut now = None;
+                super::exec::run_plan_in(&runner, plan, &p, &mut |row| {
+                    now = Some(row.to_vec());
+                    Ok(false)
+                })?;
+                let Some(mut now) = now else { continue };
+                old = now.split_off(k);
+                r = now;
+            }
             let own = self.wr_key(&wr, &old);
             // Rows changed earlier in this statement may have moved this one (OR REPLACE): only
             // a row still there is changed.
@@ -4393,6 +4549,7 @@ impl W<'_> {
             self.wr_write_row(info, &wr, &vals)?;
             self.returned(t, &vals, 0)?;
             n += 1;
+            self.progressed();
         }
         Ok(n)
     }
@@ -4414,6 +4571,7 @@ impl W<'_> {
             self.wr_remove_row(info, &wr, &old)?;
             self.returned(t, &old, 0)?;
             n += 1;
+            self.progressed();
         }
         Ok(n)
     }
@@ -4934,6 +5092,17 @@ fn count_changes(db: &Database, n: Option<usize>) {
     db.total_changes.set(db.total_changes.get() + n);
 }
 
+/// A SET (or any) expression holding a subquery: it may read rows the statement changes, so
+/// it is worked out row by row as each row's turn comes, not in one pass.
+fn reads_subquery(e: &Expr) -> bool {
+    let mut sub = false;
+    let _ = super::tablecheck::walk(e, &mut |x| {
+        sub |= matches!(x, Expr::Subquery(_) | Expr::Exists(_) | Expr::InSelect { .. });
+        Ok(())
+    });
+    sub
+}
+
 fn compile_fast_update(
     db: &Database,
     conflict: Conflict,
@@ -4943,7 +5112,9 @@ fn compile_fast_update(
     filter: Option<&Expr>,
     returning: &Option<String>,
 ) -> Result<Option<FastUpdatePlan>> {
-    if from.is_some() || returning.is_some() || conflict == Conflict::Replace {
+    // OR FAIL / OR ROLLBACK end the statement part way, and a SET with a subquery is worked
+    // out row by row: the usual way does both.
+    if from.is_some() || returning.is_some() || matches!(conflict, Conflict::Replace | Conflict::Fail | Conflict::Rollback) || sets.iter().any(|(_, e)| reads_subquery(e)) {
         return Ok(None);
     }
     if db.temp().is_some_and(|td| td.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(table))) {

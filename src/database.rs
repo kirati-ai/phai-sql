@@ -211,7 +211,7 @@ pub struct Database {
     lookups: RefCell<std::collections::HashMap<String, std::collections::VecDeque<Instant>>>,
     /// Calls of query / execute in progress: the limits are the outermost one's (the engine's
     /// own queries inside a statement don't count rows or start a deadline of their own).
-    api_depth: Cell<u32>,
+    pub(crate) api_depth: Cell<u32>,
     /// Inside BEGIN ... COMMIT.
     explicit: Cell<bool>,
     /// The lock this connection holds on the file.
@@ -1334,6 +1334,7 @@ impl Database {
         };
         if outer {
             self.pager.set_deadline(self.time_limit.get().map(|d| Instant::now() + d));
+            crate::sql::datetime::new_statement();
         }
         self.api_depth.set(self.api_depth.get() + 1);
         let r = self.query_each_inner(sql, params, &mut counted);
@@ -1431,6 +1432,7 @@ impl Database {
         let outer = self.api_depth.get() == 0;
         if outer {
             self.pager.set_deadline(self.time_limit.get().map(|d| Instant::now() + d));
+            crate::sql::datetime::new_statement();
         }
         self.api_depth.set(self.api_depth.get() + 1);
         let r = crate::sql::dml::execute(self, sql, params);

@@ -5,11 +5,12 @@
 //! - B-tree messages come as one row, "*** in database main ***" and one line each.
 //! - Then, for every table, "wrong # of entries in index i" where an index (not a partial
 //!   one) holds more or fewer entries than its table has rows.
-//! - Then, row by row: "NULL value in t.c", "CHECK constraint failed in t",
-//!   "row N missing from index i" (not quick_check).
+//! - Then, row by row: "NULL value in t.c", in a STRICT table "non-INT value in t.c" (each
+//!   column's in turn), "CHECK constraint failed in t", "row N missing from index i" (not
+//!   quick_check).
 //! - integrity_check(N) stops at N messages; integrity_check(t) checks only table t (and its
 //!   indexes), with no look at unused pages or the freelist.
-//! Not done: the temporary database, WITHOUT ROWID tables' index contents, STRICT types.
+//! Not done: the temporary database, WITHOUT ROWID tables' index contents.
 
 use std::collections::HashMap;
 
@@ -185,6 +186,21 @@ pub(crate) fn check(db: &Database, arg: Option<&str>, quick: bool) -> Result<Que
             for (ci, cdef) in t.columns.iter().enumerate() {
                 if cdef.not_null && matches!(vals[ci], Value::Null) {
                     say(&mut rows, format!("NULL value in {}.{}", t.name, cdef.name));
+                }
+                // A STRICT table's column holds its type or NULL (pragma.c's OP_IsType with
+                // aStdTypeMask: a REAL column an integer too).
+                if t.strict {
+                    let ty = cdef.decl_type.to_ascii_uppercase();
+                    let ok = match ty.as_str() {
+                        "INT" | "INTEGER" => matches!(vals[ci], Value::Integer(_) | Value::Null),
+                        "REAL" => matches!(vals[ci], Value::Real(_) | Value::Integer(_) | Value::Null),
+                        "TEXT" => matches!(vals[ci], Value::Text(_) | Value::Null),
+                        "BLOB" => matches!(vals[ci], Value::Blob(_) | Value::Null),
+                        _ => true,
+                    };
+                    if !ok {
+                        say(&mut rows, format!("non-{ty} value in {}.{}", t.name, cdef.name));
+                    }
                 }
             }
             if r[off + n..].iter().any(|v| matches!(v, Value::Integer(1))) {

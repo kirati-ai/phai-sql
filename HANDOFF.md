@@ -5226,3 +5226,71 @@ site written again; every chapter agrees with SQLite.
 Tests: tests/guide_found.rs (six tests, Pair against SQLite with integrity checks); the whole
 suite (59 test runs, all pass). sqllogictest (the owner's word): 622 of 622 files clean,
 210,786 statements and 5,729,093 queries, 0 wrong, 84.5 s.
+
+## 2026-12-02: the silent differences of review step 4, and what checking them found
+
+The owner's word ("Start them, ทำให้ครบๆ เลย") on review step 4's list of differences that gave
+no error. Each item was first reproduced against SQLite 3.54.1 with the `ask` example (which now
+prints both engines' setup errors instead of stopping), then fixed; tests/quiet_differences.rs
+compares them all with SQLite.
+
+1. **UPDATE works each row's SET out when the row's turn comes** (update.c's second pass): the
+   WHERE picks the rows first; then each row is read again and its SET worked out from it, so a
+   trigger, a foreign key action, an OR REPLACE or a correlated subquery of this UPDATE sees
+   what was changed before (`3 | 1031`, not `3 | 31`; `sum(x.v) ... WHERE x.id <= t.id` gives
+   1, 3, 7). A subquery that reads no column of the row is worked out once per statement, at its
+   first use (OP_Once): the per-row plan runs with one `Runner` (`exec::run_plan_in`), whose run
+   number keeps that result. The per-row plan is `SELECT <SET> FROM t WHERE rowid = ?` (by the
+   key for WITHOUT ROWID), compiled once. Used when the update isn't one pass: triggers,
+   actions, REPLACE, constraint clauses, generated columns, or a SET with a subquery
+   (`reads_subquery`, which also keeps such an UPDATE off the fast and compiled paths). UPDATE
+   ... FROM is as before: SQLite works its SET out with the join too.
+2. **changes() after OR FAIL / OR ROLLBACK, and inside trigger bodies.** `W::progress` counts
+   the statement's own rows as each is written (before its AFTER triggers, so a RAISE(FAIL)
+   there keeps the row and its count); OR FAIL (also a constraint's ON CONFLICT FAIL, RAISE(FAIL))
+   sets changes() to it and adds it to total_changes, OR ROLLBACK sets 0 (vdbeHalt). The
+   compiled UPDATE path now leaves FAIL and ROLLBACK to the usual way. In a trigger body each
+   INSERT / UPDATE / DELETE sets changes() when done, and the caller's value comes back after the
+   trigger (`run_trigger`).
+3. **ALTER TABLE ADD COLUMN, as sqlite3AlterFinishAddColumn** (found while looking for the
+   "CHECK with several errors", which didn't reproduce: SQLite and phai-sql both report the
+   first failing CHECK in every case tried):
+   - The column is read by the CREATE TABLE column grammar (its syntax errors as SQLite's:
+     `DEFAULT CAST(...)`, `DEFAULT 'a' || 'b'`, two columns), then CREATE TABLE's checks: what
+     SQLite finds while parsing (non-constant DEFAULT, unknown collation, generated-column
+     errors) first; what it finds reading the schema back (a CHECK's or a generated column's
+     expression) after its own checks, as "error in table t after add column: ...".
+   - "Cannot add a NOT NULL column with default value NULL", "... with non-constant default",
+     "... REFERENCES column with non-NULL default value" (foreign keys on) and "cannot add a
+     STORED column" only when the table has a row (sqlite3ErrorIfNotEmpty), in SQLite's order;
+     `DEFAULT NULL` is no default; a generated column is checked by its expression.
+   - With a CHECK on the table, a generated NOT NULL column or a STRICT table, the rows are
+     checked by quick_check afterwards: "CHECK constraint failed", "type mismatch on DEFAULT",
+     "NOT NULL constraint failed", the statement undone (it used to add a column every existing
+     row broke).
+   - quick_check / integrity_check now check a STRICT table's types ("non-INT value in t.c",
+     pragma.c's OP_IsType: a REAL column takes an integer).
+4. **DEFAULT's signs** (parse.y `DEFAULT PLUS|MINUS term`): `DEFAULT -'3'`, `+'abc'`, `-x'41'`,
+   `-NULL`, `-CURRENT_DATE` were syntax errors; a minus makes the value a number first
+   (sqlite3VdbeMemNumerify) and nested signs and brackets are constants (`(- -5)`,
+   `(-(-'7.5'))`), as sqlite3ValueFromExpr takes them (schema.rs `const_value`).
+5. **'now' once per statement** (sqlite3StmtCurrentTime): one time for every 'now' of a
+   statement, its triggers' included; each statement of a batch reads the clock again
+   (`datetime::new_statement`, at the API's outer call and between a batch's statements).
+6. **Local time from the C runtime's localtime_s** (`_localtime64_s`), as SQLite's osLocaltime
+   asks it on Windows, instead of SystemTimeToTzSpecificLocalTime: it follows the TZ variable
+   (checked with TZ=EST5EDT, PST8PDT, UTC0 against SQLite in the same process) and the
+   runtime's rules.
+
+Not fixed here: the equal-value pick in a compound when SQLite reads through an index depends on
+the order SQLite reads rows in; it goes with the row-order work (a covering index read whole,
+IN on an index, a window query's order).
+
+Found, not changed: a batch given to `execute` is parsed whole first, so a syntax error in a
+later statement runs none of it; SQLite's sqlite3_exec runs the statements before it. (An API
+choice; the owner's call.)
+
+Tests: tests/quiet_differences.rs (six tests; Pair against SQLite with integrity checks, and
+'now' on ours alone: 200,000 rows and 50,000 trigger runs with one time); the whole suite
+(60 test runs, all pass). sqllogictest not run (parser, exec and dml changed: run it when the
+owner says). No soak needed (wal.rs, pager.rs and the B-tree writer untouched).

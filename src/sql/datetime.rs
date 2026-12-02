@@ -49,33 +49,41 @@ fn tail(z: &[u8], i: usize) -> &[u8] {
     z.get(i..).unwrap_or(&[])
 }
 
-/// The local time zone's offset east of UTC, in seconds, at unix time `t`.
+/// The local time zone's offset east of UTC, in seconds, at unix time `t`: from the C
+/// runtime's localtime_s, as SQLite's osLocaltime asks it on Windows (it follows the TZ
+/// variable, and the zone's rules as the runtime keeps them, where the Windows calls don't).
 #[cfg(windows)]
 fn utc_offset(t: i64) -> Option<i64> {
-    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
-    let ticks = (t.checked_add(11_644_473_600)?).checked_mul(10_000_000)?;
-    if ticks < 0 {
+    #[repr(C)]
+    struct Tm {
+        sec: i32,
+        min: i32,
+        hour: i32,
+        mday: i32,
+        mon: i32,
+        year: i32,
+        wday: i32,
+        yday: i32,
+        isdst: i32,
+    }
+    extern "C" {
+        fn _localtime64_s(tm: *mut Tm, time: *const i64) -> i32;
+    }
+    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0 };
+    // SAFETY: the runtime fills `tm` from `t`, or returns an error number.
+    if unsafe { _localtime64_s(&mut tm, &t) } != 0 {
         return None;
     }
-    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks as u64 >> 32) as u32 };
-    // SAFETY: plain structs filled by the calls; a failure is seen in their result.
-    unsafe {
-        let mut utc: SYSTEMTIME = std::mem::zeroed();
-        if FileTimeToSystemTime(&ft, &mut utc) == 0 {
-            return None;
-        }
-        let mut local: SYSTEMTIME = std::mem::zeroed();
-        if SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
-            return None;
-        }
-        let mut lft: FILETIME = std::mem::zeroed();
-        if SystemTimeToFileTime(&local, &mut lft) == 0 {
-            return None;
-        }
-        let l = ((u64::from(lft.dwHighDateTime) << 32) | u64::from(lft.dwLowDateTime)) as i64;
-        Some((l - ticks) / 10_000_000)
-    }
+    // The local fields read as if they were UTC, less the time itself.
+    let (y, m) = (i64::from(tm.year) + 1900, i64::from(tm.mon) + 1);
+    let (yy, mm) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * mm + 2) / 5 + i64::from(tm.mday) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let local = days * 86_400 + i64::from(tm.hour) * 3_600 + i64::from(tm.min) * 60 + i64::from(tm.sec);
+    Some(local - t)
 }
 
 #[cfg(unix)]
@@ -332,9 +340,28 @@ fn clear_ymd_hms_tz(p: &mut DateTime) {
     p.tz = 0;
 }
 
-/// SQLite's setDateTimeToCurrent (the time in milliseconds, as its VFS gives it).
+thread_local! {
+    /// The time of the statement running (sqlite3StmtCurrentTime: read once per statement, so
+    /// every 'now' of one statement, its triggers' included, is the same).
+    static STMT_NOW: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A new statement starts: its first 'now' reads the clock again.
+pub(crate) fn new_statement() {
+    STMT_NOW.with(|n| n.set(None));
+}
+
+/// SQLite's setDateTimeToCurrent (the time in milliseconds, as its VFS gives it), once per
+/// statement.
 fn set_to_current(p: &mut DateTime) {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let ms = STMT_NOW.with(|n| match n.get() {
+        Some(ms) => ms,
+        None => {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+            n.set(Some(ms));
+            ms
+        }
+    });
     p.i_jd = ms + 210_866_760_000_000;
     p.valid_jd = true;
     p.is_utc = true;

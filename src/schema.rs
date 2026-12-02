@@ -409,19 +409,66 @@ fn literal(toks: &[Tok], j: &mut usize) -> Option<Value> {
     })
 }
 
+/// A constant as sqlite3ValueFromExpr works one out: a literal, one in brackets, and signs in
+/// front of either (a plus left out; a minus making the value a number first, as
+/// sqlite3VdbeMemNumerify does, then negating it). None for anything else.
+fn const_value(toks: &[Tok], j: &mut usize) -> Option<Value> {
+    match toks.get(*j)? {
+        Tok::P('(') => {
+            let mut k = *j + 1;
+            let v = const_value(toks, &mut k)?;
+            if !matches!(toks.get(k), Some(Tok::P(')'))) {
+                return None;
+            }
+            *j = k + 1;
+            Some(v)
+        }
+        Tok::P('+') => {
+            let mut k = *j + 1;
+            let v = const_value(toks, &mut k)?;
+            *j = k;
+            Some(v)
+        }
+        Tok::P('-') => {
+            // -5 and -1.5 as literals (the smallest integer included).
+            if matches!(toks.get(*j + 1), Some(Tok::Num(_))) {
+                return literal(toks, j);
+            }
+            let mut k = *j + 1;
+            let v = const_value(toks, &mut k)?;
+            *j = k;
+            Some(match crate::sql::convert::numeric(&v) {
+                Value::Integer(i) => match i.checked_neg() {
+                    Some(x) => Value::Integer(x),
+                    None => Value::Real(-(i as f64)),
+                },
+                Value::Real(r) => Value::Real(-r),
+                other => other,
+            })
+        }
+        _ => literal(toks, j),
+    }
+}
+
 /// A DEFAULT's value: Some(value), or None when it is an expression this stage can't evaluate.
 fn default_value(toks: &[Tok], j: &mut usize) -> Option<Value> {
-    if let Some(v) = literal(toks, j) {
-        return Some(v);
+    let mut k = *j;
+    if let Some(v) = const_value(toks, &mut k) {
+        // The value ends the DEFAULT (else it is an expression, such as (1 + 1)).
+        let ends = match toks.get(k) {
+            None | Some(Tok::P(',')) | Some(Tok::P(')')) => true,
+            Some(Tok::Word(w)) => COLUMN_CONSTRAINTS.iter().any(|c| c.eq_ignore_ascii_case(w)),
+            _ => false,
+        };
+        if ends || !matches!(toks.get(*j), Some(Tok::P('('))) {
+            *j = k;
+            return Some(v);
+        }
     }
     match toks.get(*j) {
         Some(Tok::P('(')) => {
-            let start = *j;
             skip_group(toks, j);
-            let mut k = start + 1;
-            let v = literal(toks, &mut k)?;
-            // Only `( literal )`.
-            (k + 1 == *j).then_some(v)
+            None
         }
         Some(Tok::Word(w)) if w.to_ascii_uppercase().starts_with("CURRENT_") => {
             *j += 1;

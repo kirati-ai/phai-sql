@@ -4949,6 +4949,12 @@ pub(crate) fn run_plan(db: &Database, plan: &SelPlan, params: &[Value], emit: &m
     Ok(plan.names.clone())
 }
 
+/// Runs a compiled SELECT with a runner kept between runs: a subquery that reads nothing of an
+/// outer row keeps its result across them (one statement's OP_Once).
+pub(crate) fn run_plan_in(r: &Runner, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<()> {
+    r.run_select_ref(plan, None, params, emit)
+}
+
 /// Runs a compiled SELECT, lending each row to `emit` without cloning column names.
 pub(crate) fn run_plan_ref(db: &Database, plan: &SelPlan, params: &[Value], emit: &mut dyn FnMut(&[Value]) -> Result<bool>) -> Result<()> {
     Runner::new(db).run_select_ref(plan, None, params, emit)

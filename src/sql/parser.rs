@@ -260,8 +260,11 @@ impl<'a> Parser<'a> {
             let table = self.table_name()?;
             if self.eat_kw("ADD") {
                 self.eat_kw("COLUMN");
+                // parse.y's `ADD COLUMN columnname carglist`: read by the CREATE TABLE column
+                // grammar (its syntax errors as SQLite's), kept as written.
                 let start = self.peek().start;
-                let end = self.skip_statement();
+                self.column_def()?;
+                let end = self.toks[self.pos.saturating_sub(1)].end;
                 return Ok(Stmt::AddColumn { table, column: self.sql[start..end].trim().to_string() });
             }
             if self.eat_kw("RENAME") {
@@ -2000,14 +2003,20 @@ impl Parser<'_> {
                     self.expect_op(")")?;
                     cons.push(ColCons::Default { expr, literal: false });
                 } else if self.is_op("+") || self.is_op("-") {
+                    // DEFAULT PLUS term / DEFAULT MINUS term (parse.y): a number, a string, a
+                    // blob, NULL or CURRENT_*; the plus dropped, the minus a negation.
                     let neg = self.next().text == "-";
                     let n = self.peek().clone();
-                    if n.k != K::Num {
+                    let nw = |w: &str| n.k == K::Word && n.text.eq_ignore_ascii_case(w);
+                    let term = if n.k == K::Num {
+                        self.pos += 1;
+                        Expr::Lit(number(&n.text)?)
+                    } else if matches!(n.k, K::Str | K::Blob(_)) || ["NULL", "CURRENT_TIME", "CURRENT_DATE", "CURRENT_TIMESTAMP"].iter().any(|w| nw(w)) {
+                        self.primary()?
+                    } else {
                         return Err(self.syntax());
-                    }
-                    self.pos += 1;
-                    let v = number(&n.text)?;
-                    let expr = if neg { Expr::Unary(UnOp::Neg, Box::new(Expr::Lit(v))) } else { Expr::Lit(v) };
+                    };
+                    let expr = if neg { Expr::Unary(UnOp::Neg, Box::new(term)) } else { term };
                     cons.push(ColCons::Default { expr, literal: true });
                 } else if matches!(t.k, K::Num | K::Str | K::Blob(_)) || ["NULL", "CURRENT_TIME", "CURRENT_DATE", "CURRENT_TIMESTAMP", "TRUE", "FALSE"].iter().any(|w| word(w)) {
                     let expr = self.primary()?;
@@ -2071,7 +2080,8 @@ impl Parser<'_> {
                 break;
             }
         }
-        if !(self.is_op(",") || self.is_op(")")) {
+        // A column ends at "," or ")" in CREATE TABLE, at the statement's end in ADD COLUMN.
+        if !(self.is_op(",") || self.is_op(")") || self.is_op(";") || self.peek().k == K::End) {
             return Err(self.syntax());
         }
         Ok(ColumnDef { name, type_name, cons })
