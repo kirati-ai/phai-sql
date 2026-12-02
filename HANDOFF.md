@@ -5224,5 +5224,5 @@ warning says phai-sql takes the later SELECT's names too; chapter 25 has a tip o
 site written again; every chapter agrees with SQLite.
 
 Tests: tests/guide_found.rs (six tests, Pair against SQLite with integrity checks); the whole
-suite (59 test runs, all pass). sqllogictest not run (parser and exec changed: run it when
-the owner says).
+suite (59 test runs, all pass). sqllogictest (the owner's word): 622 of 622 files clean,
+210,786 statements and 5,729,093 queries, 0 wrong, 84.5 s.
