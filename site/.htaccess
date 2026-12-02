@@ -1,0 +1,14 @@
+# phai-sql.monrak.net on Apache (the local preview in D:\DesktopServer\www\phai-sql): what
+# nginx.conf.example does on the VPS. Everything that is not a file goes to index.php (/download/server, /seen).
+Options -Indexes
+DirectoryIndex index.php index.html
+RewriteEngine On
+RewriteRule ^(storage|release\.json|nginx\.conf\.example) - [F,L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]
+<IfModule mod_headers.c>
+    <FilesMatch "\.(jpg|png|svg|css|woff2)$">
+        Header set Cache-Control "public, max-age=2592000"
+    </FilesMatch>
+</IfModule>

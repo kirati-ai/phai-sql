@@ -1,9 +1,11 @@
-"""Builds phai-sql.monrak.net into target/site: this folder, the SQL guide (docs/learn) under
+r"""Builds phai-sql.monrak.net into target/site: this folder, the SQL guide (docs/learn) under
 learn/, the Windows server as a zip under files/, and release.json describing it (version, file,
 size, SHA-256, date).
 
     python site/build.py            # then: bash site/deploy.sh
     python site/build.py --serve    # and preview it on http://localhost:8792/
+    python site/build.py --local    # and copy it to D:\DesktopServer\www\phai-sql for the owner
+                                    # to look at (http://localhost/phai-sql/) before it goes up
 
 The zip is made from dist/phai-sql-preview-windows (phai-sql-server.exe, built with
 `cargo build --release --bin phai-sql-server`, and its อ่านก่อน.txt). Build the guide first with
@@ -74,6 +76,14 @@ def main():
     }
     (OUT / "release.json").write_text(json.dumps(release, indent=2), encoding="utf-8")
     print(f"built {OUT}: {name}, {len(data)} bytes, sha256 {release['sha256']}")
+    if "--local" in sys.argv:
+        local = Path(r"D:\DesktopServer\www\phai-sql")
+        if local.exists():
+            for p in local.iterdir():
+                if p.name != "storage":
+                    shutil.rmtree(p) if p.is_dir() else p.unlink()
+        shutil.copytree(OUT, local, dirs_exist_ok=True)
+        print(f"copied to {local}: http://localhost/phai-sql/")
     if "--serve" in sys.argv:
         php = shutil.which("php") or r"D:\DesktopServer\php82\php.exe"
         subprocess.run([php, "-S", "localhost:8792", "-t", str(OUT), str(HERE / "router.php")])

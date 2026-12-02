@@ -3,16 +3,16 @@
    the same running light on its border, and the same fade-in. Only the tokens change colour. */
 
 :root {
-    --green: #c8293a;          /* the brand: buttons, accents, the running light */
-    --green-rgb: 200 41 58;
-    --green-dark: #8f1d2b;
-    --green-soft: #fbe7e9;
-    --ink: #2a1215;            /* headings */
-    --text: #3a2326;
-    --muted: #6f5a5d;
-    --line: #f0dfe1;
+    --green: #e11d2e;          /* the brand: buttons, accents, the running light */
+    --green-rgb: 225 29 46;
+    --green-dark: #b3121f;
+    --green-soft: #ffe8ea;
+    --ink: #111827;            /* headings */
+    --text: #1f2937;
+    --muted: #5b6472;
+    --line: #e7e9ee;
     --surface: #ffffff;
-    --tint: #fdf6f6;           /* alternate sections */
+    --tint: #f7f8fa;           /* alternate sections */
     --radius: 14px;
     --radius-sm: 10px;
     --shadow: 0 16px 36px rgb(var(--green-rgb) / .12), 0 2px 6px rgb(0 0 0 / .04);
@@ -27,14 +27,14 @@ body { margin: 0; background: var(--surface); color: var(--text); font: 1rem/1.7
 a { color: var(--green); }
 img { max-width: 100%; }
 code { font-family: var(--mono); font-size: .88em; background: var(--green-soft); color: var(--green-dark); padding: 1px 6px; border-radius: 6px; }
-pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; background: #2a1215; color: #f6dfe2; border-radius: var(--radius-sm); }
+pre { margin: 12px 0 0; padding: 14px 16px; overflow-x: auto; background: #111827; color: #e5e7eb; border-radius: var(--radius-sm); }
 pre code { background: none; color: inherit; padding: 0; }
 .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 16px; }
 .muted { color: var(--muted); }
 
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: var(--tint); }
-::-webkit-scrollbar-thumb { background: #e6b9bf; border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: #cfd4dc; border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--green); }
 
 /* texture: a faint grid behind everything */
