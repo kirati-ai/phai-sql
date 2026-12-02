@@ -5142,6 +5142,7 @@ Tests: tests/recursive.rs `the_query_limit_ends_an_endless_cte` (Pair against SQ
 limit so a hang fails: LIMIT, OFFSET, a join, LIMIT 0, a correlated scalar subquery, the CTE's own
 LIMIT, UNION, dates; and the cases still made whole: aggregate, ORDER BY, the CTE on a LEFT
 JOIN's inner side; WITH ... INSERT ... LIMIT 100); the whole suite (58 test runs, all pass).
-sqllogictest NOT run (exec.rs changed: run it when the owner says). The guide: chapter 27's
+sqllogictest (the owner's word, 2026-12-02): 622 of 622 files clean, 210,786 statements and
+5,729,093 queries, 0 wrong, 57.7 s. The guide: chapter 27's
 warning replaced by a runnable example of the outer LIMIT and a warning about ORDER BY and
 aggregates; the builder rebuilt with the fixed engine; the site written again.
