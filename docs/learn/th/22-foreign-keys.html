@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>22. Foreign key: สายโยงที่ไม่มีวันขาด - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/22-foreign-keys.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html" class="here" aria-current="page"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>22. Foreign key: สายโยงที่ไม่มีวันขาด</h1>
+<p class="lead">REFERENCES ผูกแถวหนึ่งไว้กับแถวของอีกตาราง และฐานข้อมูลจะดูแลไม่ให้สายนั้นชี้ไปที่ความว่างเปล่า</p>
+<h2 id="references-บอกอะไร">REFERENCES บอกอะไร</h2>
+<p>ในร้านค้า ใบสั่งซื้อทุกใบต้องเป็นของลูกค้าสักคน ตาราง <code>orders</code> บอกเรื่องนี้ไว้ในคอลัมน์เดียว:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">orders</span> (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  customer_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">customer</span>(id),
+  ordered     <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  status      <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);</code></pre></div>
+<p><code>REFERENCES customer(id)</code> ทำให้ <code>customer_id</code> เป็น <strong>foreign key</strong> (คีย์นอก) ค่าในคอลัมน์นี้ต้องเป็น <code>id</code> ของแถวที่มีอยู่จริงในตาราง <code>customer</code> ตารางที่ชี้ไป (<code>orders</code>) เรียกว่า <strong>ตารางลูก</strong> (child) ตารางที่ถูกชี้ (<code>customer</code>) เรียกว่า <strong>ตารางแม่</strong> (parent) ร้านของเรามีสายโยงแบบนี้ 4 สาย:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>ตารางลูก</th><th>คอลัมน์</th><th>ตารางแม่</th></tr></thead><tbody><tr><td><code>product</code></td><td><code>category_id</code></td><td><code>category(id)</code></td></tr><tr><td><code>orders</code></td><td><code>customer_id</code></td><td><code>customer(id)</code></td></tr><tr><td><code>order_item</code></td><td><code>order_id</code></td><td><code>orders(id)</code></td></tr><tr><td><code>order_item</code></td><td><code>product_id</code></td><td><code>product(id)</code></td></tr></tbody></table></div>
+<p>คอลัมน์ฝั่งแม่ต้องเป็น <code>PRIMARY KEY</code> หรือคอลัมน์ <code>UNIQUE</code> ค่าหนึ่งค่าจะได้เจอแถวเดียวพอดี</p>
+<p>ถ้าไม่มีสายโยงนี้ ก็ไม่มีอะไรห้ามใบสั่งซื้อของลูกค้าหมายเลข 99 ที่ไม่มีตัวตน แล้ววันหนึ่งรายงานก็จะทำใบสั่งซื้อหายไปตอน <code>JOIN</code> หรือขึ้นลูกค้าไม่มีชื่อ foreign key หยุดความผิดพลาดตั้งแต่ตอนที่มันเกิด ไม่ใช่อีกหลายเดือนต่อมา</p>
+<h2 id="มันปกป-องอะไร">มันปกป้องอะไร</h2>
+<p>ใบสั่งซื้อของลูกค้าที่ไม่มีอยู่จริง ถูกปฏิเสธ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status)
+<span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">99</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>อีกฝั่งก็ถูกปกป้องเหมือนกัน สมชาย (ลูกค้าหมายเลข 1) มีใบสั่งซื้ออยู่ ถ้าลบเขา ใบสั่งซื้อเหล่านั้นจะชี้ไปหาคนที่ไม่มีอยู่:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>เปลี่ยน <code>id</code> ของเขาก็ทำให้ใบสั่งซื้อกำพร้าเหมือนกัน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> customer <span class="k">SET</span> id = <span class="n">100</span> <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>ลูกค้าที่ยังไม่เคยสั่งซื้อไม่มีแถวลูก จึงลบได้ ลลิตา (ลูกค้าหมายเลข 10) ยังไม่เคยสั่งอะไร:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">10</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<p>ส่วน <code>NULL</code> ใน foreign key ใส่ได้ แปลว่า &quot;ไม่ได้โยงกับอะไร&quot; ไม่ใช่ &quot;โยงกับแถวที่หายไป&quot; สินค้าที่ยังไม่มีหมวดจึงใส่ได้ (ถ้าอยากให้ต้องโยงเสมอ ใส่ <code>NOT NULL</code> ที่คอลัมน์ อย่างที่ <code>orders.customer_id</code> มี):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, category_id, price, stock)
+<span class="k">VALUES</span> (<span class="n">13</span>, <span class="s">'Gift Card'</span>, <span class="k">NULL</span>, <span class="n">500</span>, <span class="n">10</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<div class="note"><p>ข้อความ &quot;FOREIGN KEY constraint failed&quot; ไม่ได้บอกว่าสายไหนขาด ให้ดูตารางที่คำสั่งนั้นแตะ และดู <code>REFERENCES</code> ของตารางเหล่านั้น ว่าค่าไหนชี้ไปที่ไม่มีอยู่ หรือแถวไหนยังมีลูกอยู่</p>
+</div>
+<h2 id="pragma-foreign-keys-เปิดหรือปิด">PRAGMA foreign_keys: เปิดหรือปิด</h2>
+<p>เรื่องที่ต้องรู้คือ <strong>SQLite ไม่ตรวจ foreign key จนกว่าจะสั่งให้ตรวจ</strong> และต้องสั่งทุกครั้งที่เชื่อมต่อ เพราะก่อนที่ SQLite จะมี foreign key มันทำงานแบบไม่ตรวจมาตลอด จึงคงไว้แบบนั้นเพื่อไม่ให้โปรแกรมเก่าพัง วิธีเปิดการตรวจคือ:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span>;</code></pre></div>
+<p>คู่มือนี้เปิดไว้ให้แล้วตอนเริ่มทุกบท ถ้าอยากดูค่าปัจจุบัน ให้ถามโดยไม่ใส่ <code>=</code> (1 แปลว่าเปิด):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>foreign_keys</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="warn"><p>ค่านี้เป็นของการเชื่อมต่อ (connection) ไม่ได้เก็บในไฟล์ โปรแกรมทุกตัวที่เปิดฐานข้อมูลต้องรัน <code class="sql"><span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span></code> เองทันทีหลังเปิด ไม่อย่างนั้นสิ่งที่มันแก้จะไม่ถูกตรวจเลย และเปลี่ยนค่านี้ระหว่าง transaction ไม่ได้ ต้องรันก่อน <code>BEGIN</code></p>
+</div>
+<p>ลองดูว่าถ้าปิดการตรวจจะเกิดอะไร ใบสั่งซื้อของลูกค้าหมายเลข 99 ผ่านไปเงียบๆ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys = OFF;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status)
+<span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">99</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<h2 id="หาสายที-ขาดด-วย-pragma-foreign-key-check">หาสายที่ขาดด้วย PRAGMA foreign_key_check</h2>
+<p>ข้อมูลที่เขียนตอนปิดการตรวจ (หรือเขียนโดยโปรแกรมที่ไม่เคยเปิดมัน) อาจมีสายที่ชี้ไปที่ว่างเปล่า <code class="sql"><span class="k">PRAGMA</span> foreign_key_check</code> ไล่ดูทุกตาราง แล้วบอกทุกแถวที่สายขาด:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_key_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody><tr><td>orders</td><td class="num">16</td><td>customer</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>แต่ละแถวของผลบอกว่า ตารางลูกชื่ออะไร <code>rowid</code> ของแถวลูกคือเท่าไร ควรชี้ไปตารางแม่ไหน และเป็น foreign key ตัวที่เท่าไรของตาราง (นับจาก 0) ในที่นี้คือแถว 16 ของ <code>orders</code> ชี้ไปหา <code>customer</code> ที่ไม่มีอยู่ ถ้าอยากตรวจตารางเดียวใช้ <code class="sql"><span class="k">PRAGMA</span> <span class="f">foreign_key_check</span>(orders)</code></p>
+<p>แก้แถวนั้น เปิดการตรวจกลับ แล้วตรวจอีกรอบ ถ้าไม่มีแถวออกมา แปลว่าทุกสายยังโยงอยู่ครบ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">16</span>;
+<span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span>;
+<span class="k">PRAGMA</span> foreign_key_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody></tbody></table></div><div class="count">ไม่มีแถว</div></div></div>
+<div class="note"><p>รัน <code class="sql"><span class="k">PRAGMA</span> foreign_key_check</code> หลังนำเข้าข้อมูลจากที่อื่น หลังซ่อมข้อมูลครั้งใหญ่ตอนปิดการตรวจ และก่อนจะเชื่อใจไฟล์เก่า คำสั่งนี้แค่อ่าน ไม่แก้อะไรเลย</p>
+</div>
+<h2 id="on-delete-และ-on-update-แถวลูกจะเป-นอย-างไร">ON DELETE และ ON UPDATE: แถวลูกจะเป็นอย่างไร</h2>
+<p>ที่ผ่านมา แม่ที่ยังมีลูกจะลบไม่ได้เลย บางครั้งเราอยากได้อย่างอื่น ซึ่ง foreign key บอกได้หลัง <code>ON DELETE</code> (เมื่อแม่ถูกลบ) และ <code>ON UPDATE</code> (เมื่อคีย์ของแม่เปลี่ยน):</p>
+<div class="scroll"><table class="doc"><thead><tr><th>การกระทำ</th><th>แถวลูกจะเป็นอย่างไร</th></tr></thead><tbody><tr><td><code>NO ACTION</code> (ค่าเริ่มต้น)</td><td>ไม่ทำอะไร คำสั่งจะล้มถ้ามีลูกเหลืออยู่ที่ชี้ไปหาความว่างเปล่า</td></tr><tr><td><code>RESTRICT</code></td><td>ปฏิเสธเหมือนกัน แต่ตรวจทันที (ต่างกันเฉพาะตอนเลื่อนการตรวจ หรือ deferred)</td></tr><tr><td><code>CASCADE</code></td><td>ตามแม่ไป ถูกลบไปพร้อมแม่ หรือได้คีย์ใหม่ของแม่</td></tr><tr><td><code>SET NULL</code></td><td>สายโยงกลายเป็น <code>NULL</code></td></tr><tr><td><code>SET DEFAULT</code></td><td>สายโยงกลายเป็นค่า <code>DEFAULT</code> ของคอลัมน์</td></tr></tbody></table></div>
+<p>มาลองกับตารางของเราเอง เริ่มจากตะกร้าสินค้ากับรายการในตะกร้า รายการไม่มีความหมายถ้าไม่มีตะกร้า เมื่อตะกร้าหายไป รายการก็ควรหายไปด้วย (<code>CASCADE</code>) และถ้าตะกร้าได้หมายเลขใหม่ รายการก็ตามไป:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">cart</span> (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  customer_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">customer</span>(id)
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">cart_line</span> (
+  cart_id    <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">cart</span>(id)
+               <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">CASCADE</span> <span class="k">ON</span> <span class="k">UPDATE</span> <span class="k">CASCADE</span>,
+  product_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id),
+  qty        <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> cart <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">2</span>), (<span class="n">2</span>, <span class="n">5</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> cart_line <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>, <span class="n">2</span>), (<span class="n">1</span>, <span class="n">4</span>, <span class="n">1</span>), (<span class="n">2</span>, <span class="n">8</span>, <span class="n">3</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> cart_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>cart_id</th><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">2</td></tr><tr><td class="num">1</td><td class="num">4</td><td class="num">1</td></tr><tr><td class="num">2</td><td class="num">8</td><td class="num">3</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>เปลี่ยนหมายเลขตะกร้า 1 เป็น 10 รายการทั้งสองของมันตามไปด้วย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> cart <span class="k">SET</span> id = <span class="n">10</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> cart_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>cart_id</th><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">1</td><td class="num">2</td></tr><tr><td class="num">10</td><td class="num">4</td><td class="num">1</td></tr><tr><td class="num">2</td><td class="num">8</td><td class="num">3</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>ทีนี้ลบตะกร้า 10 คราวนี้ไม่มี error รายการของมันถูกลบไปด้วย เหลือแค่รายการของตะกร้า 2:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> cart <span class="k">WHERE</span> id = <span class="n">10</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> cart_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>cart_id</th><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">2</td><td class="num">8</td><td class="num">3</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ต่อไปคือพนักงานกับงานที่มอบหมายให้ เมื่อใครลาออก งานของเขาควรยังอยู่ แค่ไม่มีคนรับผิดชอบ (<code>SET NULL</code>):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">staff</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">task</span> (
+  id       <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  title    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  staff_id <span class="t">INTEGER</span> <span class="k">REFERENCES</span> <span class="f">staff</span>(id) <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">SET</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> staff <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Dao'</span>), (<span class="n">2</span>, <span class="s">'Ton'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> task <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Count the stock'</span>, <span class="n">1</span>), (<span class="n">2</span>, <span class="s">'Clean the shelves'</span>, <span class="n">2</span>),
+                        (<span class="n">3</span>, <span class="s">'Order more pens'</span>, <span class="n">1</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> task;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>title</th><th>staff_id</th></tr></thead><tbody><tr><td class="num">1</td><td>Count the stock</td><td class="null">NULL</td></tr><tr><td class="num">2</td><td>Clean the shelves</td><td class="num">2</td></tr><tr><td class="num">3</td><td>Order more pens</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>งานสองชิ้นของดาวยังอยู่ รอคนมารับ (<code>staff_id</code> เป็น <code>NULL</code>) สุดท้ายคือชั้นวางกับสินค้าที่วางอยู่บนชั้น ชั้นที่ยังมีสินค้าวางอยู่ห้ามหายไป ใช้ <code>RESTRICT</code> แล้วการลบจะถูกปฏิเสธ เหมือนสายโยงของร้านเอง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">shelf</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">shelf_product</span> (
+  shelf_id   <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">shelf</span>(id) <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">RESTRICT</span>,
+  product_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> shelf <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Front'</span>), (<span class="n">2</span>, <span class="s">'Back'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> shelf_product <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>), (<span class="n">1</span>, <span class="n">7</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 2 แถว</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> shelf <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>ชั้น 2 ที่ว่างอยู่ลบได้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> shelf <span class="k">WHERE</span> id = <span class="n">2</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<div class="warn"><p><code>CASCADE</code> แรงมาก <code>DELETE</code> คำสั่งเดียวลบแถวได้หลายตาราง รวมถึงลูกของลูกด้วย ใช้กับแถวลูกที่ไม่มีความหมายเมื่ออยู่ลำพังจริงๆ (รายการในตะกร้า รายการในใบสั่งซื้อ) ส่วนสิ่งที่มีประวัติของตัวเอง อย่างใบสั่งซื้อ ปล่อยให้ปฏิเสธตามค่าเริ่มต้นปลอดภัยกว่า ลูกค้าที่มีใบสั่งซื้อไม่ควรหายไปพร้อมใบสั่งซื้อทั้งหมด</p>
+</div>
+<h2 id="เลือกให-เหมาะ">เลือกให้เหมาะ</h2>
+<ul><li>คอลัมน์ไหนชี้ไปตารางอื่น ใส่ <code>REFERENCES</code> ให้ทุกคอลัมน์ เขียนเพิ่มไม่กี่คำแต่รักษาข้อมูลได้</li><li>ใส่ <code>NOT NULL</code> ที่สายโยงเมื่อมันต้องมีเสมอ (ใบสั่งซื้อต้องมีลูกค้า) ปล่อยให้เป็น <code>NULL</code> ได้เมื่อ &quot;ยังไม่มี&quot; เป็นคำตอบที่มีจริง (สินค้าที่ยังไม่ได้จัดหมวด)</li><li>เลือกการกระทำตามความหมาย เป็นส่วนหนึ่งของแม่ใช้ <code>CASCADE</code> อยู่ลำพังได้ใช้ <code>SET NULL</code> ห้ามเสียแม่ใช้ค่าเริ่มต้น (หรือ <code>RESTRICT</code>)</li><li>สร้าง index ที่คอลัมน์ของตารางลูก (บทที่ 25) ทุกครั้งที่ลบแม่หรือเปลี่ยนคีย์ของแม่ ฐานข้อมูลต้องหาลูกของมัน ถ้าไม่มี index ก็ต้องอ่านตารางลูกทั้งตารางทุกครั้ง</li></ul>
+<div class="try"><ol><li>ลูกค้าคนไหนบ้างที่ไม่มีใบสั่งซื้อ จึงลบได้โดยไม่มี error (ใช้ <code>NOT EXISTS</code>)</li><li>สร้างตาราง <code>album (id, title)</code> กับ <code>photo (id, album_id, file)</code> ให้ลบอัลบั้มแล้วรูปในอัลบั้มหายไปด้วย ใส่อัลบั้มหนึ่งอัลบั้มกับรูปสองรูป ลบอัลบั้ม แล้วนับว่าเหลือรูปกี่รูป</li><li>รันคำสั่งที่บอกทุกสายที่ขาดในฐานข้อมูล ตอนนี้ได้อะไร</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">AS</span> c
+<span class="k">WHERE</span> <span class="k">NOT</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">WHERE</span> o.customer_id = c.id);
+
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">album</span> (id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>, title <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">photo</span> (
+  id       <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  album_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">album</span>(id) <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">CASCADE</span>,
+  file     <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> album <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Opening day'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> photo <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>, <span class="s">'shop.jpg'</span>), (<span class="n">2</span>, <span class="n">1</span>, <span class="s">'cake.jpg'</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> album <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> <span class="f">COUNT</span>(*) <span class="k">FROM</span> photo;
+
+<span class="k">PRAGMA</span> foreign_key_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">9</td><td>Tawan Rungruang</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>COUNT(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody></tbody></table></div><div class="count">ไม่มีแถว</div></div></details>
+<div class="pager"><a href="21-constraints.html">← 21. Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</a><a href="23-alter.html">23. ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

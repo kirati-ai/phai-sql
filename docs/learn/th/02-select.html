@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2. SELECT: อ่านข้อมูลจากตาราง - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/02-select.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html" class="here" aria-current="page"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>2. SELECT: อ่านข้อมูลจากตาราง</h1>
+<p class="lead">คำสั่งที่ใช้บ่อยที่สุดใน SQL เลือกคอลัมน์ที่ต้องการจากตาราง</p>
+<h2 id="เลือกคอลัมน">เลือกคอลัมน์</h2>
+<p><code>SELECT</code> ใช้อ่านข้อมูล หลัง <code>SELECT</code> คือคอลัมน์ที่อยากได้ คั่นด้วยจุลภาค หลัง <code>FROM</code> คือชื่อตาราง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, city <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>Bangkok</td></tr><tr><td>Malee Srisuk</td><td>Chiang Mai</td></tr><tr><td>Anan Wongsa</td><td>Bangkok</td></tr><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Narin Thongdee</td><td>Khon Kaen</td></tr><tr><td>Kanya Boonmee</td><td>Chiang Mai</td></tr><tr><td>Wichai Saelim</td><td>Bangkok</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr><tr><td>Tawan Rungruang</td><td>Khon Kaen</td></tr><tr><td>Lalita Meesuk</td><td>Bangkok</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<p>คอลัมน์ออกมาตามลำดับที่เราเขียน สลับลำดับได้ตามต้องการ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city, name <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th><th>name</th></tr></thead><tbody><tr><td>Bangkok</td><td>Somchai Jaidee</td></tr><tr><td>Chiang Mai</td><td>Malee Srisuk</td></tr><tr><td>Bangkok</td><td>Anan Wongsa</td></tr><tr><td>Phuket</td><td>Pim Chaiya</td></tr><tr><td>Khon Kaen</td><td>Narin Thongdee</td></tr><tr><td>Chiang Mai</td><td>Kanya Boonmee</td></tr><tr><td>Bangkok</td><td>Wichai Saelim</td></tr><tr><td>Phuket</td><td>Siriporn Kaewdee</td></tr><tr><td>Khon Kaen</td><td>Tawan Rungruang</td></tr><tr><td>Bangkok</td><td>Lalita Meesuk</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<h2 id="เลือกทุกคอลัมน-ด-วย">เลือกทุกคอลัมน์ด้วย *</h2>
+<p><code>*</code> แปลว่า &quot;ทุกคอลัมน์&quot; ตามลำดับที่ตารางเก็บไว้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td>Stationery</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<div class="note"><p><code class="sql"><span class="k">SELECT</span> *</code> สะดวกตอนสำรวจข้อมูล แต่ในโปรแกรมจริงควรเขียนชื่อคอลัมน์ให้ครบ เพราะอ่านแล้วรู้ทันทีว่าใช้อะไร และถ้าวันหนึ่งตารางมีคอลัมน์เพิ่ม โปรแกรมก็ยังได้ข้อมูลเหมือนเดิม</p>
+</div>
+<h2 id="ตัดแถวซ-ำด-วย-distinct">ตัดแถวซ้ำด้วย DISTINCT</h2>
+<p>ลูกค้าหลายคนอยู่เมืองเดียวกัน ถ้าอยากรู้แค่ว่ามีเมืองอะไรบ้าง ใส่ <code>DISTINCT</code> หลัง <code>SELECT</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Bangkok</td></tr><tr><td>Phuket</td></tr><tr><td>Khon Kaen</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Bangkok</td></tr><tr><td>Phuket</td></tr><tr><td>Khon Kaen</td></tr><tr><td>Bangkok</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">DISTINCT</span> city <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Phuket</td></tr><tr><td>Khon Kaen</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<p><code>DISTINCT</code> ดูทั้งแถว ถ้าเลือกหลายคอลัมน์ แถวจะถูกตัดเมื่อซ้ำกันทุกคอลัมน์:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">DISTINCT</span> customer_id, status <span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>status</th></tr></thead><tbody><tr><td class="num">1</td><td>paid</td></tr><tr><td class="num">2</td><td>shipped</td></tr><tr><td class="num">1</td><td>shipped</td></tr><tr><td class="num">3</td><td>paid</td></tr><tr><td class="num">4</td><td>cancelled</td></tr><tr><td class="num">5</td><td>shipped</td></tr><tr><td class="num">2</td><td>paid</td></tr><tr><td class="num">6</td><td>shipped</td></tr><tr><td class="num">7</td><td>paid</td></tr><tr><td class="num">8</td><td>shipped</td></tr><tr><td class="num">4</td><td>paid</td></tr><tr><td class="num">6</td><td>paid</td></tr><tr><td class="num">3</td><td>cancelled</td></tr></tbody></table></div><div class="count">13 แถว</div></div></div>
+<h2 id="select-โดยไม-มีตาราง">SELECT โดยไม่มีตาราง</h2>
+<p><code>SELECT</code> ใช้คำนวณเฉยๆ ก็ได้ ไม่ต้องมี <code>FROM</code> เหมือนเครื่องคิดเลข:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="n">7</span> * <span class="n">6</span>, <span class="s">'สวัสดี'</span>, <span class="n">10</span> / <span class="n">4</span>, <span class="n">10</span> / <span class="n">4.0</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>7 * 6</th><th>'สวัสดี'</th><th>10 / 4</th><th>10 / 4.0</th></tr></thead><tbody><tr><td class="num">42</td><td>สวัสดี</td><td class="num">2</td><td class="num">2.5</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>สังเกตว่า <code>10 / 4</code> ได้ <code>2</code> เพราะจำนวนเต็มหารจำนวนเต็มได้จำนวนเต็ม (ปัดเศษทิ้ง) ถ้าอยากได้ทศนิยม ให้ตัวใดตัวหนึ่งมีจุดทศนิยม เช่น <code>10 / 4.0</code></p>
+<h2 id="เขียน-sql-ให-อ-านง-าย">เขียน SQL ให้อ่านง่าย</h2>
+<ul><li>คำสั่ง SQL ไม่สนตัวพิมพ์เล็กใหญ่ <code>select</code>, <code>SELECT</code> และ <code>Select</code> คือคำเดียวกัน แต่นิยมเขียนคำของ SQL เป็นตัวใหญ่ ชื่อตารางและคอลัมน์เป็นตัวเล็ก จะได้แยกออกง่าย</li><li>ขึ้นบรรทัดใหม่และเว้นวรรคได้ตามใจ ฐานข้อมูลไม่สนใจ คำสั่งยาวๆ ควรแบ่งบรรทัดตามส่วน</li><li>ปิดท้ายคำสั่งด้วย <code>;</code> ถ้ามีหลายคำสั่งต่อกัน ต้องคั่นด้วย <code>;</code></li><li>ข้อความหลัง <code>--</code> ถึงท้ายบรรทัดคือ <strong>หมายเหตุ</strong> (comment) ฐานข้อมูลไม่อ่าน ใช้อธิบายให้คนอ่าน</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="c">-- ลูกค้าทั้งหมด: ชื่อกับเบอร์โทร</span>
+<span class="k">SELECT</span>
+  name,
+  phone      <span class="c">-- บางคนไม่มีเบอร์ (จะเห็นเป็น NULL)</span>
+<span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>phone</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>081-234-5678</td></tr><tr><td>Malee Srisuk</td><td>089-111-2222</td></tr><tr><td>Anan Wongsa</td><td class="null">NULL</td></tr><tr><td>Pim Chaiya</td><td>086-555-0101</td></tr><tr><td>Narin Thongdee</td><td>082-777-8888</td></tr><tr><td>Kanya Boonmee</td><td>084-246-1357</td></tr><tr><td>Wichai Saelim</td><td>083-999-0000</td></tr><tr><td>Siriporn Kaewdee</td><td class="null">NULL</td></tr><tr><td>Tawan Rungruang</td><td>085-123-4567</td></tr><tr><td>Lalita Meesuk</td><td>087-654-3210</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<p><code>NULL</code> ในผลลัพธ์แปลว่า &quot;ไม่มีค่า&quot; หรือ &quot;ไม่รู้&quot; ไม่ใช่ศูนย์และไม่ใช่ข้อความว่าง บทที่ 5 จะเล่าเรื่องนี้ละเอียด</p>
+<h2 id="เมื-อพิมพ-ผิด">เมื่อพิมพ์ผิด</h2>
+<p>ถ้าพิมพ์ชื่อคอลัมน์หรือตารางผิด ฐานข้อมูลจะบอกว่าไม่รู้จักชื่อนั้น:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> nmae <span class="k">FROM</span> customer;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> no such column: nmae</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name <span class="k">FROM</span> customers;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> no such table: customers</div></div>
+<p>อ่านข้อความ error ให้ดี มันบอกตรงๆ ว่าผิดที่ชื่อไหน ในตัวอย่างนี้ตารางชื่อ <code>customer</code> ไม่มี s</p>
+<div class="try"><ol><li>แสดงชื่อ (<code>name</code>) และราคา (<code>price</code>) ของสินค้าทุกชิ้น</li><li>แสดงสถานะ (<code>status</code>) ของใบสั่งซื้อ โดยไม่ให้ซ้ำกัน</li><li>คำนวณว่าสินค้าราคา 55 บาท 3 ชิ้น รวมเป็นเงินเท่าไร โดยไม่ใช้ตาราง</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product;
+<span class="k">SELECT</span> <span class="k">DISTINCT</span> status <span class="k">FROM</span> orders;
+<span class="k">SELECT</span> <span class="n">55</span> * <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">55.0</td></tr><tr><td>Green Tea</td><td class="num">45.0</td></tr><tr><td>Orange Juice</td><td class="num">40.0</td></tr><tr><td>Croissant</td><td class="num">35.0</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr><tr><td>Notebook</td><td class="num">30.0</td></tr><tr><td>Pen</td><td class="num">15.0</td></tr><tr><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">12 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>status</th></tr></thead><tbody><tr><td>paid</td></tr><tr><td>shipped</td></tr><tr><td>cancelled</td></tr></tbody></table></div><div class="count">3 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>55 * 3</th></tr></thead><tbody><tr><td class="num">165</td></tr></tbody></table></div><div class="count">1 แถว</div></div></details>
+<div class="pager"><a href="01-welcome.html">← 1. ฐานข้อมูลและ SQL คืออะไร</a><a href="03-where.html">3. WHERE: เลือกเฉพาะแถวที่ต้องการ →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

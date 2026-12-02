@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>35. Using a database safely - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/35-safety.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html" class="here" aria-current="page"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>35. Using a database safely</h1>
+<p class="lead">How SQL injection happens and how parameters stop it, giving only the rights a job needs, backups, and the habits that keep data from being lost.</p>
+<h2 id="sql-injection-when-a-user-s-text-becomes-a-statement">SQL injection: when a user's text becomes a statement</h2>
+<p>Our shop has a product search box on its website. The user types a product name, and the program <strong>joins that text into an SQL statement</strong>, like this (in no language in particular):</p>
+<pre class="plain">sql = &quot;SELECT name, price FROM product WHERE name = '&quot; + text + &quot;'&quot;</pre>
+<p>If the user types <code>Coffee</code>, the statement is:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product <span class="k">WHERE</span> name = <span class="s">'Coffee'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">55.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>One row, Coffee: all good. But suppose someone with bad intentions types this into the search box:</p>
+<pre class="plain">x' OR '1'='1</pre>
+<p>The <code>'</code> they typed closes our text too early, and the rest becomes <strong>SQL</strong>, no longer a product name:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product <span class="k">WHERE</span> name = <span class="s">'x'</span> <span class="k">OR</span> <span class="s">'1'</span>=<span class="s">'1'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">55.0</td></tr><tr><td>Green Tea</td><td class="num">45.0</td></tr><tr><td>Orange Juice</td><td class="num">40.0</td></tr><tr><td>Croissant</td><td class="num">35.0</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr><tr><td>Notebook</td><td class="num">30.0</td></tr><tr><td>Pen</td><td class="num">15.0</td></tr><tr><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">12 rows</div></div></div>
+<p><code>'1'='1'</code> is always true, so the query gives all 12 products. No harm done to the shop yet, but look at another text:</p>
+<pre class="plain">x' UNION SELECT name, phone FROM customer --</pre>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product <span class="k">WHERE</span> name = <span class="s">'x'</span> <span class="k">UNION</span> <span class="k">SELECT</span> name, phone <span class="k">FROM</span> customer <span class="c">--';</span></code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Anan Wongsa</td><td class="null">NULL</td></tr><tr><td>Kanya Boonmee</td><td>084-246-1357</td></tr><tr><td>Lalita Meesuk</td><td>087-654-3210</td></tr><tr><td>Malee Srisuk</td><td>089-111-2222</td></tr><tr><td>Narin Thongdee</td><td>082-777-8888</td></tr><tr><td>Pim Chaiya</td><td>086-555-0101</td></tr><tr><td>Siriporn Kaewdee</td><td class="null">NULL</td></tr><tr><td>Somchai Jaidee</td><td>081-234-5678</td></tr><tr><td>Tawan Rungruang</td><td>085-123-4567</td></tr><tr><td>Wichai Saelim</td><td>083-999-0000</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<p>The product search has become a way to read <strong>the names and phone numbers of all 10 customers</strong> (the phones show up in a column called <code>price</code>). The <code>--</code> turns our last <code>'</code> into a comment, so the statement is still valid SQL. This is <strong>SQL injection</strong>, a hole through which countless databases have leaked.</p>
+<p>At a login page it is worse. If the program joins text the same way and someone types the name <code>admin' --</code>, the statement becomes this (the practice shop has no <code>users</code> table, so it is only shown):</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id <span class="k">FROM</span> users <span class="k">WHERE</span> name = <span class="s">'admin'</span> <span class="c">--' AND password = 'anything';</span></code></pre></div>
+<p>The whole password check is now a comment: they are in as admin without knowing the password. And if the program runs several statements in one call (phai-sql's <code>execute</code> runs every statement separated by <code>;</code>), a text like <code>x'; DELETE FROM orders; --</code> deletes every order.</p>
+<div class="warn"><p>&quot;Filtering out the <code>'</code>&quot; or replacing it yourself is not a good fix: forget it in one place and you leak, and there are other ways around it. The right way is <strong>never to join a user's text into an SQL statement at all</strong>. Use parameters, as the next section shows.</p>
+</div>
+<h2 id="parameters-the-statement-and-the-values-kept-apart">Parameters: the statement and the values kept apart</h2>
+<p>Instead of joining text, you write the statement with <strong>a place left for each value</strong> and send the values separately. Those places are <strong>parameters</strong>, and they can be written several ways:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Form</th><th>Example</th><th>The value comes from</th></tr></thead><tbody><tr><td><code>?</code></td><td><code>WHERE name = ?</code></td><td>the values in order: the first, the second, ...</td></tr><tr><td><code>?1</code>, <code>?2</code></td><td><code>WHERE id = ?2</code></td><td>the second value (can be used again in the statement)</td></tr><tr><td><code>:name</code></td><td><code>WHERE name = :name</code></td><td>the value with that name (can be used again too)</td></tr></tbody></table></div>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product <span class="k">WHERE</span> name = ?;
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock - ?<span class="n">1</span> <span class="k">WHERE</span> id = ?<span class="n">2</span>;
+<span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> city = :city <span class="k">AND</span> joined &gt;= :since;</code></pre></div>
+<p><strong>Why it is safe:</strong> the database reads and understands the statement before it sees any value. By then it knows the statement is only &quot;find the products whose name equals a value&quot;, so whatever comes later can only be <strong>a value</strong>, never part of the statement, however many <code>'</code> or <code>--</code> it holds. The text <code>x' OR '1'='1</code> sent as a parameter is a search for a product named <code>x' OR '1'='1</code>, letter for letter, the same as this statement (in SQL, a <code>'</code> inside text is written <code>''</code>):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product <span class="k">WHERE</span> name = <span class="s">'x'' OR ''1''=''1'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody></tbody></table></div><div class="count">no rows</div></div></div>
+<p>There is no product of that name, so 0 rows: exactly right.</p>
+<p>In a Rust program with phai-sql, the parameters' values are a list of <code>Value</code>s, in order (<code>?</code>, <code>?N</code> and <code>:name</code> all work; names are numbered in the order they first appear in the statement):</p>
+<pre class="plain">use phai_sql::{Database, Value};
+
+// Product search: text is whatever the user typed, and stays a value
+let db = Database::open(&quot;shop.db&quot;)?;
+let r = db.query(
+    &quot;SELECT name, price FROM product WHERE name = ?&quot;,
+    &amp;[Value::Text(text.to_string())],
+)?;
+
+// Find by id
+let r = db.query(&quot;SELECT name, price FROM product WHERE id = ?&quot;, &amp;[Value::Integer(5)])?;
+
+// Take from stock: ?1 is how many, ?2 the product
+let db = Database::open_writable(&quot;shop.db&quot;)?;
+db.execute(
+    &quot;UPDATE product SET stock = stock - ?1 WHERE id = ?2&quot;,
+    &amp;[Value::Integer(2), Value::Integer(5)],
+)?;</pre>
+<p>Every language has the same thing, sometimes under another name (prepared statements, bound parameters). The idea is always a fixed statement, with the values sent apart:</p>
+<pre class="plain">Python:  cur.execute(&quot;SELECT name FROM product WHERE name = ?&quot;, (text,))
+PHP PDO: $st = $pdo-&gt;prepare(&quot;SELECT name FROM product WHERE name = :name&quot;);
+         $st-&gt;execute(['name' =&gt; $text]);</pre>
+<div class="note"><p>A parameter can stand only for a <strong>value</strong>, not for a table's or a column's name. If users may choose the column to sort by, check their choice against a list of names the program knows (<code>name</code>, <code>price</code>) and use the name from that list, never their text. A &quot;contains&quot; search still works with a parameter: <code>WHERE name LIKE ?</code>, with the value <code>'%' + text + '%'</code>.</p>
+</div>
+<h2 id="only-the-rights-a-job-needs">Only the rights a job needs</h2>
+<p>However well a program is written, it may slip somewhere. <strong>Least privilege</strong> means each program and each person can do only what their work needs, so that a slip can do only that much harm.</p>
+<ul><li><strong>A program that only reads opens the file read only.</strong> In phai-sql, <code>Database::open</code> opens a file for reading: no statement that changes data can run. Keep <code>Database::open_writable</code> for programs that must write. A sales report page needs only the first.</li><li><strong>The server's users.</strong> When phai-sql runs as a server (for programs that speak to MySQL), each user has one of three roles: <code>owner</code> can do everything; <code>ai</code> (for AI agents) and <code>guest</code> <strong>can only read</strong>, and the columns the owner marks as private (in the table <code>_phai_columns</code>) come back masked and can't be used in <code>WHERE</code>, <code>ORDER BY</code> or a join, so their real values can't be guessed one try at a time. Give an AI or an outsider one of these roles, never <code>owner</code>.</li><li><strong>Never keep passwords as plain text</strong> in a table. Keep a hash made with a method meant for passwords: if the file leaks, the passwords still don't.</li></ul>
+<h2 id="backups">Backups</h2>
+<p>Data can be lost in many ways: a disk fails, a file is deleted, or we run a wrong <code>DELETE</code> ourselves. One thing helps in every case: a <strong>backup</strong>, made regularly.</p>
+<p><code>VACUUM INTO</code> writes a copy of the whole database into a new file, packed and complete, while the database stays in use (this example writes a file, so it is shown, not run):</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql">VACUUM <span class="k">INTO</span> <span class="s">'backup-2026-12-02.db'</span>;</code></pre></div>
+<p>The file must not exist yet (if it does, it is an error), which is why a date in its name is the custom.</p>
+<ul><li><strong>Don't copy a database file while another program is writing to it</strong>: the copy may be caught halfway. Use <code>VACUUM INTO</code>, or copy when nobody is using it.</li><li><strong>Keep backups somewhere else.</strong> A backup on the same disk goes when the disk goes.</li><li><strong>Open a backup now and then.</strong> A backup never tried may not work on the day it is needed.</li></ul>
+<p>Once a backup is open, have the database check the whole file with <code class="sql"><span class="k">PRAGMA</span> integrity_check</code>. A good file answers with one word, <code>ok</code>; a damaged one says where it is damaged:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> integrity_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>integrity_check</th></tr></thead><tbody><tr><td>ok</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<h2 id="habits-before-changing-data">Habits before changing data</h2>
+<p><code>UPDATE</code> and <code>DELETE</code> have no undo button, and forget the <code>WHERE</code> and they change <strong>every row</strong> of the table. These habits catch nearly every slip:</p>
+<ol><li><strong>Try it on a copy first.</strong> For a big change, make a copy with <code>VACUUM INTO</code> and try the change there until you are sure.</li><li><strong><code>SELECT</code> with the same <code>WHERE</code> first.</strong> See that it gives exactly the rows you mean to change, no more and no fewer. Then turn the <code class="sql"><span class="k">SELECT</span> ...</code> into <code class="sql"><span class="k">UPDATE</span> ... <span class="k">SET</span> ...</code>, keeping the <code>WHERE</code> letter for letter.</li><li><strong><code>BEGIN</code> before a risky change.</strong> Make the change and look at the result: if it is right, <code>COMMIT</code>; if not, <code>ROLLBACK</code> and everything is as it was (<a href="19-transactions.html">chapter 19</a>).</li></ol>
+<p>For example, to raise the price of the stationery (category 4) by 5 baht each, first see which rows it will touch:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">30.0</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">15.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>3 rows, as meant. Now make the change inside a transaction and look before deciding:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price + <span class="n">5</span> <span class="k">WHERE</span> category_id = <span class="n">4</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">35.0</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">20.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">30.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Say you change your mind (or see a mistake): <code>ROLLBACK</code>, and all 3 prices are back as they were:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ROLLBACK</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">30.0</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">15.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<div class="note"><p><code>RETURNING</code> (<a href="18-upsert-returning.html">chapter 18</a>) helps too: <code class="sql"><span class="k">UPDATE</span> ... <span class="k">RETURNING</span> id, price</code> tells you at once which rows changed and to what.</p>
+</div>
+<h2 id="null-traps">NULL traps</h2>
+<p><code>NULL</code> means &quot;unknown&quot; (<a href="05-like-null.html">chapter 5</a>), and it is behind most queries that &quot;look right but give the wrong answer&quot;. The traps people fall into most:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*), <span class="f">count</span>(phone) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th><th>count(phone)</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">8</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p><code>count(*)</code> counts every row (10), but <code>count(phone)</code> skips the rows whose <code>phone</code> is <code>NULL</code> (8).</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> customer <span class="k">WHERE</span> phone &lt;&gt; <span class="s">'081-234-5678'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">7</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>7, not 9: for the 2 customers with no phone, <code>NULL &lt;&gt; '...'</code> isn't &quot;true&quot; but <code>NULL</code>, so their rows drop out. Were this a <code>DELETE</code>, it would quietly leave them behind.</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">NULL</span> = <span class="k">NULL</span>, <span class="k">NULL</span> <span class="k">IS</span> <span class="k">NULL</span>, <span class="s">'a'</span> || <span class="k">NULL</span>, <span class="f">coalesce</span>(phone, <span class="s">'-'</span>) <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>NULL = NULL</th><th>NULL IS NULL</th><th>'a' || NULL</th><th>coalesce(phone, '-')</th></tr></thead><tbody><tr><td class="null">NULL</td><td class="num">1</td><td class="null">NULL</td><td>-</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<ul><li><code>= NULL</code> is never true: use <code>IS NULL</code> or <code>IS NOT NULL</code>.</li><li>Anything joined to <code>NULL</code> is <code>NULL</code>: give it a stand-in with <code>coalesce()</code> first.</li><li><code>NOT IN</code> a list that holds a <code>NULL</code> gives no rows at all:</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">NOT</span> <span class="k">IN</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">UNION</span> <span class="k">SELECT</span> <span class="k">NULL</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody></tbody></table></div><div class="count">no rows</div></div></div>
+<p>0 rows, although 11 products aren't id 1. When the list comes from a subquery that might hold a <code>NULL</code>, use <code>NOT EXISTS</code> instead, or filter the <code>NULL</code>s out in the subquery.</p>
+<div class="try"><ol><li>A program joins text like this: <code class="sql">&quot;<span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> city = <span class="s">'&quot; + text + &quot;'</span>&quot;</code>. If someone types <code>x' OR '1'='1</code>, what does the statement become? Run it and see how many rows it gives.</li><li>Write the statement of exercise 1 again with the parameter <code>:city</code> (just write it, don't run it), then run the statement that is the same as sending that text as a value.</li><li>You want to cut the price of the sold-out products (<code>stock = 0</code>) by 10%. <code>SELECT</code> first to see how many it touches, then change them in a transaction with <code>RETURNING</code> to see the new prices, and <code>ROLLBACK</code>.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> city = <span class="s">'x'</span> <span class="k">OR</span> <span class="s">'1'</span>=<span class="s">'1'</span>;
+
+<span class="c">-- Exercise 2: SELECT id, name FROM customer WHERE city = :city</span>
+<span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> city = <span class="s">'x'' OR ''1''=''1'</span>;
+
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;
+<span class="k">BEGIN</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price * <span class="n">0.9</span> <span class="k">WHERE</span> stock = <span class="n">0</span> <span class="k">RETURNING</span> id, name, price;
+<span class="k">ROLLBACK</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td></tr><tr><td class="num">3</td><td>Anan Wongsa</td></tr><tr><td class="num">4</td><td>Pim Chaiya</td></tr><tr><td class="num">5</td><td>Narin Thongdee</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td></tr><tr><td class="num">9</td><td>Tawan Rungruang</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td></tr></tbody></table></div><div class="count">10 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody></tbody></table></div><div class="count">no rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">3</td><td>Orange Juice</td><td class="num">40.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">2 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">3</td><td>Orange Juice</td><td class="num">36.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">22.5</td></tr></tbody></table></div><div class="count">2 rows</div></div></details>
+<div class="pager"><a href="34-performance.html">← 34. Making queries fast</a><a href="36-cheatsheet.html">36. The whole guide on one page →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

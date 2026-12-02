@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1. ฐานข้อมูลและ SQL คืออะไร - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/01-welcome.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html" class="here" aria-current="page"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>1. ฐานข้อมูลและ SQL คืออะไร</h1>
+<p class="lead">ก่อนเขียนคำสั่งแรก มาทำความรู้จักฐานข้อมูล ตาราง และร้านค้าฝึกหัดที่เราจะใช้ตลอดทั้งคู่มือ</p>
+<h2 id="ฐานข-อมูลคืออะไร">ฐานข้อมูลคืออะไร</h2>
+<p>ลองนึกถึงร้านค้าเล็กๆ ร้านหนึ่ง ร้านต้องจำว่ามีสินค้าอะไรบ้าง ราคาเท่าไร เหลือกี่ชิ้น ลูกค้าเป็นใคร ใครสั่งอะไรไปเมื่อไร ถ้าจดในสมุดหรือสเปรดชีต พอข้อมูลมากขึ้นก็เริ่มหายาก แก้ผิดที่ และหลายคนแก้พร้อมกันไม่ได้</p>
+<p><strong>ฐานข้อมูล</strong> (database) คือที่เก็บข้อมูลอย่างเป็นระเบียบ ให้โปรแกรมค้นหา เพิ่ม แก้ และลบข้อมูลได้เร็วและถูกต้อง แม้ข้อมูลจะมีเป็นล้านแถว</p>
+<p>ฐานข้อมูลที่ใช้กันมากที่สุดเก็บข้อมูลเป็น <strong>ตาราง</strong> (table) เหมือนแผ่นงานในสเปรดชีต:</p>
+<ul><li><strong>ตาราง</strong> หนึ่งตารางเก็บเรื่องเดียว เช่น ตารางสินค้า ตารางลูกค้า</li><li><strong>คอลัมน์</strong> (column) คือหัวข้อของข้อมูล เช่น ชื่อ ราคา จำนวนคงเหลือ</li><li><strong>แถว</strong> (row) คือข้อมูลหนึ่งรายการ เช่น สินค้าหนึ่งชิ้น ลูกค้าหนึ่งคน</li></ul>
+<h2 id="sql-คืออะไร">SQL คืออะไร</h2>
+<p><strong>SQL</strong> (อ่านว่า เอส-คิว-แอล หรือ ซีเควล) คือภาษาที่ใช้คุยกับฐานข้อมูล เราบอกฐานข้อมูลว่า <em>อยากได้อะไร</em> แล้วฐานข้อมูลไปหามาให้เอง ไม่ต้องบอกว่าต้องค้นอย่างไร</p>
+<p>ประโยค SQL อ่านคล้ายภาษาอังกฤษ เช่น &quot;เลือกชื่อและราคา จากตารางสินค้า&quot;:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">55.0</td></tr><tr><td>Green Tea</td><td class="num">45.0</td></tr><tr><td>Orange Juice</td><td class="num">40.0</td></tr><tr><td>Croissant</td><td class="num">35.0</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr><tr><td>Notebook</td><td class="num">30.0</td></tr><tr><td>Pen</td><td class="num">15.0</td></tr><tr><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">12 แถว</div></div></div>
+<p>SQL เป็นภาษามาตรฐานที่ใช้มากว่า 50 ปีแล้ว เรียนครั้งเดียวใช้ได้กับฐานข้อมูลเกือบทุกตัว และน่าจะยังใช้ต่อไปอีกนาน</p>
+<div class="note"><p>คำสั่งในคู่มือนี้เขียนตาม SQL แบบของ SQLite ซึ่งเป็นแบบที่ <strong>phai-sql</strong> ฐานข้อมูลของ Phai ใช้ ส่วนใหญ่เหมือน SQL ของฐานข้อมูลอื่น บทที่ต่างกันจะบอกไว้</p>
+</div>
+<h2 id="ร-านค-าฝึกหัด">ร้านค้าฝึกหัด</h2>
+<p>ทุกบทใช้ข้อมูลของร้านค้าเล็กๆ ร้านเดียวกัน มี 5 ตาราง:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>ตาราง</th><th>เก็บอะไร</th><th>คอลัมน์</th></tr></thead><tbody><tr><td><code>category</code></td><td>หมวดสินค้า</td><td><code>id</code>, <code>name</code></td></tr><tr><td><code>product</code></td><td>สินค้า</td><td><code>id</code>, <code>name</code>, <code>category_id</code> (หมวด), <code>price</code> (ราคา), <code>stock</code> (คงเหลือ)</td></tr><tr><td><code>customer</code></td><td>ลูกค้า</td><td><code>id</code>, <code>name</code>, <code>city</code> (เมือง), <code>phone</code> (โทรศัพท์), <code>joined</code> (วันที่สมัคร)</td></tr><tr><td><code>orders</code></td><td>ใบสั่งซื้อ</td><td><code>id</code>, <code>customer_id</code> (ลูกค้า), <code>ordered</code> (วันที่สั่ง), <code>status</code> (สถานะ)</td></tr><tr><td><code>order_item</code></td><td>รายการในใบสั่งซื้อ</td><td><code>order_id</code>, <code>product_id</code>, <code>qty</code> (จำนวน), <code>price</code> (ราคาตอนขาย)</td></tr></tbody></table></div>
+<p>ลองดูตารางหมวดสินค้าทั้งตาราง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td>Stationery</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<p>ตารางผลลัพธ์ใต้คำสั่งคือ <strong>ผลจริง</strong> ตอนสร้างหน้านี้ คำสั่งทุกอันในคู่มือถูกรันบน phai-sql และตรวจกับ SQLite ว่าได้ผลตรงกัน ถ้าคุณรันเองก็จะได้ผลเหมือนในหน้านี้ทุกตัวอักษร</p>
+<p>ตาราง <code>product</code> มี <code>category_id</code> บอกว่าสินค้าชิ้นนั้นอยู่หมวดไหน เช่น กาแฟ (<code>Coffee</code>) มี <code>category_id</code> เป็น 1 คือหมวด <code>Drinks</code> การโยงตารางด้วยเลข <code>id</code> แบบนี้เป็นหัวใจของฐานข้อมูล เราจะได้ใช้มากในบท JOIN</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>category_id</th><th>price</th><th>stock</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">1</td><td class="num">55.0</td><td class="num">120</td></tr><tr><td class="num">2</td><td>Green Tea</td><td class="num">1</td><td class="num">45.0</td><td class="num">80</td></tr><tr><td class="num">3</td><td>Orange Juice</td><td class="num">1</td><td class="num">40.0</td><td class="num">0</td></tr><tr><td class="num">4</td><td>Croissant</td><td class="num">2</td><td class="num">35.0</td><td class="num">30</td></tr><tr><td class="num">5</td><td>Banana Bread</td><td class="num">2</td><td class="num">60.0</td><td class="num">12</td></tr><tr><td class="num">6</td><td>Cheesecake</td><td class="num">2</td><td class="num">120.0</td><td class="num">8</td></tr><tr><td class="num">7</td><td>Potato Chips</td><td class="num">3</td><td class="num">25.0</td><td class="num">200</td></tr><tr><td class="num">8</td><td>Dried Mango</td><td class="num">3</td><td class="num">90.0</td><td class="num">45</td></tr><tr><td class="num">9</td><td>Cashew Nuts</td><td class="num">3</td><td class="num">150.0</td><td class="num">20</td></tr><tr><td class="num">10</td><td>Notebook</td><td class="num">4</td><td class="num">30.0</td><td class="num">75</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">4</td><td class="num">15.0</td><td class="num">300</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">4</td><td class="num">25.0</td><td class="num">0</td></tr></tbody></table></div><div class="count">12 แถว</div></div></div>
+<h2 id="รันคำสั-งได-ที-ไหน">รันคำสั่งได้ที่ไหน</h2>
+<ul><li><strong>Phai Database Studio</strong> เปิดเมนู <em>Help &gt; SQL Lessons</em> (หรือกด <kbd>F1</kbd>) จะมีร้านค้าฝึกหัดชุดเดียวกันนี้ให้ลองพิมพ์และรันได้ทันที พร้อมปุ่มตรวจคำตอบ</li><li><strong>phai-sql ในโปรแกรม Rust</strong> ใช้ <code>Database::query</code> กับ <code>Database::execute</code> (ดู README ของ phai-sql)</li><li><strong>โปรแกรมอื่นที่เปิดไฟล์ SQLite ได้</strong> ก็ได้ เพราะไฟล์ของ phai-sql คือไฟล์ SQLite ทุกไบต์</li></ul>
+<p>ข้อมูลร้านค้าทั้งหมดอยู่ในไฟล์ <a href="../src/practice.sql">practice.sql</a> รันไฟล์นี้ในฐานข้อมูลว่างๆ ก็จะได้ร้านค้าเหมือนในคู่มือ</p>
+<h2 id="อ-านคู-มือนี-อย-างไร">อ่านคู่มือนี้อย่างไร</h2>
+<ul><li>อ่านตามลำดับ แต่ละบทต่อยอดจากบทก่อน ถ้ารู้เรื่องนั้นแล้ว ข้ามได้ตามสบาย</li><li><strong>พิมพ์เองทุกคำสั่ง</strong> อย่าคัดลอก มือจะจำได้เร็วกว่าตา</li><li>ลองแก้ตัวอย่างดูว่าผลเปลี่ยนอย่างไร ทำผิดไม่เป็นไร ข้อความ error จะบอกว่าผิดตรงไหน</li><li>ท้ายบทมีแบบฝึกหัด <strong>ลองทำ</strong> ทำเองก่อน แล้วค่อยกดดูเฉลย</li></ul>
+<div class="try"><p>รันคำสั่ง <code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> customer;</code> ดูว่าร้านมีลูกค้ากี่คน อยู่เมืองไหนบ้าง แล้วลองดูตาราง <code>orders</code> ว่ามีสถานะอะไรบ้าง</p>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> customer;
+<span class="k">SELECT</span> * <span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th><th>phone</th><th>joined</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td><td>Bangkok</td><td>081-234-5678</td><td>2025-01-15</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td><td>Chiang Mai</td><td>089-111-2222</td><td>2025-03-02</td></tr><tr><td class="num">3</td><td>Anan Wongsa</td><td>Bangkok</td><td class="null">NULL</td><td>2025-04-20</td></tr><tr><td class="num">4</td><td>Pim Chaiya</td><td>Phuket</td><td>086-555-0101</td><td>2025-06-11</td></tr><tr><td class="num">5</td><td>Narin Thongdee</td><td>Khon Kaen</td><td>082-777-8888</td><td>2025-08-30</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td><td>Chiang Mai</td><td>084-246-1357</td><td>2025-10-05</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td><td>Bangkok</td><td>083-999-0000</td><td>2026-01-09</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td><td>Phuket</td><td class="null">NULL</td><td>2026-02-14</td></tr><tr><td class="num">9</td><td>Tawan Rungruang</td><td>Khon Kaen</td><td>085-123-4567</td><td>2026-05-21</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td><td>Bangkok</td><td>087-654-3210</td><td>2026-08-03</td></tr></tbody></table></div><div class="count">10 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>customer_id</th><th>ordered</th><th>status</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td>2026-09-02</td><td>paid</td></tr><tr><td class="num">2</td><td class="num">2</td><td>2026-09-05</td><td>shipped</td></tr><tr><td class="num">3</td><td class="num">1</td><td>2026-09-12</td><td>shipped</td></tr><tr><td class="num">4</td><td class="num">3</td><td>2026-09-20</td><td>paid</td></tr><tr><td class="num">5</td><td class="num">4</td><td>2026-10-01</td><td>cancelled</td></tr><tr><td class="num">6</td><td class="num">5</td><td>2026-10-03</td><td>shipped</td></tr><tr><td class="num">7</td><td class="num">2</td><td>2026-10-10</td><td>paid</td></tr><tr><td class="num">8</td><td class="num">6</td><td>2026-10-15</td><td>shipped</td></tr><tr><td class="num">9</td><td class="num">7</td><td>2026-10-22</td><td>paid</td></tr><tr><td class="num">10</td><td class="num">1</td><td>2026-10-28</td><td>paid</td></tr><tr><td class="num">11</td><td class="num">8</td><td>2026-11-02</td><td>shipped</td></tr><tr><td class="num">12</td><td class="num">4</td><td>2026-11-05</td><td>paid</td></tr><tr><td class="num">13</td><td class="num">6</td><td>2026-11-11</td><td>paid</td></tr><tr><td class="num">14</td><td class="num">3</td><td>2026-11-18</td><td>cancelled</td></tr><tr><td class="num">15</td><td class="num">7</td><td>2026-11-25</td><td>paid</td></tr></tbody></table></div><div class="count">15 แถว</div></div></details>
+<div class="pager"><a href="index.html">← หน้าแรก</a><a href="02-select.html">2. SELECT: อ่านข้อมูลจากตาราง →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

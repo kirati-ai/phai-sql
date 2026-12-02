@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2. SELECT: reading a table - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/02-select.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html" class="here" aria-current="page"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>2. SELECT: reading a table</h1>
+<p class="lead">SQL's most used statement: the columns you want, from a table.</p>
+<h2 id="choosing-columns">Choosing columns</h2>
+<p><code>SELECT</code> reads data. After <code>SELECT</code> come the columns you want, separated by commas; after <code>FROM</code>, the table:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, city <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>Bangkok</td></tr><tr><td>Malee Srisuk</td><td>Chiang Mai</td></tr><tr><td>Anan Wongsa</td><td>Bangkok</td></tr><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Narin Thongdee</td><td>Khon Kaen</td></tr><tr><td>Kanya Boonmee</td><td>Chiang Mai</td></tr><tr><td>Wichai Saelim</td><td>Bangkok</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr><tr><td>Tawan Rungruang</td><td>Khon Kaen</td></tr><tr><td>Lalita Meesuk</td><td>Bangkok</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<p>The columns come out in the order you write them, so you can put them in any order you like:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city, name <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th><th>name</th></tr></thead><tbody><tr><td>Bangkok</td><td>Somchai Jaidee</td></tr><tr><td>Chiang Mai</td><td>Malee Srisuk</td></tr><tr><td>Bangkok</td><td>Anan Wongsa</td></tr><tr><td>Phuket</td><td>Pim Chaiya</td></tr><tr><td>Khon Kaen</td><td>Narin Thongdee</td></tr><tr><td>Chiang Mai</td><td>Kanya Boonmee</td></tr><tr><td>Bangkok</td><td>Wichai Saelim</td></tr><tr><td>Phuket</td><td>Siriporn Kaewdee</td></tr><tr><td>Khon Kaen</td><td>Tawan Rungruang</td></tr><tr><td>Bangkok</td><td>Lalita Meesuk</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<h2 id="every-column-with">Every column with *</h2>
+<p><code>*</code> means &quot;every column&quot;, in the table's own order:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td>Stationery</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<div class="note"><p><code class="sql"><span class="k">SELECT</span> *</code> is handy while you look around. In a real program, name the columns: the statement then says what it uses, and when the table gets a new column one day, the program still gets what it got before.</p>
+</div>
+<h2 id="repeated-rows-away-with-distinct">Repeated rows away with DISTINCT</h2>
+<p>Several customers live in the same city. To see only which cities there are, put <code>DISTINCT</code> after <code>SELECT</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Bangkok</td></tr><tr><td>Phuket</td></tr><tr><td>Khon Kaen</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Bangkok</td></tr><tr><td>Phuket</td></tr><tr><td>Khon Kaen</td></tr><tr><td>Bangkok</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">DISTINCT</span> city <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Phuket</td></tr><tr><td>Khon Kaen</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p><code>DISTINCT</code> looks at the whole row: with several columns, a row goes only when every column repeats:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">DISTINCT</span> customer_id, status <span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>status</th></tr></thead><tbody><tr><td class="num">1</td><td>paid</td></tr><tr><td class="num">2</td><td>shipped</td></tr><tr><td class="num">1</td><td>shipped</td></tr><tr><td class="num">3</td><td>paid</td></tr><tr><td class="num">4</td><td>cancelled</td></tr><tr><td class="num">5</td><td>shipped</td></tr><tr><td class="num">2</td><td>paid</td></tr><tr><td class="num">6</td><td>shipped</td></tr><tr><td class="num">7</td><td>paid</td></tr><tr><td class="num">8</td><td>shipped</td></tr><tr><td class="num">4</td><td>paid</td></tr><tr><td class="num">6</td><td>paid</td></tr><tr><td class="num">3</td><td>cancelled</td></tr></tbody></table></div><div class="count">13 rows</div></div></div>
+<h2 id="select-without-a-table">SELECT without a table</h2>
+<p><code>SELECT</code> can just work something out, with no <code>FROM</code>, like a calculator:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="n">7</span> * <span class="n">6</span>, <span class="s">'hello'</span>, <span class="n">10</span> / <span class="n">4</span>, <span class="n">10</span> / <span class="n">4.0</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>7 * 6</th><th>'hello'</th><th>10 / 4</th><th>10 / 4.0</th></tr></thead><tbody><tr><td class="num">42</td><td>hello</td><td class="num">2</td><td class="num">2.5</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p><code>10 / 4</code> gives <code>2</code>: a whole number divided by a whole number gives a whole number (the rest is dropped). For a fraction, give one of them a decimal point: <code>10 / 4.0</code>.</p>
+<h2 id="writing-sql-that-reads-well">Writing SQL that reads well</h2>
+<ul><li>SQL's words don't care about capitals: <code>select</code>, <code>SELECT</code> and <code>Select</code> are the same word. The custom is SQL's words in capitals and the names of tables and columns in small letters, so they stand apart.</li><li>Break lines and add spaces as you like; the database ignores them. Long statements read better one part to a line.</li><li>End a statement with <code>;</code>. Several statements one after another must be separated by <code>;</code>.</li><li>Text after <code>--</code> to the end of the line is a <strong>comment</strong>: the database skips it; it is there for people.</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="c">-- Every customer: the name and the phone</span>
+<span class="k">SELECT</span>
+  name,
+  phone      <span class="c">-- some have none (shown as NULL)</span>
+<span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>phone</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>081-234-5678</td></tr><tr><td>Malee Srisuk</td><td>089-111-2222</td></tr><tr><td>Anan Wongsa</td><td class="null">NULL</td></tr><tr><td>Pim Chaiya</td><td>086-555-0101</td></tr><tr><td>Narin Thongdee</td><td>082-777-8888</td></tr><tr><td>Kanya Boonmee</td><td>084-246-1357</td></tr><tr><td>Wichai Saelim</td><td>083-999-0000</td></tr><tr><td>Siriporn Kaewdee</td><td class="null">NULL</td></tr><tr><td>Tawan Rungruang</td><td>085-123-4567</td></tr><tr><td>Lalita Meesuk</td><td>087-654-3210</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<p><code>NULL</code> in a result means &quot;no value&quot; or &quot;unknown&quot;. It is not zero and not empty text; chapter 5 tells its story.</p>
+<h2 id="when-you-mistype">When you mistype</h2>
+<p>Mistype a column or a table and the database says it doesn't know that name:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> nmae <span class="k">FROM</span> customer;</code></pre></div><div class="result err"><b>Error:</b> no such column: nmae</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name <span class="k">FROM</span> customers;</code></pre></div><div class="result err"><b>Error:</b> no such table: customers</div></div>
+<p>Read the error: it says exactly which name is wrong. Here the table is <code>customer</code>, without an s.</p>
+<div class="try"><ol><li>Show the name (<code>name</code>) and the price (<code>price</code>) of every product.</li><li>Show the statuses (<code>status</code>) of the orders, each one once.</li><li>Work out what 3 items at 55 baht come to, without a table.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product;
+<span class="k">SELECT</span> <span class="k">DISTINCT</span> status <span class="k">FROM</span> orders;
+<span class="k">SELECT</span> <span class="n">55</span> * <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">55.0</td></tr><tr><td>Green Tea</td><td class="num">45.0</td></tr><tr><td>Orange Juice</td><td class="num">40.0</td></tr><tr><td>Croissant</td><td class="num">35.0</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr><tr><td>Notebook</td><td class="num">30.0</td></tr><tr><td>Pen</td><td class="num">15.0</td></tr><tr><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">12 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>status</th></tr></thead><tbody><tr><td>paid</td></tr><tr><td>shipped</td></tr><tr><td>cancelled</td></tr></tbody></table></div><div class="count">3 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>55 * 3</th></tr></thead><tbody><tr><td class="num">165</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="01-welcome.html">← 1. What a database and SQL are</a><a href="03-where.html">3. WHERE: only the rows you want →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

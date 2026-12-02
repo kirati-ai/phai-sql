@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>21. Constraints: rules that keep data right - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/21-constraints.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html" class="here" aria-current="page"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>21. Constraints: rules that keep data right</h1>
+<p class="lead">A table can carry rules that every row must keep: what can't be empty, what can't repeat, what must be true. The database checks them on every change, whichever program makes it.</p>
+<p>A program can check its data before writing it, but there is usually more than one program, and people make mistakes. A rule written in the table (a <strong>constraint</strong>) is checked by the database itself, on every <code>INSERT</code> and <code>UPDATE</code>, from anywhere. A row that breaks one is refused with an error, as chapter 16 showed. This chapter goes through each kind; foreign keys, the rules between tables, have chapter 22 to themselves.</p>
+<h2 id="primary-key-and-the-rowid">PRIMARY KEY and the rowid</h2>
+<p>A <strong>primary key</strong> is what tells one row from every other: no two rows may have the same one. The shop's tables use one number, <code>id INTEGER PRIMARY KEY</code>. A key can also be several columns together: in <code>order_item</code> it is <code>(order_id, product_id)</code>, so one order can't hold the same product on two lines:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>, <span class="n">3</span>, <span class="n">55</span>);</code></pre></div><div class="result err"><b>Error:</b> UNIQUE constraint failed: order_item.order_id, order_item.product_id</div></div>
+<p>Under the hood, every SQLite table (unless made <code>WITHOUT ROWID</code>) has a hidden number for each row, the <strong>rowid</strong>, and keeps its rows in rowid order. A column declared exactly <code>INTEGER PRIMARY KEY</code> is not a separate column: it is the rowid under another name. That is why it is filled in by itself (chapter 16) and why looking a row up by it is the fastest way there is:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> rowid, id, name <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td class="num">4</td><td>Stationery</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>The first two columns are the same numbers, and even the heading of <code>rowid</code> comes out as <code>id</code>: they are one column with two names.</p>
+<div class="warn"><p>A <code>PRIMARY KEY</code> that is not <code>INTEGER PRIMARY KEY</code> lets <code>NULL</code> in, an old SQLite habit kept so that old programs still work. Write <code>NOT NULL</code> beside it:</p>
+<p><code>code TEXT NOT NULL PRIMARY KEY</code></p>
+<p>(In a <code>STRICT</code> table, chapter 20, a primary key is always <code>NOT NULL</code>.)</p>
+</div>
+<p>Here is that old habit at work, in a table of discount codes whose key is a text:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">coupon</span> (
+  code    <span class="t">TEXT</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  percent <span class="t">INTEGER</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">coupon</span> (code, percent) <span class="k">VALUES</span> (<span class="k">NULL</span>, <span class="n">10</span>), (<span class="k">NULL</span>, <span class="n">20</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> coupon;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>code</th><th>percent</th></tr></thead><tbody><tr><td class="null">NULL</td><td class="num">10</td></tr><tr><td class="null">NULL</td><td class="num">20</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Two rows with no code at all, and neither can ever be found by its code.</p>
+<h2 id="autoincrement-numbers-never-used-twice">AUTOINCREMENT: numbers never used twice</h2>
+<p>Without anything more, a new <code>INTEGER PRIMARY KEY</code> is the largest number in the table plus one. So when the last row is deleted, the next row gets its number again. Watch with a table of queue tickets:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">ticket</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">ticket</span> (name) <span class="k">VALUES</span> (<span class="s">'Somchai'</span>), (<span class="s">'Malee'</span>), (<span class="s">'Anan'</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> ticket <span class="k">WHERE</span> id = <span class="n">3</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">ticket</span> (name) <span class="k">VALUES</span> (<span class="s">'Pim'</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> ticket;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai</td></tr><tr><td class="num">2</td><td>Malee</td></tr><tr><td class="num">3</td><td>Pim</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Pim got number 3, Anan's old number. Write <code>AUTOINCREMENT</code> after <code>INTEGER PRIMARY KEY</code> and the database remembers the largest number it ever gave (in a small table, <code>sqlite_sequence</code>), so a number is never given again:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">ticket2</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span> <span class="k">AUTOINCREMENT</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">ticket2</span> (name) <span class="k">VALUES</span> (<span class="s">'Somchai'</span>), (<span class="s">'Malee'</span>), (<span class="s">'Anan'</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> ticket2 <span class="k">WHERE</span> id = <span class="n">3</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">ticket2</span> (name) <span class="k">VALUES</span> (<span class="s">'Pim'</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> ticket2;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai</td></tr><tr><td class="num">2</td><td>Malee</td></tr><tr><td class="num">4</td><td>Pim</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Pim got 4. Use <code>AUTOINCREMENT</code> when a number leaves the database and must always mean the same thing: an invoice number, a receipt, a number printed on paper or sent to another system. Elsewhere you don't need it: it costs a little extra work on every <code>INSERT</code>, and SQLite's own advice is to leave it out unless you need it.</p>
+<h2 id="not-null-and-default">NOT NULL and DEFAULT</h2>
+<p><code>NOT NULL</code> says the column must have a value. <code>DEFAULT</code> gives the value a row gets when the <code>INSERT</code> leaves the column out. A member table for the shop's loyalty card:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">member</span> (
+  id     <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name   <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  level  <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="s">'silver'</span>,
+  points <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="n">0</span>,
+  joined <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="k">CURRENT_DATE</span>,
+  email  <span class="t">TEXT</span> <span class="k">UNIQUE</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">member</span> (name) <span class="k">VALUES</span> (<span class="s">'Somchai'</span>);
+<span class="k">SELECT</span> id, name, level, points, joined = <span class="f">date</span>(<span class="s">'now'</span>) <span class="k">AS</span> joined_today, email <span class="k">FROM</span> member;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>level</th><th>points</th><th>joined_today</th><th>email</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai</td><td>silver</td><td class="num">0</td><td class="num">1</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Only the name was given; the level, the points and the day joined came from the defaults (<code>CURRENT_DATE</code> is today, worked out when the row is added), and <code>email</code>, which has no default, is <code>NULL</code>. A default can be a value, <code>CURRENT_DATE</code>, <code>CURRENT_TIME</code>, <code>CURRENT_TIMESTAMP</code>, or any expression in brackets, like <code>DEFAULT (date('now', '+30 days'))</code>.</p>
+<p>A member with no name is refused:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">member</span> (level) <span class="k">VALUES</span> (<span class="s">'gold'</span>);</code></pre></div><div class="result err"><b>Error:</b> NOT NULL constraint failed: member.name</div></div>
+<div class="warn"><p>A default is used only when the column is <strong>left out</strong>. Writing <code>NULL</code> for it is not leaving it out: it asks for <code>NULL</code>, and <code>NOT NULL</code> refuses it.</p>
+</div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">member</span> (name, level) <span class="k">VALUES</span> (<span class="s">'Malee'</span>, <span class="k">NULL</span>);</code></pre></div><div class="result err"><b>Error:</b> NOT NULL constraint failed: member.level</div></div>
+<h2 id="unique-no-repeats">UNIQUE: no repeats</h2>
+<p><code>UNIQUE</code> says no two rows may have the same value in the column. The <code>member</code> table above has <code>email TEXT UNIQUE</code>, so two members can't share an email:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">member</span> (name, email) <span class="k">VALUES</span> (<span class="s">'Anan'</span>, <span class="s">'anan@example.com'</span>);</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">member</span> (name, email) <span class="k">VALUES</span> (<span class="s">'Anan W.'</span>, <span class="s">'anan@example.com'</span>);</code></pre></div><div class="result err"><b>Error:</b> UNIQUE constraint failed: member.email</div></div>
+<p>The rule counts <code>NULL</code> as &quot;unknown&quot;, and two unknowns are not equal, so a <code>UNIQUE</code> column takes as many <code>NULL</code>s as you like. Somchai has no email yet, and neither does the next member:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">member</span> (name) <span class="k">VALUES</span> (<span class="s">'Pim'</span>);
+<span class="k">SELECT</span> id, name, email <span class="k">FROM</span> member;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>email</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai</td><td class="null">NULL</td></tr><tr><td class="num">2</td><td>Anan</td><td>anan@example.com</td></tr><tr><td class="num">3</td><td>Pim</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p><code>UNIQUE</code> can cover several columns together, written after the columns: then only the same values in <strong>all</strong> of them together count as a repeat. A list of what each supplier charges for each product: a supplier has many products and a product many suppliers, but one supplier gives one product one price:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">supplier_price</span> (
+  supplier   <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  product_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  cost       <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  <span class="k">UNIQUE</span> (supplier, product_id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">supplier_price</span> (supplier, product_id, cost) <span class="k">VALUES</span>
+  (<span class="s">'Doi Coffee Co.'</span>, <span class="n">1</span>, <span class="n">30</span>), (<span class="s">'Doi Coffee Co.'</span>, <span class="n">2</span>, <span class="n">25</span>), (<span class="s">'Hill Farm'</span>, <span class="n">1</span>, <span class="n">32</span>);</code></pre></div><div class="result ok">✓ 3 rows changed</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">supplier_price</span> (supplier, product_id, cost) <span class="k">VALUES</span> (<span class="s">'Hill Farm'</span>, <span class="n">1</span>, <span class="n">31</span>);</code></pre></div><div class="result err"><b>Error:</b> UNIQUE constraint failed: supplier_price.supplier, supplier_price.product_id</div></div>
+<h2 id="check-anything-that-must-be-true">CHECK: anything that must be true</h2>
+<p><code>CHECK (condition)</code> takes any condition, like a <code>WHERE</code>, and refuses a row for which it is false. The shop's promotions give from 1 to 90 percent off, and a promotion can't end before it starts:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">promo</span> (
+  id      <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  percent <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">CHECK</span> (percent <span class="k">BETWEEN</span> <span class="n">1</span> <span class="k">AND</span> <span class="n">90</span>),
+  ends    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  starts  <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  <span class="k">CONSTRAINT</span> dates_in_order <span class="k">CHECK</span> (starts &lt;= ends)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">promo</span> (name, percent, starts, ends) <span class="k">VALUES</span> (<span class="s">'Coffee week'</span>, <span class="n">15</span>, <span class="s">'2026-12-01'</span>, <span class="s">'2026-12-07'</span>);</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">promo</span> (name, percent, starts, ends) <span class="k">VALUES</span> (<span class="s">'Everything free'</span>, <span class="n">100</span>, <span class="s">'2026-12-01'</span>, <span class="s">'2026-12-02'</span>);</code></pre></div><div class="result err"><b>Error:</b> CHECK constraint failed: percent BETWEEN 1 AND 90</div></div>
+<p>The error quotes the condition that failed. A rule over several columns is written after the columns, and <code>CONSTRAINT name</code> gives it a name, which is then what the error shows:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">promo</span> (name, percent, starts, ends) <span class="k">VALUES</span> (<span class="s">'Back to front'</span>, <span class="n">10</span>, <span class="s">'2026-12-31'</span>, <span class="s">'2026-12-01'</span>);</code></pre></div><div class="result err"><b>Error:</b> CHECK constraint failed: dates_in_order</div></div>
+<p>Rules are checked on <code>UPDATE</code> too, not only on <code>INSERT</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> promo <span class="k">SET</span> percent = percent * <span class="n">10</span>;</code></pre></div><div class="result err"><b>Error:</b> CHECK constraint failed: percent BETWEEN 1 AND 90</div></div>
+<div class="note"><p>A <code>CHECK</code> refuses a row only when its condition is <strong>false</strong>. When it is <code>NULL</code> (unknown), the row goes in. <code>CHECK (percent BETWEEN 1 AND 90)</code> lets a <code>NULL</code> percent through; that is why <code>percent</code> here is also <code>NOT NULL</code>.</p>
+</div>
+<h2 id="generated-columns">Generated columns</h2>
+<p>A <strong>generated column</strong> is worked out from the other columns of its row, by itself; nobody writes it. <code>GENERATED ALWAYS AS (expression)</code>, or just <code>AS (expression)</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">sale_line</span> (
+  product  <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  qty      <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  price    <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  discount <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="n">0</span>,
+  total    <span class="t">REAL</span> <span class="k">GENERATED</span> <span class="k">ALWAYS</span> <span class="k">AS</span> (qty * price - discount) <span class="k">VIRTUAL</span>,
+  code     <span class="t">TEXT</span> <span class="k">AS</span> (<span class="f">upper</span>(<span class="f">substr</span>(product, <span class="n">1</span>, <span class="n">3</span>))) <span class="k">STORED</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">sale_line</span> (product, qty, price, discount) <span class="k">VALUES</span> (<span class="s">'Coffee'</span>, <span class="n">2</span>, <span class="n">55</span>, <span class="n">10</span>), (<span class="s">'Pen'</span>, <span class="n">10</span>, <span class="n">15</span>, <span class="n">0</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> sale_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product</th><th>qty</th><th>price</th><th>discount</th><th>total</th><th>code</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">2</td><td class="num">55.0</td><td class="num">10.0</td><td class="num">100.0</td><td>COF</td></tr><tr><td>Pen</td><td class="num">10</td><td class="num">15.0</td><td class="num">0.0</td><td class="num">150.0</td><td>PEN</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>The <code>total</code> and the <code>code</code> were never given, yet each row has them, and they follow the row: change <code>qty</code> and the <code>total</code> changes with it.</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> sale_line <span class="k">SET</span> qty = <span class="n">3</span> <span class="k">WHERE</span> product = <span class="s">'Coffee'</span>;
+<span class="k">SELECT</span> product, qty, total <span class="k">FROM</span> sale_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product</th><th>qty</th><th>total</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">3</td><td class="num">155.0</td></tr><tr><td>Pen</td><td class="num">10</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<ul><li><strong><code>VIRTUAL</code></strong> (the default): worked out each time the row is read; takes no room on the disk.</li><li><strong><code>STORED</code></strong>: worked out when the row is written and kept in the file; reading is quicker, the file a little bigger.</li></ul>
+<p>A generated column can't be given a value:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">sale_line</span> (product, qty, price, total) <span class="k">VALUES</span> (<span class="s">'Tea'</span>, <span class="n">1</span>, <span class="n">45</span>, <span class="n">45</span>);</code></pre></div><div class="result err"><b>Error:</b> cannot INSERT into generated column &quot;total&quot;</div></div>
+<h2 id="the-messages-at-a-glance">The messages, at a glance</h2>
+<div class="scroll"><table class="doc"><thead><tr><th>Rule</th><th>What it says</th><th>The error when it is broken</th></tr></thead><tbody><tr><td><code>PRIMARY KEY</code></td><td>no two rows the same</td><td><code>UNIQUE constraint failed: table.column</code></td></tr><tr><td><code>NOT NULL</code></td><td>must have a value</td><td><code>NOT NULL constraint failed: table.column</code></td></tr><tr><td><code>UNIQUE</code></td><td>no repeats (<code>NULL</code>s allowed)</td><td><code>UNIQUE constraint failed: table.column</code></td></tr><tr><td><code>CHECK</code></td><td>the condition must not be false</td><td><code>CHECK constraint failed: condition or name</code></td></tr><tr><td><code>STRICT</code> type</td><td>the value must be the column's type</td><td><code>cannot store TEXT value in INTEGER column table.column</code></td></tr><tr><td><code>FOREIGN KEY</code></td><td>must point at a row that is there (chapter 22)</td><td><code>FOREIGN KEY constraint failed</code></td></tr></tbody></table></div>
+<p>Read the error: it names the table and the column, or the condition, that was broken.</p>
+<div class="try"><ol><li>Make a table <code>review</code>: <code>id</code> as the rowid, <code>product_id</code> and <code>customer_id</code> that must be there, <code>stars</code> that must be from 1 to 5, and a <code>comment</code> that may be empty. One customer may review a product only once.</li><li>Add a 5-star review of product 1 by customer 2, with no comment, and look at it.</li><li>Make a table <code>price_tag</code> with <code>price REAL NOT NULL</code> and a generated column <code>with_vat</code>, the price plus 7% rounded to 2 places. Add the price 55 and see <code>with_vat</code>.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">review</span> (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  product_id  <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  customer_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  stars       <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">CHECK</span> (stars <span class="k">BETWEEN</span> <span class="n">1</span> <span class="k">AND</span> <span class="n">5</span>),
+  comment     <span class="t">TEXT</span>,
+  <span class="k">UNIQUE</span> (product_id, customer_id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">review</span> (product_id, customer_id, stars) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">2</span>, <span class="n">5</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> review;
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">price_tag</span> (
+  price    <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  with_vat <span class="t">REAL</span> <span class="k">AS</span> (<span class="f">round</span>(price * <span class="n">1.07</span>, <span class="n">2</span>))
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">price_tag</span> (price) <span class="k">VALUES</span> (<span class="n">55</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> price_tag;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>product_id</th><th>customer_id</th><th>stars</th><th>comment</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">2</td><td class="num">5</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>price</th><th>with_vat</th></tr></thead><tbody><tr><td class="num">55.0</td><td class="num">58.85</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="20-create-table.html">← 20. CREATE TABLE: making tables</a><a href="22-foreign-keys.html">22. Foreign keys: links that hold →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

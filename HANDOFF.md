@@ -5052,3 +5052,60 @@ WITH, UPDATE ... FROM, DELETE, RETURNING, upsert, WITHOUT ROWID, triggers and a 
 must read the tables, views, the refusals, the same statement again and with a parameter); the
 whole suite (59 test binaries, all pass). sqllogictest at the owner's word afterwards: 622 of 622 files clean, 0 statements and 0 queries
 wrong (210,786 statements, 5,729,093 queries, 90.8 s).
+
+## 2026-12-02: "เรียน SQL กับ Phai", an SQL guide in Thai and English; the README
+
+The owner asked for SQL help in HTML, Thai and English, in detail, from the start to advanced
+SQL, as a gift (วิทยาทาน), and a good-looking README on GitHub; then: readable and easy, not big
+letters, the same look as Phai Studio's help.
+
+### The guide (docs/learn)
+
+- 36 chapters in 6 parts (toc.txt), Thai first, each with its English twin: getting started,
+  summing up and combining, changing data, designing a database, advanced (WITH, recursive,
+  windows, views, triggers, JSON, Thai text), in real work (speed, safety, a cheat sheet). Each
+  chapter ends with exercises and a folded answer. The practice data is Phai Database Studio's
+  SQL Lessons shop (docs/learn/src/practice.sql, a copy of its PRACTICE_SQL).
+- **Every example runs as the pages are made** (examples/learn.rs): on phai-sql and on SQLite,
+  each chapter from a fresh copy of the shop; the result shown is phai-sql's; the build fails
+  when the two disagree (rows, column names, changes, error messages), when an `error` block's
+  last statement doesn't fail, or another fails. `PHAI_LEARN_SHOW=1` prints each result as text
+  for whoever writes; `learn <prefix>` checks chapters without writing.
+- The look is Phai Studio's help (its help.css and help.js taken as they are: the sidebar's
+  folding groups, search, put away and back; .lead, .note, .warn, .try, .cards, .pager), plus SQL
+  colours, results joined under their example, folded answers, a copy button, and a link to
+  the same page in the other language. Static files, no internet.
+- docs/learn/src/WRITING.md says how to write a chapter (the Markdown, the flags, what phai-sql
+  doesn't do). Chapters 01-02 were written here as the model; 03-36 by six helpers in parallel,
+  each chapter's check passing; then the whole site built with no problem.
+- Checked in the browser (desktop and phone width): a box's numbered list, the language link (in
+  the menu, the head is Studio's), the copy button over code that scrolls.
+
+### What writing it found in phai-sql (not fixed yet; the chapters say so or step around)
+
+1. **A recursive CTE without an end ignores the outer LIMIT and never returns**:
+   `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) SELECT x FROM n LIMIT 5`
+   (SQLite: 5 rows). Chapter 27 has a WARN box to take out when fixed.
+2. Through a view's INSTEAD OF trigger, `execute` returns 1 row changed; SQLite's changes() is 0.
+3. ORDER BY inside an aggregate (`string_agg(name, ', ' ORDER BY price)`): a syntax error here
+   (known since review 4); chapter 9 shows it as norun.
+4. A compound's ORDER BY matches only the first SELECT's names (SQLite also takes the column
+   and a later arm's alias) (known since review 4).
+5. Messages: `WHERE price > avg(price)` in a non-aggregate query ("misuse of aggregate function
+   avg()" in SQLite, "misuse of aggregate: avg()" here); ORDER BY before UNION ("ORDER BY clause
+   should come after UNION not before" / a syntax error); a window's alias in WHERE ("misuse of
+   aliased window function place" / "no such column: place").
+6. `PRAGMA optimize`: Unsupported (SQLite takes it).
+7. Speed, not results: `LIKE 'abc%'` never uses an index (SQLite does with a NOCASE index); a
+   composite primary key's index isn't used for `WHERE order_id = 9` (rows come in rowid order).
+
+### The README
+
+Thai first, then English: the mark, what phai-sql is, a table of what it has, how correct it
+is (each point from docs/facts.md, with its limits), getting started (the example built and run:
+it prints `[Text("กาแฟ"), Real(55.0)]`), the server, the guide, what isn't there, the folders.
+No other product is compared.
+
+Tests: `cargo test --release --example learn` (the statement splitter on Thai text, reals as
+SQLite writes them); the guide's build is its own test of 36 chapters x 2 against SQLite. The
+engine didn't change.

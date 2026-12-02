@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>9. ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/09-aggregates.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html" class="here" aria-current="page"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>9. ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</h1>
+<p class="lead">ถามคำถามที่คำตอบเป็นตัวเลขเดียว มีลูกค้ากี่คน ขายได้เท่าไร สินค้าแพงสุดราคาเท่าไร</p>
+<h2 id="นับแถวด-วย-count">นับแถวด้วย count(*)</h2>
+<p>บทก่อนๆ เราได้ผลลัพธ์ทีละแถว แต่หลายคำถามอยากได้คำตอบเดียว เช่น &quot;ร้านมีลูกค้ากี่คน&quot; <strong>ฟังก์ชันสรุปผล</strong> (aggregate function) ทำแบบนั้น มันอ่านหลายแถวแล้วสรุปออกมาเป็นค่าเดียว</p>
+<p>ตัวที่ใช้บ่อยที่สุดคือ <code>count(*)</code> นับว่ามีกี่แถว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">10</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ร้านมีลูกค้า 10 คน ผลลัพธ์มีแถวเดียว ไม่ว่าตารางจะมีกี่แถวก็ตาม</p>
+<p>ใส่ <code>WHERE</code> ได้ตามปกติ ฐานข้อมูลจะกรองแถวก่อน แล้วค่อยนับเฉพาะแถวที่ผ่าน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders <span class="k">WHERE</span> status = <span class="s">'paid'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">8</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ใบสั่งซื้อที่จ่ายเงินแล้วมี 8 ใบ</p>
+<p>ตั้งชื่อคอลัมน์ผลลัพธ์ด้วย <code>AS</code> ได้เหมือนนิพจน์อื่นๆ จะอ่านง่ายกว่า <code>count(*)</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">AS</span> products_out_of_stock <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>products_out_of_stock</th></tr></thead><tbody><tr><td class="num">2</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<h2 id="count-คอลัมน-ไม-นับ-null">count(คอลัมน์) ไม่นับ NULL</h2>
+<p>ถ้าใส่ชื่อคอลัมน์แทน <code>*</code> จะนับเฉพาะแถวที่คอลัมน์นั้น <strong>ไม่ใช่ NULL</strong>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*), <span class="f">count</span>(phone), <span class="f">count</span>(city) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th><th>count(phone)</th><th>count(city)</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">8</td><td class="num">10</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ลูกค้ามี 10 คน แต่มีเบอร์โทรแค่ 8 คน เพราะอีก 2 คนเบอร์เป็น <code>NULL</code> ส่วนเมืองมีครบทั้ง 10 คน</p>
+<p>อยากรู้ว่ามี <em>ค่าต่างกัน</em> กี่ค่า ใส่ <code>DISTINCT</code> ในวงเล็บ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(city), <span class="f">count</span>(<span class="k">DISTINCT</span> city) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(city)</th><th>count(DISTINCT city)</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">4</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ลูกค้า 10 คนอยู่กันแค่ 4 เมือง <code>count(DISTINCT ...)</code> ตัดค่าซ้ำออกก่อนแล้วค่อยนับ (และไม่นับ <code>NULL</code> เช่นกัน)</p>
+<div class="note"><p>จำง่ายๆ: <code>count(*)</code> นับ <strong>แถว</strong> ส่วน <code>count(คอลัมน์)</code> นับ <strong>ค่าที่มีอยู่จริง</strong> ถ้าอยากรู้ว่ามีลูกค้ากี่คน ใช้ <code>count(*)</code> ถ้าอยากรู้ว่ากี่คนให้เบอร์โทรไว้ ใช้ <code>count(phone)</code></p>
+</div>
+<h2 id="sum-avg-min-max">sum, avg, min, max</h2>
+<p>อีกสี่ตัวที่ใช้กันทุกวัน:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>ฟังก์ชัน</th><th>ได้อะไร</th></tr></thead><tbody><tr><td><code>sum(x)</code></td><td>ผลรวม</td></tr><tr><td><code>avg(x)</code></td><td>ค่าเฉลี่ย</td></tr><tr><td><code>min(x)</code></td><td>ค่าน้อยที่สุด</td></tr><tr><td><code>max(x)</code></td><td>ค่ามากที่สุด</td></tr></tbody></table></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">sum</span>(stock), <span class="f">avg</span>(price), <span class="f">min</span>(price), <span class="f">max</span>(price) <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>sum(stock)</th><th>avg(price)</th><th>min(price)</th><th>max(price)</th></tr></thead><tbody><tr><td class="num">890</td><td class="num">57.5</td><td class="num">15.0</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ของในคลังรวมทุกชิ้นมี 890 ชิ้น ราคาเฉลี่ย 57.5 บาท ถูกสุด 15 บาท แพงสุด 150 บาท</p>
+<p>ในวงเล็บใส่นิพจน์ได้ ไม่จำเป็นต้องเป็นคอลัมน์เดียว เช่น ยอดขายทั้งร้านคือ จำนวน × ราคา ของทุกรายการรวมกัน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">sum</span>(qty * price) <span class="k">AS</span> sales <span class="k">FROM</span> order_item;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>sales</th></tr></thead><tbody><tr><td class="num">3440.0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ทุกรายการรวมกัน 3,440 บาท (นับใบสั่งซื้อที่ถูกยกเลิกด้วย เพราะเรายังไม่ได้กรองอะไรเลย)</p>
+<p>และใช้กับ <code>WHERE</code> ได้ เช่น ยอดของใบสั่งซื้อเลขที่ 9 อย่างเดียว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">sum</span>(qty * price) <span class="k">AS</span> total, <span class="f">sum</span>(qty) <span class="k">AS</span> items <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">9</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>total</th><th>items</th></tr></thead><tbody><tr><td class="num">490.0</td><td class="num">8</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ใบที่ 9 มีของ 8 ชิ้น รวม 490 บาท</p>
+<p><code>min</code> กับ <code>max</code> ใช้กับข้อความและวันที่ได้ด้วย ข้อความเทียบตามลำดับตัวอักษร วันที่แบบ <code>YYYY-MM-DD</code> เทียบกันได้ตรงๆ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">min</span>(ordered) <span class="k">AS</span> first_order, <span class="f">max</span>(ordered) <span class="k">AS</span> last_order <span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>first_order</th><th>last_order</th></tr></thead><tbody><tr><td>2026-09-02</td><td>2026-11-25</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">min</span>(name), <span class="f">max</span>(name) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>min(name)</th><th>max(name)</th></tr></thead><tbody><tr><td>Anan Wongsa</td><td>Wichai Saelim</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ร้านได้ใบสั่งซื้อใบแรกวันที่ 2 กันยายน 2026 ใบล่าสุดวันที่ 25 พฤศจิกายน 2026 ส่วนชื่อลูกค้าที่มาก่อนตามตัวอักษรคือ <code>Anan Wongsa</code> และมาท้ายสุดคือ <code>Wichai Saelim</code></p>
+<h2 id="ปัดทศนิยมของค-าเฉลี-ย">ปัดทศนิยมของค่าเฉลี่ย</h2>
+<p>ค่าเฉลี่ยมักได้ทศนิยมยาว ใช้ <code>round(ค่า, จำนวนหลัก)</code> ปัดให้อ่านง่าย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">avg</span>(price), <span class="f">round</span>(<span class="f">avg</span>(price), <span class="n">2</span>) <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>avg(price)</th><th>round(avg(price), 2)</th></tr></thead><tbody><tr><td class="num">46.6666666666667</td><td class="num">46.67</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ราคาเฉลี่ยของหมวดเครื่องดื่ม (<code>category_id = 1</code>) คือ 46.666... ปัดเหลือ 46.67</p>
+<div class="warn"><p><code>avg</code> ได้ผลเป็นทศนิยมเสมอ แม้คอลัมน์จะเป็นจำนวนเต็ม แต่ <code>sum</code> ของจำนวนเต็มได้จำนวนเต็ม ถ้าเอา <code>sum</code> ไปหารเอง ระวังเรื่อง <code>10 / 4</code> ได้ <code>2</code> จากบทที่ 2 ให้คูณ <code>1.0</code> ก่อน หรือใช้ <code>avg</code> ไปเลย</p>
+</div>
+<h2 id="เมื-อไม-มีแถวให-สรุป-sum-กับ-total">เมื่อไม่มีแถวให้สรุป: sum กับ total</h2>
+<p>ถ้า <code>WHERE</code> กรองจนไม่เหลือแถวเลย ฟังก์ชันสรุปผลยังตอบมาหนึ่งแถว แต่ค่าที่ได้อาจไม่ใช่อย่างที่คิด:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*), <span class="f">sum</span>(price), <span class="f">total</span>(price), <span class="f">avg</span>(price), <span class="f">max</span>(price) <span class="k">FROM</span> product <span class="k">WHERE</span> price &gt; <span class="n">1000</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th><th>sum(price)</th><th>total(price)</th><th>avg(price)</th><th>max(price)</th></tr></thead><tbody><tr><td class="num">0</td><td class="null">NULL</td><td class="num">0.0</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<ul><li><code>count(*)</code> ได้ <code>0</code> ถูกต้อง ไม่มีแถว</li><li><code>sum</code>, <code>avg</code>, <code>max</code> ได้ <code>NULL</code> แปลว่า &quot;ไม่มีอะไรให้คิด&quot;</li><li><code>total(price)</code> เป็นฟังก์ชันของ SQLite ทำงานเหมือน <code>sum</code> แต่ถ้าไม่มีแถวจะได้ <code>0.0</code> แทน <code>NULL</code> และได้ผลเป็นทศนิยมเสมอ</li></ul>
+<p>ถ้าอยากได้ 0 แทน NULL แต่อยากใช้ <code>sum</code> ตามมาตรฐาน ใช้ <code>coalesce(sum(price), 0)</code> ก็ได้ (บทที่ 15 จะเล่าเรื่อง <code>coalesce</code>)</p>
+<div class="note"><p><code>total()</code> มีใน SQLite และ phai-sql เท่านั้น ฐานข้อมูลอื่นไม่มี ถ้าเขียน SQL ที่ต้องย้ายไปใช้ที่อื่น ใช้ <code>coalesce(sum(...), 0)</code> จะปลอดภัยกว่า</p>
+</div>
+<h2 id="ต-อข-อความด-วย-group-concat-และ-string-agg">ต่อข้อความด้วย group_concat และ string_agg</h2>
+<p>ฟังก์ชันสรุปผลไม่จำเป็นต้องได้ตัวเลข <code>group_concat(x, ตัวคั่น)</code> เอาค่าจากทุกแถวมาต่อเป็นข้อความเดียว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">group_concat</span>(name, <span class="s">', '</span>) <span class="k">AS</span> drinks <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>drinks</th></tr></thead><tbody><tr><td>Coffee, Green Tea, Orange Juice</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p><code>string_agg(x, ตัวคั่น)</code> ทำแบบเดียวกัน เป็นชื่อที่ฐานข้อมูลอื่นใช้ (PostgreSQL, SQL Server):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">string_agg</span>(name, <span class="s">' / '</span>) <span class="k">AS</span> drinks <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>drinks</th></tr></thead><tbody><tr><td>Coffee / Green Tea / Orange Juice</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p><code>DISTINCT</code> ใช้ใน <code>group_concat</code> ได้เหมือน <code>count</code> แต่ต้องมีค่าเดียวในวงเล็บ (ใช้ตัวคั่นเองไม่ได้ จะได้จุลภาคเสมอ)</p>
+<p>SQLite ตั้งแต่รุ่น 3.44 ยังให้ใส่ <code>ORDER BY</code> ในวงเล็บ เพื่อกำหนดลำดับของค่าในข้อความ เช่น เรียงจากถูกไปแพง จะได้ <code>Orange Juice, Green Tea, Coffee</code>:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">string_agg</span>(name, <span class="s">', '</span> <span class="k">ORDER</span> <span class="k">BY</span> price) <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div>
+<div class="note"><p>phai-sql ยังไม่รับ <code>ORDER BY</code> ในวงเล็บของฟังก์ชันสรุปผล (ได้ syntax error) ตัวอย่างนี้จึงไม่ได้รันให้ดู ถ้าไม่ใส่ <code>ORDER BY</code> ลำดับในข้อความคือลำดับที่ฐานข้อมูลอ่านแถว ซึ่งไม่ได้รับประกันว่าจะเป็นแบบไหน</p>
+</div>
+<h2 id="ทำไมใส-คอลัมน-ธรรมดาปนกับฟังก-ชันสรุปผลไม-ได">ทำไมใส่คอลัมน์ธรรมดาปนกับฟังก์ชันสรุปผลไม่ได้</h2>
+<p>ฟังก์ชันสรุปผลยุบหลายแถวให้เหลือแถวเดียว ถ้าเราขอคอลัมน์ธรรมดาด้วย เช่น <code>city</code> ฐานข้อมูลจะเอาเมืองของแถวไหนมาใส่ ในเมื่อ 10 แถวมีหลายเมือง</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city, <span class="f">count</span>(*) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th><th>count(*)</th></tr></thead><tbody><tr><td>Bangkok</td><td class="num">10</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ฐานข้อมูลส่วนใหญ่จะปฏิเสธคำสั่งนี้ SQLite กับ phai-sql ยอมรัน แต่เมืองที่ได้เป็นเมืองของแถวใดแถวหนึ่ง <em>ไม่มีความหมาย</em> อ่านแล้วอาจเข้าใจผิดว่าลูกค้าทั้ง 10 คนอยู่ <code>Bangkok</code></p>
+<p>ข้อยกเว้นเดียวที่มีประโยชน์ของ SQLite: ถ้ามี <code>min()</code> หรือ <code>max()</code> ตัวเดียว คอลัมน์ธรรมดาจะมาจากแถวที่ได้ค่านั้น:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, <span class="f">max</span>(price) <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>max(price)</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>สินค้าแพงสุดคือ <code>Cashew Nuts</code> ราคา 150 บาท แต่วิธีนี้ใช้ได้แค่ใน SQLite และ phai-sql เท่านั้น</p>
+<p>อีกที่หนึ่งที่ใช้ฟังก์ชันสรุปผลไม่ได้คือใน <code>WHERE</code> เพราะ <code>WHERE</code> ตัดสินทีละแถว ตอนนั้นยังไม่มีค่าสรุป ลองถามว่า &quot;สินค้าที่แพงกว่าราคาเฉลี่ยมีกี่ชิ้น&quot; ตรงๆ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product <span class="k">WHERE</span> price &gt; <span class="f">avg</span>(price);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> misuse of aggregate: avg()</div></div>
+<div class="warn"><p>ถ้าอยากได้ &quot;ตัวเลขสรุปของแต่ละเมือง&quot; อย่าใส่คอลัมน์ปนเฉยๆ แบบข้างบน ต้องบอกฐานข้อมูลว่าจะแบ่งกลุ่มอย่างไร ด้วย <code>GROUP BY</code> ซึ่งเป็นเรื่องของบทที่ 10 ส่วน &quot;สินค้าที่ราคาสูงกว่าค่าเฉลี่ย&quot; ใช้คำสั่งย่อย (subquery) ในบทที่ 13</p>
+</div>
+<div class="try"><ol><li>สินค้าที่หมดคลัง (<code>stock = 0</code>) มีกี่ชิ้น</li><li>ร้านขายของไปทั้งหมดกี่ชิ้น (<code>qty</code> รวม) และสินค้าที่เคยขายได้มีกี่ชนิด (นับ <code>product_id</code> ไม่ซ้ำ) จากตาราง <code>order_item</code></li><li>หมวดขนม (<code>category_id = 3</code>) สินค้าถูกสุด แพงสุด ราคาเท่าไร และราคาเฉลี่ยปัด 2 ตำแหน่งเท่าไร</li><li>รายชื่อเมืองของลูกค้าทั้งหมดในข้อความเดียว ไม่ซ้ำกัน (ใช้ <code>DISTINCT</code> ใน <code>group_concat</code>)</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;
+<span class="k">SELECT</span> <span class="f">sum</span>(qty), <span class="f">count</span>(<span class="k">DISTINCT</span> product_id) <span class="k">FROM</span> order_item;
+<span class="k">SELECT</span> <span class="f">min</span>(price), <span class="f">max</span>(price), <span class="f">round</span>(<span class="f">avg</span>(price), <span class="n">2</span>) <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">3</span>;
+<span class="k">SELECT</span> <span class="f">group_concat</span>(<span class="k">DISTINCT</span> city) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">2</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>sum(qty)</th><th>count(DISTINCT product_id)</th></tr></thead><tbody><tr><td class="num">96</td><td class="num">11</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>min(price)</th><th>max(price)</th><th>round(avg(price), 2)</th></tr></thead><tbody><tr><td class="num">25.0</td><td class="num">150.0</td><td class="num">88.33</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>group_concat(DISTINCT city)</th></tr></thead><tbody><tr><td>Bangkok,Chiang Mai,Phuket,Khon Kaen</td></tr></tbody></table></div><div class="count">1 แถว</div></div></details>
+<div class="pager"><a href="08-dates.html">← 8. วันที่และเวลา</a><a href="10-group-by.html">10. GROUP BY: สรุปผลทีละกลุ่ม →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

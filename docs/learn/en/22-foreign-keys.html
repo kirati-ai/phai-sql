@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>22. Foreign keys: links that hold - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/22-foreign-keys.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html" class="here" aria-current="page"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>22. Foreign keys: links that hold</h1>
+<p class="lead">REFERENCES ties a row to a row of another table, and the database makes sure the tie never points at nothing.</p>
+<h2 id="what-references-says">What REFERENCES says</h2>
+<p>In the shop, every order belongs to a customer. The <code>orders</code> table says so in one column:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">orders</span> (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  customer_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">customer</span>(id),
+  ordered     <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  status      <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);</code></pre></div>
+<p><code>REFERENCES customer(id)</code> makes <code>customer_id</code> a <strong>foreign key</strong>: its value must be the <code>id</code> of a row that really is in <code>customer</code>. The table that points (<code>orders</code>) is the <strong>child</strong>; the table pointed at (<code>customer</code>) is the <strong>parent</strong>. The shop has four such ties:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Child</th><th>Column</th><th>Parent</th></tr></thead><tbody><tr><td><code>product</code></td><td><code>category_id</code></td><td><code>category(id)</code></td></tr><tr><td><code>orders</code></td><td><code>customer_id</code></td><td><code>customer(id)</code></td></tr><tr><td><code>order_item</code></td><td><code>order_id</code></td><td><code>orders(id)</code></td></tr><tr><td><code>order_item</code></td><td><code>product_id</code></td><td><code>product(id)</code></td></tr></tbody></table></div>
+<p>The parent's column must be its <code>PRIMARY KEY</code> or a <code>UNIQUE</code> column, so that a value finds exactly one row.</p>
+<p>Without this, nothing stops an order for customer 99, who doesn't exist. Reports would then lose orders in a <code>JOIN</code>, or show a nameless customer. A foreign key stops the mistake when it is made, not months later.</p>
+<h2 id="what-it-protects">What it protects</h2>
+<p>An order for a customer who isn't there is refused:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status)
+<span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">99</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);</code></pre></div><div class="result err"><b>Error:</b> FOREIGN KEY constraint failed</div></div>
+<p>The other side is protected too. Somchai (customer 1) has orders, so deleting him would leave those orders pointing at nobody:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result err"><b>Error:</b> FOREIGN KEY constraint failed</div></div>
+<p>Changing his <code>id</code> would orphan them just the same:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> customer <span class="k">SET</span> id = <span class="n">100</span> <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result err"><b>Error:</b> FOREIGN KEY constraint failed</div></div>
+<p>A customer with no orders has no children, so the delete goes through. Lalita (customer 10) hasn't ordered yet:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">10</span>;</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<p>And <code>NULL</code> in a foreign key is allowed: it means &quot;not linked to anything&quot;, not &quot;linked to a row that's missing&quot;. A product with no category yet is fine (add <code>NOT NULL</code> to the column when you want a link always there, as <code>orders.customer_id</code> has):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, category_id, price, stock)
+<span class="k">VALUES</span> (<span class="n">13</span>, <span class="s">'Gift Card'</span>, <span class="k">NULL</span>, <span class="n">500</span>, <span class="n">10</span>);</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<div class="note"><p>&quot;FOREIGN KEY constraint failed&quot; doesn't say which tie broke. Look at the tables the statement touches and at their <code>REFERENCES</code>: which value points at nothing, or which row still has children?</p>
+</div>
+<h2 id="pragma-foreign-keys-on-or-off">PRAGMA foreign_keys: on or off</h2>
+<p>Here is the catch: <strong>SQLite doesn't check foreign keys unless you ask it to</strong>, on every connection. That was its behaviour before foreign keys existed, and it is kept so old programs don't break. You switch the check on with:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span>;</code></pre></div>
+<p>This guide does that at the start of every chapter. To see the setting, ask without <code>=</code> (1 means on):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>foreign_keys</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="warn"><p>The setting belongs to the connection, not to the file. Every program that opens the database must run <code class="sql"><span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span></code> itself, right after opening it, or its changes go unchecked. It can't be changed inside a transaction either: run it before <code>BEGIN</code>.</p>
+</div>
+<p>Let's see what happens with the check off. This order for customer 99 is accepted without a word:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys = OFF;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status)
+<span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">99</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<h2 id="finding-broken-links-with-pragma-foreign-key-check">Finding broken links with PRAGMA foreign_key_check</h2>
+<p>Data written while the check was off (or by a program that never turned it on) may hold links to nothing. <code class="sql"><span class="k">PRAGMA</span> foreign_key_check</code> looks through every table and lists each row whose link is broken:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_key_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody><tr><td>orders</td><td class="num">16</td><td>customer</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Each row of the result says: the child table, the child row's <code>rowid</code>, the parent table it should point at, and which of the table's foreign keys it is (counting from 0). Here: row 16 of <code>orders</code> points at a <code>customer</code> that isn't there. <code class="sql"><span class="k">PRAGMA</span> <span class="f">foreign_key_check</span>(orders)</code> checks one table only.</p>
+<p>Fix the row, turn the check back on, and run the check again. No rows means every link holds:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">16</span>;
+<span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span>;
+<span class="k">PRAGMA</span> foreign_key_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody></tbody></table></div><div class="count">no rows</div></div></div>
+<div class="note"><p>Run <code class="sql"><span class="k">PRAGMA</span> foreign_key_check</code> after loading data from outside, after a big repair with the check off, and before you trust an old file. It only reads; it changes nothing.</p>
+</div>
+<h2 id="on-delete-and-on-update-what-happens-to-the-children">ON DELETE and ON UPDATE: what happens to the children</h2>
+<p>So far a parent with children simply can't go. Sometimes you want something else, and the foreign key can say so after <code>ON DELETE</code> (when the parent is deleted) and <code>ON UPDATE</code> (when the parent's key changes):</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Action</th><th>What happens to the children</th></tr></thead><tbody><tr><td><code>NO ACTION</code> (the default)</td><td>nothing: the statement fails if children are left pointing at nothing</td></tr><tr><td><code>RESTRICT</code></td><td>the same refusal, checked at once (the difference shows only with deferred checks)</td></tr><tr><td><code>CASCADE</code></td><td>they follow: deleted with the parent, or given the parent's new key</td></tr><tr><td><code>SET NULL</code></td><td>their link becomes <code>NULL</code></td></tr><tr><td><code>SET DEFAULT</code></td><td>their link becomes the column's <code>DEFAULT</code></td></tr></tbody></table></div>
+<p>Let's try them on tables of our own. A shopping cart and its lines: a line means nothing without its cart, so when a cart goes, its lines go too (<code>CASCADE</code>), and if a cart gets a new number, its lines follow:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">cart</span> (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  customer_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">customer</span>(id)
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">cart_line</span> (
+  cart_id    <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">cart</span>(id)
+               <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">CASCADE</span> <span class="k">ON</span> <span class="k">UPDATE</span> <span class="k">CASCADE</span>,
+  product_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id),
+  qty        <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> cart <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">2</span>), (<span class="n">2</span>, <span class="n">5</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> cart_line <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>, <span class="n">2</span>), (<span class="n">1</span>, <span class="n">4</span>, <span class="n">1</span>), (<span class="n">2</span>, <span class="n">8</span>, <span class="n">3</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> cart_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>cart_id</th><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">2</td></tr><tr><td class="num">1</td><td class="num">4</td><td class="num">1</td></tr><tr><td class="num">2</td><td class="num">8</td><td class="num">3</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Give cart 1 the number 10. Its two lines follow it:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> cart <span class="k">SET</span> id = <span class="n">10</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> cart_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>cart_id</th><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">1</td><td class="num">2</td></tr><tr><td class="num">10</td><td class="num">4</td><td class="num">1</td></tr><tr><td class="num">2</td><td class="num">8</td><td class="num">3</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Now delete cart 10. No error this time: its lines are deleted with it, and only cart 2's line is left:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> cart <span class="k">WHERE</span> id = <span class="n">10</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> cart_line;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>cart_id</th><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">2</td><td class="num">8</td><td class="num">3</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Next, staff and the tasks given to them. When someone leaves, their tasks should stay, just with nobody on them (<code>SET NULL</code>):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">staff</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">task</span> (
+  id       <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  title    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  staff_id <span class="t">INTEGER</span> <span class="k">REFERENCES</span> <span class="f">staff</span>(id) <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">SET</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> staff <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Dao'</span>), (<span class="n">2</span>, <span class="s">'Ton'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> task <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Count the stock'</span>, <span class="n">1</span>), (<span class="n">2</span>, <span class="s">'Clean the shelves'</span>, <span class="n">2</span>),
+                        (<span class="n">3</span>, <span class="s">'Order more pens'</span>, <span class="n">1</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> task;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>title</th><th>staff_id</th></tr></thead><tbody><tr><td class="num">1</td><td>Count the stock</td><td class="null">NULL</td></tr><tr><td class="num">2</td><td>Clean the shelves</td><td class="num">2</td></tr><tr><td class="num">3</td><td>Order more pens</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Dao's two tasks are still there, waiting for someone (<code>staff_id</code> is <code>NULL</code>). Last, shelves and the products placed on them. A shelf must not go while products are still on it. With <code>RESTRICT</code> the delete is refused, as with the shop's own ties:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">shelf</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">shelf_product</span> (
+  shelf_id   <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">shelf</span>(id) <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">RESTRICT</span>,
+  product_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> shelf <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Front'</span>), (<span class="n">2</span>, <span class="s">'Back'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> shelf_product <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>), (<span class="n">1</span>, <span class="n">7</span>);</code></pre></div><div class="result ok">✓ 2 rows changed</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> shelf <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result err"><b>Error:</b> FOREIGN KEY constraint failed</div></div>
+<p>The empty shelf 2 can go:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> shelf <span class="k">WHERE</span> id = <span class="n">2</span>;</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<div class="warn"><p><code>CASCADE</code> is powerful: one <code>DELETE</code> can remove rows in many tables, and children of children too. Use it where the children truly mean nothing alone (cart lines, an order's items). For things with a history of their own, such as orders, the default refusal is the safer choice: a customer with orders should not vanish with them.</p>
+</div>
+<h2 id="choosing-well">Choosing well</h2>
+<ul><li>Give every column that points at another table a <code>REFERENCES</code>. It costs a few words and saves the data.</li><li>Make the link <code>NOT NULL</code> when it must always be there (an order always has a customer), and leave it nullable when &quot;none yet&quot; is a real answer (a product before it has a category).</li><li>Pick the action from the meaning: part of the parent → <code>CASCADE</code>; can live alone → <code>SET NULL</code>; must not lose its parent → the default (or <code>RESTRICT</code>).</li><li>Put an index on the child's column (chapter 25). Each delete or key change of a parent has to look for its children, and without an index it reads the whole child table every time.</li></ul>
+<div class="try"><ol><li>Which customers have no orders, and so could be deleted without an error? (Use <code>NOT EXISTS</code>.)</li><li>Make <code>album (id, title)</code> and <code>photo (id, album_id, file)</code> where deleting an album deletes its photos. Add one album with two photos, delete the album, and count the photos left.</li><li>Run the check that lists every broken link in the database. What does it give now?</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">AS</span> c
+<span class="k">WHERE</span> <span class="k">NOT</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">WHERE</span> o.customer_id = c.id);
+
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">album</span> (id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>, title <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">photo</span> (
+  id       <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  album_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">album</span>(id) <span class="k">ON</span> <span class="k">DELETE</span> <span class="k">CASCADE</span>,
+  file     <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> album <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Opening day'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> photo <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>, <span class="s">'shop.jpg'</span>), (<span class="n">2</span>, <span class="n">1</span>, <span class="s">'cake.jpg'</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> album <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> <span class="f">COUNT</span>(*) <span class="k">FROM</span> photo;
+
+<span class="k">PRAGMA</span> foreign_key_check;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">9</td><td>Tawan Rungruang</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>COUNT(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody></tbody></table></div><div class="count">no rows</div></div></details>
+<div class="pager"><a href="21-constraints.html">← 21. Constraints: rules that keep data right</a><a href="23-alter.html">23. ALTER TABLE: changing a table that holds data →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

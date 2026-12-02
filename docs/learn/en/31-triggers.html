@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>31. Triggers: statements that run by themselves - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/31-triggers.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html" class="here" aria-current="page"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>31. Triggers: statements that run by themselves</h1>
+<p class="lead">Tell the database to do something every time a row is added, changed or deleted: keep a log, keep stock right, refuse what breaks a rule.</p>
+<h2 id="what-a-trigger-is">What a trigger is</h2>
+<p>Some work has to happen <em>every time</em> something else happens. Every time a price changes, write down the old price and the new one. Every time an order line is added, take the goods out of stock. If every program that changes the data has to remember this, sooner or later one of them forgets.</p>
+<p>A <strong>trigger</strong> is a set of statements kept in the database that runs by itself when a row of a table is added (<code>INSERT</code>), changed (<code>UPDATE</code>) or deleted (<code>DELETE</code>). Nobody has to remember to run it; the database does it, whoever made the change.</p>
+<p>Let's keep a log of price changes. First, a table for the log. <code>changed_at</code> fills itself in with the time (<code>CURRENT_TIMESTAMP</code>, in UTC); the examples leave it out because it is different every time you run them:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">price_log</span> (
+  id         <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  product_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  old_price  <span class="t">REAL</span>,
+  new_price  <span class="t">REAL</span>,
+  changed_at <span class="t">TEXT</span> <span class="k">DEFAULT</span> <span class="k">CURRENT_TIMESTAMP</span>
+);</code></pre></div><div class="result ok">✓ Done</div></div>
+<p>Now the trigger. It reads almost as a sentence: &quot;create a trigger named <code>product_price_log</code>, which runs after each row of <code>product</code> is updated, and does this, from <code>BEGIN</code> to <code>END</code>&quot;:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TRIGGER</span> product_price_log
+<span class="k">AFTER</span> <span class="k">UPDATE</span> <span class="k">ON</span> product
+<span class="k">BEGIN</span>
+  <span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">price_log</span> (product_id, old_price, new_price)
+  <span class="k">VALUES</span> (OLD.id, OLD.price, NEW.price);
+<span class="k">END</span>;</code></pre></div><div class="result ok">✓ Done</div></div>
+<p>Change Coffee's price and look in the log. We didn't write to <code>price_log</code> ourselves:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="n">60</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">SELECT</span> id, product_id, old_price, new_price <span class="k">FROM</span> price_log;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>product_id</th><th>old_price</th><th>new_price</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">55.0</td><td class="num">60.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The trigger wrote it: product 1 went from 55 to 60.</p>
+<h2 id="new-and-old">NEW and OLD</h2>
+<p>Inside a trigger, <code>NEW</code> is the row as it is after the change, and <code>OLD</code> the row as it was before. <code>NEW.price</code> is the new price, <code>OLD.price</code> the old one. Which of the two there is depends on the kind of trigger:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Trigger on</th><th><code>OLD</code></th><th><code>NEW</code></th></tr></thead><tbody><tr><td><code>INSERT</code></td><td>none (the row wasn't there)</td><td>the row added</td></tr><tr><td><code>UPDATE</code></td><td>the row before</td><td>the row after</td></tr><tr><td><code>DELETE</code></td><td>the row deleted</td><td>none (the row is gone)</td></tr></tbody></table></div>
+<p>A trigger runs <strong>once for each row</strong> the statement touches. Watch what our log does with a statement that changes 3 rows, and not even their price:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock + <span class="n">10</span> <span class="k">WHERE</span> category_id = <span class="n">4</span>;
+<span class="k">SELECT</span> id, product_id, old_price, new_price <span class="k">FROM</span> price_log;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>product_id</th><th>old_price</th><th>new_price</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">55.0</td><td class="num">60.0</td></tr><tr><td class="num">2</td><td class="num">10</td><td class="num">30.0</td><td class="num">30.0</td></tr><tr><td class="num">3</td><td class="num">11</td><td class="num">15.0</td><td class="num">15.0</td></tr><tr><td class="num">4</td><td class="num">12</td><td class="num">25.0</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>3 new rows in the log, one for each stationery product, each with the same old and new price. The trigger runs on <em>any</em> update of <code>product</code>, even one that only changed <code>stock</code>. The log is filling up with noise.</p>
+<h2 id="update-of-and-when-run-only-when-it-matters">UPDATE OF and WHEN: run only when it matters</h2>
+<p>Two things narrow a trigger down:</p>
+<ul><li><code class="sql"><span class="k">UPDATE</span> <span class="k">OF</span> <span class="k">column</span></code> runs it only when the <code>UPDATE</code> sets that column.</li><li><code>WHEN condition</code> runs it only for rows where the condition is true.</li></ul>
+<p>There is no way to change a trigger, so we drop it (<code class="sql"><span class="k">DROP</span> <span class="k">TRIGGER</span></code>), empty the log, and make it again, better:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DROP</span> <span class="k">TRIGGER</span> product_price_log;
+<span class="k">DELETE</span> <span class="k">FROM</span> price_log;
+
+<span class="k">CREATE</span> <span class="k">TRIGGER</span> product_price_log
+<span class="k">AFTER</span> <span class="k">UPDATE</span> <span class="k">OF</span> price <span class="k">ON</span> product
+<span class="k">WHEN</span> OLD.price &lt;&gt; NEW.price
+<span class="k">BEGIN</span>
+  <span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">price_log</span> (product_id, old_price, new_price)
+  <span class="k">VALUES</span> (OLD.id, OLD.price, NEW.price);
+<span class="k">END</span>;</code></pre></div><div class="result ok">✓ Done</div></div>
+<p>Now three updates: one of stock only, one that sets Coffee's price to what it already is (60), and a 10% rise for the bakery:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock - <span class="n">10</span> <span class="k">WHERE</span> category_id = <span class="n">4</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="n">60</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price * <span class="n">1.1</span> <span class="k">WHERE</span> category_id = <span class="n">2</span>;
+<span class="k">SELECT</span> id, product_id, old_price, new_price <span class="k">FROM</span> price_log;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>product_id</th><th>old_price</th><th>new_price</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">4</td><td class="num">35.0</td><td class="num">38.5</td></tr><tr><td class="num">2</td><td class="num">5</td><td class="num">60.0</td><td class="num">66.0</td></tr><tr><td class="num">3</td><td class="num">6</td><td class="num">120.0</td><td class="num">132.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Only the 3 bakery products are logged: Croissant 35 to 38.5, Banana Bread 60 to 66, Cheesecake 120 to 132. The stock update didn't set <code>price</code>, so <code class="sql"><span class="k">UPDATE</span> <span class="k">OF</span> price</code> let it pass; Coffee's price didn't really change, so <code>WHEN</code> let it pass.</p>
+<h2 id="keeping-stock-right-after-insert">Keeping stock right: AFTER INSERT</h2>
+<p>When an order line goes into <code>order_item</code>, that many goods leave the shelf. A trigger can do this every time:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TRIGGER</span> order_item_take_stock
+<span class="k">AFTER</span> <span class="k">INSERT</span> <span class="k">ON</span> order_item
+<span class="k">BEGIN</span>
+  <span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock - NEW.qty <span class="k">WHERE</span> id = NEW.product_id;
+<span class="k">END</span>;</code></pre></div><div class="result ok">✓ Done</div></div>
+<p><code>NEW.qty</code> and <code>NEW.product_id</code> are from the order line just added. Cheesecake and Pen before:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">6</span>, <span class="n">11</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">6</td><td>Cheesecake</td><td class="num">8</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">300</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Customer 10 orders 2 cheesecakes and 5 pens:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status) <span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">10</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price) <span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">6</span>, <span class="n">2</span>, <span class="n">120</span>), (<span class="n">16</span>, <span class="n">11</span>, <span class="n">5</span>, <span class="n">15</span>);
+<span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">6</span>, <span class="n">11</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">6</td><td>Cheesecake</td><td class="num">6</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">295</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Cheesecake went from 8 to 6, Pen from 300 to 295. The trigger ran twice, once for each line.</p>
+<h2 id="refusing-what-breaks-a-rule-raise-abort">Refusing what breaks a rule: RAISE(ABORT)</h2>
+<p>A <code>BEFORE</code> trigger runs <em>before</em> the row goes in, so it can stop it. <code>RAISE(ABORT, 'message')</code> stops the statement with that error message and undoes everything the statement had done so far. Here: an order line may not ask for more than is in stock:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TRIGGER</span> order_item_check_stock
+<span class="k">BEFORE</span> <span class="k">INSERT</span> <span class="k">ON</span> order_item
+<span class="k">WHEN</span> (<span class="k">SELECT</span> stock <span class="k">FROM</span> product <span class="k">WHERE</span> id = NEW.product_id) &lt; NEW.qty
+<span class="k">BEGIN</span>
+  <span class="k">SELECT</span> <span class="f">RAISE</span>(<span class="k">ABORT</span>, <span class="s">'not enough stock'</span>);
+<span class="k">END</span>;</code></pre></div><div class="result ok">✓ Done</div></div>
+<p><code>RAISE</code> is written inside a <code>SELECT</code>, that's simply how it is called. Now add two more lines to order 16: 1 notebook, which is fine, and 20 cheesecakes, of which there are only 6:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price) <span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">10</span>, <span class="n">1</span>, <span class="n">30</span>), (<span class="n">16</span>, <span class="n">6</span>, <span class="n">20</span>, <span class="n">120</span>);</code></pre></div><div class="result err"><b>Error:</b> not enough stock</div></div>
+<p>The error message is the one we wrote. And the notebook line, which had gone in fine, and the stock its trigger took? Look:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">6</span>, <span class="n">10</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">16</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">6</td><td>Cheesecake</td><td class="num">6</td></tr><tr><td class="num">10</td><td>Notebook</td><td class="num">75</td></tr></tbody></table></div><div class="count">2 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>product_id</th><th>qty</th><th>price</th></tr></thead><tbody><tr><td class="num">16</td><td class="num">6</td><td class="num">2</td><td class="num">120.0</td></tr><tr><td class="num">16</td><td class="num">11</td><td class="num">5</td><td class="num">15.0</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Notebook's stock is still 75 and order 16 still has its 2 lines. <code>ABORT</code> undid the whole statement, the first row and what its trigger did included: either the whole statement happens, or none of it.</p>
+<div class="note"><p>Before writing a trigger to enforce a rule, see whether a plain constraint can do it (chapter 21): <code>CHECK (price &gt; 0)</code> is shorter, clearer and can't be forgotten. Triggers are for rules a constraint can't express, like this one, which has to look at another table.</p>
+</div>
+<h2 id="instead-of-making-a-view-writable">INSTEAD OF: making a view writable</h2>
+<p>In chapter 30 we saw that a view can't be changed directly. An <code>INSTEAD OF</code> trigger tells the database what to do <em>instead</em>: when someone updates the view, run these statements on the real tables. Make <code>customer_public</code> again (the view without phone numbers) with a trigger for <code>UPDATE</code> and one for <code>INSERT</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">VIEW</span> customer_public <span class="k">AS</span>
+<span class="k">SELECT</span> id, name, city <span class="k">FROM</span> customer;
+
+<span class="k">CREATE</span> <span class="k">TRIGGER</span> customer_public_update
+<span class="k">INSTEAD</span> <span class="k">OF</span> <span class="k">UPDATE</span> <span class="k">ON</span> customer_public
+<span class="k">BEGIN</span>
+  <span class="k">UPDATE</span> customer <span class="k">SET</span> name = NEW.name, city = NEW.city <span class="k">WHERE</span> id = OLD.id;
+<span class="k">END</span>;
+
+<span class="k">CREATE</span> <span class="k">TRIGGER</span> customer_public_insert
+<span class="k">INSTEAD</span> <span class="k">OF</span> <span class="k">INSERT</span> <span class="k">ON</span> customer_public
+<span class="k">BEGIN</span>
+  <span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">customer</span> (id, name, city, joined) <span class="k">VALUES</span> (NEW.id, NEW.name, NEW.city, <span class="s">'2026-12-01'</span>);
+<span class="k">END</span>;</code></pre></div><div class="result ok">✓ Done</div></div>
+<p>Now the view takes <code>UPDATE</code> and <code>INSERT</code>. <code>RETURNING</code> (chapter 18) shows the rows that went through the view:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> customer_public <span class="k">SET</span> city = <span class="s">'Phuket'</span> <span class="k">WHERE</span> id = <span class="n">3</span> <span class="k">RETURNING</span> id, name, city;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">customer_public</span> (id, name, city) <span class="k">VALUES</span> (<span class="n">11</span>, <span class="s">'Dao Rungroj'</span>, <span class="s">'Trang'</span>) <span class="k">RETURNING</span> id, name, city;
+<span class="k">SELECT</span> * <span class="k">FROM</span> customer <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">3</span>, <span class="n">11</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th></tr></thead><tbody><tr><td class="num">3</td><td>Anan Wongsa</td><td>Phuket</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th></tr></thead><tbody><tr><td class="num">11</td><td>Dao Rungroj</td><td>Trang</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th><th>phone</th><th>joined</th></tr></thead><tbody><tr><td class="num">3</td><td>Anan Wongsa</td><td>Phuket</td><td class="null">NULL</td><td>2025-04-20</td></tr><tr><td class="num">11</td><td>Dao Rungroj</td><td>Trang</td><td class="null">NULL</td><td>2026-12-01</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>The real <code>customer</code> table changed: Anan Wongsa now lives in Phuket, and Dao Rungroj is a new customer, with <code>joined</code> filled in by the trigger. Whoever uses the view never sees a phone number, and can still keep names and cities up to date.</p>
+<h2 id="seeing-dropping-and-when-not-to-use-triggers">Seeing, dropping, and when not to use triggers</h2>
+<p>Triggers are kept in <code>sqlite_schema</code> too, with <code>type</code> <code>trigger</code>; <code>tbl_name</code> is the table or view they belong to:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, tbl_name <span class="k">FROM</span> sqlite_schema <span class="k">WHERE</span> type = <span class="s">'trigger'</span> <span class="k">ORDER</span> <span class="k">BY</span> name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>tbl_name</th></tr></thead><tbody><tr><td>customer_public_insert</td><td>customer_public</td></tr><tr><td>customer_public_update</td><td>customer_public</td></tr><tr><td>order_item_check_stock</td><td>order_item</td></tr><tr><td>order_item_take_stock</td><td>order_item</td></tr><tr><td>product_price_log</td><td>product</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p><code class="sql"><span class="k">DROP</span> <span class="k">TRIGGER</span></code> removes one (<code>IF EXISTS</code> doesn't complain when it isn't there). Dropping a table drops its triggers with it.</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DROP</span> <span class="k">TRIGGER</span> customer_public_insert;
+<span class="k">DROP</span> <span class="k">TRIGGER</span> <span class="k">IF</span> <span class="k">EXISTS</span> no_such_trigger;
+<span class="k">SELECT</span> name <span class="k">FROM</span> sqlite_schema <span class="k">WHERE</span> type = <span class="s">'trigger'</span> <span class="k">ORDER</span> <span class="k">BY</span> name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody><tr><td>customer_public_update</td></tr><tr><td>order_item_check_stock</td></tr><tr><td>order_item_take_stock</td></tr><tr><td>product_price_log</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<div class="warn"><p>Triggers work out of sight, and that is both their strength and their danger. Someone who runs <code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> order_item</code> and sees the stock change will wonder why, and a trigger that runs another trigger that runs a third is hard to follow and slows every write down. Use triggers for what <em>must</em> always happen, whoever writes: logs, keeping figures in step, rules a constraint can't express. Don't use them for business steps that belong in the program, like sending an email when an order is paid. And write down which triggers your database has.</p>
+</div>
+<div class="try"><ol><li>Make a trigger <code>order_item_give_back</code> that puts stock back when an order line is deleted (use <code>OLD</code>). Delete the cheesecake line of order 16 and see Cheesecake's stock.</li><li>Make a <code>BEFORE UPDATE OF price</code> trigger on <code>product</code> that refuses a price of 0 or less with the message <code>a price must be more than 0</code>. Then set Green Tea's price (id 2) to 50, which should go through.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TRIGGER</span> order_item_give_back
+<span class="k">AFTER</span> <span class="k">DELETE</span> <span class="k">ON</span> order_item
+<span class="k">BEGIN</span>
+  <span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock + OLD.qty <span class="k">WHERE</span> id = OLD.product_id;
+<span class="k">END</span>;
+<span class="k">DELETE</span> <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">16</span> <span class="k">AND</span> product_id = <span class="n">6</span>;
+<span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">6</span>;
+
+<span class="k">CREATE</span> <span class="k">TRIGGER</span> product_price_positive
+<span class="k">BEFORE</span> <span class="k">UPDATE</span> <span class="k">OF</span> price <span class="k">ON</span> product
+<span class="k">WHEN</span> NEW.price &lt;= <span class="n">0</span>
+<span class="k">BEGIN</span>
+  <span class="k">SELECT</span> <span class="f">RAISE</span>(<span class="k">ABORT</span>, <span class="s">'a price must be more than 0'</span>);
+<span class="k">END</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="n">50</span> <span class="k">WHERE</span> id = <span class="n">2</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">2</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">6</td><td>Cheesecake</td><td class="num">8</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">2</td><td>Green Tea</td><td class="num">50.0</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="30-views.html">← 30. Views: a query with a name</a><a href="32-json.html">32. JSON in a column →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

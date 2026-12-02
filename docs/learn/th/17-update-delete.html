@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>17. UPDATE และ DELETE: แก้และลบข้อมูล - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/17-update-delete.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html" class="here" aria-current="page"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>17. UPDATE และ DELETE: แก้และลบข้อมูล</h1>
+<p class="lead">ราคาขึ้น ลูกค้าย้ายบ้าน ใบสั่งซื้อที่ยกเลิกต้องลบทิ้ง บทนี้คือการแก้แถวที่มีอยู่แล้วและลบแถวออก โดยไม่กระทบแถวอื่น</p>
+<h2 id="แก-แถวด-วย-update">แก้แถวด้วย UPDATE</h2>
+<p><code>UPDATE</code> ใช้แก้แถวที่อยู่ในตารางแล้ว หลัง <code>SET</code> คือคอลัมน์กับค่าใหม่ หลัง <code>WHERE</code> คือแถวที่จะแก้ น้ำส้ม (Orange Juice) ของหมด เพิ่งได้ของเข้ามา 60 ขวด:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> stock = <span class="n">60</span> <span class="k">WHERE</span> id = <span class="n">3</span>;
+<span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">3</td><td>Orange Juice</td><td class="num">60</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>เปลี่ยน 1 แถว และเปลี่ยนแค่แถวนั้น สินค้าอื่นยังมีจำนวนเท่าเดิม <code>WHERE</code> ตรงนี้ทำงานเหมือนใน <code>SELECT</code> ทุกอย่าง (บทที่ 3 และ 4)</p>
+<h2 id="หลายคอลัมน-และค-าที-คำนวณได">หลายคอลัมน์ และค่าที่คำนวณได้</h2>
+<p>แก้หลายคอลัมน์ใน <code>SET</code> เดียวได้ คั่นด้วยจุลภาค ลูกค้าเลข 3 ย้ายไปเชียงราย และมีเบอร์โทรแล้ว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> customer <span class="k">SET</span> city = <span class="s">'Chiang Rai'</span>, phone = <span class="s">'089-000-1234'</span> <span class="k">WHERE</span> id = <span class="n">3</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th><th>phone</th><th>joined</th></tr></thead><tbody><tr><td class="num">3</td><td>Anan Wongsa</td><td>Chiang Rai</td><td>089-000-1234</td><td>2025-04-20</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ค่าใหม่คำนวณจากค่าเดิมได้ เครื่องดื่มขึ้นราคา 10% ทุกแถวให้ <code>price</code> เป็นราคาเดิมคูณ 1.1 แล้วปัดเป็นสตางค์:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="f">round</span>(price * <span class="n">1.1</span>, <span class="n">2</span>) <span class="k">WHERE</span> category_id = <span class="n">1</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">60.5</td></tr><tr><td class="num">2</td><td>Green Tea</td><td class="num">49.5</td></tr><tr><td class="num">3</td><td>Orange Juice</td><td class="num">44.0</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>เครื่องดื่มมี 3 ชิ้น จึงเปลี่ยน 3 แถว ชื่อคอลัมน์ทางขวาของ <code>=</code> หมายถึงค่า <em>ก่อน</em> แก้ ดังนั้น <code>stock = stock + 20</code> คือบวกเพิ่ม 20 จากที่แต่ละแถวมีอยู่</p>
+<div class="note"><p>ทำไมต้อง <code>round</code> เพราะ <code>55 * 1.1</code> ในคอมพิวเตอร์ไม่ได้ 60.5 พอดี ทศนิยมถูกเก็บเป็นเลขฐานสอง ผลจึงเกินไปนิดเดียว เงินที่คำนวณได้ควรปัดให้เหลือ 2 ตำแหน่ง</p>
+</div>
+<h2 id="ดูก-อนแก-เมื-อลืม-where">ดูก่อนแก้: เมื่อลืม WHERE</h2>
+<p><code>UPDATE</code> หรือ <code>DELETE</code> ที่ไม่มี <code>WHERE</code> จะเปลี่ยน <strong>ทุกแถว</strong> ในตาราง และฐานข้อมูลไม่ถามว่า &quot;แน่ใจไหม&quot; เพื่อดูให้เห็นโดยไม่ทำร้านเสียหาย เราคัดลอกตารางสินค้าไว้ก่อน (<code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> ... <span class="k">AS</span> <span class="k">SELECT</span></code> สร้างตารางจากผลลัพธ์ บทที่ 20 จะเล่าต่อ):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> product_copy <span class="k">AS</span> <span class="k">SELECT</span> * <span class="k">FROM</span> product;
+<span class="k">UPDATE</span> product_copy <span class="k">SET</span> price = <span class="n">0</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 12 แถว</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product_copy <span class="k">LIMIT</span> <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">0.0</td></tr><tr><td>Green Tea</td><td class="num">0.0</td></tr><tr><td>Orange Juice</td><td class="num">0.0</td></tr><tr><td>Croissant</td><td class="num">0.0</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<p>ลืมไปบรรทัดเดียว สินค้าทั้ง 12 ชิ้นกลายเป็นของแจกฟรี ถ้าเป็นตารางจริงคงเป็นวันที่แย่มาก</p>
+<div class="warn"><p>ก่อน <code>UPDATE</code> หรือ <code>DELETE</code> ให้รัน <code>SELECT</code> ด้วย <strong><code>WHERE</code> เดียวกัน</strong> ก่อนทุกครั้ง จะเห็นตรงๆ ว่าแถวไหนจะถูกเปลี่ยน ถ้าตรงกับที่ตั้งใจ ค่อยเปลี่ยน <code class="sql"><span class="k">SELECT</span> ... <span class="k">FROM</span></code> เป็น <code class="sql"><span class="k">UPDATE</span> ... <span class="k">SET</span></code> (หรือ <code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span></code>) โดยไม่แตะ <code>WHERE</code></p>
+</div>
+<p>ลองทำเป็นนิสัย สินค้าที่ของหมดให้เติมเป็น 10 ชิ้น ดูก่อน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">12</td><td>Highlighter</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>มีชิ้นเดียว (น้ำส้มมี 60 ขวดแล้ว) ใช้ <code>WHERE</code> เดิม คราวนี้แก้จริง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> stock = <span class="n">10</span> <span class="k">WHERE</span> stock = <span class="n">0</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<p><code>changes()</code> บอกว่าคำสั่ง <code>INSERT</code>, <code>UPDATE</code> หรือ <code>DELETE</code> ล่าสุดเปลี่ยนไปกี่แถว มีประโยชน์ในโปรแกรมที่ไม่มีข้อความ &quot;เปลี่ยน 1 แถว&quot; ให้ดู:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">changes</span>();</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>changes()</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<h2 id="คำสั-งย-อยใน-set-และ-update-from">คำสั่งย่อยใน SET และ UPDATE ... FROM</h2>
+<p>ค่าใหม่มาจากตารางอื่นได้ ด้วยคำสั่งย่อย (subquery บทที่ 13) ใบสั่งซื้อที่ 10 จ่ายเงินแล้วแต่ยังไม่ได้ส่ง ร้านตัดสินใจคิดราคาตามราคาวันนี้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> order_item
+<span class="k">SET</span> price = (<span class="k">SELECT</span> price <span class="k">FROM</span> product <span class="k">WHERE</span> product.id = order_item.product_id)
+<span class="k">WHERE</span> order_id = <span class="n">10</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">10</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>product_id</th><th>qty</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">2</td><td class="num">1</td><td class="num">49.5</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>คำสั่งย่อยรันหนึ่งครั้งต่อแถวที่ถูกแก้ และ <code>order_item.product_id</code> คือสินค้าของแถวนั้น ชาเขียว (Green Tea) จึงได้ราคาใหม่</p>
+<p><code class="sql"><span class="k">UPDATE</span> ... <span class="k">FROM</span></code> นำตารางอื่นมาเชื่อมกับตารางที่จะแก้ ใบสั่งซื้อที่ 9 กำลังจะส่งของ สินค้าแต่ละชิ้นต้องลดจำนวนลงตามที่ใบนี้สั่ง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id, qty <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">9</span> <span class="k">ORDER</span> <span class="k">BY</span> product_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>qty</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">2</td></tr><tr><td class="num">4</td><td class="num">4</td></tr><tr><td class="num">6</td><td class="num">2</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product
+<span class="k">SET</span> stock = product.stock - item.qty
+<span class="k">FROM</span> order_item <span class="k">AS</span> item
+<span class="k">WHERE</span> item.product_id = product.id <span class="k">AND</span> item.order_id = <span class="n">9</span>;
+<span class="k">UPDATE</span> orders <span class="k">SET</span> status = <span class="s">'shipped'</span> <span class="k">WHERE</span> id = <span class="n">9</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">4</span>, <span class="n">6</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">118</td></tr><tr><td class="num">4</td><td>Croissant</td><td class="num">26</td></tr><tr><td class="num">6</td><td>Cheesecake</td><td class="num">6</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>กาแฟจาก 120 เหลือ 118 ครัวซองต์จาก 30 เหลือ 26 ชีสเค้กจาก 8 เหลือ 6</p>
+<div class="note"><p>เขียนตารางที่จะแก้ด้วยชื่อจริงของมัน (<code>product</code>) ไม่ต้องตั้งชื่อย่อด้วย <code>AS</code> เพราะ phai-sql ไม่รับชื่อย่อบนตารางของ <code>UPDATE</code> และ <code>DELETE</code> ส่วนตารางหลัง <code>FROM</code> ตั้งชื่อย่อได้ตามปกติ (<code>order_item AS item</code>) และถ้า <code>FROM</code> เจอหลายแถวสำหรับแถวที่จะแก้แถวเดียว จะถูกใช้แค่แถวเดียว จึงควรเชื่อมด้วยเงื่อนไขที่เจอแถวเดียว</p>
+</div>
+<h2 id="ลบแถวด-วย-delete">ลบแถวด้วย DELETE</h2>
+<p><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span></code> ใช้ลบแถว <code>WHERE</code> บอกว่าแถวไหน ใบสั่งซื้อที่ 14 ถูกยกเลิก ร้านอยากลบทิ้ง ลองลบใบสั่งซื้อดู:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">14</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>ฐานข้อมูลไม่ยอม เพราะใน <code>order_item</code> ยังมีรายการที่อ้างถึงใบที่ 14 อยู่ (foreign key บทที่ 22) ถ้าลบใบสั่งซื้อไป รายการเหล่านั้นจะอ้างถึงสิ่งที่ไม่มีอยู่ ต้องลบรายการก่อน แล้วค่อยลบใบสั่งซื้อ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">14</span>;
+<span class="k">DELETE</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">14</span>;
+<span class="k">SELECT</span> <span class="f">changes</span>();</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>changes()</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>รายการ 1 แถวของใบนี้ถูกลบก่อน แล้วจึงลบใบสั่งซื้อ <code>WHERE</code> ของ <code>DELETE</code> ใช้ได้ทุกอย่างเหมือน <code>WHERE</code> ของ <code>SELECT</code> รวมทั้งคำสั่งย่อย ใบสั่งซื้อที่ยกเลิกอีกใบ (เลข 5) ลบแบบเดียวกัน โดยเลือกจากสถานะ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id <span class="k">IN</span> (<span class="k">SELECT</span> id <span class="k">FROM</span> orders <span class="k">WHERE</span> status = <span class="s">'cancelled'</span>);
+<span class="k">DELETE</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> status = <span class="s">'cancelled'</span>;
+<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">13</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>จาก 15 ใบ เหลือ 13 ใบ แถวที่ลบแล้วหายไปเลย ไม่มีถังขยะให้กู้คืน บทที่ 19 จะสอนวิธีลองเปลี่ยนแล้วยกเลิกได้ (<code>ROLLBACK</code>)</p>
+<div class="try"><ol><li>เปลี่ยนราคาปากกา (Pen, <code>id</code> 11) เป็น 18 บาท</li><li>เพิ่มจำนวนคงเหลือของสินค้าหมวดขนม (Snacks, <code>category_id</code> 3) ทุกชิ้นอีกชิ้นละ 10 แล้วดูว่าเปลี่ยนไปกี่แถวด้วย <code>changes()</code></li><li>ลบลูกค้าที่ไม่เคยสั่งซื้อเลย ดูด้วย <code>SELECT</code> ก่อนลบ</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="n">18</span> <span class="k">WHERE</span> id = <span class="n">11</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock + <span class="n">10</span> <span class="k">WHERE</span> category_id = <span class="n">3</span>;
+<span class="k">SELECT</span> <span class="f">changes</span>();
+<span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> id <span class="k">NOT</span> <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> orders);
+<span class="k">DELETE</span> <span class="k">FROM</span> customer <span class="k">WHERE</span> id <span class="k">NOT</span> <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> orders);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>changes()</th></tr></thead><tbody><tr><td class="num">3</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">9</td><td>Tawan Rungruang</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td></tr></tbody></table></div><div class="count">2 แถว</div></div></details>
+<div class="pager"><a href="16-insert.html">← 16. INSERT: เพิ่มข้อมูลลงตาราง</a><a href="18-upsert-returning.html">18. UPSERT และ RETURNING →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

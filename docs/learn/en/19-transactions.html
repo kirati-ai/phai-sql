@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>19. Transactions: all or nothing - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/19-transactions.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html" class="here" aria-current="page"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>19. Transactions: all or nothing</h1>
+<p class="lead">Some changes belong together: either all of them happen, or none does. A transaction is how you tell the database which ones.</p>
+<h2 id="why-changes-need-to-go-together">Why changes need to go together</h2>
+<p>Think of what happens when a customer orders. The shop must:</p>
+<ol><li>add the order to <code>orders</code>,</li><li>add each thing ordered to <code>order_item</code>,</li><li>take what was sold off each product's <code>stock</code>.</li></ol>
+<p>That is several statements. Suppose the power goes out after step 2: there is an order, but the stock still counts goods that have been sold. Or step 2 fails halfway: an order with half its lines. Either way the data no longer tells the truth, and nobody may notice for weeks.</p>
+<p>Moving money is the textbook case: taking 500 baht from one account and adding it to another must both happen, or neither; money must never vanish in between, nor appear twice.</p>
+<p>A <strong>transaction</strong> puts statements together into one unit: the database makes all of them happen, or none of them. Never half.</p>
+<h2 id="begin-and-commit">BEGIN and COMMIT</h2>
+<p><code>BEGIN</code> starts a transaction. The statements after it are kept apart, not yet final. <code>COMMIT</code> makes them all final at once. Customer 9 orders 2 Coffees and 3 Potato Chips:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">7</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">120</td></tr><tr><td class="num">7</td><td>Potato Chips</td><td class="num">200</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status) <span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">9</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price) <span class="k">VALUES</span> (<span class="n">16</span>, <span class="n">1</span>, <span class="n">2</span>, <span class="n">55</span>), (<span class="n">16</span>, <span class="n">7</span>, <span class="n">3</span>, <span class="n">25</span>);
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock - <span class="n">2</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock - <span class="n">3</span> <span class="k">WHERE</span> id = <span class="n">7</span>;
+<span class="k">COMMIT</span>;</code></pre></div><div class="result ok">✓ Done</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">7</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">16</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">118</td></tr><tr><td class="num">7</td><td>Potato Chips</td><td class="num">197</td></tr></tbody></table></div><div class="count">2 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>product_id</th><th>qty</th><th>price</th></tr></thead><tbody><tr><td class="num">16</td><td class="num">1</td><td class="num">2</td><td class="num">55.0</td></tr><tr><td class="num">16</td><td class="num">7</td><td class="num">3</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>The Coffee went from 120 to 118 and the Potato Chips from 200 to 197, and the order and its two lines are there: everything together.</p>
+<p>What about every statement in the chapters before, with no <code>BEGIN</code>? The database runs each one in a transaction of its own, made final as soon as it ends. This is called <strong>autocommit</strong>. That is why, in chapter 16, an <code>INSERT</code> of several rows with one bad row added none of them: the statement was one small transaction.</p>
+<h2 id="rollback-taking-it-all-back">ROLLBACK: taking it all back</h2>
+<p><code>ROLLBACK</code> ends a transaction the other way: everything since <code>BEGIN</code> is undone, as if it had never happened. Here are the stationery prices before:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">30.0</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">15.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Someone doubles them, by mistake, inside a transaction. Inside it, the change is there to see:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price * <span class="n">2</span> <span class="k">WHERE</span> category_id = <span class="n">4</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">60.0</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">30.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">50.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>The mistake is spotted before <code>COMMIT</code>. <code>ROLLBACK</code>, and the prices are as they were:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ROLLBACK</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">4</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">30.0</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">15.0</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>This is the safety net chapter 17 promised: for a big <code>UPDATE</code> or <code>DELETE</code>, <code>BEGIN</code> first, change, look with a <code>SELECT</code>, then <code>COMMIT</code> if it is right or <code>ROLLBACK</code> if it isn't.</p>
+<p>When a statement fails inside a transaction, the database undoes <strong>that statement</strong>, but the transaction stays open: what to do next is up to you (or your program). Here an order is begun, and then one of its lines points at a product that doesn't exist:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (id, customer_id, ordered, status) <span class="k">VALUES</span> (<span class="n">17</span>, <span class="n">10</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price) <span class="k">VALUES</span> (<span class="n">17</span>, <span class="n">99</span>, <span class="n">1</span>, <span class="n">10</span>);</code></pre></div><div class="result err"><b>Error:</b> FOREIGN KEY constraint failed</div></div>
+<p>An order without its lines must not stay, so take the whole thing back:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ROLLBACK</span>;
+<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">17</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>0: order 17 is gone with the rest.</p>
+<div class="warn"><p>A program must end every transaction it begins, with <code>COMMIT</code> or <code>ROLLBACK</code>. A transaction left open keeps its changes out of everyone else's sight, and (below) can keep everyone else from writing. If the program ends or the connection closes before <code>COMMIT</code>, the database takes the changes back.</p>
+</div>
+<h2 id="savepoint-taking-back-part-of-it">SAVEPOINT: taking back part of it</h2>
+<p>Sometimes you want to undo only the last few steps, not the whole transaction. <code>SAVEPOINT name</code> marks a point; <code>ROLLBACK TO name</code> goes back to it and keeps what came before; <code>RELEASE name</code> drops the mark and keeps everything.</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price + <span class="n">5</span> <span class="k">WHERE</span> category_id = <span class="n">1</span>;
+<span class="k">SAVEPOINT</span> before_snacks;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price + <span class="n">5</span> <span class="k">WHERE</span> category_id = <span class="n">3</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">3</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">60.0</td></tr><tr><td class="num">2</td><td>Green Tea</td><td class="num">50.0</td></tr><tr><td class="num">3</td><td>Orange Juice</td><td class="num">45.0</td></tr><tr><td class="num">7</td><td>Potato Chips</td><td class="num">30.0</td></tr><tr><td class="num">8</td><td>Dried Mango</td><td class="num">95.0</td></tr><tr><td class="num">9</td><td>Cashew Nuts</td><td class="num">155.0</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>The drinks and the snacks are both 5 baht up. The snacks, it turns out, should stay as they were:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ROLLBACK</span> <span class="k">TO</span> before_snacks;
+<span class="k">RELEASE</span> before_snacks;
+<span class="k">COMMIT</span>;
+<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product <span class="k">WHERE</span> category_id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">3</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">60.0</td></tr><tr><td class="num">2</td><td>Green Tea</td><td class="num">50.0</td></tr><tr><td class="num">3</td><td>Orange Juice</td><td class="num">45.0</td></tr><tr><td class="num">7</td><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td class="num">8</td><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td class="num">9</td><td>Cashew Nuts</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>The drinks keep their new prices; the snacks are back where they were. <code>ROLLBACK TO</code> doesn't end the transaction: after it you can go on and change more, then <code>COMMIT</code> or <code>ROLLBACK</code> as usual. Savepoints can sit inside one another, each with its own name.</p>
+<h2 id="acid-in-plain-words">ACID in plain words</h2>
+<p>The promises a transaction makes are often called <strong>ACID</strong>, after their four English initials:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Letter</th><th>Word</th><th>What it means for the shop</th></tr></thead><tbody><tr><td>A</td><td>Atomicity</td><td>All of a transaction happens, or none of it. No order without its lines.</td></tr><tr><td>C</td><td>Consistency</td><td>Every rule of the tables (<code>NOT NULL</code>, <code>UNIQUE</code>, foreign keys...) still holds after each transaction.</td></tr><tr><td>I</td><td>Isolation</td><td>Others don't see a transaction's changes until its <code>COMMIT</code>; they see the data as it was before.</td></tr><tr><td>D</td><td>Durability</td><td>After <code>COMMIT</code> says done, the change is on the disk: a power cut a second later doesn't lose it.</td></tr></tbody></table></div>
+<p>phai-sql keeps all four, the same way SQLite does, and its files are SQLite files, so a transaction left halfway by a power cut is undone the next time the file is opened, by either program.</p>
+<h2 id="one-writer-at-a-time">One writer at a time</h2>
+<p>Many people can read a database at once, but <strong>only one transaction writes at a time</strong>. When a second one wants to write while the first is still at it, it waits for the first to finish (the database holds a <strong>lock</strong>, a sign on the door saying &quot;busy&quot;). If it waits too long, it gets the error <code>database is locked</code>. This is the main reason to keep transactions short: <code>BEGIN</code>, change, <code>COMMIT</code>, without waiting in between for a person to click something.</p>
+<p>A database file can keep its changes in one of two ways, its <strong>journal mode</strong>:</p>
+<ul><li><strong>rollback journal</strong> (the default): before a page of the file changes, a copy of the old page goes into a side file, so the change can be undone. While someone commits, readers wait a moment.</li><li><strong>WAL</strong> (write-ahead log), turned on with <code class="sql"><span class="k">PRAGMA</span> journal_mode = WAL</code>: new changes are written to a side file first and moved into the database later. Readers keep reading the last committed data while a writer works, so reading and writing don't hold each other up. Busy programs with many readers usually choose WAL.</li></ul>
+<p>phai-sql does both, as SQLite does. Either way, still one writer at a time.</p>
+<div class="try"><ol><li>In a transaction, delete order 2 and its lines (lines first), look that it is gone, then <code>ROLLBACK</code> and look that it is back.</li><li>Begin a transaction, add 10 to the stock of every product, set a savepoint, set the stock of every product to 0, go back to the savepoint, and commit. How many Pens (<code>id</code> 11) are there at the end?</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">DELETE</span> <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">2</span>;
+<span class="k">DELETE</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">2</span>;
+<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">2</span>;
+<span class="k">ROLLBACK</span>;
+<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders <span class="k">WHERE</span> id = <span class="n">2</span>;
+<span class="k">BEGIN</span>;
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock + <span class="n">10</span>;
+<span class="k">SAVEPOINT</span> s1;
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = <span class="n">0</span>;
+<span class="k">ROLLBACK</span> <span class="k">TO</span> s1;
+<span class="k">COMMIT</span>;
+<span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">11</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">11</td><td>Pen</td><td class="num">310</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="18-upsert-returning.html">← 18. UPSERT and RETURNING</a><a href="20-create-table.html">20. CREATE TABLE: making tables →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

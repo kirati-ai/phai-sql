@@ -58,6 +58,10 @@ item, and commit.
   `mysql` / `mysqldump` and PHP 8.2 (mysqli, PDO); skipped with a note when they aren't there.
 - **One query asked of both SQLite and phai-sql:**
   `cargo run --release --example ask -- "<setup sql>" "<query>"`
+- **The SQL guide** (docs/learn, "เรียน SQL กับ Phai", Thai and English):
+  `cargo run --release --example learn` builds it from docs/learn/src; every example runs on
+  phai-sql and SQLite and the build fails when they disagree. How to write a chapter:
+  docs/learn/src/WRITING.md.
 - **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
   `--only sqlite|ours` so each side's peak memory is its own). docs/facts.md has the commands.
 

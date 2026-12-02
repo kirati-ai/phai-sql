@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>26. WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/26-with.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html" class="here" aria-current="page"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>26. WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</h1>
+<p class="lead">Common table expression แบ่งคำสั่งยาวๆ เป็นขั้นที่มีชื่อ อ่านจากบนลงล่างได้</p>
+<h2 id="คำสั-งที-มีหลายขั-น">คำสั่งที่มีหลายขั้น</h2>
+<p>บางคำถามต้องทำหลายขั้น ขั้นแรกหายอดรวมของแต่ละใบสั่งซื้อ แล้วเลือกใบที่ยอดสูง แล้วค่อยดูว่าใครสั่ง ถ้าเขียนด้วย subquery ขั้นต่างๆ จะซ้อนกันอยู่ข้างใน ต้องอ่านจากในออกมานอก นี่คือใบสั่งซื้อที่ยอด 300 บาทขึ้นไป เขียนด้วย subquery ใน <code>FROM</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> order_id, total
+<span class="k">FROM</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+)
+<span class="k">WHERE</span> total &gt;= <span class="n">300</span>
+<span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td></tr><tr><td class="num">8</td><td class="num">390.0</td></tr><tr><td class="num">15</td><td class="num">375.0</td></tr><tr><td class="num">4</td><td class="num">300.0</td></tr><tr><td class="num">11</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p><code>WITH</code> ให้เราดึงขั้นข้างในออกมา ตั้งชื่อให้ แล้ววางไว้ก่อน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> order_total <span class="k">AS</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+)
+<span class="k">SELECT</span> order_id, total
+<span class="k">FROM</span> order_total
+<span class="k">WHERE</span> total &gt;= <span class="n">300</span>
+<span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td></tr><tr><td class="num">8</td><td class="num">390.0</td></tr><tr><td class="num">15</td><td class="num">375.0</td></tr><tr><td class="num">4</td><td class="num">300.0</td></tr><tr><td class="num">11</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>ได้ 5 แถวเหมือนเดิม <code class="sql"><span class="k">WITH</span> ชื่อ <span class="k">AS</span> (<span class="k">SELECT</span> ...)</code> สร้าง <strong>common table expression</strong> (CTE) คือผลลัพธ์ที่มีชื่อ ซึ่งคำสั่งที่ตามมาใช้ได้เหมือนเป็นตาราง ตอนนี้คำสั่งอ่านเหมือนสูตรอาหาร &quot;ขั้นแรก <code>order_total</code> คือยอดรวมของแต่ละใบ แล้วจาก <code>order_total</code> เลือกใบที่ 300 ขึ้นไป&quot;</p>
+<p>CTE อยู่ได้แค่ตลอดคำสั่งของมัน ไม่ได้เก็บลงฐานข้อมูล คำสั่งถัดไปมองไม่เห็น <code>order_total</code> (ถ้าอยากเก็บคำสั่งไว้ใช้ซ้ำ เครื่องมือที่ใช่คือ view ในบทที่ 30)</p>
+<h2 id="หลายขั-นต-อกัน">หลายขั้นต่อกัน</h2>
+<p>หลัง <code>WITH</code> ใส่ได้หลายขั้นตามต้องการ คั่นด้วยจุลภาค และแต่ละขั้นใช้ขั้นก่อนหน้าได้ ลูกค้าคนไหนดีที่สุด นับเฉพาะใบสั่งซื้อที่ไม่ได้ยกเลิก:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span>
+kept <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, customer_id <span class="k">FROM</span> orders <span class="k">WHERE</span> status &lt;&gt; <span class="s">'cancelled'</span>
+),
+order_total <span class="k">AS</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+),
+spent <span class="k">AS</span> (
+  <span class="k">SELECT</span> k.customer_id, <span class="f">COUNT</span>(*) <span class="k">AS</span> orders, <span class="f">SUM</span>(t.total) <span class="k">AS</span> spent
+  <span class="k">FROM</span> kept <span class="k">AS</span> k <span class="k">JOIN</span> order_total <span class="k">AS</span> t <span class="k">ON</span> t.order_id = k.id
+  <span class="k">GROUP</span> <span class="k">BY</span> k.customer_id
+)
+<span class="k">SELECT</span> c.name, s.orders, s.spent
+<span class="k">FROM</span> spent <span class="k">AS</span> s <span class="k">JOIN</span> customer <span class="k">AS</span> c <span class="k">ON</span> c.id = s.customer_id
+<span class="k">ORDER</span> <span class="k">BY</span> s.spent <span class="k">DESC</span>, c.name
+<span class="k">LIMIT</span> <span class="n">5</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th><th>spent</th></tr></thead><tbody><tr><td>Wichai Saelim</td><td class="num">2</td><td class="num">865.0</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td><td class="num">480.0</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td><td class="num">400.0</td></tr><tr><td>Somchai Jaidee</td><td class="num">3</td><td class="num">400.0</td></tr><tr><td>Anan Wongsa</td><td class="num">1</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>อ่านจากบนลงล่าง ทีละชื่อ:</p>
+<ol><li><code>kept</code> ใบสั่งซื้อที่ไม่ได้ยกเลิก</li><li><code>order_total</code> ยอดรวมของแต่ละใบ</li><li><code>spent</code> ลูกค้าแต่ละคนมีใบสั่งซื้อที่นับกี่ใบ รวมเป็นเงินเท่าไร (ใช้ <code>kept</code> กับ <code>order_total</code>)</li><li><code>SELECT</code> สุดท้ายใส่ชื่อลูกค้า แล้วเอาห้าอันดับแรก</li></ol>
+<p>ตรวจแต่ละขั้นแยกกันได้ ใส่ <code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> kept</code> ต่อท้ายส่วน <code>WITH</code> แล้วรัน ถ้าคำสั่งยาวๆ ได้คำตอบผิด นี่คือวิธีหาว่าผิดที่ขั้นไหน</p>
+<div class="note"><p>ตั้งชื่อขั้นให้บอกว่าหนึ่งแถวคืออะไร เช่น <code>order_total</code>, <code>spent</code>, <code>kept</code> คำสั่งที่แบ่งเป็นขั้นมีชื่อ อีกเดือนกลับมาอ่านก็ยังเข้าใจ แต่ <code>t1</code>, <code>t2</code>, <code>t3</code> ไม่ช่วยเลย</p>
+</div>
+<h2 id="ใช-ขั-นเดียวกันสองครั-ง">ใช้ขั้นเดียวกันสองครั้ง</h2>
+<p>subquery ที่ต้องใช้สองที่ ก็ต้องเขียน (และดูแลให้ถูก) สองครั้ง แต่ CTE เขียนครั้งเดียว ใช้กี่ครั้งก็ได้ ใบสั่งซื้อไหนยอดสูงกว่ายอดเฉลี่ย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> order_total <span class="k">AS</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+)
+<span class="k">SELECT</span> order_id, total,
+       (<span class="k">SELECT</span> <span class="f">round</span>(<span class="f">AVG</span>(total), <span class="n">2</span>) <span class="k">FROM</span> order_total) <span class="k">AS</span> average
+<span class="k">FROM</span> order_total
+<span class="k">WHERE</span> total &gt; (<span class="k">SELECT</span> <span class="f">AVG</span>(total) <span class="k">FROM</span> order_total)
+<span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th><th>average</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td><td class="num">229.33</td></tr><tr><td class="num">8</td><td class="num">390.0</td><td class="num">229.33</td></tr><tr><td class="num">15</td><td class="num">375.0</td><td class="num">229.33</td></tr><tr><td class="num">4</td><td class="num">300.0</td><td class="num">229.33</td></tr><tr><td class="num">11</td><td class="num">300.0</td><td class="num">229.33</td></tr><tr><td class="num">6</td><td class="num">290.0</td><td class="num">229.33</td></tr><tr><td class="num">7</td><td class="num">235.0</td><td class="num">229.33</td></tr></tbody></table></div><div class="count">7 แถว</div></div></div>
+<p><code>order_total</code> ถูกใช้สามครั้ง เป็นตารางใน <code>FROM</code> และใน subquery สองตัวที่หาค่าเฉลี่ย ใบสั่งซื้อ 7 จาก 15 ใบ ยอดสูงกว่าค่าเฉลี่ย 229.33</p>
+<p>CTE ตั้งชื่อคอลัมน์ในวงเล็บหลังชื่อได้ และแถวของมันมาจาก <code>VALUES</code> ก็ได้ เท่ากับสร้างตารางเล็กๆ ในคำสั่ง สะดวกเวลามีรายการของที่อยากหา:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="f">wanted</span> (city) <span class="k">AS</span> (<span class="k">VALUES</span> (<span class="s">'Phuket'</span>), (<span class="s">'Khon Kaen'</span>))
+<span class="k">SELECT</span> c.name, c.city
+<span class="k">FROM</span> customer <span class="k">AS</span> c <span class="k">JOIN</span> wanted <span class="k">AS</span> w <span class="k">ON</span> w.city = c.city
+<span class="k">ORDER</span> <span class="k">BY</span> c.city, c.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Narin Thongdee</td><td>Khon Kaen</td></tr><tr><td>Tawan Rungruang</td><td>Khon Kaen</td></tr><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<h2 id="with-หน-า-insert-update-และ-delete">WITH หน้า INSERT, UPDATE และ DELETE</h2>
+<p><code>WITH</code> วางหน้าคำสั่งที่แก้ข้อมูลได้ด้วย แล้วขั้นต่างๆ ของมันจะใช้ได้ใน <code>SELECT</code> ของ <code>INSERT</code> หรือใน <code>WHERE</code> และ <code>SET</code> ของ <code>UPDATE</code> หรือ <code>DELETE</code> phai-sql ทำได้เหมือน SQLite ทุกอย่าง</p>
+<p>ร้านอยากมีตารางลูกค้า VIP คือคนที่ซื้อไปแล้ว 300 บาทขึ้นไป:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">vip</span> (
+  customer_id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span> <span class="k">REFERENCES</span> <span class="f">customer</span>(id),
+  spent       <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">WITH</span> spent <span class="k">AS</span> (
+  <span class="k">SELECT</span> o.customer_id, <span class="f">SUM</span>(i.qty * i.price) <span class="k">AS</span> spent
+  <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">JOIN</span> order_item <span class="k">AS</span> i <span class="k">ON</span> i.order_id = o.id
+  <span class="k">WHERE</span> o.status &lt;&gt; <span class="s">'cancelled'</span>
+  <span class="k">GROUP</span> <span class="k">BY</span> o.customer_id
+)
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">vip</span> (customer_id, spent)
+<span class="k">SELECT</span> customer_id, spent <span class="k">FROM</span> spent <span class="k">WHERE</span> spent &gt;= <span class="n">300</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> vip;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>spent</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">400.0</td></tr><tr><td class="num">2</td><td class="num">400.0</td></tr><tr><td class="num">3</td><td class="num">300.0</td></tr><tr><td class="num">6</td><td class="num">480.0</td></tr><tr><td class="num">7</td><td class="num">865.0</td></tr><tr><td class="num">8</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p>เติมสต็อกสินค้าขายดี สินค้าที่ขายไปแล้ว 10 ชิ้นขึ้นไป เพิ่มสต็อกอีก 50:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> sold <span class="k">AS</span> (
+  <span class="k">SELECT</span> product_id, <span class="f">SUM</span>(qty) <span class="k">AS</span> qty
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> product_id
+)
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock + <span class="n">50</span>
+<span class="k">WHERE</span> id <span class="k">IN</span> (<span class="k">SELECT</span> product_id <span class="k">FROM</span> sold <span class="k">WHERE</span> qty &gt;= <span class="n">10</span>);
+<span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">7</span>, <span class="n">10</span>, <span class="n">11</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">7</td><td>Potato Chips</td><td class="num">250</td></tr><tr><td class="num">10</td><td>Notebook</td><td class="num">125</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">350</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>และเอาคนที่เคยยกเลิกใบสั่งซื้อออกจากรายชื่อ VIP:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> cancelled <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="k">DISTINCT</span> customer_id <span class="k">FROM</span> orders <span class="k">WHERE</span> status = <span class="s">'cancelled'</span>
+)
+<span class="k">DELETE</span> <span class="k">FROM</span> vip
+<span class="k">WHERE</span> customer_id <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> cancelled);
+<span class="k">SELECT</span> * <span class="k">FROM</span> vip;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>spent</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">400.0</td></tr><tr><td class="num">2</td><td class="num">400.0</td></tr><tr><td class="num">6</td><td class="num">480.0</td></tr><tr><td class="num">7</td><td class="num">865.0</td></tr><tr><td class="num">8</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>อนันต์ (ลูกค้าหมายเลข 3) ยกเลิกใบสั่งซื้อที่ 14 จึงหลุดจากรายชื่อ เหลือ VIP 5 คน</p>
+<div class="warn"><p>อย่าตั้งชื่อขั้นให้ซ้ำกับตารางที่ <code>UPDATE</code> หรือ <code>DELETE</code> กำลังแก้ (<code class="sql"><span class="k">WITH</span> product <span class="k">AS</span> (...) <span class="k">UPDATE</span> product ...</code>) แต่ละส่วนหมายถึง <code>product</code> ตัวไหน SQLite จะแก้ตารางจริงเสมอ แต่ส่วนอื่นอ่านจากขั้นใน WITH ซึ่งอ่านแล้วเข้าใจผิดได้ง่าย ส่วน phai-sql ปฏิเสธคำสั่งแบบนี้ ตั้งชื่อขั้นเป็นของตัวเอง อย่าง <code>sold</code> หรือ <code>cancelled</code> ข้างบน</p>
+</div>
+<h2 id="ใช-with-เมื-อไร">ใช้ WITH เมื่อไร</h2>
+<ul><li>คำสั่งมี <strong>หลายขั้น</strong> หายอดรวม แล้วกรอง แล้ว JOIN ตั้งชื่อให้แต่ละขั้น</li><li>ต้องใช้ subquery เดียวกัน <strong>สองครั้งขึ้นไป</strong></li><li>คำสั่งยาวจนอ่านยาก ลองเขียน subquery ของมันใหม่เป็น CTE ทีละชั้นจากในออกมานอก มักเป็นทางที่เร็วที่สุดที่จะเข้าใจมัน</li></ul>
+<p>ถ้าเป็น subquery สั้นๆ ตัวเดียว <code>WITH</code> ไม่ได้ช่วยอะไร <code>WHERE id IN (SELECT ...)</code> ก็ดีอยู่แล้ว และ <code>WITH</code> ยังมีพลังอีกอย่าง คือขั้นที่เรียกใช้ตัวเอง ซึ่งเป็นเรื่องของบทถัดไป</p>
+<div class="try"><ol><li>ใช้ CTE หาว่าสินค้าแต่ละหมวดขายไปกี่ชิ้น (ผลรวมของ <code>qty</code>) พร้อมชื่อหมวด</li><li>ใช้ CTE ตัวเดียวสองครั้ง แสดงสินค้าที่ราคาสูงกว่าราคาเฉลี่ย</li><li>ใช้ <code class="sql"><span class="k">WITH</span> ... <span class="k">UPDATE</span></code> เปลี่ยนใบสั่งซื้อของลูกค้า VIP ที่ยังเป็น <code>paid</code> ให้เป็น <code>shipped</code> มีกี่ใบที่เปลี่ยน</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> sold <span class="k">AS</span> (
+  <span class="k">SELECT</span> p.category_id, <span class="f">SUM</span>(i.qty) <span class="k">AS</span> items
+  <span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+  <span class="k">GROUP</span> <span class="k">BY</span> p.category_id
+)
+<span class="k">SELECT</span> c.name, s.items
+<span class="k">FROM</span> sold <span class="k">AS</span> s <span class="k">JOIN</span> category <span class="k">AS</span> c <span class="k">ON</span> c.id = s.category_id
+<span class="k">ORDER</span> <span class="k">BY</span> s.items <span class="k">DESC</span>;
+
+<span class="k">WITH</span> priced <span class="k">AS</span> (<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product)
+<span class="k">SELECT</span> name, price <span class="k">FROM</span> priced
+<span class="k">WHERE</span> price &gt; (<span class="k">SELECT</span> <span class="f">AVG</span>(price) <span class="k">FROM</span> priced)
+<span class="k">ORDER</span> <span class="k">BY</span> price <span class="k">DESC</span>;
+
+<span class="k">WITH</span> big <span class="k">AS</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> vip)
+<span class="k">UPDATE</span> orders <span class="k">SET</span> status = <span class="s">'shipped'</span>
+<span class="k">WHERE</span> status = <span class="s">'paid'</span> <span class="k">AND</span> customer_id <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> big);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>items</th></tr></thead><tbody><tr><td>Stationery</td><td class="num">53</td></tr><tr><td>Snacks</td><td class="num">17</td></tr><tr><td>Drinks</td><td class="num">14</td></tr><tr><td>Bakery</td><td class="num">12</td></tr></tbody></table></div><div class="count">4 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td></tr></tbody></table></div><div class="count">4 แถว</div></div></details>
+<div class="pager"><a href="25-indexes.html">← 25. Index: หาแถวให้เร็ว</a><a href="27-recursive.html">27. WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

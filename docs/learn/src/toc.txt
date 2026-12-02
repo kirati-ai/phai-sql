@@ -1,0 +1,50 @@
+// The guide's chapters in order. "== Thai | English" starts a part; each other line is a chapter:
+// NN-name.th.md and NN-name.en.md beside this file. Build: cargo run --release --example learn
+
+== เริ่มต้น | Getting started
+01-welcome
+02-select
+03-where
+04-and-or-in
+05-like-null
+06-order-limit
+07-expressions
+08-dates
+
+== สรุปและรวมข้อมูล | Summing up and combining
+09-aggregates
+10-group-by
+11-join
+12-outer-join
+13-subqueries
+14-union
+15-case
+
+== เปลี่ยนข้อมูล | Changing data
+16-insert
+17-update-delete
+18-upsert-returning
+19-transactions
+
+== ออกแบบฐานข้อมูล | Designing a database
+20-create-table
+21-constraints
+22-foreign-keys
+23-alter
+24-design
+25-indexes
+
+== ขั้นสูง | Advanced
+26-with
+27-recursive
+28-window
+29-window-frames
+30-views
+31-triggers
+32-json
+33-text-thai
+
+== ใช้งานจริง | In real work
+34-performance
+35-safety
+36-cheatsheet

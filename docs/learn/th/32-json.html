@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>32. JSON ในคอลัมน์ - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/32-json.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html" class="here" aria-current="page"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>32. JSON ในคอลัมน์</h1>
+<p class="lead">เก็บรายละเอียดที่แต่ละแถวไม่เหมือนกันเป็นข้อความ JSON แล้วอ่าน ค้นหา สร้าง และแก้มันด้วย SQL</p>
+<h2 id="ทำไมต-องมี-json-ในฐานข-อมูล">ทำไมต้องมี JSON ในฐานข้อมูล</h2>
+<p>สินค้าของเราไม่เหมือนกันเลย กาแฟมีแหล่งปลูกและขนาดแก้ว ครัวซองต์มีสารก่อภูมิแพ้และอายุการเก็บ สมุดมีจำนวนหน้า ถ้าจะเพิ่มคอลัมน์ให้ <code>product</code> สำหรับรายละเอียดทุกแบบของสินค้าทุกชนิด ตารางจะกว้างมาก และส่วนใหญ่เป็น <code>NULL</code></p>
+<p>ทางหนึ่งคือเก็บรายละเอียดเหล่านั้นเป็น <strong>JSON</strong> ซึ่งเป็นรูปแบบข้อความที่โปรแกรมบนเว็บใช้ส่งข้อมูลกัน <code>{&quot;key&quot;: value, ...}</code> คือออบเจกต์ (object) <code>[a, b, c]</code> คืออาร์เรย์ (array) สำหรับ SQLite แล้ว JSON ก็คือข้อความในคอลัมน์ <code>TEXT</code> ธรรมดา แต่ฟังก์ชัน <code>json_...</code> อ่านเข้าไปข้างในได้</p>
+<p>มาสร้างตารางของเราเอง เก็บรายละเอียดของสินค้าบางชิ้น ชิ้นละแถว <code>CHECK (json_valid(info))</code> ทำให้ใส่ได้แต่ JSON ที่ถูกต้อง (เดี๋ยวจะเล่าต่อ):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">product_detail</span> (
+  product_id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id),
+  info       <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">CHECK</span> (<span class="f">json_valid</span>(info))
+);
+
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_detail</span> (product_id, info) <span class="k">VALUES</span>
+  (<span class="n">1</span>,  <span class="s">'{&quot;origin&quot;: &quot;Chiang Rai&quot;, &quot;roast&quot;: &quot;medium&quot;, &quot;sizes&quot;: [&quot;S&quot;, &quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: true}'</span>),
+  (<span class="n">2</span>,  <span class="s">'{&quot;origin&quot;: &quot;Chiang Mai&quot;, &quot;sizes&quot;: [&quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: false}'</span>),
+  (<span class="n">4</span>,  <span class="s">'{&quot;allergens&quot;: [&quot;wheat&quot;, &quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 2}'</span>),
+  (<span class="n">6</span>,  <span class="s">'{&quot;allergens&quot;: [&quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 4}'</span>),
+  (<span class="n">9</span>,  <span class="s">'{&quot;origin&quot;: &quot;Ranong&quot;, &quot;allergens&quot;: [&quot;nuts&quot;], &quot;weight_g&quot;: 200}'</span>),
+  (<span class="n">10</span>, <span class="s">'{&quot;pages&quot;: 80, &quot;color&quot;: &quot;blue&quot;}'</span>);
+
+<span class="k">SELECT</span> * <span class="k">FROM</span> product_detail;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>info</th></tr></thead><tbody><tr><td class="num">1</td><td>{&quot;origin&quot;: &quot;Chiang Rai&quot;, &quot;roast&quot;: &quot;medium&quot;, &quot;sizes&quot;: [&quot;S&quot;, &quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: true}</td></tr><tr><td class="num">2</td><td>{&quot;origin&quot;: &quot;Chiang Mai&quot;, &quot;sizes&quot;: [&quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: false}</td></tr><tr><td class="num">4</td><td>{&quot;allergens&quot;: [&quot;wheat&quot;, &quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 2}</td></tr><tr><td class="num">6</td><td>{&quot;allergens&quot;: [&quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 4}</td></tr><tr><td class="num">9</td><td>{&quot;origin&quot;: &quot;Ranong&quot;, &quot;allergens&quot;: [&quot;nuts&quot;], &quot;weight_g&quot;: 200}</td></tr><tr><td class="num">10</td><td>{&quot;pages&quot;: 80, &quot;color&quot;: &quot;blue&quot;}</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<h2 id="json-valid-และ-json">json_valid() และ json()</h2>
+<p><code>json_valid(x)</code> ให้ 1 ถ้า <code>x</code> เป็น JSON ที่ถูกต้อง ให้ 0 ถ้าไม่ใช่ JSON เข้มงวดมาก ชื่อ key ต้องอยู่ในเครื่องหมายคำพูดคู่ <code>{a: 1}</code> จึงไม่ใช่ JSON และคำเปล่าๆ ก็ไม่ใช่:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_valid</span>(<span class="s">'{&quot;a&quot;: 1}'</span>), <span class="f">json_valid</span>(<span class="s">'[1, 2, 3]'</span>), <span class="f">json_valid</span>(<span class="s">'{a: 1}'</span>), <span class="f">json_valid</span>(<span class="s">'hello'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json_valid('{&quot;a&quot;: 1}')</th><th>json_valid('[1, 2, 3]')</th><th>json_valid('{a: 1}')</th><th>json_valid('hello')</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ตารางของเราจึงมี <code>CHECK (json_valid(info))</code> JSON ที่เสียถูกปฏิเสธตั้งแต่หน้าประตู ไม่ใช่มาเจอเอาอีกหลายเดือนต่อมา:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_detail</span> (product_id, info) <span class="k">VALUES</span> (<span class="n">3</span>, <span class="s">'{origin: Rayong}'</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> CHECK constraint failed: json_valid(info)</div></div>
+<p><code>json(x)</code> ตรวจ JSON แล้วคืนมาในรูปที่สั้นที่สุด ตัดช่องว่างออก:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json</span>(<span class="s">' { &quot;a&quot; : 1 ,  &quot;b&quot; : [ 1 , 2 ] } '</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json(' { &quot;a&quot; : 1 ,  &quot;b&quot; : [ 1 , 2 ] } ')</th></tr></thead><tbody><tr><td>{&quot;a&quot;:1,&quot;b&quot;:[1,2]}</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<h2 id="อ-านค-า-json-extract-และ">อ่านค่า: json_extract, -&gt; และ -&gt;&gt;</h2>
+<p>ตำแหน่งของค่าใน JSON เขียนเป็น <strong>path</strong> <code>$</code> คือทั้งเอกสาร <code>$.origin</code> คือ key ชื่อ <code>origin</code> <code>$.sizes[0]</code> คือตัวแรกของอาร์เรย์ <code>sizes</code> (อาร์เรย์นับจาก 0) <code>json_extract(json, path)</code> ให้ค่าที่ตำแหน่งนั้น:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id,
+       <span class="f">json_extract</span>(info, <span class="s">'$.origin'</span>)   <span class="k">AS</span> origin,
+       <span class="f">json_extract</span>(info, <span class="s">'$.sizes[0]'</span>) <span class="k">AS</span> first_size,
+       <span class="f">json_extract</span>(info, <span class="s">'$.sizes'</span>)    <span class="k">AS</span> sizes,
+       <span class="f">json_extract</span>(info, <span class="s">'$.hot'</span>)      <span class="k">AS</span> hot
+<span class="k">FROM</span> product_detail
+<span class="k">ORDER</span> <span class="k">BY</span> product_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>origin</th><th>first_size</th><th>sizes</th><th>hot</th></tr></thead><tbody><tr><td class="num">1</td><td>Chiang Rai</td><td>S</td><td>[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;]</td><td class="num">1</td></tr><tr><td class="num">2</td><td>Chiang Mai</td><td>M</td><td>[&quot;M&quot;,&quot;L&quot;]</td><td class="num">0</td></tr><tr><td class="num">4</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">6</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">9</td><td>Ranong</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">10</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p>key ที่ไม่มีให้ <code>NULL</code> ไม่ error สินค้าที่ไม่มีแหล่งปลูกจึงได้ <code>NULL</code> เฉยๆ <code>true</code> กับ <code>false</code> ของ JSON ออกมาเป็น 1 กับ 0 ส่วนอาร์เรย์หรือออบเจกต์ออกมาเป็นข้อความ JSON</p>
+<p>มีวิธีเขียนที่สั้นกว่าอีกสองแบบ คือลูกศร ซึ่งต่างกันที่สิ่งที่คืนมา:</p>
+<ul><li><code>-&gt;</code> คืนค่า <strong>เป็น JSON</strong> เช่น ข้อความ <code>&quot;Chiang Rai&quot;</code> ที่มีเครื่องหมายคำพูดติดมาด้วย</li><li><code>-&gt;&gt;</code> คืนค่า <strong>เป็นค่าของ SQL</strong> เช่น ข้อความ <code>Chiang Rai</code> หรือตัวเลข <code>200</code> แบบเดียวกับที่ <code>json_extract</code> คืน</li></ul>
+<p>หลังลูกศรจะเขียน path เต็ม <code>'$.origin'</code> หรือแค่ชื่อ key <code>'origin'</code> ก็ได้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id,
+       info -&gt; <span class="s">'$.origin'</span>  <span class="k">AS</span> arrow,
+       info -&gt;&gt; <span class="s">'$.origin'</span> <span class="k">AS</span> double_arrow,
+       info -&gt; <span class="s">'sizes'</span>     <span class="k">AS</span> sizes_json,
+       info -&gt;&gt; <span class="s">'sizes'</span>    <span class="k">AS</span> sizes_text
+<span class="k">FROM</span> product_detail
+<span class="k">ORDER</span> <span class="k">BY</span> product_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>arrow</th><th>double_arrow</th><th>sizes_json</th><th>sizes_text</th></tr></thead><tbody><tr><td class="num">1</td><td>&quot;Chiang Rai&quot;</td><td>Chiang Rai</td><td>[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;]</td><td>[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;]</td></tr><tr><td class="num">2</td><td>&quot;Chiang Mai&quot;</td><td>Chiang Mai</td><td>[&quot;M&quot;,&quot;L&quot;]</td><td>[&quot;M&quot;,&quot;L&quot;]</td></tr><tr><td class="num">4</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">6</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">9</td><td>&quot;Ranong&quot;</td><td>Ranong</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">10</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p>สังเกตเครื่องหมายคำพูดรอบ <code>&quot;Chiang Rai&quot;</code> ในคอลัมน์ของ <code>-&gt;</code> ส่วนอาร์เรย์และออบเจกต์ ลูกศรทั้งสองให้ข้อความ JSON เหมือนกัน <code>typeof</code> ช่วยให้เห็นความต่างชัดๆ <code>weight_g</code> ผ่าน <code>-&gt;</code> เป็นข้อความ ผ่าน <code>-&gt;&gt;</code> เป็นตัวเลขจริง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">typeof</span>(info -&gt; <span class="s">'$.weight_g'</span>), <span class="f">typeof</span>(info -&gt;&gt; <span class="s">'$.weight_g'</span>), <span class="f">typeof</span>(info -&gt; <span class="s">'$.origin'</span>), <span class="f">typeof</span>(info -&gt;&gt; <span class="s">'$.origin'</span>)
+<span class="k">FROM</span> product_detail <span class="k">WHERE</span> product_id = <span class="n">9</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>typeof(info -&gt; '$.weight_g')</th><th>typeof(info -&gt;&gt; '$.weight_g')</th><th>typeof(info -&gt; '$.origin')</th><th>typeof(info -&gt;&gt; '$.origin')</th></tr></thead><tbody><tr><td>text</td><td>integer</td><td>text</td><td>text</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="note"><p>ใช้ <code>-&gt;&gt;</code> เมื่อจะเอาค่าไปแสดง เปรียบเทียบ หรือคำนวณ ใช้ <code>-&gt;</code> เมื่อจะส่ง JSON ส่วนนั้นต่อ เข้าฟังก์ชัน JSON ตัวอื่น หรือออกไปให้โปรแกรมที่อ่าน JSON</p>
+</div>
+<h2 id="ค-นหาด-วยค-าใน-json">ค้นหาด้วยค่าใน JSON</h2>
+<p>ค่าใน JSON ใช้ใน <code>WHERE</code> ได้เหมือนคอลัมน์ทั่วไป สินค้าที่มีแหล่งปลูก:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">AS</span> origin
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">IS</span> <span class="k">NOT</span> <span class="k">NULL</span>
+<span class="k">ORDER</span> <span class="k">BY</span> p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>origin</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td>Ranong</td></tr><tr><td>Coffee</td><td>Chiang Rai</td></tr><tr><td>Green Tea</td><td>Chiang Mai</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>อะไรเก็บได้ไม่ถึง 3 วัน <code>-&gt;&gt;</code> ให้ตัวเลข การเปรียบเทียบจึงเป็นการเทียบตัวเลข:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, d.info -&gt;&gt; <span class="s">'shelf_days'</span> <span class="k">AS</span> shelf_days
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt;&gt; <span class="s">'shelf_days'</span> &lt; <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>shelf_days</th></tr></thead><tbody><tr><td>Croissant</td><td class="num">2</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="warn"><p>เปรียบเทียบด้วย <code>-&gt;&gt;</code> ไม่ใช่ <code>-&gt;</code> <code>info -&gt; 'shelf_days'</code> คือ <em>ข้อความ</em> JSON <code>2</code> และใน SQLite ข้อความใดๆ มากกว่าตัวเลขใดๆ เสมอ <code>info -&gt; 'shelf_days' &lt; 3</code> จึงไม่มีวันจริง และหาอะไรไม่เจอเลย:</p>
+</div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product_detail <span class="k">WHERE</span> info -&gt; <span class="s">'shelf_days'</span> &lt; <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<h2 id="json-each-เปลี-ยนอาร-เรย-เป-นแถว">json_each: เปลี่ยนอาร์เรย์เป็นแถว</h2>
+<p>อาร์เรย์ที่อยู่ในแถวเดียวค้นหายาก <code>json_each(json)</code> เปลี่ยนมันเป็นแถว ตัวละแถว มีคอลัมน์ <code>key</code> (ตำแหน่ง นับจาก 0) <code>value</code> และ <code>type</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">key</span>, value, type <span class="k">FROM</span> <span class="f">json_each</span>(<span class="s">'[&quot;wheat&quot;, &quot;milk&quot;, &quot;egg&quot;]'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>key</th><th>value</th><th>type</th></tr></thead><tbody><tr><td class="num">0</td><td>wheat</td><td>text</td></tr><tr><td class="num">1</td><td>milk</td><td>text</td></tr><tr><td class="num">2</td><td>egg</td><td>text</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p><code>json_each</code> ใช้ใน <code>FROM</code> เหมือนตาราง ใส่ path เป็นค่าที่สองเพื่อเข้าไปในอาร์เรย์ที่อยู่ในเอกสาร แล้ว JOIN กับแต่ละแถว ได้สินค้าทุกชิ้นกับสารก่อภูมิแพ้แต่ละตัว บรรทัดละตัว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, a.value <span class="k">AS</span> allergen
+<span class="k">FROM</span> product <span class="k">AS</span> p
+<span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">JOIN</span> <span class="f">json_each</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">AS</span> a
+<span class="k">ORDER</span> <span class="k">BY</span> p.name, a.<span class="k">key</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>allergen</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td>nuts</td></tr><tr><td>Cheesecake</td><td>milk</td></tr><tr><td>Cheesecake</td><td>egg</td></tr><tr><td>Croissant</td><td>wheat</td></tr><tr><td>Croissant</td><td>milk</td></tr><tr><td>Croissant</td><td>egg</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p>ได้ 6 แถว Croissant มีสารก่อภูมิแพ้ 3 ตัว Cheesecake 2 ตัว Cashew Nuts 1 ตัว สินค้าที่ไม่มี <code>allergens</code> ไม่ได้แถวเลย ทีนี้คำถามว่า &quot;สินค้าไหนมีนม&quot; ก็เป็นแค่ <code>EXISTS</code> (บทที่ 13) และ <code>json_array_length</code> นับจำนวนตัวในอาร์เรย์:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, <span class="f">json_array_length</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">AS</span> allergens
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> <span class="f">json_each</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">WHERE</span> value = <span class="s">'milk'</span>)
+<span class="k">ORDER</span> <span class="k">BY</span> p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>allergens</th></tr></thead><tbody><tr><td>Cheesecake</td><td class="num">2</td></tr><tr><td>Croissant</td><td class="num">3</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
+<p>ถ้าเป็นออบเจกต์ <code>json_each</code> ให้ key ละแถว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">key</span>, value <span class="k">FROM</span> <span class="f">json_each</span>(<span class="s">'{&quot;pages&quot;: 80, &quot;color&quot;: &quot;blue&quot;}'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>key</th><th>value</th></tr></thead><tbody><tr><td>pages</td><td class="num">80</td></tr><tr><td>color</td><td>blue</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
+<h2 id="สร-าง-json-จากตาราง">สร้าง JSON จากตาราง</h2>
+<p>กลับกันบ้าง โปรแกรมและหน้าเว็บมักอยากได้ JSON และ SQL สร้างให้ได้ตรงจากตาราง</p>
+<p><code>json_object(key, value, key, value, ...)</code> สร้างออบเจกต์ <code>json_array(...)</code> สร้างอาร์เรย์:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_object</span>(<span class="s">'id'</span>, id, <span class="s">'name'</span>, name, <span class="s">'price'</span>, price) <span class="k">AS</span> product_json
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_json</th></tr></thead><tbody><tr><td>{&quot;id&quot;:1,&quot;name&quot;:&quot;Coffee&quot;,&quot;price&quot;:55.0}</td></tr><tr><td>{&quot;id&quot;:2,&quot;name&quot;:&quot;Green Tea&quot;,&quot;price&quot;:45.0}</td></tr><tr><td>{&quot;id&quot;:3,&quot;name&quot;:&quot;Orange Juice&quot;,&quot;price&quot;:40.0}</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_array</span>(<span class="n">1</span>, <span class="s">'two'</span>, <span class="k">NULL</span>, <span class="n">4.5</span>), <span class="f">json_array</span>();</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json_array(1, 'two', NULL, 4.5)</th><th>json_array()</th></tr></thead><tbody><tr><td>[1,&quot;two&quot;,null,4.5]</td><td>[]</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p><code>json_group_array(x)</code> เป็นฟังก์ชันรวมแบบเดียวกับ <code>count</code> (บทที่ 9) มันเก็บ <code>x</code> ของทุกแถวในกลุ่มมารวมเป็นอาร์เรย์เดียว <code>json_group_object(key, value)</code> รวมเป็นออบเจกต์เดียว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name <span class="k">AS</span> category, <span class="f">json_group_array</span>(p.name) <span class="k">AS</span> products
+<span class="k">FROM</span> category <span class="k">AS</span> c <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.category_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>category</th><th>products</th></tr></thead><tbody><tr><td>Drinks</td><td>[&quot;Coffee&quot;,&quot;Green Tea&quot;,&quot;Orange Juice&quot;]</td></tr><tr><td>Bakery</td><td>[&quot;Croissant&quot;,&quot;Banana Bread&quot;,&quot;Cheesecake&quot;]</td></tr><tr><td>Snacks</td><td>[&quot;Potato Chips&quot;,&quot;Dried Mango&quot;,&quot;Cashew Nuts&quot;]</td></tr><tr><td>Stationery</td><td>[&quot;Notebook&quot;,&quot;Pen&quot;,&quot;Highlighter&quot;]</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_group_object</span>(name, price) <span class="k">AS</span> prices
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id = <span class="n">2</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>prices</th></tr></thead><tbody><tr><td>{&quot;Croissant&quot;:35.0,&quot;Banana Bread&quot;:60.0,&quot;Cheesecake&quot;:120.0}</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ซ้อนกันได้ด้วย JSON ที่ฟังก์ชัน JSON ตัวหนึ่งสร้าง เข้าไปในอีกตัวเป็น JSON ไม่ใช่ข้อความในเครื่องหมายคำพูด นี่คือเอกสารเดียวของทั้งหมวด มีสินค้าอยู่ข้างใน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_object</span>(
+         <span class="s">'category'</span>, c.name,
+         <span class="s">'products'</span>, <span class="f">json_group_array</span>(<span class="f">json_object</span>(<span class="s">'name'</span>, p.name, <span class="s">'price'</span>, p.price))
+       ) <span class="k">AS</span> doc
+<span class="k">FROM</span> category <span class="k">AS</span> c <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.category_id = c.id
+<span class="k">WHERE</span> c.id = <span class="n">4</span>
+<span class="k">GROUP</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>doc</th></tr></thead><tbody><tr><td>{&quot;category&quot;:&quot;Stationery&quot;,&quot;products&quot;:[{&quot;name&quot;:&quot;Notebook&quot;,&quot;price&quot;:30.0},{&quot;name&quot;:&quot;Pen&quot;,&quot;price&quot;:15.0},{&quot;name&quot;:&quot;Highlighter&quot;,&quot;price&quot;:25.0}]}</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<h2 id="แก-json-json-set-json-insert-json-replace-json-remove">แก้ JSON: json_set, json_insert, json_replace, json_remove</h2>
+<p>สี่ฟังก์ชันนี้รับ JSON กับ path แล้วคืน JSON <strong>ตัวใหม่</strong> มันไม่ได้แก้อะไรในตารางเอง ต่างกันที่ทำอะไรเมื่อมี key นั้นอยู่แล้วหรือยังไม่มี:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>ฟังก์ชัน</th><th>มี key อยู่แล้ว</th><th>ยังไม่มี key</th></tr></thead><tbody><tr><td><code>json_set</code></td><td>แก้ค่า</td><td>เพิ่มเข้าไป</td></tr><tr><td><code>json_insert</code></td><td>ไม่แตะ</td><td>เพิ่มเข้าไป</td></tr><tr><td><code>json_replace</code></td><td>แก้ค่า</td><td>ไม่เพิ่ม</td></tr><tr><td><code>json_remove</code></td><td>ลบออก</td><td>ไม่ทำอะไร</td></tr></tbody></table></div>
+<p>ลองทุกตัว โดยมี <code>a</code> อยู่แล้ว และยังไม่มี <code>b</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_set</span>(<span class="s">'{&quot;a&quot;: 1}'</span>, <span class="s">'$.a'</span>, <span class="n">9</span>, <span class="s">'$.b'</span>, <span class="n">2</span>)     <span class="k">AS</span> json_set,
+       <span class="f">json_insert</span>(<span class="s">'{&quot;a&quot;: 1}'</span>, <span class="s">'$.a'</span>, <span class="n">9</span>, <span class="s">'$.b'</span>, <span class="n">2</span>)  <span class="k">AS</span> json_insert,
+       <span class="f">json_replace</span>(<span class="s">'{&quot;a&quot;: 1}'</span>, <span class="s">'$.a'</span>, <span class="n">9</span>, <span class="s">'$.b'</span>, <span class="n">2</span>) <span class="k">AS</span> json_replace,
+       <span class="f">json_remove</span>(<span class="s">'{&quot;a&quot;: 1, &quot;b&quot;: 2}'</span>, <span class="s">'$.b'</span>)       <span class="k">AS</span> json_remove;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json_set</th><th>json_insert</th><th>json_replace</th><th>json_remove</th></tr></thead><tbody><tr><td>{&quot;a&quot;:9,&quot;b&quot;:2}</td><td>{&quot;a&quot;:1,&quot;b&quot;:2}</td><td>{&quot;a&quot;:9}</td><td>{&quot;a&quot;:1}</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>จะแก้ JSON ในตาราง ก็เอาผลไปใส่คืนด้วย <code>UPDATE</code> กาแฟเปลี่ยนเป็นคั่วเข้มและเพิ่มขนาด XL (<code>[#]</code> แปลว่า &quot;ต่อจากตัวสุดท้าย&quot; จึงเป็นการเพิ่มท้ายอาร์เรย์) ส่วนชาเขียวเอา <code>hot</code> ออก:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product_detail
+<span class="k">SET</span> info = <span class="f">json_set</span>(info, <span class="s">'$.roast'</span>, <span class="s">'dark'</span>, <span class="s">'$.sizes[#]'</span>, <span class="s">'XL'</span>)
+<span class="k">WHERE</span> product_id = <span class="n">1</span>;
+
+<span class="k">UPDATE</span> product_detail
+<span class="k">SET</span> info = <span class="f">json_remove</span>(info, <span class="s">'$.hot'</span>)
+<span class="k">WHERE</span> product_id = <span class="n">2</span>;
+
+<span class="k">SELECT</span> product_id, info <span class="k">FROM</span> product_detail <span class="k">WHERE</span> product_id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">2</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>info</th></tr></thead><tbody><tr><td class="num">1</td><td>{&quot;origin&quot;:&quot;Chiang Rai&quot;,&quot;roast&quot;:&quot;dark&quot;,&quot;sizes&quot;:[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;,&quot;XL&quot;],&quot;hot&quot;:true}</td></tr><tr><td class="num">2</td><td>{&quot;origin&quot;:&quot;Chiang Mai&quot;,&quot;sizes&quot;:[&quot;M&quot;,&quot;L&quot;]}</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
+<p>JSON ที่ได้คืนมาอยู่ในรูปสั้น ไม่มีช่องว่างที่เราพิมพ์ไว้</p>
+<div class="note"><p>JSON เหมาะกับรายละเอียดที่แต่ละแถวไม่เหมือนกัน และไม่ค่อยได้ใช้ค้นหา อะไรที่ทุกแถวมี และใช้ JOIN เรียง หรือค้นบ่อย (ราคา หมวด วันที่) ควรเป็นคอลัมน์ธรรมดา ซึ่งมีชนิดข้อมูล constraint foreign key และ index คอยดูแล</p>
+</div>
+<div class="try"><ol><li>แสดงชื่อและแหล่งปลูกของสินค้าทุกชิ้นที่มีแหล่งปลูก เรียงตามแหล่งปลูก</li><li>ตอนนี้ Croissant (id 4) เก็บได้ 3 วัน แก้ <code>shelf_days</code> ใน <code>product_detail</code> แล้วแสดง JSON ของมัน</li><li>สร้างอาร์เรย์ JSON อาร์เรย์เดียว ที่มีชื่อของสินค้าที่หมดสต็อก (<code>stock = 0</code>)</li><li>แสดงสินค้าที่มี <code>allergens</code> พร้อมจำนวนสารก่อภูมิแพ้ จากมากไปน้อย</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">AS</span> origin
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">IS</span> <span class="k">NOT</span> <span class="k">NULL</span>
+<span class="k">ORDER</span> <span class="k">BY</span> origin;
+
+<span class="k">UPDATE</span> product_detail <span class="k">SET</span> info = <span class="f">json_set</span>(info, <span class="s">'$.shelf_days'</span>, <span class="n">3</span>) <span class="k">WHERE</span> product_id = <span class="n">4</span>;
+<span class="k">SELECT</span> info <span class="k">FROM</span> product_detail <span class="k">WHERE</span> product_id = <span class="n">4</span>;
+
+<span class="k">SELECT</span> <span class="f">json_group_array</span>(name) <span class="k">AS</span> out_of_stock <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;
+
+<span class="k">SELECT</span> p.name, <span class="f">json_array_length</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">AS</span> allergens
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt; <span class="s">'allergens'</span> <span class="k">IS</span> <span class="k">NOT</span> <span class="k">NULL</span>
+<span class="k">ORDER</span> <span class="k">BY</span> allergens <span class="k">DESC</span>, p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>origin</th></tr></thead><tbody><tr><td>Green Tea</td><td>Chiang Mai</td></tr><tr><td>Coffee</td><td>Chiang Rai</td></tr><tr><td>Cashew Nuts</td><td>Ranong</td></tr></tbody></table></div><div class="count">3 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>info</th></tr></thead><tbody><tr><td>{&quot;allergens&quot;:[&quot;wheat&quot;,&quot;milk&quot;,&quot;egg&quot;],&quot;shelf_days&quot;:3}</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>out_of_stock</th></tr></thead><tbody><tr><td>[&quot;Orange Juice&quot;,&quot;Highlighter&quot;]</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>allergens</th></tr></thead><tbody><tr><td>Croissant</td><td class="num">3</td></tr><tr><td>Cheesecake</td><td class="num">2</td></tr><tr><td>Cashew Nuts</td><td class="num">1</td></tr></tbody></table></div><div class="count">3 แถว</div></div></details>
+<div class="pager"><a href="31-triggers.html">← 31. Trigger: คำสั่งที่ทำงานเอง</a><a href="33-text-thai.html">33. ข้อความและภาษาไทย →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

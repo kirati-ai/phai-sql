@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>16. INSERT: เพิ่มข้อมูลลงตาราง - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/16-insert.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html" class="here" aria-current="page"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>16. INSERT: เพิ่มข้อมูลลงตาราง</h1>
+<p class="lead">ร้านมีลูกค้าใหม่ สินค้าใหม่ ใบสั่งซื้อใหม่ทุกวัน บทนี้คือวิธีเพิ่มแถวใหม่ลงตาราง</p>
+<h2 id="เพิ-มหนึ-งแถวด-วย-insert-values">เพิ่มหนึ่งแถวด้วย INSERT ... VALUES</h2>
+<p>ที่ผ่านมาเราอ่านข้อมูลอย่างเดียว ตั้งแต่บทนี้เราจะ <strong>เปลี่ยน</strong> ข้อมูล คำสั่งแรกคือ <code>INSERT</code> ใช้เพิ่มแถวใหม่ เขียนชื่อตาราง ตามด้วยรายชื่อคอลัมน์ในวงเล็บ แล้ว <code>VALUES</code> กับค่าของแต่ละคอลัมน์ตามลำดับเดียวกัน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">customer</span> (id, name, city, phone, joined)
+<span class="k">VALUES</span> (<span class="n">11</span>, <span class="s">'Preecha Somboon'</span>, <span class="s">'Bangkok'</span>, <span class="s">'081-000-1111'</span>, <span class="s">'2026-11-30'</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<p>ฐานข้อมูลตอบว่าเปลี่ยน 1 แถว คือเพิ่มลูกค้าหนึ่งคน ลองอ่านดูว่าเข้าไปจริง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> customer <span class="k">WHERE</span> id = <span class="n">11</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th><th>phone</th><th>joined</th></tr></thead><tbody><tr><td class="num">11</td><td>Preecha Somboon</td><td>Bangkok</td><td>081-000-1111</td><td>2026-11-30</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ค่าที่เป็นข้อความต้องอยู่ในเครื่องหมาย <code>'...'</code> ส่วนตัวเลขเขียนเฉยๆ ได้</p>
+<div class="note"><p>ถ้าข้อความมีเครื่องหมาย <code>'</code> อยู่ข้างใน ให้เขียนซ้ำสองตัว เช่น <code>'Chef''s Choice'</code> จะได้ข้อความ <code>Chef's Choice</code></p>
+</div>
+<h2 id="ทำไมต-องเขียนรายชื-อคอลัมน">ทำไมต้องเขียนรายชื่อคอลัมน์</h2>
+<p>ถ้าไม่เขียนรายชื่อคอลัมน์ ต้องให้ค่าครบทุกคอลัมน์ ตามลำดับที่ตารางเก็บไว้พอดี:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> category <span class="k">VALUES</span> (<span class="n">5</span>, <span class="s">'Frozen'</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<p>แบบนี้ใช้ได้ แต่ถ้าให้ค่าไม่ครบ ฐานข้อมูลจะไม่ยอม:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> category <span class="k">VALUES</span> (<span class="s">'Ice Cream'</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> table category has 2 columns but 1 values were supplied</div></div>
+<div class="warn"><p>เขียนรายชื่อคอลัมน์ทุกครั้ง แม้จะให้ค่าครบทุกคอลัมน์ก็ตาม คำสั่งที่ไม่มีรายชื่อคอลัมน์ผูกอยู่กับลำดับคอลัมน์ของตาราง ถ้าวันหนึ่งตารางมีคอลัมน์เพิ่ม คำสั่งนั้นจะพังทันที และถ้าสลับลำดับค่าโดยไม่ตั้งใจ (เช่น ราคากับจำนวน) ฐานข้อมูลก็เก็บผิดคอลัมน์ให้เงียบๆ โดยไม่มีใครรู้</p>
+</div>
+<h2 id="หลายแถวในคำสั-งเดียว">หลายแถวในคำสั่งเดียว</h2>
+<p>ใส่หลายวงเล็บหลัง <code>VALUES</code> คั่นด้วยจุลภาค ก็ได้หลายแถวในคำสั่งเดียว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (name, category_id, price, stock) <span class="k">VALUES</span>
+  (<span class="s">'Iced Cocoa'</span>, <span class="n">1</span>, <span class="n">50</span>, <span class="n">40</span>),
+  (<span class="s">'Sandwich'</span>,   <span class="n">2</span>, <span class="n">65</span>, <span class="n">15</span>),
+  (<span class="s">'Eraser'</span>,     <span class="n">4</span>, <span class="n">10</span>, <span class="n">100</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 3 แถว</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> product <span class="k">WHERE</span> id &gt; <span class="n">12</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>category_id</th><th>price</th><th>stock</th></tr></thead><tbody><tr><td class="num">13</td><td>Iced Cocoa</td><td class="num">1</td><td class="num">50.0</td><td class="num">40</td></tr><tr><td class="num">14</td><td>Sandwich</td><td class="num">2</td><td class="num">65.0</td><td class="num">15</td></tr><tr><td class="num">15</td><td>Eraser</td><td class="num">4</td><td class="num">10.0</td><td class="num">100</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>สังเกตว่าเราไม่ได้ให้ <code>id</code> เลย แต่สินค้าใหม่ได้เลข 13, 14 และ 15 ต่อจากสินค้าเดิม หัวข้อถัดไปจะเล่าว่าเลขนี้มาจากไหน</p>
+<h2 id="คอลัมน-ที-ไม-ได-ให-ค-า-default-และ-null">คอลัมน์ที่ไม่ได้ให้ค่า: DEFAULT และ NULL</h2>
+<p>คอลัมน์ที่ไม่อยู่ในรายชื่อ จะได้ <strong>ค่าเริ่มต้น</strong> (default) ของคอลัมน์นั้น ตาราง <code>product</code> กำหนดไว้ว่า <code>stock</code> มีค่าเริ่มต้นเป็น <code>0</code> ถ้าเพิ่มสินค้าโดยไม่บอกจำนวน ก็ได้ 0:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (name, category_id, price) <span class="k">VALUES</span> (<span class="s">'Ice Cream'</span>, <span class="n">5</span>, <span class="n">35</span>);
+<span class="k">SELECT</span> id, name, price, stock <span class="k">FROM</span> product <span class="k">WHERE</span> name = <span class="s">'Ice Cream'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th><th>stock</th></tr></thead><tbody><tr><td class="num">16</td><td>Ice Cream</td><td class="num">35.0</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>คอลัมน์ที่ไม่มีค่าเริ่มต้น จะได้ <code>NULL</code> เช่นลูกค้าที่ยังไม่รู้เมืองและเบอร์โทร:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">customer</span> (name, joined) <span class="k">VALUES</span> (<span class="s">'Chanida Rakdee'</span>, <span class="s">'2026-12-01'</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> customer <span class="k">WHERE</span> name = <span class="s">'Chanida Rakdee'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th><th>phone</th><th>joined</th></tr></thead><tbody><tr><td class="num">12</td><td>Chanida Rakdee</td><td class="null">NULL</td><td class="null">NULL</td><td>2026-12-01</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ถ้าอยากได้ค่าเริ่มต้น ให้ละคอลัมน์นั้นไว้จากรายชื่อ (SQLite ไม่รับคำว่า <code>DEFAULT</code> เป็นค่าในวงเล็บ <code>VALUES</code>) ส่วนการตั้งค่าเริ่มต้นให้คอลัมน์ อยู่ในบทที่ 21</p>
+<h2 id="เลข-id-ที-ฐานข-อมูลให-เอง">เลข id ที่ฐานข้อมูลให้เอง</h2>
+<p>ทุกตารางของร้านมี <code>id INTEGER PRIMARY KEY</code> คอลัมน์แบบนี้พิเศษ ถ้าไม่ให้ค่า ฐานข้อมูลจะให้เลขเอง คือ <strong>เลขที่มากที่สุดในตารางบวกหนึ่ง</strong> ลูกค้าคนเมื่อกี้จึงได้ <code>id</code> เป็น 12</p>
+<p>พอเพิ่มแถวแล้ว มักอยากรู้ว่าได้เลขอะไร เพื่อเอาไปใช้ต่อ ฟังก์ชัน <code>last_insert_rowid()</code> บอกเลขของแถวล่าสุดที่เพิ่ม:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">last_insert_rowid</span>();</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>last_insert_rowid()</th></tr></thead><tbody><tr><td class="num">12</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ตัวอย่างจริงคือการเปิดใบสั่งซื้อใหม่ เพิ่มใบสั่งซื้อก่อน แล้วดูว่าได้เลขอะไร:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (customer_id, ordered, status) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>);
+<span class="k">SELECT</span> <span class="f">last_insert_rowid</span>();</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>last_insert_rowid()</th></tr></thead><tbody><tr><td class="num">16</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ใบสั่งซื้อใหม่คือเลข 16 เราจะใช้เลขนี้เพิ่มรายการสินค้าในหัวข้อถัดไป</p>
+<div class="note"><p><code>last_insert_rowid()</code> จำแค่แถวล่าสุดที่การเชื่อมต่อ (connection) ของเราเพิ่มเอง คนอื่นเพิ่มแถวพร้อมกันก็ไม่ปนกัน ในโปรแกรม Rust ของ phai-sql มีวิธีอ่านค่านี้ได้โดยตรงเช่นกัน</p>
+</div>
+<h2 id="insert-select-เพิ-มจากผลของคำสั-ง-select">INSERT ... SELECT: เพิ่มจากผลของคำสั่ง SELECT</h2>
+<p>แทนที่จะพิมพ์ค่าเอง ให้ <code>SELECT</code> หาค่ามาให้ก็ได้ ลูกค้าคนที่ 1 อยากสั่งของเหมือนใบสั่งซื้อที่ 1 ทุกอย่าง เราคัดลอกรายการของใบที่ 1 มาใส่ใบที่ 16:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price)
+<span class="k">SELECT</span> <span class="n">16</span>, product_id, qty, price
+<span class="k">FROM</span> order_item
+<span class="k">WHERE</span> order_id = <span class="n">1</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 2 แถว</div></div>
+<p><code>SELECT</code> ได้ 2 แถว จึงเพิ่ม 2 แถว คอลัมน์ของ <code>SELECT</code> เข้าคู่กับรายชื่อคอลัมน์ตามลำดับ (<code>16</code> ไปที่ <code>order_id</code> และต่อๆ ไป):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">16</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>product_id</th><th>qty</th><th>price</th></tr></thead><tbody><tr><td class="num">16</td><td class="num">1</td><td class="num">2</td><td class="num">55.0</td></tr><tr><td class="num">16</td><td class="num">4</td><td class="num">2</td><td class="num">35.0</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
+<p>ราคาที่คัดลอกมาเป็นราคาตอนขายครั้งก่อน ถ้าอยากได้ราคาปัจจุบันของสินค้า ก็ <code>JOIN</code> กับ <code>product</code> แล้วเลือก <code>product.price</code> แทน <code>SELECT</code> ข้างใน <code>INSERT</code> เขียนได้ทุกอย่างที่เรียนมา ทั้ง <code>WHERE</code>, <code>JOIN</code> และ <code>GROUP BY</code></p>
+<h2 id="เมื-อฐานข-อมูลไม-ยอมรับแถว">เมื่อฐานข้อมูลไม่ยอมรับแถว</h2>
+<p>ตารางมีกฎ (constraint) คอยกันข้อมูลผิด ถ้าแถวใหม่ผิดกฎ ฐานข้อมูลจะไม่เพิ่มแถวนั้น และบอกว่าผิดกฎข้อไหน กฎที่มือใหม่เจอบ่อยมีสี่แบบ</p>
+<p><strong>NOT NULL</strong>: คอลัมน์นี้ต้องมีค่า สินค้าต้องมีราคา:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (name, category_id) <span class="k">VALUES</span> (<span class="s">'Mystery Box'</span>, <span class="n">3</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> NOT NULL constraint failed: product.price</div></div>
+<p><strong>UNIQUE</strong>: ห้ามซ้ำกับแถวอื่น ชื่อหมวดสินค้าซ้ำกันไม่ได้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Drinks'</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> UNIQUE constraint failed: category.name</div></div>
+<p><strong>PRIMARY KEY</strong>: <code>id</code> ซ้ำไม่ได้ เพราะเป็นตัวระบุแถว ลูกค้าเลข 1 มีอยู่แล้ว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">customer</span> (id, name) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Somsak Dee'</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> UNIQUE constraint failed: customer.id</div></div>
+<p>ข้อความบอกว่า <code>UNIQUE</code> เพราะคีย์หลัก (primary key) ก็คือค่าที่ห้ามซ้ำแบบหนึ่ง</p>
+<p><strong>FOREIGN KEY</strong>: ค่าที่อ้างถึงตารางอื่นต้องมีอยู่จริง ไม่มีหมวดสินค้าเลข 99:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (name, category_id, price) <span class="k">VALUES</span> (<span class="s">'Mystery Box'</span>, <span class="n">99</span>, <span class="n">100</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>คำสั่งที่ผิดกฎจะไม่เปลี่ยนอะไรเลยทั้งคำสั่ง แม้เพิ่มหลายแถวแล้วผิดแค่แถวเดียว ในตัวอย่างนี้ <code>'Toys'</code> ถูกต้อง แต่ <code>'Drinks'</code> ซ้ำ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Toys'</span>), (<span class="s">'Drinks'</span>);</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> UNIQUE constraint failed: category.name</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td>Stationery</td></tr><tr><td class="num">5</td><td>Frozen</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>ไม่มี <code>Toys</code> ในตาราง ทั้งคำสั่งถูกยกเลิก ไม่ใช่ครึ่งๆ กลางๆ กฎแต่ละแบบมีบทของมันเอง (บทที่ 21 และ 22)</p>
+<div class="try"><ol><li>เพิ่มหมวดสินค้าชื่อ <code>'Fruit'</code> แล้วดูว่าได้ <code>id</code> เลขอะไร</li><li>เพิ่มสินค้า <code>'Mango'</code> ในหมวดนั้น ราคา 30 บาท มี 50 ชิ้น</li><li>ลูกค้าเลข 7 สั่งของเหมือนใบสั่งซื้อที่ 15 อีกครั้ง วันที่ <code>'2026-12-02'</code> สถานะ <code>'paid'</code> เพิ่มใบสั่งซื้อใหม่และรายการของมัน</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Fruit'</span>);
+<span class="k">SELECT</span> <span class="f">last_insert_rowid</span>();
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (name, category_id, price, stock) <span class="k">VALUES</span> (<span class="s">'Mango'</span>, <span class="n">6</span>, <span class="n">30</span>, <span class="n">50</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (customer_id, ordered, status) <span class="k">VALUES</span> (<span class="n">7</span>, <span class="s">'2026-12-02'</span>, <span class="s">'paid'</span>);
+<span class="k">SELECT</span> <span class="f">last_insert_rowid</span>();
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">order_item</span> (order_id, product_id, qty, price)
+<span class="k">SELECT</span> <span class="n">17</span>, product_id, qty, price <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">15</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">17</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>last_insert_rowid()</th></tr></thead><tbody><tr><td class="num">6</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>last_insert_rowid()</th></tr></thead><tbody><tr><td class="num">17</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>product_id</th><th>qty</th><th>price</th></tr></thead><tbody><tr><td class="num">17</td><td class="num">10</td><td class="num">10</td><td class="num">30.0</td></tr><tr><td class="num">17</td><td class="num">11</td><td class="num">5</td><td class="num">15.0</td></tr></tbody></table></div><div class="count">2 แถว</div></div></details>
+<div class="pager"><a href="15-case.html">← 15. CASE: เลือกค่าตามเงื่อนไข</a><a href="17-update-delete.html">17. UPDATE และ DELETE: แก้และลบข้อมูล →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

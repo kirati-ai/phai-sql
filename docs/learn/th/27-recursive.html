@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>27. WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/27-recursive.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html" class="here" aria-current="page"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>27. WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</h1>
+<p class="lead">นับเลข สร้างวันที่ต่อกันเป็นชุด และเดินไปตามต้นไม้ ด้วย CTE ที่ป้อนแถวของตัวเองกลับเข้าไปใหม่ และวิธีทำให้แน่ใจว่ามันหยุด</p>
+<h2 id="นับจาก-1-ถึง-10">นับจาก 1 ถึง 10</h2>
+<p>บทที่แล้ว แต่ละขั้นของ <code>WITH</code> ใช้ขั้นก่อนหน้า ส่วน <code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span></code> ให้ขั้นหนึ่งใช้ <strong>ตัวเอง</strong> ได้ (การเรียกซ้ำ หรือ recursion) มันเริ่มจากแถวชุดแรก แล้วจากแต่ละแถวใหม่ก็สร้างแถวถัดไป ตัวอย่างที่เล็กที่สุดคือนับจาก 1 ถึง 10 โดยไม่ใช้ตารางเลย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n <span class="k">WHERE</span> x &lt; <span class="n">10</span>
+)
+<span class="k">SELECT</span> x <span class="k">FROM</span> n;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>x</th></tr></thead><tbody><tr><td class="num">1</td></tr><tr><td class="num">2</td></tr><tr><td class="num">3</td></tr><tr><td class="num">4</td></tr><tr><td class="num">5</td></tr><tr><td class="num">6</td></tr><tr><td class="num">7</td></tr><tr><td class="num">8</td></tr><tr><td class="num">9</td></tr><tr><td class="num">10</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<p>CTE แบบเรียกซ้ำมีสองส่วนเสมอ เชื่อมด้วย <code>UNION ALL</code>:</p>
+<ul><li><strong>ส่วนเริ่มต้น</strong> (ก่อน <code>UNION ALL</code>) คือ <code class="sql"><span class="k">SELECT</span> <span class="n">1</span></code> รันครั้งเดียว ได้แถวชุดแรก</li><li><strong>ส่วนเรียกซ้ำ</strong> (หลัง <code>UNION ALL</code>) คือ <code class="sql"><span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n <span class="k">WHERE</span> x &lt; <span class="n">10</span></code> มันเอ่ยชื่อ CTE ของตัวเอง (<code>FROM n</code>) และสร้างแถวใหม่จากแถวที่สร้างไว้แล้ว</li></ul>
+<h2 id="มันทำงานอย-างไร-ทีละขั-น">มันทำงานอย่างไร ทีละขั้น</h2>
+<p>ฐานข้อมูลมีคิว (queue) ของแถวที่รอใช้:</p>
+<ol><li>รันส่วนเริ่มต้น ได้ <code>1</code> ใส่ในผลลัพธ์และในคิว</li><li>หยิบแถวแรกออกจากคิว (<code>x = 1</code>) แล้วรันส่วนเรียกซ้ำ โดยให้ <code>n</code> มีแค่แถวนั้นแถวเดียว ได้ <code>2</code> ใส่ในผลลัพธ์และในคิว</li><li>หยิบ <code>2</code> ออกมา รันส่วนเรียกซ้ำ ได้ <code>3</code> ทำแบบนี้ไปเรื่อยๆ</li><li>เมื่อ <code>x = 10</code> เงื่อนไข <code>WHERE x &lt; 10</code> เป็นเท็จ ส่วนเรียกซ้ำจึงไม่ให้อะไรเลย ไม่มีแถวใหม่เข้าคิว</li><li>คิวว่าง CTE จบ ได้ 10 แถวที่สร้างไว้</li></ol>
+<div class="scroll"><table class="doc"><thead><tr><th>แถวที่หยิบ</th><th>ส่วนเรียกซ้ำให้</th><th>คิวหลังจากนั้น</th></tr></thead><tbody><tr><td>(เริ่มต้น)</td><td>1</td><td>1</td></tr><tr><td>1</td><td>2</td><td>2</td></tr><tr><td>2</td><td>3</td><td>3</td></tr><tr><td>...</td><td>...</td><td>...</td></tr><tr><td>9</td><td>10</td><td>10</td></tr><tr><td>10</td><td>ไม่มี (<code>10 &lt; 10</code> เป็นเท็จ)</td><td>ว่าง หยุด</td></tr></tbody></table></div>
+<p>ส่วนเรียกซ้ำเห็น <strong>แค่แถวที่เพิ่งหยิบมา</strong> ไม่ได้เห็นทุกแถวที่สร้างมาแล้ว แถวหนึ่งจึงต้องพกสิ่งที่ต้องใช้ติดตัวไปเอง ในคอลัมน์เพิ่ม ตัวอย่างนี้ทุกแถวพกยอดสะสมไปด้วย แถวสุดท้ายจึงมีค่า 1 + 2 + ... + 10:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x, total) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>, <span class="n">1</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> x + <span class="n">1</span>, total + x + <span class="n">1</span> <span class="k">FROM</span> n <span class="k">WHERE</span> x &lt; <span class="n">10</span>
+)
+<span class="k">SELECT</span> x, total <span class="k">FROM</span> n;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>x</th><th>total</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td></tr><tr><td class="num">2</td><td class="num">3</td></tr><tr><td class="num">3</td><td class="num">6</td></tr><tr><td class="num">4</td><td class="num">10</td></tr><tr><td class="num">5</td><td class="num">15</td></tr><tr><td class="num">6</td><td class="num">21</td></tr><tr><td class="num">7</td><td class="num">28</td></tr><tr><td class="num">8</td><td class="num">36</td></tr><tr><td class="num">9</td><td class="num">45</td></tr><tr><td class="num">10</td><td class="num">55</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<h2 id="วันที-ต-อกันเป-นชุด">วันที่ต่อกันเป็นชุด</h2>
+<p>การนับเลขมีประโยชน์ตอนอยากได้ <strong>แถวที่ไม่มีอยู่ในตารางไหนเลย</strong> งานที่เจอบ่อยคือรายงานที่มีหนึ่งแถวต่อทุกวัน รวมวันที่ไม่มีใบสั่งซื้อด้วย <code>GROUP BY</code> บน <code>orders</code> ให้วันเหล่านั้นไม่ได้ เพราะมันรู้จักแค่วันที่มีใบสั่งซื้อ จึงต้องสร้างวันขึ้นมาก่อน แล้วค่อย JOIN ใบสั่งซื้อเข้าไป:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">day</span>(d) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="s">'2026-11-01'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> <span class="f">date</span>(d, <span class="s">'+1 day'</span>) <span class="k">FROM</span> day <span class="k">WHERE</span> d &lt; <span class="s">'2026-11-10'</span>
+)
+<span class="k">SELECT</span> day.d, <span class="f">COUNT</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> day <span class="k">LEFT</span> <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.ordered = day.d
+<span class="k">GROUP</span> <span class="k">BY</span> day.d
+<span class="k">ORDER</span> <span class="k">BY</span> day.d;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>d</th><th>orders</th></tr></thead><tbody><tr><td>2026-11-01</td><td class="num">0</td></tr><tr><td>2026-11-02</td><td class="num">1</td></tr><tr><td>2026-11-03</td><td class="num">0</td></tr><tr><td>2026-11-04</td><td class="num">0</td></tr><tr><td>2026-11-05</td><td class="num">1</td></tr><tr><td>2026-11-06</td><td class="num">0</td></tr><tr><td>2026-11-07</td><td class="num">0</td></tr><tr><td>2026-11-08</td><td class="num">0</td></tr><tr><td>2026-11-09</td><td class="num">0</td></tr><tr><td>2026-11-10</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<p>ได้ 10 วันครบทุกวัน วันที่ 2 มี 1 ใบ วันที่ 5 มี 1 ใบ อีกแปดวันเป็น 0 <code>date(d, '+1 day')</code> (บทที่ 8) ทำหน้าที่นับ ถ้าใช้ <code>'+7 days'</code> หรือ <code>'+1 month'</code> ก็ได้เป็นสัปดาห์หรือเดือนด้วยวิธีเดียวกัน</p>
+<div class="note"><p>SQLite ไม่มี <code>generate_series()</code> และ phai-sql ก็ไม่มี CTE แบบเรียกซ้ำอย่างข้างบนคือวิธีสร้างชุดตัวเลขหรือวันที่</p>
+</div>
+<h2 id="ต-นไม-พนักงานของร-าน">ต้นไม้: พนักงานของร้าน</h2>
+<p>ที่ที่การเรียกซ้ำเก่งจริงๆ คือ <strong>ต้นไม้</strong> (tree) คือแถวที่ชี้ไปหาแถวอื่นในตารางเดียวกัน พนักงานของร้าน แต่ละคนมีหัวหน้า (<code>boss_id</code> ชี้กลับเข้ามาในตารางเดียวกัน เจ้าของร้านไม่มีหัวหน้า):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">staff</span> (
+  id      <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  role    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  boss_id <span class="t">INTEGER</span> <span class="k">REFERENCES</span> <span class="f">staff</span>(id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> staff <span class="k">VALUES</span>
+  (<span class="n">1</span>, <span class="s">'Pranee'</span>, <span class="s">'owner'</span>, <span class="k">NULL</span>),
+  (<span class="n">2</span>, <span class="s">'Dao'</span>, <span class="s">'shop manager'</span>, <span class="n">1</span>),
+  (<span class="n">3</span>, <span class="s">'Ton'</span>, <span class="s">'stock keeper'</span>, <span class="n">1</span>),
+  (<span class="n">4</span>, <span class="s">'Nok'</span>, <span class="s">'cashier'</span>, <span class="n">2</span>),
+  (<span class="n">5</span>, <span class="s">'Beam'</span>, <span class="s">'barista'</span>, <span class="n">2</span>),
+  (<span class="n">6</span>, <span class="s">'Mew'</span>, <span class="s">'trainee barista'</span>, <span class="n">5</span>),
+  (<span class="n">7</span>, <span class="s">'Golf'</span>, <span class="s">'driver'</span>, <span class="n">3</span>);</code></pre></div><div class="result ok">✓ เปลี่ยน 7 แถว</div></div>
+<p>การ <code>JOIN</code> ตาราง <code>staff</code> กับตัวเองหาหัวหน้าของแต่ละคนได้ทีละหนึ่งชั้น แต่ต้นไม้มีกี่ชั้น อาจจะสองชั้นหรือยี่สิบชั้น คำสั่งที่ JOIN จำนวนครั้งตายตัวรู้ไม่ได้ CTE แบบเรียกซ้ำลงไปได้ลึกเท่าที่ต้นไม้มี เริ่มจากเจ้าของร้าน (ไม่มีหัวหน้า) แล้วส่วนเรียกซ้ำหาคนที่หัวหน้าคือแถวที่เพิ่งเจอ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">tree</span>(id, name, depth, path) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, <span class="n">0</span>, name <span class="k">FROM</span> staff <span class="k">WHERE</span> boss_id <span class="k">IS</span> <span class="k">NULL</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, t.depth + <span class="n">1</span>, t.path || <span class="s">' &gt; '</span> || s.name
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> tree <span class="k">AS</span> t <span class="k">ON</span> s.boss_id = t.id
+)
+<span class="k">SELECT</span> depth, name, path <span class="k">FROM</span> tree <span class="k">ORDER</span> <span class="k">BY</span> path;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>depth</th><th>name</th><th>path</th></tr></thead><tbody><tr><td class="num">0</td><td>Pranee</td><td>Pranee</td></tr><tr><td class="num">1</td><td>Dao</td><td>Pranee &gt; Dao</td></tr><tr><td class="num">2</td><td>Beam</td><td>Pranee &gt; Dao &gt; Beam</td></tr><tr><td class="num">3</td><td>Mew</td><td>Pranee &gt; Dao &gt; Beam &gt; Mew</td></tr><tr><td class="num">2</td><td>Nok</td><td>Pranee &gt; Dao &gt; Nok</td></tr><tr><td class="num">1</td><td>Ton</td><td>Pranee &gt; Ton</td></tr><tr><td class="num">2</td><td>Golf</td><td>Pranee &gt; Ton &gt; Golf</td></tr></tbody></table></div><div class="count">7 แถว</div></div></div>
+<p>แต่ละแถวพกสองอย่างลงไปด้วย <code>depth</code> คืออยู่ต่ำกว่าเจ้าของร้านกี่ชั้น (มากกว่าของหัวหน้าหนึ่ง) และ <code>path</code> คือสายชื่อจากบนสุด (path ของหัวหน้าต่อด้วยชื่อตัวเอง) เรียงตาม <code>path</code> แล้วแต่ละคนจะอยู่ใต้หัวหน้าของตัวเองพอดี เหมือนหัวข้อย่อยในสารบัญ</p>
+<p>ถ้าเริ่มจากที่อื่น ก็ได้ต้นไม้บางส่วน ทุกคนที่อยู่ใต้ดาว (id 2) รวมดาวด้วย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">team</span>(id, name, role) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, role <span class="k">FROM</span> staff <span class="k">WHERE</span> id = <span class="n">2</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.role
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> team <span class="k">AS</span> t <span class="k">ON</span> s.boss_id = t.id
+)
+<span class="k">SELECT</span> name, role <span class="k">FROM</span> team <span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>role</th></tr></thead><tbody><tr><td>Dao</td><td>shop manager</td></tr><tr><td>Nok</td><td>cashier</td></tr><tr><td>Beam</td><td>barista</td></tr><tr><td>Mew</td><td>trainee barista</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<p>และไต่ต้นไม้ <strong>ขึ้น</strong> ก็ได้ กลับด้าน JOIN แล้วตาม <code>boss_id</code> ขึ้นไป หัวหน้าทุกชั้นของมิว ไปจนถึงบนสุด:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">up</span>(id, name, boss_id, level) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, boss_id, <span class="n">0</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> name = <span class="s">'Mew'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.boss_id, u.level + <span class="n">1</span>
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> up <span class="k">AS</span> u <span class="k">ON</span> s.id = u.boss_id
+)
+<span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Mew</td></tr><tr><td class="num">1</td><td>Beam</td></tr><tr><td class="num">2</td><td>Dao</td></tr><tr><td class="num">3</td><td>Pranee</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<p>รูปแบบเดียวกันนี้ใช้ได้กับต้นไม้ทุกแบบ หมวดสินค้าซ้อนหมวด โฟลเดอร์ ชิ้นส่วนของสินค้า การตอบกลับของการตอบกลับ</p>
+<h2 id="หยุดให-ปลอดภัย">หยุดให้ปลอดภัย</h2>
+<p>CTE แบบเรียกซ้ำหยุดเมื่อส่วนเรียกซ้ำไม่ให้แถวใหม่เท่านั้น ถ้ามันให้แถวใหม่ตลอด ก็ไม่มีวันหยุด คำสั่งจะทำงานไปจนหน่วยความจำหมด มีสองวิธีทำให้แน่ใจว่ามันจบ:</p>
+<ul><li><strong>เงื่อนไขใน <code>WHERE</code> ของส่วนเรียกซ้ำ</strong> อย่างที่ทุกตัวอย่างข้างบนมี <code>WHERE x &lt; 10</code>, <code>WHERE d &lt; '2026-11-10'</code> ส่วนต้นไม้ใช้จำกัดจำนวนชั้น <code>WHERE t.depth &lt; 20</code></li><li><strong><code>LIMIT</code> ข้างใน CTE</strong> เป็นตาข่ายกันตก CTE จะหยุดทันทีที่สร้างแถวครบจำนวนนั้น แม้ไม่มีเงื่อนไขอะไรเลย:</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n
+  <span class="k">LIMIT</span> <span class="n">5</span>
+)
+<span class="k">SELECT</span> x <span class="k">FROM</span> n;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>x</th></tr></thead><tbody><tr><td class="num">1</td></tr><tr><td class="num">2</td></tr><tr><td class="num">3</td></tr><tr><td class="num">4</td></tr><tr><td class="num">5</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>ต้นไม้ต้องระวังเป็นพิเศษ เพราะข้อมูลเองทำให้เกิดวงวนได้ สมมติมีคนตั้งหัวหน้าของเจ้าของร้านเป็นมิวโดยไม่ตั้งใจ หัวหน้าของมิวคือบีม หัวหน้าของบีมคือดาว ของดาวคือปราณี ของปราณีคือมิว... การไต่ขึ้นจะไม่มีวันจบ การจำกัดจำนวนชั้นทำให้คำสั่งปลอดภัย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> staff <span class="k">SET</span> boss_id = <span class="n">6</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">up</span>(id, name, boss_id, level) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, boss_id, <span class="n">0</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> name = <span class="s">'Mew'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.boss_id, u.level + <span class="n">1</span>
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> up <span class="k">AS</span> u <span class="k">ON</span> s.id = u.boss_id
+  <span class="k">WHERE</span> u.level &lt; <span class="n">6</span>
+)
+<span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Mew</td></tr><tr><td class="num">1</td><td>Beam</td></tr><tr><td class="num">2</td><td>Dao</td></tr><tr><td class="num">3</td><td>Pranee</td></tr><tr><td class="num">4</td><td>Mew</td></tr><tr><td class="num">5</td><td>Beam</td></tr><tr><td class="num">6</td><td>Dao</td></tr></tbody></table></div><div class="count">7 แถว</div></div></div>
+<p>ชื่อวนกลับมาซ้ำ (มิวอยู่ทั้งชั้น 0 และชั้น 4) เป็นสัญญาณชัดว่าข้อมูลมีวงวน แก้เจ้าของร้านกลับคืน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> staff <span class="k">SET</span> boss_id = <span class="k">NULL</span> <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<div class="warn"><p>phai-sql ยังไม่หยุด CTE แบบเรียกซ้ำที่ไม่มีวันจบ ถ้า <code>LIMIT</code> อยู่แค่ที่ <code>SELECT</code> ข้างนอก (<code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x) <span class="k">AS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">UNION</span> <span class="k">ALL</span> <span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n) <span class="k">SELECT</span> x <span class="k">FROM</span> n <span class="k">LIMIT</span> <span class="n">5</span></code> ทำงานไปไม่หยุด ขณะที่ SQLite ให้ 5 แถว) ให้ใส่จุดหยุดไว้ข้างใน CTE คือ <code>WHERE</code> ในส่วนเรียกซ้ำ หรือ <code>LIMIT</code> ในวงเล็บ อย่างข้างบน ซึ่งเป็นนิสัยที่ปลอดภัยกว่าในทุกฐานข้อมูลอยู่แล้ว</p>
+</div>
+<div class="try"><ol><li>สร้างเลขคู่ตั้งแต่ 2 ถึง 20</li><li>สร้างวันแรกของทุกเดือนในปี 2026 (12 แถว) ด้วย <code>date(d, '+1 month')</code></li><li>แสดงหัวหน้าทุกชั้นของกอล์ฟ ตั้งแต่กอล์ฟขึ้นไปถึงบนสุด พร้อมบอกว่าอยู่ชั้นไหน</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">even</span>(n) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">2</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> n + <span class="n">2</span> <span class="k">FROM</span> even <span class="k">WHERE</span> n &lt; <span class="n">20</span>
+)
+<span class="k">SELECT</span> n <span class="k">FROM</span> even;
+
+<span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">month</span>(d) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="s">'2026-01-01'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> <span class="f">date</span>(d, <span class="s">'+1 month'</span>) <span class="k">FROM</span> month <span class="k">WHERE</span> d &lt; <span class="s">'2026-12-01'</span>
+)
+<span class="k">SELECT</span> d <span class="k">FROM</span> month;
+
+<span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">up</span>(id, name, boss_id, level) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, boss_id, <span class="n">0</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> name = <span class="s">'Golf'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.boss_id, u.level + <span class="n">1</span>
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> up <span class="k">AS</span> u <span class="k">ON</span> s.id = u.boss_id
+)
+<span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>n</th></tr></thead><tbody><tr><td class="num">2</td></tr><tr><td class="num">4</td></tr><tr><td class="num">6</td></tr><tr><td class="num">8</td></tr><tr><td class="num">10</td></tr><tr><td class="num">12</td></tr><tr><td class="num">14</td></tr><tr><td class="num">16</td></tr><tr><td class="num">18</td></tr><tr><td class="num">20</td></tr></tbody></table></div><div class="count">10 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>d</th></tr></thead><tbody><tr><td>2026-01-01</td></tr><tr><td>2026-02-01</td></tr><tr><td>2026-03-01</td></tr><tr><td>2026-04-01</td></tr><tr><td>2026-05-01</td></tr><tr><td>2026-06-01</td></tr><tr><td>2026-07-01</td></tr><tr><td>2026-08-01</td></tr><tr><td>2026-09-01</td></tr><tr><td>2026-10-01</td></tr><tr><td>2026-11-01</td></tr><tr><td>2026-12-01</td></tr></tbody></table></div><div class="count">12 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Golf</td></tr><tr><td class="num">1</td><td>Ton</td></tr><tr><td class="num">2</td><td>Pranee</td></tr></tbody></table></div><div class="count">3 แถว</div></div></details>
+<div class="pager"><a href="26-with.html">← 26. WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</a><a href="28-window.html">28. Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

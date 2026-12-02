@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>23. ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/23-alter.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html" class="here" aria-current="page"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>23. ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</h1>
+<p class="lead">เพิ่ม เปลี่ยนชื่อ และลบคอลัมน์ เปลี่ยนชื่อตาราง และวิธีที่ปลอดภัยสำหรับการเปลี่ยนแปลงอย่างอื่นทั้งหมด</p>
+<h2 id="ตารางเปลี-ยนไปตามร-านที-โตขึ-น">ตารางเปลี่ยนไปตามร้านที่โตขึ้น</h2>
+<p>ตารางไม่ค่อยถูกต้องตลอดไป วันหนึ่งร้านเริ่มส่งใบเสร็จทางอีเมล ก็ต้องมีคอลัมน์ <code>email</code> บางคอลัมน์ตั้งชื่อไว้ไม่ชัด บางคอลัมน์เลิกใช้แล้ว <code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span></code> แก้ตาราง <strong>โดยแถวที่มีอยู่ไม่หาย</strong> ใน SQLite (และ phai-sql) มันทำได้ 4 อย่าง:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>คำสั่ง</th><th>ทำอะไร</th></tr></thead><tbody><tr><td><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> t <span class="k">ADD</span> <span class="k">COLUMN</span> ...</code></td><td>เพิ่มคอลัมน์ต่อท้าย</td></tr><tr><td><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> t <span class="k">RENAME</span> <span class="k">TO</span> new_name</code></td><td>เปลี่ยนชื่อตาราง</td></tr><tr><td><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> t <span class="k">RENAME</span> <span class="k">COLUMN</span> a <span class="k">TO</span> b</code></td><td>เปลี่ยนชื่อคอลัมน์</td></tr><tr><td><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> t <span class="k">DROP</span> <span class="k">COLUMN</span> c</code></td><td>ลบคอลัมน์พร้อมข้อมูลในคอลัมน์นั้น</td></tr></tbody></table></div>
+<p>ส่วนเรื่องอื่น (ชนิดของคอลัมน์ <code>NOT NULL</code> <code>CHECK</code> ค่าเริ่มต้น) เปลี่ยนด้วยสูตรท้ายบทนี้</p>
+<h2 id="add-column">ADD COLUMN</h2>
+<p>เพิ่มคอลัมน์เก็บอีเมลของลูกค้า:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">ADD</span> <span class="k">COLUMN</span> email <span class="t">TEXT</span>;
+<span class="k">SELECT</span> id, name, email <span class="k">FROM</span> customer <span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>email</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td><td class="null">NULL</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td><td class="null">NULL</td></tr><tr><td class="num">3</td><td>Anan Wongsa</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>คอลัมน์ใหม่ต่อท้ายตาราง และแถวเดิมทุกแถวได้ค่าเริ่มต้นของมัน ในที่นี้คือ <code>NULL</code> เพราะเราไม่ได้กำหนดไว้ ถ้าใส่ <code>DEFAULT</code> แถวเดิมก็จะได้ค่านั้นแทน ลองให้สินค้าทุกชิ้นเริ่มต้นเป็น &quot;วางขาย&quot; (1):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> product <span class="k">ADD</span> <span class="k">COLUMN</span> on_sale <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="n">1</span>;
+<span class="k">SELECT</span> id, name, on_sale <span class="k">FROM</span> product <span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>on_sale</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">1</td></tr><tr><td class="num">2</td><td>Green Tea</td><td class="num">1</td></tr><tr><td class="num">3</td><td>Orange Juice</td><td class="num">1</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>กฎของ ADD COLUMN มาจากเรื่องนี้ แถวเดิมต้องมีค่า คอลัมน์บางแบบจึงเพิ่มด้วยวิธีนี้ไม่ได้</p>
+<p>คอลัมน์ <code>NOT NULL</code> ต้องมีค่าเริ่มต้นที่ไม่ใช่ <code>NULL</code> ไม่อย่างนั้นแถวเดิมจะผิดกฎทันที:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">ADD</span> <span class="k">COLUMN</span> points <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> Cannot add a NOT NULL column with default value NULL</div></div>
+<p>คอลัมน์ <code>UNIQUE</code> หรือ <code>PRIMARY KEY</code> เพิ่มด้วยวิธีนี้ไม่ได้เลย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">ADD</span> <span class="k">COLUMN</span> member_no <span class="t">INTEGER</span> <span class="k">UNIQUE</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> Cannot add a UNIQUE column</div></div>
+<p>และค่าเริ่มต้นต้องเป็นค่าคงที่ ไม่ใช่สิ่งที่คำนวณตอนเขียนแถว เช่น เวลาปัจจุบัน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">ADD</span> <span class="k">COLUMN</span> created <span class="t">TEXT</span> <span class="k">DEFAULT</span> <span class="k">CURRENT_TIMESTAMP</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> Cannot add a column with non-constant default</div></div>
+<div class="note"><p>ถ้าอยากได้คอลัมน์ <code>UNIQUE</code> ให้เพิ่มคอลัมน์ธรรมดาก่อน แล้วสร้าง <code>UNIQUE INDEX</code> บนคอลัมน์นั้น (บทที่ 25) ถ้าอยากได้ &quot;เวลาที่สร้างแถว&quot; ให้เพิ่มคอลัมน์โดยไม่มีค่าเริ่มต้น เติมค่าให้แถวเดิมด้วย <code>UPDATE</code> แล้วให้โปรแกรมเขียนเวลาเองสำหรับแถวใหม่</p>
+</div>
+<h2 id="rename-to-ตั-งชื-อตารางใหม">RENAME TO: ตั้งชื่อตารางใหม่</h2>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">RENAME</span> <span class="k">TO</span> client;
+<span class="k">SELECT</span> name, city <span class="k">FROM</span> client <span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>Bangkok</td></tr><tr><td>Malee Srisuk</td><td>Chiang Mai</td></tr><tr><td>Anan Wongsa</td><td>Bangkok</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>การเปลี่ยนชื่อนี้ละเอียดกว่าที่เห็น ตาราง view index และ trigger อื่นทุกตัวที่เอ่ยชื่อตารางนี้ ถูกเขียนใหม่ให้ใช้ชื่อใหม่ด้วย <code>orders</code> เคยชี้ไปที่ <code>customer</code> ลองดูว่าตอนนี้มันนิยามไว้อย่างไร (<code>sqlite_schema</code> คือตารางที่ฐานข้อมูลเก็บนิยามของทุกอย่างไว้):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> sql <span class="k">FROM</span> sqlite_schema <span class="k">WHERE</span> name = <span class="s">'orders'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>sql</th></tr></thead><tbody><tr><td>CREATE TABLE orders (
+  id          INTEGER PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES &quot;client&quot;(id),
+  ordered     TEXT NOT NULL,
+  status      TEXT NOT NULL
+)</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>foreign key ของมันตอนนี้เขียนว่า <code>REFERENCES &quot;client&quot;(id)</code> แล้ว เปลี่ยนชื่อกลับก่อนไปต่อ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> client <span class="k">RENAME</span> <span class="k">TO</span> customer;</code></pre></div><div class="result ok">✓ เรียบร้อย</div></div>
+<h2 id="rename-column">RENAME COLUMN</h2>
+<p>สมมติร้านอยากให้คำว่า &quot;phone&quot; หมายถึงเบอร์โต๊ะของร้าน และเรียกเบอร์ของลูกค้าว่า <code>mobile</code> เพื่อให้เห็นว่า view ก็เปลี่ยนตาม ลองสร้าง view ที่ใช้คอลัมน์นี้ก่อน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">VIEW</span> contact <span class="k">AS</span> <span class="k">SELECT</span> name, phone <span class="k">FROM</span> customer;
+<span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">RENAME</span> <span class="k">COLUMN</span> phone <span class="k">TO</span> mobile;
+<span class="k">SELECT</span> name, mobile <span class="k">FROM</span> customer <span class="k">WHERE</span> city = <span class="s">'Phuket'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>mobile</th></tr></thead><tbody><tr><td>Pim Chaiya</td><td>086-555-0101</td></tr><tr><td>Siriporn Kaewdee</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
+<p>view ถูกเขียนใหม่ด้วยชื่อคอลัมน์ใหม่:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> sql <span class="k">FROM</span> sqlite_schema <span class="k">WHERE</span> name = <span class="s">'contact'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>sql</th></tr></thead><tbody><tr><td>CREATE VIEW contact AS SELECT name, mobile FROM customer</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="warn"><p>ฐานข้อมูลเขียนใหม่ให้เฉพาะสิ่งที่มันเก็บเอง คือตาราง view index และ trigger แต่ SQL ที่อยู่ใน <strong>โปรแกรมของเรา</strong> ไม่เปลี่ยน โปรแกรมที่ยังเขียนว่า <code class="sql"><span class="k">SELECT</span> phone <span class="k">FROM</span> customer</code> จะเจอ &quot;no such column&quot; ตั้งแต่วันที่เปลี่ยนชื่อ ค้นชื่อเก่าในโค้ดให้ทั่วก่อนเปลี่ยนชื่อ</p>
+</div>
+<h2 id="drop-column">DROP COLUMN</h2>
+<p>เลิกคิดเรื่องอีเมลแล้ว ลบคอลัมน์ทิ้ง ข้อมูลในคอลัมน์ก็หายไปด้วย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">DROP</span> <span class="k">COLUMN</span> email;
+<span class="k">SELECT</span> * <span class="k">FROM</span> customer <span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th><th>mobile</th><th>joined</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td><td>Bangkok</td><td>081-234-5678</td><td>2025-01-15</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td><td>Chiang Mai</td><td>089-111-2222</td><td>2025-03-02</td></tr><tr><td class="num">3</td><td>Anan Wongsa</td><td>Bangkok</td><td class="null">NULL</td><td>2025-04-20</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>คอลัมน์ที่มีสิ่งอื่นพึ่งอยู่ลบไม่ได้ ได้แก่ <code>PRIMARY KEY</code> ของตาราง คอลัมน์ <code>UNIQUE</code> คอลัมน์ที่มี index คอลัมน์ใน foreign key หรือคอลัมน์ที่ view trigger หรือ <code>CHECK</code> ใช้อยู่ ชื่อหมวดสินค้าเป็น <code>UNIQUE</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> category <span class="k">DROP</span> <span class="k">COLUMN</span> name;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> cannot drop UNIQUE column: &quot;name&quot;</div></div>
+<p>และ view <code>contact</code> ยังใช้ <code>mobile</code> อยู่:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> customer <span class="k">DROP</span> <span class="k">COLUMN</span> mobile;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> error in view contact after drop column: no such column: mobile</div></div>
+<p>ถ้าตั้งใจจะลบจริง ให้ลบสิ่งที่พึ่งคอลัมน์นั้นก่อน (view, index) แล้วค่อยลบคอลัมน์</p>
+<h2 id="สิ-งที-alter-ทำไม-ได-กับสูตรที-ปลอดภัย">สิ่งที่ ALTER ทำไม่ได้ กับสูตรที่ปลอดภัย</h2>
+<p>SQLite ไม่มี <code class="sql"><span class="k">ALTER</span> <span class="k">COLUMN</span></code> ถ้าจะเปลี่ยนชนิดของคอลัมน์ เพิ่มหรือเอา <code>NOT NULL</code> <code>CHECK</code> <code>UNIQUE</code> หรือ foreign key ออก เปลี่ยนค่าเริ่มต้น หรือเปลี่ยน primary key ต้องสร้างตารางใหม่:</p>
+<ol><li>ปิด foreign key (นอก transaction)</li><li><code>BEGIN</code> transaction ให้ทุกอย่างสำเร็จพร้อมกัน หรือไม่เกิดเลยสักอย่าง</li><li>สร้างตารางใหม่ตามแบบที่ต้องการ ใช้ชื่อใหม่</li><li>คัดลอกแถวเข้าไปด้วย <code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> ... <span class="k">SELECT</span></code></li><li>ลบตารางเก่า</li><li>เปลี่ยนชื่อตารางใหม่เป็นชื่อเดิม</li><li>สร้าง index trigger และ view ที่ตารางเก่าเคยมีขึ้นมาใหม่</li><li>ตรวจสายโยงด้วย <code class="sql"><span class="k">PRAGMA</span> foreign_key_check</code> แล้ว <code>COMMIT</code> และเปิด foreign key กลับ</li></ol>
+<p>ลองให้ <code>product</code> มีกฎสองข้อที่ควรมีมาตั้งแต่แรก คือราคาต้องมากกว่า 0 และสต็อกต้องไม่ติดลบ ทำไมต้องปิด foreign key ก่อน เพราะถ้าเปิดอยู่ การลบตาราง <code>product</code> คือการลบแถวทั้งหมดของมัน ทั้งที่ <code>order_item</code> ยังชี้ไปหาแถวเหล่านั้น:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DROP</span> <span class="k">TABLE</span> product;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> FOREIGN KEY constraint failed</div></div>
+<p>ทำข้อ 1 ก่อน แล้วข้อ 2 ถึง 6 ใน transaction เดียว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_keys = OFF;</code></pre></div><div class="result ok">✓ เรียบร้อย</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">product_new</span> (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name        <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  category_id <span class="t">INTEGER</span> <span class="k">REFERENCES</span> <span class="f">category</span>(id),
+  price       <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">CHECK</span> (price &gt; <span class="n">0</span>),
+  stock       <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="n">0</span> <span class="k">CHECK</span> (stock &gt;= <span class="n">0</span>),
+  on_sale     <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">DEFAULT</span> <span class="n">1</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_new</span> (id, name, category_id, price, stock, on_sale)
+  <span class="k">SELECT</span> id, name, category_id, price, stock, on_sale <span class="k">FROM</span> product;
+<span class="k">DROP</span> <span class="k">TABLE</span> product;
+<span class="k">ALTER</span> <span class="k">TABLE</span> product_new <span class="k">RENAME</span> <span class="k">TO</span> product;</code></pre></div><div class="result ok">✓ เรียบร้อย</div></div>
+<p><code>product</code> ไม่มี index trigger หรือ view ของตัวเอง ข้อ 7 จึงไม่มีอะไรต้องทำ ข้อ 8 ไม่มีสายขาด จึง commit แล้วเปิดการตรวจกลับ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">PRAGMA</span> foreign_key_check;
+<span class="k">COMMIT</span>;
+<span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody></tbody></table></div><div class="count">ไม่มีแถว</div></div></div>
+<p>สินค้าทั้ง 12 ชิ้นย้ายมาครบ และกฎใหม่ใช้ได้จริง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">COUNT</span>(*) <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>COUNT(*)</th></tr></thead><tbody><tr><td class="num">12</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock - <span class="n">5</span> <span class="k">WHERE</span> id = <span class="n">3</span>;</code></pre></div><div class="result err"><b>ข้อผิดพลาด:</b> CHECK constraint failed: stock &gt;= 0</div></div>
+<p>น้ำส้ม (<code>Orange Juice</code>) เหลือ 0 ชิ้น หักอีก 5 ก็ติดลบ จึงถูกปฏิเสธ</p>
+<div class="warn"><p>ทำตามลำดับนี้ <strong>สร้างตารางใหม่ก่อน เปลี่ยนชื่อทีหลังสุด</strong> ถ้าเปลี่ยนชื่อตารางเก่าก่อน (<code>product</code> เป็น <code>product_old</code>) การเปลี่ยนชื่อจะแก้ foreign key ของ <code>order_item</code> ให้ชี้ไปที่ <code>product_old</code> อย่างตั้งใจ พอลบ <code>product_old</code> ทิ้ง รายการในใบสั่งซื้อก็จะชี้ไปหาตารางที่ไม่มีอยู่แล้ว</p>
+</div>
+<div class="note"><p>ก่อนสร้างตารางใหม่แบบนี้ ให้สำรองไฟล์ฐานข้อมูลไว้ก่อน transaction ช่วยไม่ให้การแก้ค้างครึ่งทาง แต่สำเนาไฟล์ช่วยได้แม้ในวันที่เราแก้ผิดเอง</p>
+</div>
+<div class="try"><ol><li>เพิ่มคอลัมน์ <code>note TEXT</code> ในตาราง <code>orders</code> ใส่ &quot;leave at the door&quot; ให้ใบสั่งซื้อ 15 แล้วแสดงใบสั่งซื้อ 14 และ 15</li><li>เปลี่ยนชื่อคอลัมน์นั้นเป็น <code>remark</code> แล้วลบทิ้ง</li><li>สร้างตาราง <code>category</code> ใหม่ ให้ชื่อหมวดเป็นข้อความว่างไม่ได้ <code>CHECK (name &lt;&gt; '')</code> ใช้สูตรข้างบน แล้วนับจำนวนหมวดตอนท้าย</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">ALTER</span> <span class="k">TABLE</span> orders <span class="k">ADD</span> <span class="k">COLUMN</span> note <span class="t">TEXT</span>;
+<span class="k">UPDATE</span> orders <span class="k">SET</span> note = <span class="s">'leave at the door'</span> <span class="k">WHERE</span> id = <span class="n">15</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> orders <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">14</span>, <span class="n">15</span>);
+
+<span class="k">ALTER</span> <span class="k">TABLE</span> orders <span class="k">RENAME</span> <span class="k">COLUMN</span> note <span class="k">TO</span> remark;
+<span class="k">ALTER</span> <span class="k">TABLE</span> orders <span class="k">DROP</span> <span class="k">COLUMN</span> remark;
+
+<span class="k">PRAGMA</span> foreign_keys = OFF;
+<span class="k">BEGIN</span>;
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">category_new</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">UNIQUE</span> <span class="k">CHECK</span> (name &lt;&gt; <span class="s">''</span>)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category_new</span> (id, name) <span class="k">SELECT</span> id, name <span class="k">FROM</span> category;
+<span class="k">DROP</span> <span class="k">TABLE</span> category;
+<span class="k">ALTER</span> <span class="k">TABLE</span> category_new <span class="k">RENAME</span> <span class="k">TO</span> category;
+<span class="k">PRAGMA</span> foreign_key_check;
+<span class="k">COMMIT</span>;
+<span class="k">PRAGMA</span> foreign_keys = <span class="k">ON</span>;
+<span class="k">SELECT</span> <span class="f">COUNT</span>(*) <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>customer_id</th><th>ordered</th><th>status</th><th>note</th></tr></thead><tbody><tr><td class="num">14</td><td class="num">3</td><td>2026-11-18</td><td>cancelled</td><td class="null">NULL</td></tr><tr><td class="num">15</td><td class="num">7</td><td>2026-11-25</td><td>paid</td><td>leave at the door</td></tr></tbody></table></div><div class="count">2 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>table</th><th>rowid</th><th>parent</th><th>fkid</th></tr></thead><tbody></tbody></table></div><div class="count">ไม่มีแถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>COUNT(*)</th></tr></thead><tbody><tr><td class="num">4</td></tr></tbody></table></div><div class="count">1 แถว</div></div></details>
+<div class="pager"><a href="22-foreign-keys.html">← 22. Foreign key: สายโยงที่ไม่มีวันขาด</a><a href="24-design.html">24. ออกแบบตารางให้ดี →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

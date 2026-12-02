@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>9. Aggregates: counting, adding up, averaging - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/09-aggregates.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html" class="here" aria-current="page"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>9. Aggregates: counting, adding up, averaging</h1>
+<p class="lead">Questions with one number for an answer: how many customers, how much was sold, what the dearest product costs.</p>
+<h2 id="counting-rows-with-count">Counting rows with count(*)</h2>
+<p>So far every result came a row at a time. Many questions want a single answer, though: &quot;how many customers does the shop have?&quot; An <strong>aggregate function</strong> does that: it reads many rows and sums them up into one value.</p>
+<p>The one used most is <code>count(*)</code>, which counts rows:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">10</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The shop has 10 customers. The result has one row, however many rows the table has.</p>
+<p><code>WHERE</code> works as usual: the database filters the rows first, then counts only those that pass:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders <span class="k">WHERE</span> status = <span class="s">'paid'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">8</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>8 orders have been paid.</p>
+<p>Name the result's column with <code>AS</code>, as with any expression; it reads better than <code>count(*)</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">AS</span> products_out_of_stock <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>products_out_of_stock</th></tr></thead><tbody><tr><td class="num">2</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<h2 id="count-column-skips-null">count(column) skips NULL</h2>
+<p>With a column's name instead of <code>*</code>, <code>count</code> counts only the rows where that column is <strong>not NULL</strong>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*), <span class="f">count</span>(phone), <span class="f">count</span>(city) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th><th>count(phone)</th><th>count(city)</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">8</td><td class="num">10</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>There are 10 customers, but only 8 phone numbers: the other 2 are <code>NULL</code>. Every one of the 10 has a city.</p>
+<p>To know how many <em>different</em> values there are, put <code>DISTINCT</code> inside the brackets:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(city), <span class="f">count</span>(<span class="k">DISTINCT</span> city) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(city)</th><th>count(DISTINCT city)</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">4</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The 10 customers live in just 4 cities. <code>count(DISTINCT ...)</code> drops the repeats first, then counts (and it skips <code>NULL</code> too).</p>
+<div class="note"><p>An easy way to remember: <code>count(*)</code> counts <strong>rows</strong>, <code>count(column)</code> counts <strong>values that are there</strong>. How many customers? <code>count(*)</code>. How many gave a phone number? <code>count(phone)</code>.</p>
+</div>
+<h2 id="sum-avg-min-max">sum, avg, min, max</h2>
+<p>Four more, used every day:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Function</th><th>Gives</th></tr></thead><tbody><tr><td><code>sum(x)</code></td><td>the total</td></tr><tr><td><code>avg(x)</code></td><td>the average</td></tr><tr><td><code>min(x)</code></td><td>the smallest value</td></tr><tr><td><code>max(x)</code></td><td>the largest value</td></tr></tbody></table></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">sum</span>(stock), <span class="f">avg</span>(price), <span class="f">min</span>(price), <span class="f">max</span>(price) <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>sum(stock)</th><th>avg(price)</th><th>min(price)</th><th>max(price)</th></tr></thead><tbody><tr><td class="num">890</td><td class="num">57.5</td><td class="num">15.0</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>890 items in stock altogether; the average price is 57.5 baht, the cheapest 15 baht, the dearest 150 baht.</p>
+<p>The brackets take any expression, not just a column. The shop's sales are quantity × price of every line, added up:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">sum</span>(qty * price) <span class="k">AS</span> sales <span class="k">FROM</span> order_item;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>sales</th></tr></thead><tbody><tr><td class="num">3440.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Every line together comes to 3,440 baht (cancelled orders included, since nothing is filtered out yet).</p>
+<p>And <code>WHERE</code> narrows it down, here to order number 9 alone:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">sum</span>(qty * price) <span class="k">AS</span> total, <span class="f">sum</span>(qty) <span class="k">AS</span> items <span class="k">FROM</span> order_item <span class="k">WHERE</span> order_id = <span class="n">9</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>total</th><th>items</th></tr></thead><tbody><tr><td class="num">490.0</td><td class="num">8</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Order 9 has 8 items and comes to 490 baht.</p>
+<p><code>min</code> and <code>max</code> work on text and dates too: text compares in alphabetical order, and dates written <code>YYYY-MM-DD</code> compare as they are:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">min</span>(ordered) <span class="k">AS</span> first_order, <span class="f">max</span>(ordered) <span class="k">AS</span> last_order <span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>first_order</th><th>last_order</th></tr></thead><tbody><tr><td>2026-09-02</td><td>2026-11-25</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">min</span>(name), <span class="f">max</span>(name) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>min(name)</th><th>max(name)</th></tr></thead><tbody><tr><td>Anan Wongsa</td><td>Wichai Saelim</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The first order came on 2 September 2026, the latest on 25 November 2026. The customer first in alphabetical order is <code>Anan Wongsa</code>, the last <code>Wichai Saelim</code>.</p>
+<h2 id="rounding-an-average">Rounding an average</h2>
+<p>An average often has a long tail of decimals. <code>round(value, digits)</code> makes it readable:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">avg</span>(price), <span class="f">round</span>(<span class="f">avg</span>(price), <span class="n">2</span>) <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>avg(price)</th><th>round(avg(price), 2)</th></tr></thead><tbody><tr><td class="num">46.6666666666667</td><td class="num">46.67</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The average price of the drinks (<code>category_id = 1</code>) is 46.666..., rounded to 46.67.</p>
+<div class="warn"><p><code>avg</code> always gives a decimal, even for a column of whole numbers, but <code>sum</code> of whole numbers gives a whole number. If you divide a <code>sum</code> yourself, remember chapter 2's <code>10 / 4</code> giving <code>2</code>: multiply by <code>1.0</code> first, or just use <code>avg</code>.</p>
+</div>
+<h2 id="when-there-are-no-rows-sum-and-total">When there are no rows: sum and total</h2>
+<p>When <code>WHERE</code> leaves no rows at all, an aggregate still answers with one row, but the values may not be what you expect:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*), <span class="f">sum</span>(price), <span class="f">total</span>(price), <span class="f">avg</span>(price), <span class="f">max</span>(price) <span class="k">FROM</span> product <span class="k">WHERE</span> price &gt; <span class="n">1000</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th><th>sum(price)</th><th>total(price)</th><th>avg(price)</th><th>max(price)</th></tr></thead><tbody><tr><td class="num">0</td><td class="null">NULL</td><td class="num">0.0</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<ul><li><code>count(*)</code> gives <code>0</code>: right, no rows.</li><li><code>sum</code>, <code>avg</code> and <code>max</code> give <code>NULL</code>: &quot;nothing to work out&quot;.</li><li><code>total(price)</code> is SQLite's own: it works like <code>sum</code>, but with no rows it gives <code>0.0</code> instead of <code>NULL</code>, and its result is always a decimal.</li></ul>
+<p>To get 0 instead of NULL with the standard <code>sum</code>, write <code>coalesce(sum(price), 0)</code> (chapter 15 tells you about <code>coalesce</code>).</p>
+<div class="note"><p><code>total()</code> is only in SQLite and phai-sql; other databases haven't got it. For SQL that may move to another database one day, <code>coalesce(sum(...), 0)</code> is the safer choice.</p>
+</div>
+<h2 id="joining-text-with-group-concat-and-string-agg">Joining text with group_concat and string_agg</h2>
+<p>An aggregate doesn't have to give a number. <code>group_concat(x, separator)</code> joins the values of every row into one text:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">group_concat</span>(name, <span class="s">', '</span>) <span class="k">AS</span> drinks <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>drinks</th></tr></thead><tbody><tr><td>Coffee, Green Tea, Orange Juice</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p><code>string_agg(x, separator)</code> does the same; it is the name other databases use (PostgreSQL, SQL Server):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">string_agg</span>(name, <span class="s">' / '</span>) <span class="k">AS</span> drinks <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>drinks</th></tr></thead><tbody><tr><td>Coffee / Green Tea / Orange Juice</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p><code>DISTINCT</code> works in <code>group_concat</code> as in <code>count</code>, but then the brackets may hold only the one value (no separator of your own: you always get commas).</p>
+<p>Since version 3.44, SQLite also takes <code>ORDER BY</code> inside the brackets, to set the order of the values in the text. From cheapest to dearest gives <code>Orange Juice, Green Tea, Coffee</code>:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">string_agg</span>(name, <span class="s">', '</span> <span class="k">ORDER</span> <span class="k">BY</span> price) <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div>
+<div class="note"><p>phai-sql doesn't take <code>ORDER BY</code> inside an aggregate's brackets yet (a syntax error), so this example isn't run here. Without <code>ORDER BY</code>, the values come in the order the database reads the rows, which nothing promises.</p>
+</div>
+<h2 id="why-plain-columns-don-t-mix-with-aggregates">Why plain columns don't mix with aggregates</h2>
+<p>An aggregate folds many rows into one. Ask for a plain column beside it, such as <code>city</code>, and which row's city should the database put there, when the 10 rows have several cities?</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city, <span class="f">count</span>(*) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th><th>count(*)</th></tr></thead><tbody><tr><td>Bangkok</td><td class="num">10</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Most databases refuse this statement. SQLite and phai-sql run it, but the city is that of some row or other and <em>means nothing</em>: it reads as if all 10 customers lived in <code>Bangkok</code>.</p>
+<p>SQLite's one useful exception: with a single <code>min()</code> or <code>max()</code>, a plain column comes from the row that has that value:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, <span class="f">max</span>(price) <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>max(price)</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The dearest product is <code>Cashew Nuts</code> at 150 baht. This only works in SQLite and phai-sql, though.</p>
+<p>Another place an aggregate can't go is <code>WHERE</code>: <code>WHERE</code> decides one row at a time, before any total exists. Ask &quot;how many products cost more than the average?&quot; head on:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product <span class="k">WHERE</span> price &gt; <span class="f">avg</span>(price);</code></pre></div><div class="result err"><b>Error:</b> misuse of aggregate: avg()</div></div>
+<div class="warn"><p>For &quot;a number for each city&quot;, don't just put the column beside the aggregate as above: tell the database how to split the rows into groups, with <code>GROUP BY</code>, chapter 10's subject. &quot;Products dearer than the average&quot; needs a subquery, in chapter 13.</p>
+</div>
+<div class="try"><ol><li>How many products are out of stock (<code>stock = 0</code>)?</li><li>How many items has the shop sold altogether (the sum of <code>qty</code>), and how many different products has it ever sold (<code>product_id</code> counted once each), from <code>order_item</code>?</li><li>In the snacks (<code>category_id = 3</code>), what are the lowest and highest prices, and the average rounded to 2 places?</li><li>The customers' cities in one text, each city once (use <code>DISTINCT</code> inside <code>group_concat</code>).</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;
+<span class="k">SELECT</span> <span class="f">sum</span>(qty), <span class="f">count</span>(<span class="k">DISTINCT</span> product_id) <span class="k">FROM</span> order_item;
+<span class="k">SELECT</span> <span class="f">min</span>(price), <span class="f">max</span>(price), <span class="f">round</span>(<span class="f">avg</span>(price), <span class="n">2</span>) <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">3</span>;
+<span class="k">SELECT</span> <span class="f">group_concat</span>(<span class="k">DISTINCT</span> city) <span class="k">FROM</span> customer;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">2</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>sum(qty)</th><th>count(DISTINCT product_id)</th></tr></thead><tbody><tr><td class="num">96</td><td class="num">11</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>min(price)</th><th>max(price)</th><th>round(avg(price), 2)</th></tr></thead><tbody><tr><td class="num">25.0</td><td class="num">150.0</td><td class="num">88.33</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>group_concat(DISTINCT city)</th></tr></thead><tbody><tr><td>Bangkok,Chiang Mai,Phuket,Khon Kaen</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="08-dates.html">← 8. Dates and times</a><a href="10-group-by.html">10. GROUP BY: a summary for each group →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

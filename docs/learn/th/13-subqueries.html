@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>13. Subquery: คำสั่งซ้อนในคำสั่ง - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/13-subqueries.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html" class="here" aria-current="page"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>13. Subquery: คำสั่งซ้อนในคำสั่ง</h1>
+<p class="lead">ใช้ผลของ SELECT หนึ่งเป็นส่วนหนึ่งของอีก SELECT หนึ่ง สินค้าที่แพงกว่าค่าเฉลี่ย ลูกค้าที่เคยซื้อ</p>
+<h2 id="subquery-ที-ได-ค-าเดียว">Subquery ที่ได้ค่าเดียว</h2>
+<p>บทที่ 9 ลองหา &quot;สินค้าที่แพงกว่าราคาเฉลี่ย&quot; แล้วได้ error เพราะใช้ <code>avg()</code> ใน <code>WHERE</code> ไม่ได้ ทางแก้คือแยกเป็นสองคำถาม: ราคาเฉลี่ยเท่าไร แล้วสินค้าไหนแพงกว่านั้น คำถามแรกเขียนเป็น <code>SELECT</code> ในวงเล็บ ซ้อนไว้ในคำถามที่สองได้เลย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> price &gt; (<span class="k">SELECT</span> <span class="f">avg</span>(price) <span class="k">FROM</span> product)
+<span class="k">ORDER</span> <span class="k">BY</span> price;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Banana Bread</td><td class="num">60.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">4 แถว</div></div></div>
+<p><code>SELECT</code> ในวงเล็บเรียกว่า <strong>subquery</strong> (คำสั่งย่อย) ฐานข้อมูลคิดมันก่อนได้ 57.5 แล้วใช้ค่านั้นเหมือนเราพิมพ์ <code>WHERE price &gt; 57.5</code> เอง ได้สินค้า 4 ชิ้น</p>
+<p>subquery แบบนี้ได้ผล <strong>ค่าเดียว</strong> (หนึ่งแถว หนึ่งคอลัมน์) เรียกว่า scalar subquery ใช้ได้ทุกที่ที่ใส่ค่าได้ รวมถึงใน <code>SELECT</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price,
+       price - (<span class="k">SELECT</span> <span class="f">avg</span>(price) <span class="k">FROM</span> product) <span class="k">AS</span> above_average
+<span class="k">FROM</span> product
+<span class="k">ORDER</span> <span class="k">BY</span> above_average <span class="k">DESC</span>
+<span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th><th>above_average</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td class="num">150.0</td><td class="num">92.5</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td><td class="num">62.5</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td><td class="num">32.5</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>ข้อดีอีกอย่าง: ถ้าราคาเปลี่ยน คำสั่งนี้ก็ยังถูก เพราะคิดค่าเฉลี่ยใหม่ทุกครั้ง ไม่ได้จำตัวเลข 57.5 ไว้</p>
+<h2 id="in-select">IN (SELECT ...)</h2>
+<p>บทที่ 4 ใช้ <code>IN (1, 2, 3)</code> กับรายการที่พิมพ์เอง แทนรายการด้วย subquery ที่ได้ <strong>หลายแถว หนึ่งคอลัมน์</strong> ก็ได้ เช่น สินค้าในหมวด <code>Snacks</code> โดยไม่ต้องรู้ว่าหมวดนี้เลขอะไร:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id <span class="k">IN</span> (<span class="k">SELECT</span> id <span class="k">FROM</span> category <span class="k">WHERE</span> name = <span class="s">'Snacks'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>ลูกค้าที่สั่งซื้อในเดือนพฤศจิกายน 2026:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name, city
+<span class="k">FROM</span> customer
+<span class="k">WHERE</span> id <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> orders <span class="k">WHERE</span> ordered &gt;= <span class="s">'2026-11-01'</span>)
+<span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>city</th></tr></thead><tbody><tr><td class="num">3</td><td>Anan Wongsa</td><td>Bangkok</td></tr><tr><td class="num">4</td><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td><td>Chiang Mai</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td><td>Bangkok</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>5 คน ถึงลูกค้าบางคนจะสั่งหลายใบในเดือนนั้น ชื่อก็ออกมาแค่ครั้งเดียว เพราะ <code>IN</code> แค่ถามว่า &quot;อยู่ในรายการไหม&quot; ต่างจาก <code>JOIN</code> ที่จะได้แถวซ้ำตามจำนวนใบ</p>
+<h2 id="exists-และ-not-exists">EXISTS และ NOT EXISTS</h2>
+<p><code>EXISTS (SELECT ...)</code> เป็นจริงเมื่อ subquery ได้ <strong>อย่างน้อยหนึ่งแถว</strong> ไม่สนว่าแถวนั้นมีค่าอะไร ลูกค้าที่เคยสั่งซื้อสินค้าหมวดเครื่องเขียน (<code>category_id = 4</code>):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.id, c.name
+<span class="k">FROM</span> customer c
+<span class="k">WHERE</span> <span class="k">EXISTS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>
+  <span class="k">FROM</span> orders o
+  <span class="k">JOIN</span> order_item i <span class="k">ON</span> i.order_id = o.id
+  <span class="k">JOIN</span> product p <span class="k">ON</span> p.id = i.product_id
+  <span class="k">WHERE</span> o.customer_id = c.id <span class="k">AND</span> p.category_id = <span class="n">4</span>
+)
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">3</td><td>Anan Wongsa</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>ได้ 3 คน ใน subquery มี <code>c.id</code> ซึ่งเป็นคอลัมน์ของคำสั่ง <em>ข้างนอก</em> ฐานข้อมูลจึงคิด subquery ใหม่สำหรับลูกค้าแต่ละคน (&quot;คนนี้มีใบสั่งซื้อเครื่องเขียนไหม&quot;) <code class="sql"><span class="k">SELECT</span> <span class="n">1</span></code> เป็นธรรมเนียม เพราะ <code>EXISTS</code> ไม่ได้ดูค่า ดูแค่ว่ามีแถวหรือไม่</p>
+<p><code>NOT EXISTS</code> กลับกัน สินค้าที่ไม่เคยขายได้ (ผลเดียวกับ <code>LEFT JOIN ... IS NULL</code> ในบทที่ 12):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name
+<span class="k">FROM</span> product p
+<span class="k">WHERE</span> <span class="k">NOT</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> order_item i <span class="k">WHERE</span> i.product_id = p.id);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">12</td><td>Highlighter</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<h2 id="correlated-subquery-subquery-ที-อ-างถึงแถวข-างนอก">Correlated subquery: subquery ที่อ้างถึงแถวข้างนอก</h2>
+<p>subquery ที่ใช้คอลัมน์ของคำสั่งข้างนอก (แบบ <code>c.id</code> ข้างบน) เรียกว่า <strong>correlated subquery</strong> มันถูกคิดใหม่สำหรับทุกแถว จึงตอบคำถามแบบ &quot;เทียบกับกลุ่มของตัวเอง&quot; ได้ เช่น สินค้าที่แพงกว่าราคาเฉลี่ย <em>ของหมวดตัวเอง</em>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, p.category_id, p.price
+<span class="k">FROM</span> product p
+<span class="k">WHERE</span> p.price &gt; (<span class="k">SELECT</span> <span class="f">avg</span>(x.price) <span class="k">FROM</span> product x <span class="k">WHERE</span> x.category_id = p.category_id)
+<span class="k">ORDER</span> <span class="k">BY</span> p.category_id, p.price;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>category_id</th><th>price</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">1</td><td class="num">55.0</td></tr><tr><td>Cheesecake</td><td class="num">2</td><td class="num">120.0</td></tr><tr><td>Dried Mango</td><td class="num">3</td><td class="num">90.0</td></tr><tr><td>Cashew Nuts</td><td class="num">3</td><td class="num">150.0</td></tr><tr><td>Highlighter</td><td class="num">4</td><td class="num">25.0</td></tr><tr><td>Notebook</td><td class="num">4</td><td class="num">30.0</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p>ตาราง <code>product</code> ถูกใช้สองครั้ง จึงต้องตั้งชื่อย่อแยกกัน (<code>p</code> ข้างนอก <code>x</code> ข้างใน) สำหรับสินค้าแต่ละชิ้น subquery คิดค่าเฉลี่ยของหมวดนั้น ได้ 6 ชิ้น เช่น <code>Notebook</code> 30 บาท แพงกว่าเฉลี่ยของเครื่องเขียน (23.33) แม้จะถูกกว่าค่าเฉลี่ยทั้งร้าน</p>
+<p>correlated subquery ใน <code>SELECT</code> ก็ได้ เช่น นับใบสั่งซื้อของลูกค้าแต่ละคน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name,
+       (<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders o <span class="k">WHERE</span> o.customer_id = c.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> customer c
+<span class="k">ORDER</span> <span class="k">BY</span> orders <span class="k">DESC</span>, c.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">3</td></tr><tr><td>Anan Wongsa</td><td class="num">2</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td></tr><tr><td>Pim Chaiya</td><td class="num">2</td></tr><tr><td>Wichai Saelim</td><td class="num">2</td></tr><tr><td>Narin Thongdee</td><td class="num">1</td></tr><tr><td>Siriporn Kaewdee</td><td class="num">1</td></tr><tr><td>Lalita Meesuk</td><td class="num">0</td></tr><tr><td>Tawan Rungruang</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
+<p>ได้ครบ 10 คน คนที่ไม่เคยสั่งได้ 0 พอดี (ไม่ต้องระวังเรื่อง <code>count(*)</code> แบบในบทที่ 12 เพราะ subquery นับแถวของ <code>orders</code> จริงๆ)</p>
+<div class="note"><p>correlated subquery อ่านง่าย แต่ถูกคิดซ้ำทุกแถว กับตารางใหญ่อาจช้า ถ้าเขียนเป็น <code>JOIN</code> กับ <code>GROUP BY</code> ได้ก็มักเร็วกว่า บทที่ 34 จะพูดเรื่องความเร็วอีกครั้ง</p>
+</div>
+<h2 id="subquery-ใน-from">Subquery ใน FROM</h2>
+<p>ผลของ <code>SELECT</code> ก็เป็นตารางหนึ่ง จึงใส่ไว้หลัง <code>FROM</code> ได้ เรียกว่า <strong>derived table</strong> ต้องตั้งชื่อย่อให้ มีประโยชน์เวลาต้องสรุปสองชั้น เช่น &quot;ยอดเฉลี่ยต่อใบสั่งซื้อ&quot; ต้องรวมยอดแต่ละใบก่อน แล้วค่อยเฉลี่ย:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">AS</span> orders, <span class="f">round</span>(<span class="f">avg</span>(total), <span class="n">2</span>) <span class="k">AS</span> average_order, <span class="f">max</span>(total) <span class="k">AS</span> biggest
+<span class="k">FROM</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">sum</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+) <span class="k">AS</span> t;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>orders</th><th>average_order</th><th>biggest</th></tr></thead><tbody><tr><td class="num">15</td><td class="num">229.33</td><td class="num">490.0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ใบสั่งซื้อ 15 ใบ เฉลี่ยใบละ 229.33 บาท ใบใหญ่สุด 490 บาท ฟังก์ชันสรุปผลซ้อนกันตรงๆ แบบ <code>avg(sum(...))</code> ไม่ได้ ต้องใช้ subquery แบบนี้ (หรือ <code>WITH</code> ในบทที่ 26 ซึ่งอ่านง่ายกว่า)</p>
+<h2 id="กับดัก-not-in-กับ-null">กับดัก NOT IN กับ NULL</h2>
+<p><code>NOT IN (SELECT ...)</code> ดูเหมือนใช้แทน <code>NOT EXISTS</code> ได้ แต่ถ้า subquery มี <code>NULL</code> ปนมาแม้แต่ค่าเดียว ผลจะผิดแบบเงียบๆ ลองเพิ่มหมวดใหม่ที่ยังไม่มีสินค้า แล้วหาหมวดที่ไม่มีสินค้า:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (id, name) <span class="k">VALUES</span> (<span class="n">5</span>, <span class="s">'Gifts'</span>);
+<span class="k">SELECT</span> name <span class="k">FROM</span> category <span class="k">WHERE</span> id <span class="k">NOT</span> <span class="k">IN</span> (<span class="k">SELECT</span> category_id <span class="k">FROM</span> product);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody><tr><td>Gifts</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ได้ <code>Gifts</code> ถูกต้อง ทีนี้เพิ่มสินค้าที่ลืมใส่หมวด (<code>category_id</code> เป็น <code>NULL</code>):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, price, stock) <span class="k">VALUES</span> (<span class="n">13</span>, <span class="s">'Gift Card'</span>, <span class="n">100</span>, <span class="n">50</span>);
+<span class="k">SELECT</span> name <span class="k">FROM</span> category <span class="k">WHERE</span> id <span class="k">NOT</span> <span class="k">IN</span> (<span class="k">SELECT</span> category_id <span class="k">FROM</span> product);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody></tbody></table></div><div class="count">ไม่มีแถว</div></div></div>
+<p>ไม่มีแถวเลย ทั้งที่ <code>Gifts</code> ก็ยังไม่มีสินค้าเหมือนเดิม เพราะ <code>5 NOT IN (1, 2, 3, 4, NULL)</code> แปลว่า <code>5 &lt;&gt; 1 AND ... AND 5 &lt;&gt; NULL</code> และ <code>5 &lt;&gt; NULL</code> ได้ <code>NULL</code> (ไม่รู้) ทั้งก้อนจึงไม่เป็นจริง</p>
+<p><code>NOT EXISTS</code> ไม่ติดกับดักนี้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name <span class="k">FROM</span> category c
+<span class="k">WHERE</span> <span class="k">NOT</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> product p <span class="k">WHERE</span> p.category_id = c.id);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody><tr><td>Gifts</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<div class="warn"><p>ใช้ <code>NOT EXISTS</code> แทน <code>NOT IN (SELECT ...)</code> เป็นนิสัย หรือถ้าจะใช้ <code>NOT IN</code> ให้ใส่ <code>WHERE คอลัมน์ IS NOT NULL</code> ใน subquery เสมอ <code>IN</code> (ไม่มี NOT) ไม่มีปัญหานี้</p>
+</div>
+<div class="try"><ol><li>ลูกค้าคนไหนบ้างที่สั่งซื้อในเดือนตุลาคม 2026 (ใช้ <code>IN</code>)</li><li>ใบสั่งซื้อใบไหนมียอดรวมสูงกว่ายอดเฉลี่ยต่อใบ (ใช้ subquery ใน <code>FROM</code> ภายใน subquery ที่ได้ค่าเดียว)</li><li>แสดงชื่อหมวดทุกหมวดกับจำนวนสินค้าในหมวด โดยใช้ correlated subquery ใน <code>SELECT</code></li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> orders <span class="k">WHERE</span> ordered <span class="k">BETWEEN</span> <span class="s">'2026-10-01'</span> <span class="k">AND</span> <span class="s">'2026-10-31'</span>) <span class="k">ORDER</span> <span class="k">BY</span> id;
+<span class="k">SELECT</span> order_id, <span class="f">sum</span>(qty * price) <span class="k">AS</span> total <span class="k">FROM</span> order_item <span class="k">GROUP</span> <span class="k">BY</span> order_id <span class="k">HAVING</span> total &gt; (<span class="k">SELECT</span> <span class="f">avg</span>(t) <span class="k">FROM</span> (<span class="k">SELECT</span> <span class="f">sum</span>(qty * price) <span class="k">AS</span> t <span class="k">FROM</span> order_item <span class="k">GROUP</span> <span class="k">BY</span> order_id)) <span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;
+<span class="k">SELECT</span> c.name, (<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product p <span class="k">WHERE</span> p.category_id = c.id) <span class="k">AS</span> products <span class="k">FROM</span> category c <span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td></tr><tr><td class="num">4</td><td>Pim Chaiya</td></tr><tr><td class="num">5</td><td>Narin Thongdee</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td></tr></tbody></table></div><div class="count">6 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td></tr><tr><td class="num">8</td><td class="num">390.0</td></tr><tr><td class="num">15</td><td class="num">375.0</td></tr><tr><td class="num">4</td><td class="num">300.0</td></tr><tr><td class="num">11</td><td class="num">300.0</td></tr><tr><td class="num">6</td><td class="num">290.0</td></tr><tr><td class="num">7</td><td class="num">235.0</td></tr></tbody></table></div><div class="count">7 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>products</th></tr></thead><tbody><tr><td>Drinks</td><td class="num">3</td></tr><tr><td>Bakery</td><td class="num">3</td></tr><tr><td>Snacks</td><td class="num">3</td></tr><tr><td>Stationery</td><td class="num">3</td></tr><tr><td>Gifts</td><td class="num">0</td></tr></tbody></table></div><div class="count">5 แถว</div></div></details>
+<div class="pager"><a href="12-outer-join.html">← 12. LEFT JOIN และ JOIN แบบอื่น</a><a href="14-union.html">14. UNION: รวมผลของหลาย SELECT →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

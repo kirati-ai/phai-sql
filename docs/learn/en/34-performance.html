@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>34. Making queries fast - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/34-performance.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html" class="here" aria-current="page"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>34. Making queries fast</h1>
+<p class="lead">How a database finds the rows you ask for, where an index helps, and the small habits that keep queries fast even with millions of rows.</p>
+<h2 id="how-a-database-finds-rows">How a database finds rows</h2>
+<p>Our practice shop has only 10 customers, so every statement is quick. A real shop may have a hundred thousand customers and a million orders, and then two statements that differ only a little can differ a thousandfold in speed. This chapter is about why.</p>
+<p>When you ask &quot;which customers live in Phuket?&quot;, the database has two ways to find out:</p>
+<ul><li><strong>Read every row</strong> (a scan): look at each customer from the first to the last and check the city. Like finding a word in a book by reading every page: a hundred thousand customers means a hundred thousand rows.</li><li><strong>Find through an index</strong> (a search): with an index on <code>city</code>, the database jumps straight to &quot;Phuket&quot;, like turning to the index at the back of the book and going to that page. It looks only at the few rows that match.</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> city = <span class="s">'Phuket'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">4</td><td>Pim Chaiya</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Both ways give the same result, 2 customers; only the speed differs. SQL doesn't let you choose the way yourself: the database looks at which indexes it has and makes its own <strong>query plan</strong>. Your part is to have the right indexes and to write statements an index can help.</p>
+<p>Finding a row by its table's <code>id</code> is always fast: an <code>INTEGER PRIMARY KEY</code> is the order the table keeps its rows in, so no extra index is needed:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">5</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Banana Bread</td><td class="num">60.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<h2 id="seeing-the-plan">Seeing the plan</h2>
+<p>In SQLite, <code>EXPLAIN QUERY PLAN</code> tells you a query's plan. phai-sql doesn't have that statement yet (it is an error), so this example is shown, not run:</p>
+<div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql">EXPLAIN QUERY PLAN <span class="k">SELECT</span> id, name <span class="k">FROM</span> customer <span class="k">WHERE</span> city = <span class="s">'Phuket'</span>;</code></pre></div>
+<p>With no index yet, the plan says every row of <code>customer</code> has to be read:</p>
+<pre class="plain">SCAN customer</pre>
+<p><strong>Phai Database Studio</strong> shows the plan for a phai-sql file: type the query in the SQL tab and press <em>Plan</em> (or <em>Table &gt; Display Plan</em>, <kbd>Ctrl</kbd>+<kbd>L</kbd>). It shows the plan without running the query, in the same words SQLite uses:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>In the plan</th><th>Means</th></tr></thead><tbody><tr><td><code>SCAN customer</code></td><td>every row of the table is read</td></tr><tr><td><code>SEARCH customer USING INDEX customer_city (city=?)</code></td><td>found through the index <code>customer_city</code></td></tr><tr><td><code>SEARCH product USING INTEGER PRIMARY KEY (rowid=?)</code></td><td>found straight by <code>id</code></td></tr><tr><td><code>USING COVERING INDEX</code></td><td>every column asked for is in the index: the table isn't opened at all</td></tr><tr><td><code>USE TEMP B-TREE FOR ORDER BY</code></td><td>the rows are sorted after they are read (no index has them in order)</td></tr></tbody></table></div>
+<p>The plans in this chapter are the ones SQLite makes. phai-sql makes its own; mostly they are the same, but for some queries it may choose differently. For the real plan on your own file, use <em>Display Plan</em>.</p>
+<h2 id="indexes-for-where-join-and-order-by">Indexes for WHERE, JOIN and ORDER BY</h2>
+<p><a href="25-indexes.html">Chapter 25</a> showed how to make an index; here is where to put one. The simple rule: <strong>index the columns you search by often</strong>. They are usually in three places:</p>
+<ol><li>Columns in <code>WHERE</code> that you filter by often, such as <code>city</code>.</li><li>Columns a <code>JOIN</code> uses to find rows in another table, above all foreign keys, such as <code>orders.customer_id</code> and <code>order_item.product_id</code>.</li><li>Columns in <code>ORDER BY</code> that you sort by often, such as <code>orders.ordered</code> (the order's day).</li></ol>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">INDEX</span> customer_city <span class="k">ON</span> <span class="f">customer</span>(city);
+<span class="k">CREATE</span> <span class="k">INDEX</span> orders_customer <span class="k">ON</span> <span class="f">orders</span>(customer_id);
+<span class="k">CREATE</span> <span class="k">INDEX</span> order_item_product <span class="k">ON</span> <span class="f">order_item</span>(product_id);
+<span class="k">CREATE</span> <span class="k">INDEX</span> orders_ordered <span class="k">ON</span> <span class="f">orders</span>(ordered);</code></pre></div><div class="result ok">✓ Done</div></div>
+<p>Now the Phuket query no longer reads every row. Its plan becomes:</p>
+<pre class="plain">SEARCH customer USING INDEX customer_city (city=?)</pre>
+<p>For a JOIN, a database usually reads one table and, for each of its rows, looks for the matching rows in the other. When the table being looked into has an index, each look is quick. For example, &quot;which orders had Coffee in them?&quot;:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, oi.order_id, oi.qty
+<span class="k">FROM</span> product <span class="k">AS</span> p
+<span class="k">JOIN</span> order_item <span class="k">AS</span> oi <span class="k">ON</span> oi.product_id = p.id
+<span class="k">WHERE</span> p.id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> oi.order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>order_id</th><th>qty</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">1</td><td class="num">2</td></tr><tr><td>Coffee</td><td class="num">3</td><td class="num">1</td></tr><tr><td>Coffee</td><td class="num">7</td><td class="num">1</td></tr><tr><td>Coffee</td><td class="num">9</td><td class="num">2</td></tr><tr><td>Coffee</td><td class="num">12</td><td class="num">1</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>Coffee is in 5 orders. The plan finds the <code>product</code> by <code>id</code>, then the rows of <code>order_item</code> through the new index:</p>
+<pre class="plain">SEARCH p USING INTEGER PRIMARY KEY (rowid=?)
+SEARCH oi USING INDEX order_item_product (product_id=?)
+USE TEMP B-TREE FOR ORDER BY</pre>
+<p>The last line says the rows found are then sorted by <code>order_id</code>. That's fine: only the few rows found are sorted.</p>
+<p>Without <code>order_item_product</code>, the second line would be <code>SCAN oi</code>: every item of every order read.</p>
+<p>An index helps <code>ORDER BY</code> too: it keeps its values in order already, so the database can read along the index instead of sorting. The 3 latest orders:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, ordered, status <span class="k">FROM</span> orders <span class="k">ORDER</span> <span class="k">BY</span> ordered <span class="k">DESC</span> <span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th><th>status</th></tr></thead><tbody><tr><td class="num">15</td><td>2026-11-25</td><td>paid</td></tr><tr><td class="num">14</td><td>2026-11-18</td><td>cancelled</td></tr><tr><td class="num">13</td><td>2026-11-11</td><td>paid</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<pre class="plain">SCAN orders USING INDEX orders_ordered</pre>
+<div class="warn"><p>Don't index every column. Each index has to be changed whenever a row is added, changed or deleted, so writes get slower and the file bigger. Index only the columns you really search by; a small table of a few hundred rows is fast without any index.</p>
+</div>
+<h2 id="writing-a-where-an-index-can-help">Writing a WHERE an index can help</h2>
+<p>An index keeps a <strong>column's values as they are stored</strong>, in order. Put the column through a function or a calculation before comparing it, and the index can't be used: the values you compare aren't the ones the index has in order, so the database works them out row by row.</p>
+<p>The orders of October 2026 can be asked for in two ways that give the same 6 orders:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="c">-- Every row read: substr() on the column keeps the index out</span>
+<span class="k">SELECT</span> id, ordered <span class="k">FROM</span> orders
+<span class="k">WHERE</span> <span class="f">substr</span>(ordered, <span class="n">1</span>, <span class="n">7</span>) = <span class="s">'2026-10'</span>
+<span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th></tr></thead><tbody><tr><td class="num">5</td><td>2026-10-01</td></tr><tr><td class="num">6</td><td>2026-10-03</td></tr><tr><td class="num">7</td><td>2026-10-10</td></tr><tr><td class="num">8</td><td>2026-10-15</td></tr><tr><td class="num">9</td><td>2026-10-22</td></tr><tr><td class="num">10</td><td>2026-10-28</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="c">-- The index orders_ordered can help: the bare column compared to a range</span>
+<span class="k">SELECT</span> id, ordered <span class="k">FROM</span> orders
+<span class="k">WHERE</span> ordered &gt;= <span class="s">'2026-10-01'</span> <span class="k">AND</span> ordered &lt; <span class="s">'2026-11-01'</span>
+<span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th></tr></thead><tbody><tr><td class="num">5</td><td>2026-10-01</td></tr><tr><td class="num">6</td><td>2026-10-03</td></tr><tr><td class="num">7</td><td>2026-10-10</td></tr><tr><td class="num">8</td><td>2026-10-15</td></tr><tr><td class="num">9</td><td>2026-10-22</td></tr><tr><td class="num">10</td><td>2026-10-28</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>The first one's plan is <code>SCAN orders</code>; the second's is <code>SEARCH orders USING COVERING INDEX orders_ordered (ordered&gt;? AND ordered&lt;?)</code> (covering, because <code>id</code> and <code>ordered</code> are both in the index). The way to remember it: <strong>leave the column alone on one side of the comparison</strong>, and do the working out on the other side.</p>
+<p>The same goes for <code>LIKE</code>:</p>
+<ul><li><code>LIKE 'Ph%'</code> (starts with): values that start the same sit together in an index, so the database <em>may</em> use one.</li><li><code>LIKE '%et'</code> (ends with) or <code>LIKE '%uk%'</code> (contains) can never use an index: every row is read. Like finding the words that end in &quot;et&quot; in a dictionary: you have to read all of it.</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, city <span class="k">FROM</span> customer <span class="k">WHERE</span> city <span class="k">LIKE</span> <span class="s">'Ph%'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, city <span class="k">FROM</span> customer <span class="k">WHERE</span> city <span class="k">LIKE</span> <span class="s">'%et'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Both find the same 2 Phuket customers, but with a lot of data only the &quot;starts with&quot; one has a chance to be fast.</p>
+<div class="note"><p><code>LIKE</code> ignores the case of English letters, so SQLite uses an index for <code>LIKE 'Ph%'</code> only when that index was made with <code>COLLATE NOCASE</code>. phai-sql today reads every row for a <code>LIKE</code>. For a fast &quot;starts with&quot; search on both, write a range instead: <code>city &gt;= 'Ph' AND city &lt; 'Pi'</code> uses an ordinary index (but, unlike <code>LIKE</code>, it minds upper and lower case).</p>
+</div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, city <span class="k">FROM</span> customer <span class="k">WHERE</span> city &gt;= <span class="s">'Ph'</span> <span class="k">AND</span> city &lt; <span class="s">'Pi'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<h2 id="ask-only-for-what-you-use">Ask only for what you use</h2>
+<p>The less the database has to read, copy and send, the sooner the answer comes. Three habits help a lot:</p>
+<p><strong>Name only the columns you use</strong> instead of <code class="sql"><span class="k">SELECT</span> *</code>. Less data comes back, and sometimes every column you ask for is in an index, so the table isn't opened at all (the plan says <code>COVERING INDEX</code>). This query asks only for <code>city</code>, which <code>customer_city</code> holds:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">DISTINCT</span> city <span class="k">FROM</span> customer <span class="k">ORDER</span> <span class="k">BY</span> city;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr><tr><td>Khon Kaen</td></tr><tr><td>Phuket</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p><strong>Add <code>LIMIT</code> when you want only a few rows</strong>, such as the first page of a list or a &quot;top 5&quot;. With an index already in the <code>ORDER BY</code>'s order, the database reads the first few rows and stops (as for the 3 latest orders above).</p>
+<p><strong>Ask &quot;is there any?&quot; with <code>EXISTS</code>, not by counting.</strong> To know whether customer 1 has ever ordered, <code>count(*)</code> has to count every order, while <code>EXISTS</code> stops at the first one it finds:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="c">-- Count them all, then see whether it is more than 0</span>
+<span class="k">SELECT</span> (<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> orders <span class="k">WHERE</span> customer_id = <span class="n">1</span>) &gt; <span class="n">0</span> <span class="k">AS</span> has_orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>has_orders</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="c">-- The first one found is the answer</span>
+<span class="k">SELECT</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> orders <span class="k">WHERE</span> customer_id = <span class="n">1</span>) <span class="k">AS</span> has_orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>has_orders</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Both answer <code>1</code> (yes). Customer 1 has 3 orders, so it makes little difference here, but for a customer with ten thousand, <code>EXISTS</code> looks at one. It works the same way in a <code>WHERE</code>, for example the customers who have ordered:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name <span class="k">FROM</span> customer <span class="k">AS</span> c
+<span class="k">WHERE</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">WHERE</span> o.customer_id = c.id)
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody><tr><td>Somchai Jaidee</td></tr><tr><td>Malee Srisuk</td></tr><tr><td>Anan Wongsa</td></tr><tr><td>Pim Chaiya</td></tr><tr><td>Narin Thongdee</td></tr><tr><td>Kanya Boonmee</td></tr><tr><td>Wichai Saelim</td></tr><tr><td>Siriporn Kaewdee</td></tr></tbody></table></div><div class="count">8 rows</div></div></div>
+<p>8 of the 10 customers have ordered; customers 9 and 10 haven't yet.</p>
+<h2 id="many-inserts-in-one-transaction">Many INSERTs in one transaction</h2>
+<p>Whenever data changes, the database has to write it to disk so that it is <strong>sure</strong> not to be lost, even if the power goes off right then. That sure write (waiting until the disk says it has kept the data) is far slower than any work done in memory.</p>
+<p>Without your own <code>BEGIN</code>, each <code>INSERT</code> is a transaction of its own: 10,000 rows added by 10,000 statements means 10,000 sure writes. Put them inside <code class="sql"><span class="k">BEGIN</span> ... <span class="k">COMMIT</span></code> (<a href="19-transactions.html">chapter 19</a>) and they are one transaction, written for sure <strong>once, at the COMMIT</strong>, which is many times faster:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Fruit'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Frozen'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Household'</span>);
+<span class="k">COMMIT</span>;
+<span class="k">SELECT</span> id, name <span class="k">FROM</span> category <span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td>Stationery</td></tr><tr><td class="num">5</td><td>Fruit</td></tr><tr><td class="num">6</td><td>Frozen</td></tr><tr><td class="num">7</td><td>Household</td></tr></tbody></table></div><div class="count">7 rows</div></div></div>
+<p>Three new categories, 7 in all. There is a second gain: if a row goes wrong halfway, <code>ROLLBACK</code> and none of them went in. Nothing is left half done.</p>
+<p>One <code>INSERT</code> with many rows in its <code>VALUES</code>, or an <code class="sql"><span class="k">INSERT</span> ... <span class="k">SELECT</span></code>, is a single transaction too:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Pet'</span>), (<span class="s">'Garden'</span>);</code></pre></div><div class="result ok">✓ 2 rows changed</div></div>
+<div class="note"><p>A program that loads data from a file, such as a CSV of ten thousand rows, should <code>BEGIN</code> before its loop of <code>INSERT</code>s and <code>COMMIT</code> once at the end. With millions of rows, a <code>COMMIT</code> every ten thousand rows is fine: just not a disk write for every row.</p>
+</div>
+<h2 id="vacuum-packing-the-file">VACUUM: packing the file</h2>
+<p>Delete a lot of rows and the database file doesn't shrink by itself: the free space is kept for new data later, and the data may end up scattered through the file. <code>VACUUM</code> writes the whole database out again, packed and in order, so the file is only as big as its data:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql">VACUUM;</code></pre></div><div class="result ok">✓ Done</div></div>
+<p><code>VACUUM</code> doesn't change a single row, but it reads and writes the whole file: on a big file it takes a while, and other programs can't write meanwhile. Do it now and then, for example after deleting a lot of old data, at a time when nobody is working. It isn't a daily job.</p>
+<div class="try"><ol><li>Find the customers who joined in 2026 (<code>joined</code>) without putting a function on <code>joined</code>, so that an index can help (make an index on <code>joined</code> too). Sort by <code>id</code>.</li><li>Ask whether any product is sold out (<code>stock = 0</code>), with <code>EXISTS</code>.</li><li>Add the categories <code>Toys</code> and <code>Books</code> in one transaction, then count the categories.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">INDEX</span> customer_joined <span class="k">ON</span> <span class="f">customer</span>(joined);
+<span class="k">SELECT</span> id, name, joined <span class="k">FROM</span> customer
+<span class="k">WHERE</span> joined &gt;= <span class="s">'2026-01-01'</span> <span class="k">AND</span> joined &lt; <span class="s">'2027-01-01'</span>
+<span class="k">ORDER</span> <span class="k">BY</span> id;
+
+<span class="k">SELECT</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>) <span class="k">AS</span> sold_out;
+
+<span class="k">BEGIN</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Toys'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Books'</span>);
+<span class="k">COMMIT</span>;
+<span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>joined</th></tr></thead><tbody><tr><td class="num">7</td><td>Wichai Saelim</td><td>2026-01-09</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td><td>2026-02-14</td></tr><tr><td class="num">9</td><td>Tawan Rungruang</td><td>2026-05-21</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td><td>2026-08-03</td></tr></tbody></table></div><div class="count">4 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>sold_out</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">11</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="33-text-thai.html">← 33. Text and Thai</a><a href="35-safety.html">35. Using a database safely →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

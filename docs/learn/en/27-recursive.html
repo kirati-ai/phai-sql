@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>27. WITH RECURSIVE: a step that uses itself - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/27-recursive.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html" class="here" aria-current="page"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>27. WITH RECURSIVE: a step that uses itself</h1>
+<p class="lead">Count, make a run of dates, and walk a tree: a CTE that feeds its own rows back into itself, and how to make sure it stops.</p>
+<h2 id="counting-from-1-to-10">Counting from 1 to 10</h2>
+<p>In the last chapter each step of a <code>WITH</code> used the steps before it. With <code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span></code>, a step can use <strong>itself</strong>: it starts from some rows, and from each new row makes the next ones. The smallest example counts from 1 to 10, with no table at all:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n <span class="k">WHERE</span> x &lt; <span class="n">10</span>
+)
+<span class="k">SELECT</span> x <span class="k">FROM</span> n;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>x</th></tr></thead><tbody><tr><td class="num">1</td></tr><tr><td class="num">2</td></tr><tr><td class="num">3</td></tr><tr><td class="num">4</td></tr><tr><td class="num">5</td></tr><tr><td class="num">6</td></tr><tr><td class="num">7</td></tr><tr><td class="num">8</td></tr><tr><td class="num">9</td></tr><tr><td class="num">10</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<p>A recursive CTE always has two parts joined by <code>UNION ALL</code>:</p>
+<ul><li><strong>The start</strong> (before <code>UNION ALL</code>): <code class="sql"><span class="k">SELECT</span> <span class="n">1</span></code>. It runs once and gives the first rows.</li><li><strong>The step</strong> (after <code>UNION ALL</code>): <code class="sql"><span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n <span class="k">WHERE</span> x &lt; <span class="n">10</span></code>. It names the CTE itself (<code>FROM n</code>), and makes new rows from rows already made.</li></ul>
+<h2 id="how-it-runs-step-by-step">How it runs, step by step</h2>
+<p>The database keeps a queue of rows waiting to be used:</p>
+<ol><li>Run the start. It gives <code>1</code>: put it in the result and in the queue.</li><li>Take the first row out of the queue (<code>x = 1</code>) and run the step with <code>n</code> holding just that row. It gives <code>2</code>: into the result and the queue.</li><li>Take <code>2</code> out, run the step: it gives <code>3</code>. And so on.</li><li>At <code>x = 10</code> the step's <code>WHERE x &lt; 10</code> is false, so it gives nothing. Nothing new goes into the queue.</li><li>The queue is empty: the CTE is finished, with the 10 rows it made.</li></ol>
+<div class="scroll"><table class="doc"><thead><tr><th>Row taken</th><th>The step gives</th><th>Queue after</th></tr></thead><tbody><tr><td>(start)</td><td>1</td><td>1</td></tr><tr><td>1</td><td>2</td><td>2</td></tr><tr><td>2</td><td>3</td><td>3</td></tr><tr><td>...</td><td>...</td><td>...</td></tr><tr><td>9</td><td>10</td><td>10</td></tr><tr><td>10</td><td>nothing (<code>10 &lt; 10</code> is false)</td><td>empty: stop</td></tr></tbody></table></div>
+<p>The step sees <strong>only the row just taken</strong>, not everything made so far. A row can carry along anything it needs, in more columns. Here each row also carries a running total, so the last row holds 1 + 2 + ... + 10:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x, total) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>, <span class="n">1</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> x + <span class="n">1</span>, total + x + <span class="n">1</span> <span class="k">FROM</span> n <span class="k">WHERE</span> x &lt; <span class="n">10</span>
+)
+<span class="k">SELECT</span> x, total <span class="k">FROM</span> n;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>x</th><th>total</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td></tr><tr><td class="num">2</td><td class="num">3</td></tr><tr><td class="num">3</td><td class="num">6</td></tr><tr><td class="num">4</td><td class="num">10</td></tr><tr><td class="num">5</td><td class="num">15</td></tr><tr><td class="num">6</td><td class="num">21</td></tr><tr><td class="num">7</td><td class="num">28</td></tr><tr><td class="num">8</td><td class="num">36</td></tr><tr><td class="num">9</td><td class="num">45</td></tr><tr><td class="num">10</td><td class="num">55</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<h2 id="a-run-of-dates">A run of dates</h2>
+<p>Counting is handy for making <strong>rows that aren't in any table</strong>. A common need: a report with one row for every day, including days with no orders. A <code>GROUP BY</code> on <code>orders</code> can't give those days; it only knows the days that have orders. So make the days first, then join the orders to them:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">day</span>(d) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="s">'2026-11-01'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> <span class="f">date</span>(d, <span class="s">'+1 day'</span>) <span class="k">FROM</span> day <span class="k">WHERE</span> d &lt; <span class="s">'2026-11-10'</span>
+)
+<span class="k">SELECT</span> day.d, <span class="f">COUNT</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> day <span class="k">LEFT</span> <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.ordered = day.d
+<span class="k">GROUP</span> <span class="k">BY</span> day.d
+<span class="k">ORDER</span> <span class="k">BY</span> day.d;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>d</th><th>orders</th></tr></thead><tbody><tr><td>2026-11-01</td><td class="num">0</td></tr><tr><td>2026-11-02</td><td class="num">1</td></tr><tr><td>2026-11-03</td><td class="num">0</td></tr><tr><td>2026-11-04</td><td class="num">0</td></tr><tr><td>2026-11-05</td><td class="num">1</td></tr><tr><td>2026-11-06</td><td class="num">0</td></tr><tr><td>2026-11-07</td><td class="num">0</td></tr><tr><td>2026-11-08</td><td class="num">0</td></tr><tr><td>2026-11-09</td><td class="num">0</td></tr><tr><td>2026-11-10</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<p>10 days, and every one is there: 1 order on the 2nd, 1 on the 5th, and 0 on the other eight. <code>date(d, '+1 day')</code> (chapter 8) does the counting; with <code>'+7 days'</code> or <code>'+1 month'</code> you get weeks or months the same way.</p>
+<div class="note"><p>SQLite has no <code>generate_series()</code>, and neither has phai-sql. A recursive CTE like the ones above is the way to make a run of numbers or dates.</p>
+</div>
+<h2 id="a-tree-the-shop-s-staff">A tree: the shop's staff</h2>
+<p>Where recursion really shines is a <strong>tree</strong>: rows that point at other rows of the same table. The shop's staff, each with a boss (<code>boss_id</code> points back into the same table; the owner has no boss):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">staff</span> (
+  id      <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  role    <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>,
+  boss_id <span class="t">INTEGER</span> <span class="k">REFERENCES</span> <span class="f">staff</span>(id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> staff <span class="k">VALUES</span>
+  (<span class="n">1</span>, <span class="s">'Pranee'</span>, <span class="s">'owner'</span>, <span class="k">NULL</span>),
+  (<span class="n">2</span>, <span class="s">'Dao'</span>, <span class="s">'shop manager'</span>, <span class="n">1</span>),
+  (<span class="n">3</span>, <span class="s">'Ton'</span>, <span class="s">'stock keeper'</span>, <span class="n">1</span>),
+  (<span class="n">4</span>, <span class="s">'Nok'</span>, <span class="s">'cashier'</span>, <span class="n">2</span>),
+  (<span class="n">5</span>, <span class="s">'Beam'</span>, <span class="s">'barista'</span>, <span class="n">2</span>),
+  (<span class="n">6</span>, <span class="s">'Mew'</span>, <span class="s">'trainee barista'</span>, <span class="n">5</span>),
+  (<span class="n">7</span>, <span class="s">'Golf'</span>, <span class="s">'driver'</span>, <span class="n">3</span>);</code></pre></div><div class="result ok">✓ 7 rows changed</div></div>
+<p>A <code>JOIN</code> of <code>staff</code> with itself finds each person's boss, one level up. But how many levels does the tree have? It could be two or twenty, and a query with a fixed number of joins can't know. A recursive CTE goes down as far as the tree goes. Start from the owner (no boss); the step finds the people whose boss is a row just found:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">tree</span>(id, name, depth, path) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, <span class="n">0</span>, name <span class="k">FROM</span> staff <span class="k">WHERE</span> boss_id <span class="k">IS</span> <span class="k">NULL</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, t.depth + <span class="n">1</span>, t.path || <span class="s">' &gt; '</span> || s.name
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> tree <span class="k">AS</span> t <span class="k">ON</span> s.boss_id = t.id
+)
+<span class="k">SELECT</span> depth, name, path <span class="k">FROM</span> tree <span class="k">ORDER</span> <span class="k">BY</span> path;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>depth</th><th>name</th><th>path</th></tr></thead><tbody><tr><td class="num">0</td><td>Pranee</td><td>Pranee</td></tr><tr><td class="num">1</td><td>Dao</td><td>Pranee &gt; Dao</td></tr><tr><td class="num">2</td><td>Beam</td><td>Pranee &gt; Dao &gt; Beam</td></tr><tr><td class="num">3</td><td>Mew</td><td>Pranee &gt; Dao &gt; Beam &gt; Mew</td></tr><tr><td class="num">2</td><td>Nok</td><td>Pranee &gt; Dao &gt; Nok</td></tr><tr><td class="num">1</td><td>Ton</td><td>Pranee &gt; Ton</td></tr><tr><td class="num">2</td><td>Golf</td><td>Pranee &gt; Ton &gt; Golf</td></tr></tbody></table></div><div class="count">7 rows</div></div></div>
+<p>Each row carries two things down with it: <code>depth</code>, how many levels below the owner (one more than its boss's), and <code>path</code>, the chain of names from the top (its boss's path plus its own name). Sorting by <code>path</code> puts each person right under their boss, like an outline.</p>
+<p>Starting somewhere else gives part of the tree. Everyone under Dao (id 2), Dao included:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">team</span>(id, name, role) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, role <span class="k">FROM</span> staff <span class="k">WHERE</span> id = <span class="n">2</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.role
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> team <span class="k">AS</span> t <span class="k">ON</span> s.boss_id = t.id
+)
+<span class="k">SELECT</span> name, role <span class="k">FROM</span> team <span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>role</th></tr></thead><tbody><tr><td>Dao</td><td>shop manager</td></tr><tr><td>Nok</td><td>cashier</td></tr><tr><td>Beam</td><td>barista</td></tr><tr><td>Mew</td><td>trainee barista</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>And the tree can be climbed <strong>up</strong> as well: turn the join around and follow <code>boss_id</code>. Mew's bosses, all the way to the top:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">up</span>(id, name, boss_id, level) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, boss_id, <span class="n">0</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> name = <span class="s">'Mew'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.boss_id, u.level + <span class="n">1</span>
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> up <span class="k">AS</span> u <span class="k">ON</span> s.id = u.boss_id
+)
+<span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Mew</td></tr><tr><td class="num">1</td><td>Beam</td></tr><tr><td class="num">2</td><td>Dao</td></tr><tr><td class="num">3</td><td>Pranee</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>The same shape fits every tree: categories inside categories, folders, the parts of a product, replies to replies.</p>
+<h2 id="stopping-safely">Stopping safely</h2>
+<p>A recursive CTE stops only when the step gives no new rows. If it always gives one, it never stops: the query runs until it runs out of memory. Two ways to make sure it ends:</p>
+<ul><li><strong>A test in the step's <code>WHERE</code></strong>, as every example above has: <code>WHERE x &lt; 10</code>, <code>WHERE d &lt; '2026-11-10'</code>. In a tree, a level limit: <code>WHERE t.depth &lt; 20</code>.</li><li><strong><code>LIMIT</code> inside the CTE</strong>, as a safety net. The CTE stops as soon as it has made that many rows, even with no test at all:</li></ul>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">1</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n
+  <span class="k">LIMIT</span> <span class="n">5</span>
+)
+<span class="k">SELECT</span> x <span class="k">FROM</span> n;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>x</th></tr></thead><tbody><tr><td class="num">1</td></tr><tr><td class="num">2</td></tr><tr><td class="num">3</td></tr><tr><td class="num">4</td></tr><tr><td class="num">5</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>Trees need extra care, because the data itself can make a loop. Suppose someone sets the owner's boss to Mew by mistake. Then Mew's boss is Beam, Beam's is Dao, Dao's is Pranee, Pranee's is Mew... and climbing up never ends. A level limit keeps the query safe:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> staff <span class="k">SET</span> boss_id = <span class="n">6</span> <span class="k">WHERE</span> id = <span class="n">1</span>;
+<span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">up</span>(id, name, boss_id, level) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, boss_id, <span class="n">0</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> name = <span class="s">'Mew'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.boss_id, u.level + <span class="n">1</span>
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> up <span class="k">AS</span> u <span class="k">ON</span> s.id = u.boss_id
+  <span class="k">WHERE</span> u.level &lt; <span class="n">6</span>
+)
+<span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Mew</td></tr><tr><td class="num">1</td><td>Beam</td></tr><tr><td class="num">2</td><td>Dao</td></tr><tr><td class="num">3</td><td>Pranee</td></tr><tr><td class="num">4</td><td>Mew</td></tr><tr><td class="num">5</td><td>Beam</td></tr><tr><td class="num">6</td><td>Dao</td></tr></tbody></table></div><div class="count">7 rows</div></div></div>
+<p>The names come round again (Mew at level 0 and level 4): a sure sign of a loop in the data. Put the owner back:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> staff <span class="k">SET</span> boss_id = <span class="k">NULL</span> <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<div class="warn"><p>phai-sql doesn't stop an endless recursive CTE when the <code>LIMIT</code> is only on the outer <code>SELECT</code> (<code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">n</span>(x) <span class="k">AS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">UNION</span> <span class="k">ALL</span> <span class="k">SELECT</span> x + <span class="n">1</span> <span class="k">FROM</span> n) <span class="k">SELECT</span> x <span class="k">FROM</span> n <span class="k">LIMIT</span> <span class="n">5</span></code> runs on and on, where SQLite gives 5 rows). Put the stop inside the CTE: a <code>WHERE</code> in the step, or <code>LIMIT</code> inside the brackets, as above. That is the safer habit on every database anyway.</p>
+</div>
+<div class="try"><ol><li>Make the even numbers from 2 to 20.</li><li>Make the first day of every month of 2026 (12 rows), using <code>date(d, '+1 month')</code>.</li><li>List Golf's bosses, from Golf up to the top, with the level of each.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">even</span>(n) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="n">2</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> n + <span class="n">2</span> <span class="k">FROM</span> even <span class="k">WHERE</span> n &lt; <span class="n">20</span>
+)
+<span class="k">SELECT</span> n <span class="k">FROM</span> even;
+
+<span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">month</span>(d) <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="s">'2026-01-01'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> <span class="f">date</span>(d, <span class="s">'+1 month'</span>) <span class="k">FROM</span> month <span class="k">WHERE</span> d &lt; <span class="s">'2026-12-01'</span>
+)
+<span class="k">SELECT</span> d <span class="k">FROM</span> month;
+
+<span class="k">WITH</span> <span class="k">RECURSIVE</span> <span class="f">up</span>(id, name, boss_id, level) <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, name, boss_id, <span class="n">0</span> <span class="k">FROM</span> staff <span class="k">WHERE</span> name = <span class="s">'Golf'</span>
+  <span class="k">UNION</span> <span class="k">ALL</span>
+  <span class="k">SELECT</span> s.id, s.name, s.boss_id, u.level + <span class="n">1</span>
+  <span class="k">FROM</span> staff <span class="k">AS</span> s <span class="k">JOIN</span> up <span class="k">AS</span> u <span class="k">ON</span> s.id = u.boss_id
+)
+<span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>n</th></tr></thead><tbody><tr><td class="num">2</td></tr><tr><td class="num">4</td></tr><tr><td class="num">6</td></tr><tr><td class="num">8</td></tr><tr><td class="num">10</td></tr><tr><td class="num">12</td></tr><tr><td class="num">14</td></tr><tr><td class="num">16</td></tr><tr><td class="num">18</td></tr><tr><td class="num">20</td></tr></tbody></table></div><div class="count">10 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>d</th></tr></thead><tbody><tr><td>2026-01-01</td></tr><tr><td>2026-02-01</td></tr><tr><td>2026-03-01</td></tr><tr><td>2026-04-01</td></tr><tr><td>2026-05-01</td></tr><tr><td>2026-06-01</td></tr><tr><td>2026-07-01</td></tr><tr><td>2026-08-01</td></tr><tr><td>2026-09-01</td></tr><tr><td>2026-10-01</td></tr><tr><td>2026-11-01</td></tr><tr><td>2026-12-01</td></tr></tbody></table></div><div class="count">12 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Golf</td></tr><tr><td class="num">1</td><td>Ton</td></tr><tr><td class="num">2</td><td>Pranee</td></tr></tbody></table></div><div class="count">3 rows</div></div></details>
+<div class="pager"><a href="26-with.html">← 26. WITH: naming the steps of a query</a><a href="28-window.html">28. Window functions →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

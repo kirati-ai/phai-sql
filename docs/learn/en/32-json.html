@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>32. JSON in a column - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/32-json.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html" class="here" aria-current="page"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>32. JSON in a column</h1>
+<p class="lead">Keep details that differ from row to row as JSON text, then read, search, build and change it with SQL.</p>
+<h2 id="why-json-in-a-database">Why JSON in a database</h2>
+<p>Our products are all different. Coffee has an origin and cup sizes, a croissant has allergens and a shelf life, a notebook has a number of pages. Giving <code>product</code> a column for every detail of every kind of product would make a wide table that is mostly <code>NULL</code>.</p>
+<p>One answer is to keep those details as <strong>JSON</strong>, the text format web programs use to send data: <code>{&quot;key&quot;: value, ...}</code> for an object, <code>[a, b, c]</code> for an array. To SQLite, JSON is just text in a <code>TEXT</code> column, but the <code>json_...</code> functions can read inside it.</p>
+<p>Let's make a table of our own, one row of details for some of the products. <code>CHECK (json_valid(info))</code> makes sure only real JSON can go in (more on that below):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">product_detail</span> (
+  product_id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id),
+  info       <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">CHECK</span> (<span class="f">json_valid</span>(info))
+);
+
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_detail</span> (product_id, info) <span class="k">VALUES</span>
+  (<span class="n">1</span>,  <span class="s">'{&quot;origin&quot;: &quot;Chiang Rai&quot;, &quot;roast&quot;: &quot;medium&quot;, &quot;sizes&quot;: [&quot;S&quot;, &quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: true}'</span>),
+  (<span class="n">2</span>,  <span class="s">'{&quot;origin&quot;: &quot;Chiang Mai&quot;, &quot;sizes&quot;: [&quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: false}'</span>),
+  (<span class="n">4</span>,  <span class="s">'{&quot;allergens&quot;: [&quot;wheat&quot;, &quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 2}'</span>),
+  (<span class="n">6</span>,  <span class="s">'{&quot;allergens&quot;: [&quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 4}'</span>),
+  (<span class="n">9</span>,  <span class="s">'{&quot;origin&quot;: &quot;Ranong&quot;, &quot;allergens&quot;: [&quot;nuts&quot;], &quot;weight_g&quot;: 200}'</span>),
+  (<span class="n">10</span>, <span class="s">'{&quot;pages&quot;: 80, &quot;color&quot;: &quot;blue&quot;}'</span>);
+
+<span class="k">SELECT</span> * <span class="k">FROM</span> product_detail;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>info</th></tr></thead><tbody><tr><td class="num">1</td><td>{&quot;origin&quot;: &quot;Chiang Rai&quot;, &quot;roast&quot;: &quot;medium&quot;, &quot;sizes&quot;: [&quot;S&quot;, &quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: true}</td></tr><tr><td class="num">2</td><td>{&quot;origin&quot;: &quot;Chiang Mai&quot;, &quot;sizes&quot;: [&quot;M&quot;, &quot;L&quot;], &quot;hot&quot;: false}</td></tr><tr><td class="num">4</td><td>{&quot;allergens&quot;: [&quot;wheat&quot;, &quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 2}</td></tr><tr><td class="num">6</td><td>{&quot;allergens&quot;: [&quot;milk&quot;, &quot;egg&quot;], &quot;shelf_days&quot;: 4}</td></tr><tr><td class="num">9</td><td>{&quot;origin&quot;: &quot;Ranong&quot;, &quot;allergens&quot;: [&quot;nuts&quot;], &quot;weight_g&quot;: 200}</td></tr><tr><td class="num">10</td><td>{&quot;pages&quot;: 80, &quot;color&quot;: &quot;blue&quot;}</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<h2 id="json-valid-and-json">json_valid() and json()</h2>
+<p><code>json_valid(x)</code> gives 1 if <code>x</code> is correct JSON and 0 if not. JSON is strict: keys must be in double quotes, so <code>{a: 1}</code> is not JSON, and neither is a bare word:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_valid</span>(<span class="s">'{&quot;a&quot;: 1}'</span>), <span class="f">json_valid</span>(<span class="s">'[1, 2, 3]'</span>), <span class="f">json_valid</span>(<span class="s">'{a: 1}'</span>), <span class="f">json_valid</span>(<span class="s">'hello'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json_valid('{&quot;a&quot;: 1}')</th><th>json_valid('[1, 2, 3]')</th><th>json_valid('{a: 1}')</th><th>json_valid('hello')</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">1</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>That is why the table has <code>CHECK (json_valid(info))</code>: broken JSON is refused at the door, instead of being found months later:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_detail</span> (product_id, info) <span class="k">VALUES</span> (<span class="n">3</span>, <span class="s">'{origin: Rayong}'</span>);</code></pre></div><div class="result err"><b>Error:</b> CHECK constraint failed: json_valid(info)</div></div>
+<p><code>json(x)</code> checks the JSON and gives it back in its shortest form, the spaces taken out:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json</span>(<span class="s">' { &quot;a&quot; : 1 ,  &quot;b&quot; : [ 1 , 2 ] } '</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json(' { &quot;a&quot; : 1 ,  &quot;b&quot; : [ 1 , 2 ] } ')</th></tr></thead><tbody><tr><td>{&quot;a&quot;:1,&quot;b&quot;:[1,2]}</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<h2 id="reading-a-value-json-extract-and">Reading a value: json_extract, -&gt; and -&gt;&gt;</h2>
+<p>The place of a value inside JSON is written as a <strong>path</strong>: <code>$</code> is the whole document, <code>$.origin</code> the key <code>origin</code>, <code>$.sizes[0]</code> the first item of the array <code>sizes</code> (arrays count from 0). <code>json_extract(json, path)</code> gives the value there:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id,
+       <span class="f">json_extract</span>(info, <span class="s">'$.origin'</span>)   <span class="k">AS</span> origin,
+       <span class="f">json_extract</span>(info, <span class="s">'$.sizes[0]'</span>) <span class="k">AS</span> first_size,
+       <span class="f">json_extract</span>(info, <span class="s">'$.sizes'</span>)    <span class="k">AS</span> sizes,
+       <span class="f">json_extract</span>(info, <span class="s">'$.hot'</span>)      <span class="k">AS</span> hot
+<span class="k">FROM</span> product_detail
+<span class="k">ORDER</span> <span class="k">BY</span> product_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>origin</th><th>first_size</th><th>sizes</th><th>hot</th></tr></thead><tbody><tr><td class="num">1</td><td>Chiang Rai</td><td>S</td><td>[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;]</td><td class="num">1</td></tr><tr><td class="num">2</td><td>Chiang Mai</td><td>M</td><td>[&quot;M&quot;,&quot;L&quot;]</td><td class="num">0</td></tr><tr><td class="num">4</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">6</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">9</td><td>Ranong</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">10</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>A key that isn't there gives <code>NULL</code>, no error, so products without an origin simply have <code>NULL</code>. JSON's <code>true</code> and <code>false</code> come out as 1 and 0, and an array or object comes out as JSON text.</p>
+<p>There are two shorter ways to write it, the arrows, and they differ in what they give back:</p>
+<ul><li><code>-&gt;</code> gives the value <strong>as JSON</strong>: the text <code>&quot;Chiang Rai&quot;</code>, quotes and all.</li><li><code>-&gt;&gt;</code> gives the value <strong>as an SQL value</strong>: the text <code>Chiang Rai</code>, the number <code>200</code>. This is what <code>json_extract</code> gives too.</li></ul>
+<p>After an arrow you can write the full path <code>'$.origin'</code> or just the key <code>'origin'</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id,
+       info -&gt; <span class="s">'$.origin'</span>  <span class="k">AS</span> arrow,
+       info -&gt;&gt; <span class="s">'$.origin'</span> <span class="k">AS</span> double_arrow,
+       info -&gt; <span class="s">'sizes'</span>     <span class="k">AS</span> sizes_json,
+       info -&gt;&gt; <span class="s">'sizes'</span>    <span class="k">AS</span> sizes_text
+<span class="k">FROM</span> product_detail
+<span class="k">ORDER</span> <span class="k">BY</span> product_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>arrow</th><th>double_arrow</th><th>sizes_json</th><th>sizes_text</th></tr></thead><tbody><tr><td class="num">1</td><td>&quot;Chiang Rai&quot;</td><td>Chiang Rai</td><td>[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;]</td><td>[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;]</td></tr><tr><td class="num">2</td><td>&quot;Chiang Mai&quot;</td><td>Chiang Mai</td><td>[&quot;M&quot;,&quot;L&quot;]</td><td>[&quot;M&quot;,&quot;L&quot;]</td></tr><tr><td class="num">4</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">6</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">9</td><td>&quot;Ranong&quot;</td><td>Ranong</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">10</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>See the quotes around <code>&quot;Chiang Rai&quot;</code> in the <code>-&gt;</code> column. For arrays and objects both arrows give the same JSON text. <code>typeof</code> shows the difference plainly: <code>weight_g</code> through <code>-&gt;</code> is text, through <code>-&gt;&gt;</code> a real number:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">typeof</span>(info -&gt; <span class="s">'$.weight_g'</span>), <span class="f">typeof</span>(info -&gt;&gt; <span class="s">'$.weight_g'</span>), <span class="f">typeof</span>(info -&gt; <span class="s">'$.origin'</span>), <span class="f">typeof</span>(info -&gt;&gt; <span class="s">'$.origin'</span>)
+<span class="k">FROM</span> product_detail <span class="k">WHERE</span> product_id = <span class="n">9</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>typeof(info -&gt; '$.weight_g')</th><th>typeof(info -&gt;&gt; '$.weight_g')</th><th>typeof(info -&gt; '$.origin')</th><th>typeof(info -&gt;&gt; '$.origin')</th></tr></thead><tbody><tr><td>text</td><td>integer</td><td>text</td><td>text</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="note"><p>Use <code>-&gt;&gt;</code> when you want to show, compare or calculate with a value. Use <code>-&gt;</code> when you want to pass a piece of JSON on, into another JSON function or out to a program that reads JSON.</p>
+</div>
+<h2 id="searching-by-a-value-inside-json">Searching by a value inside JSON</h2>
+<p>A JSON value works in <code>WHERE</code> like any column. The products that have an origin:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">AS</span> origin
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">IS</span> <span class="k">NOT</span> <span class="k">NULL</span>
+<span class="k">ORDER</span> <span class="k">BY</span> p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>origin</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td>Ranong</td></tr><tr><td>Coffee</td><td>Chiang Rai</td></tr><tr><td>Green Tea</td><td>Chiang Mai</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>What keeps fewer than 3 days? <code>-&gt;&gt;</code> gives a number, so the comparison is a comparison of numbers:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, d.info -&gt;&gt; <span class="s">'shelf_days'</span> <span class="k">AS</span> shelf_days
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt;&gt; <span class="s">'shelf_days'</span> &lt; <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>shelf_days</th></tr></thead><tbody><tr><td>Croissant</td><td class="num">2</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="warn"><p>Compare with <code>-&gt;&gt;</code>, not <code>-&gt;</code>. <code>info -&gt; 'shelf_days'</code> is the JSON <em>text</em> <code>2</code>, and in SQLite any text is greater than any number, so <code>info -&gt; 'shelf_days' &lt; 3</code> is never true and finds nothing:</p>
+</div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> product_detail <span class="k">WHERE</span> info -&gt; <span class="s">'shelf_days'</span> &lt; <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<h2 id="json-each-an-array-as-rows">json_each: an array as rows</h2>
+<p>An array inside one row is awkward to search. <code>json_each(json)</code> turns it into rows, one row per item, with columns <code>key</code> (its place, from 0), <code>value</code> and <code>type</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">key</span>, value, type <span class="k">FROM</span> <span class="f">json_each</span>(<span class="s">'[&quot;wheat&quot;, &quot;milk&quot;, &quot;egg&quot;]'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>key</th><th>value</th><th>type</th></tr></thead><tbody><tr><td class="num">0</td><td>wheat</td><td>text</td></tr><tr><td class="num">1</td><td>milk</td><td>text</td></tr><tr><td class="num">2</td><td>egg</td><td>text</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p><code>json_each</code> is used in <code>FROM</code> like a table. Give it a path as its second argument to go into an array inside the document, and join it to each row: every product with each of its allergens on a line of its own:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, a.value <span class="k">AS</span> allergen
+<span class="k">FROM</span> product <span class="k">AS</span> p
+<span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">JOIN</span> <span class="f">json_each</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">AS</span> a
+<span class="k">ORDER</span> <span class="k">BY</span> p.name, a.<span class="k">key</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>allergen</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td>nuts</td></tr><tr><td>Cheesecake</td><td>milk</td></tr><tr><td>Cheesecake</td><td>egg</td></tr><tr><td>Croissant</td><td>wheat</td></tr><tr><td>Croissant</td><td>milk</td></tr><tr><td>Croissant</td><td>egg</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>6 rows: Croissant has 3 allergens, Cheesecake 2, Cashew Nuts 1. Products with no <code>allergens</code> give no rows. Now &quot;which products have milk in them?&quot; is an <code>EXISTS</code> (chapter 13); <code>json_array_length</code> counts the items of an array:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, <span class="f">json_array_length</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">AS</span> allergens
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> <span class="k">EXISTS</span> (<span class="k">SELECT</span> <span class="n">1</span> <span class="k">FROM</span> <span class="f">json_each</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">WHERE</span> value = <span class="s">'milk'</span>)
+<span class="k">ORDER</span> <span class="k">BY</span> p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>allergens</th></tr></thead><tbody><tr><td>Cheesecake</td><td class="num">2</td></tr><tr><td>Croissant</td><td class="num">3</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>On an object, <code>json_each</code> gives a row for each key:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="k">key</span>, value <span class="k">FROM</span> <span class="f">json_each</span>(<span class="s">'{&quot;pages&quot;: 80, &quot;color&quot;: &quot;blue&quot;}'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>key</th><th>value</th></tr></thead><tbody><tr><td>pages</td><td class="num">80</td></tr><tr><td>color</td><td>blue</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<h2 id="building-json-from-tables">Building JSON from tables</h2>
+<p>The other way round: programs and web pages often want JSON, and SQL can build it straight from the tables.</p>
+<p><code>json_object(key, value, key, value, ...)</code> builds an object, <code>json_array(...)</code> an array:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_object</span>(<span class="s">'id'</span>, id, <span class="s">'name'</span>, name, <span class="s">'price'</span>, price) <span class="k">AS</span> product_json
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_json</th></tr></thead><tbody><tr><td>{&quot;id&quot;:1,&quot;name&quot;:&quot;Coffee&quot;,&quot;price&quot;:55.0}</td></tr><tr><td>{&quot;id&quot;:2,&quot;name&quot;:&quot;Green Tea&quot;,&quot;price&quot;:45.0}</td></tr><tr><td>{&quot;id&quot;:3,&quot;name&quot;:&quot;Orange Juice&quot;,&quot;price&quot;:40.0}</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_array</span>(<span class="n">1</span>, <span class="s">'two'</span>, <span class="k">NULL</span>, <span class="n">4.5</span>), <span class="f">json_array</span>();</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json_array(1, 'two', NULL, 4.5)</th><th>json_array()</th></tr></thead><tbody><tr><td>[1,&quot;two&quot;,null,4.5]</td><td>[]</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p><code>json_group_array(x)</code> is an aggregate like <code>count</code> (chapter 9): it gathers the <code>x</code> of every row of a group into one array. <code>json_group_object(key, value)</code> gathers them into one object:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name <span class="k">AS</span> category, <span class="f">json_group_array</span>(p.name) <span class="k">AS</span> products
+<span class="k">FROM</span> category <span class="k">AS</span> c <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.category_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>category</th><th>products</th></tr></thead><tbody><tr><td>Drinks</td><td>[&quot;Coffee&quot;,&quot;Green Tea&quot;,&quot;Orange Juice&quot;]</td></tr><tr><td>Bakery</td><td>[&quot;Croissant&quot;,&quot;Banana Bread&quot;,&quot;Cheesecake&quot;]</td></tr><tr><td>Snacks</td><td>[&quot;Potato Chips&quot;,&quot;Dried Mango&quot;,&quot;Cashew Nuts&quot;]</td></tr><tr><td>Stationery</td><td>[&quot;Notebook&quot;,&quot;Pen&quot;,&quot;Highlighter&quot;]</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_group_object</span>(name, price) <span class="k">AS</span> prices
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id = <span class="n">2</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>prices</th></tr></thead><tbody><tr><td>{&quot;Croissant&quot;:35.0,&quot;Banana Bread&quot;:60.0,&quot;Cheesecake&quot;:120.0}</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>They nest: JSON made by one JSON function goes into another as JSON, not as quoted text. One document for a whole category, with its products inside:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_object</span>(
+         <span class="s">'category'</span>, c.name,
+         <span class="s">'products'</span>, <span class="f">json_group_array</span>(<span class="f">json_object</span>(<span class="s">'name'</span>, p.name, <span class="s">'price'</span>, p.price))
+       ) <span class="k">AS</span> doc
+<span class="k">FROM</span> category <span class="k">AS</span> c <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.category_id = c.id
+<span class="k">WHERE</span> c.id = <span class="n">4</span>
+<span class="k">GROUP</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>doc</th></tr></thead><tbody><tr><td>{&quot;category&quot;:&quot;Stationery&quot;,&quot;products&quot;:[{&quot;name&quot;:&quot;Notebook&quot;,&quot;price&quot;:30.0},{&quot;name&quot;:&quot;Pen&quot;,&quot;price&quot;:15.0},{&quot;name&quot;:&quot;Highlighter&quot;,&quot;price&quot;:25.0}]}</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<h2 id="changing-json-json-set-json-insert-json-replace-json-remove">Changing JSON: json_set, json_insert, json_replace, json_remove</h2>
+<p>These four functions take JSON and a path and give back <strong>new</strong> JSON; they don't change anything by themselves. They differ in what they do when the key is there or not:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Function</th><th>Key there</th><th>Key not there</th></tr></thead><tbody><tr><td><code>json_set</code></td><td>changes it</td><td>adds it</td></tr><tr><td><code>json_insert</code></td><td>leaves it</td><td>adds it</td></tr><tr><td><code>json_replace</code></td><td>changes it</td><td>leaves it out</td></tr><tr><td><code>json_remove</code></td><td>removes it</td><td>nothing</td></tr></tbody></table></div>
+<p>Each with <code>a</code> there and <code>b</code> not:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">json_set</span>(<span class="s">'{&quot;a&quot;: 1}'</span>, <span class="s">'$.a'</span>, <span class="n">9</span>, <span class="s">'$.b'</span>, <span class="n">2</span>)     <span class="k">AS</span> json_set,
+       <span class="f">json_insert</span>(<span class="s">'{&quot;a&quot;: 1}'</span>, <span class="s">'$.a'</span>, <span class="n">9</span>, <span class="s">'$.b'</span>, <span class="n">2</span>)  <span class="k">AS</span> json_insert,
+       <span class="f">json_replace</span>(<span class="s">'{&quot;a&quot;: 1}'</span>, <span class="s">'$.a'</span>, <span class="n">9</span>, <span class="s">'$.b'</span>, <span class="n">2</span>) <span class="k">AS</span> json_replace,
+       <span class="f">json_remove</span>(<span class="s">'{&quot;a&quot;: 1, &quot;b&quot;: 2}'</span>, <span class="s">'$.b'</span>)       <span class="k">AS</span> json_remove;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>json_set</th><th>json_insert</th><th>json_replace</th><th>json_remove</th></tr></thead><tbody><tr><td>{&quot;a&quot;:9,&quot;b&quot;:2}</td><td>{&quot;a&quot;:1,&quot;b&quot;:2}</td><td>{&quot;a&quot;:9}</td><td>{&quot;a&quot;:1}</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>To change the JSON in the table, put the result back with <code>UPDATE</code>. Coffee gets a dark roast and an XL size (<code>[#]</code> means &quot;after the last item&quot;, so the item is added to the end of the array); Green Tea loses its <code>hot</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product_detail
+<span class="k">SET</span> info = <span class="f">json_set</span>(info, <span class="s">'$.roast'</span>, <span class="s">'dark'</span>, <span class="s">'$.sizes[#]'</span>, <span class="s">'XL'</span>)
+<span class="k">WHERE</span> product_id = <span class="n">1</span>;
+
+<span class="k">UPDATE</span> product_detail
+<span class="k">SET</span> info = <span class="f">json_remove</span>(info, <span class="s">'$.hot'</span>)
+<span class="k">WHERE</span> product_id = <span class="n">2</span>;
+
+<span class="k">SELECT</span> product_id, info <span class="k">FROM</span> product_detail <span class="k">WHERE</span> product_id <span class="k">IN</span> (<span class="n">1</span>, <span class="n">2</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>info</th></tr></thead><tbody><tr><td class="num">1</td><td>{&quot;origin&quot;:&quot;Chiang Rai&quot;,&quot;roast&quot;:&quot;dark&quot;,&quot;sizes&quot;:[&quot;S&quot;,&quot;M&quot;,&quot;L&quot;,&quot;XL&quot;],&quot;hot&quot;:true}</td></tr><tr><td class="num">2</td><td>{&quot;origin&quot;:&quot;Chiang Mai&quot;,&quot;sizes&quot;:[&quot;M&quot;,&quot;L&quot;]}</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>The JSON comes back in its short form, without the spaces we typed.</p>
+<div class="note"><p>JSON suits details that differ from row to row and that you rarely search by. Whatever every row has, and whatever you join, sort or search by often (a price, a category, a date), belongs in ordinary columns, where types, constraints, foreign keys and indexes can look after it.</p>
+</div>
+<div class="try"><ol><li>Show the name and origin of every product that has an origin, sorted by origin.</li><li>Croissant (id 4) now keeps 3 days. Change its <code>shelf_days</code> in <code>product_detail</code>, then show its JSON.</li><li>Make one JSON array of the names of the products that are out of stock (<code>stock = 0</code>).</li><li>Show each product that has <code>allergens</code> with how many it has, most first.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">AS</span> origin
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt;&gt; <span class="s">'origin'</span> <span class="k">IS</span> <span class="k">NOT</span> <span class="k">NULL</span>
+<span class="k">ORDER</span> <span class="k">BY</span> origin;
+
+<span class="k">UPDATE</span> product_detail <span class="k">SET</span> info = <span class="f">json_set</span>(info, <span class="s">'$.shelf_days'</span>, <span class="n">3</span>) <span class="k">WHERE</span> product_id = <span class="n">4</span>;
+<span class="k">SELECT</span> info <span class="k">FROM</span> product_detail <span class="k">WHERE</span> product_id = <span class="n">4</span>;
+
+<span class="k">SELECT</span> <span class="f">json_group_array</span>(name) <span class="k">AS</span> out_of_stock <span class="k">FROM</span> product <span class="k">WHERE</span> stock = <span class="n">0</span>;
+
+<span class="k">SELECT</span> p.name, <span class="f">json_array_length</span>(d.info, <span class="s">'$.allergens'</span>) <span class="k">AS</span> allergens
+<span class="k">FROM</span> product <span class="k">AS</span> p <span class="k">JOIN</span> product_detail <span class="k">AS</span> d <span class="k">ON</span> d.product_id = p.id
+<span class="k">WHERE</span> d.info -&gt; <span class="s">'allergens'</span> <span class="k">IS</span> <span class="k">NOT</span> <span class="k">NULL</span>
+<span class="k">ORDER</span> <span class="k">BY</span> allergens <span class="k">DESC</span>, p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>origin</th></tr></thead><tbody><tr><td>Green Tea</td><td>Chiang Mai</td></tr><tr><td>Coffee</td><td>Chiang Rai</td></tr><tr><td>Cashew Nuts</td><td>Ranong</td></tr></tbody></table></div><div class="count">3 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>info</th></tr></thead><tbody><tr><td>{&quot;allergens&quot;:[&quot;wheat&quot;,&quot;milk&quot;,&quot;egg&quot;],&quot;shelf_days&quot;:3}</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>out_of_stock</th></tr></thead><tbody><tr><td>[&quot;Orange Juice&quot;,&quot;Highlighter&quot;]</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>allergens</th></tr></thead><tbody><tr><td>Croissant</td><td class="num">3</td></tr><tr><td>Cheesecake</td><td class="num">2</td></tr><tr><td>Cashew Nuts</td><td class="num">1</td></tr></tbody></table></div><div class="count">3 rows</div></div></details>
+<div class="pager"><a href="31-triggers.html">← 31. Triggers: statements that run by themselves</a><a href="33-text-thai.html">33. Text and Thai →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

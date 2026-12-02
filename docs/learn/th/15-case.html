@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>15. CASE: เลือกค่าตามเงื่อนไข - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/15-case.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html" class="here" aria-current="page"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>15. CASE: เลือกค่าตามเงื่อนไข</h1>
+<p class="lead">ถ้าเป็นแบบนี้ให้ได้ค่านี้ ถ้าเป็นแบบนั้นให้ได้ค่านั้น ใช้ได้ใน SELECT, ORDER BY และในฟังก์ชันสรุปผล</p>
+<h2 id="case-when-ถ-า-ให">CASE WHEN: ถ้า...ให้...</h2>
+<p>หลายครั้งเราอยากได้ค่าที่ขึ้นกับเงื่อนไข เช่น แบ่งสินค้าเป็นกลุ่มราคา ถูก กลาง แพง <code>CASE</code> ทำแบบนั้นได้ในคำสั่งเดียว:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price,
+       <span class="k">CASE</span>
+         <span class="k">WHEN</span> price &lt; <span class="n">30</span>  <span class="k">THEN</span> <span class="s">'cheap'</span>
+         <span class="k">WHEN</span> price &lt; <span class="n">100</span> <span class="k">THEN</span> <span class="s">'medium'</span>
+         <span class="k">ELSE</span> <span class="s">'expensive'</span>
+       <span class="k">END</span> <span class="k">AS</span> price_band
+<span class="k">FROM</span> product
+<span class="k">ORDER</span> <span class="k">BY</span> price, id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th><th>price_band</th></tr></thead><tbody><tr><td>Pen</td><td class="num">15.0</td><td>cheap</td></tr><tr><td>Potato Chips</td><td class="num">25.0</td><td>cheap</td></tr><tr><td>Highlighter</td><td class="num">25.0</td><td>cheap</td></tr><tr><td>Notebook</td><td class="num">30.0</td><td>medium</td></tr><tr><td>Croissant</td><td class="num">35.0</td><td>medium</td></tr><tr><td>Orange Juice</td><td class="num">40.0</td><td>medium</td></tr><tr><td>Green Tea</td><td class="num">45.0</td><td>medium</td></tr><tr><td>Coffee</td><td class="num">55.0</td><td>medium</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td><td>medium</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td><td>medium</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td><td>expensive</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td><td>expensive</td></tr></tbody></table></div><div class="count">12 แถว</div></div></div>
+<p>ฐานข้อมูลอ่าน <code>WHEN</code> ทีละข้อจากบนลงล่าง ข้อไหนเป็นจริง <strong>ข้อแรก</strong> ได้ค่าหลัง <code>THEN</code> ของข้อนั้นแล้วหยุด ถ้าไม่มีข้อไหนจริงเลยได้ค่าหลัง <code>ELSE</code> จบด้วย <code>END</code> เสมอ</p>
+<p>ลำดับของ <code>WHEN</code> จึงสำคัญ <code>Pen</code> ราคา 15 บาท ตรงทั้ง <code>price &lt; 30</code> และ <code>price &lt; 100</code> แต่ได้ <code>cheap</code> เพราะข้อแรกจริงก่อน</p>
+<p>ถ้าไม่ใส่ <code>ELSE</code> แถวที่ไม่ตรงข้อไหนเลยจะได้ <code>NULL</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, stock,
+       <span class="k">CASE</span>
+         <span class="k">WHEN</span> stock = <span class="n">0</span> <span class="k">THEN</span> <span class="s">'out of stock'</span>
+         <span class="k">WHEN</span> stock &lt; <span class="n">20</span> <span class="k">THEN</span> <span class="s">'low'</span>
+       <span class="k">END</span> <span class="k">AS</span> warning
+<span class="k">FROM</span> product
+<span class="k">ORDER</span> <span class="k">BY</span> stock, id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th><th>warning</th></tr></thead><tbody><tr><td>Orange Juice</td><td class="num">0</td><td>out of stock</td></tr><tr><td>Highlighter</td><td class="num">0</td><td>out of stock</td></tr><tr><td>Cheesecake</td><td class="num">8</td><td>low</td></tr><tr><td>Banana Bread</td><td class="num">12</td><td>low</td></tr><tr><td>Cashew Nuts</td><td class="num">20</td><td class="null">NULL</td></tr><tr><td>Croissant</td><td class="num">30</td><td class="null">NULL</td></tr><tr><td>Dried Mango</td><td class="num">45</td><td class="null">NULL</td></tr><tr><td>Notebook</td><td class="num">75</td><td class="null">NULL</td></tr><tr><td>Green Tea</td><td class="num">80</td><td class="null">NULL</td></tr><tr><td>Coffee</td><td class="num">120</td><td class="null">NULL</td></tr><tr><td>Potato Chips</td><td class="num">200</td><td class="null">NULL</td></tr><tr><td>Pen</td><td class="num">300</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">12 แถว</div></div></div>
+<p>สินค้า 2 ชิ้นหมด 2 ชิ้นเหลือน้อย ที่เหลือได้ <code>NULL</code> คือไม่มีอะไรต้องเตือน</p>
+<h2 id="case-x-when-เทียบค-าเดียว">CASE x WHEN: เทียบค่าเดียว</h2>
+<p>ถ้าทุกเงื่อนไขเทียบคอลัมน์เดียวกับค่าต่างๆ เขียนแบบสั้นได้ ใส่คอลัมน์ไว้หลัง <code>CASE</code> แล้วหลัง <code>WHEN</code> ใส่แค่ค่า:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, status,
+       <span class="k">CASE</span> status
+         <span class="k">WHEN</span> <span class="s">'paid'</span>      <span class="k">THEN</span> <span class="s">'pack it'</span>
+         <span class="k">WHEN</span> <span class="s">'shipped'</span>   <span class="k">THEN</span> <span class="s">'done'</span>
+         <span class="k">WHEN</span> <span class="s">'cancelled'</span> <span class="k">THEN</span> <span class="s">'refund?'</span>
+       <span class="k">END</span> <span class="k">AS</span> todo
+<span class="k">FROM</span> orders
+<span class="k">WHERE</span> id &lt;= <span class="n">6</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>status</th><th>todo</th></tr></thead><tbody><tr><td class="num">1</td><td>paid</td><td>pack it</td></tr><tr><td class="num">2</td><td>shipped</td><td>done</td></tr><tr><td class="num">3</td><td>shipped</td><td>done</td></tr><tr><td class="num">4</td><td>paid</td><td>pack it</td></tr><tr><td class="num">5</td><td>cancelled</td><td>refund?</td></tr><tr><td class="num">6</td><td>shipped</td><td>done</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p><code>CASE status WHEN 'paid'</code> เหมือน <code>CASE WHEN status = 'paid'</code> แบบสั้นใช้ได้แค่การเทียบ &quot;เท่ากับ&quot; อยากใช้ <code>&lt;</code>, <code>LIKE</code>, <code>IS NULL</code> หรือหลายคอลัมน์ ต้องใช้แบบเต็ม</p>
+<div class="warn"><p><code>CASE phone WHEN NULL THEN ...</code> ไม่มีวันเป็นจริง เพราะแบบสั้นเทียบด้วย <code>=</code> และ <code>NULL = NULL</code> ได้ <code>NULL</code> ไม่ใช่จริง (บทที่ 5) เช็ก <code>NULL</code> ต้องใช้แบบเต็ม <code>CASE WHEN phone IS NULL THEN ...</code></p>
+</div>
+<h2 id="case-ใน-order-by-เรียงตามลำดับที-เรากำหนด">CASE ใน ORDER BY: เรียงตามลำดับที่เรากำหนด</h2>
+<p>เรียงสถานะตามตัวอักษรจะได้ <code>cancelled</code>, <code>paid</code>, <code>shipped</code> ซึ่งไม่ตรงกับลำดับงาน ร้านอยากเห็นใบที่ต้องแพ็ก (<code>paid</code>) ก่อน ตามด้วยใบที่ส่งแล้ว ใบที่ยกเลิกไว้ท้าย ใช้ <code>CASE</code> แปลงสถานะเป็นเลขลำดับ แล้วเรียงตามเลขนั้น:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, ordered, status
+<span class="k">FROM</span> orders
+<span class="k">ORDER</span> <span class="k">BY</span> <span class="k">CASE</span> status
+           <span class="k">WHEN</span> <span class="s">'paid'</span>    <span class="k">THEN</span> <span class="n">1</span>
+           <span class="k">WHEN</span> <span class="s">'shipped'</span> <span class="k">THEN</span> <span class="n">2</span>
+           <span class="k">ELSE</span> <span class="n">3</span>
+         <span class="k">END</span>,
+         ordered;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th><th>status</th></tr></thead><tbody><tr><td class="num">1</td><td>2026-09-02</td><td>paid</td></tr><tr><td class="num">4</td><td>2026-09-20</td><td>paid</td></tr><tr><td class="num">7</td><td>2026-10-10</td><td>paid</td></tr><tr><td class="num">9</td><td>2026-10-22</td><td>paid</td></tr><tr><td class="num">10</td><td>2026-10-28</td><td>paid</td></tr><tr><td class="num">12</td><td>2026-11-05</td><td>paid</td></tr><tr><td class="num">13</td><td>2026-11-11</td><td>paid</td></tr><tr><td class="num">15</td><td>2026-11-25</td><td>paid</td></tr><tr><td class="num">2</td><td>2026-09-05</td><td>shipped</td></tr><tr><td class="num">3</td><td>2026-09-12</td><td>shipped</td></tr><tr><td class="num">6</td><td>2026-10-03</td><td>shipped</td></tr><tr><td class="num">8</td><td>2026-10-15</td><td>shipped</td></tr><tr><td class="num">11</td><td>2026-11-02</td><td>shipped</td></tr><tr><td class="num">5</td><td>2026-10-01</td><td>cancelled</td></tr><tr><td class="num">14</td><td>2026-11-18</td><td>cancelled</td></tr></tbody></table></div><div class="count">15 แถว</div></div></div>
+<p>ใบ <code>paid</code> 8 ใบขึ้นก่อน (เรียงตามวันที่ภายในกลุ่ม) ตามด้วย <code>shipped</code> 5 ใบ และ <code>cancelled</code> 2 ใบท้ายสุด เลขลำดับไม่ต้องแสดงในผลลัพธ์ก็ได้</p>
+<h2 id="case-ในฟังก-ชันสรุปผล-นับตามเงื-อนไขในแถวเดียว">CASE ในฟังก์ชันสรุปผล: นับตามเงื่อนไขในแถวเดียว</h2>
+<p>บทที่ 10 นับใบสั่งซื้อแต่ละสถานะได้ด้วย <code>GROUP BY status</code> แต่ผลออกมาสถานะละแถว ถ้าอยากเห็นทุกสถานะเป็น <em>คอลัมน์</em> ในแถวเดียว ใส่ <code>CASE</code> ไว้ในฟังก์ชันสรุปผล:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">AS</span> all_orders,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'paid'</span>      <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> paid,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'shipped'</span>   <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> shipped,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'cancelled'</span> <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> cancelled
+<span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>all_orders</th><th>paid</th><th>shipped</th><th>cancelled</th></tr></thead><tbody><tr><td class="num">15</td><td class="num">8</td><td class="num">5</td><td class="num">2</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>แต่ละแถวให้ 1 ถ้าตรงสถานะ ให้ 0 ถ้าไม่ตรง รวมกันจึงได้จำนวนแถวที่ตรง 15 ใบ แยกเป็น 8, 5 และ 2</p>
+<p>ใช้คู่กับ <code>GROUP BY</code> จะได้ตารางสรุปแบบตารางไขว้ เช่น แต่ละเดือน แยกจำนวนใบตามสถานะ และยอดขายเฉพาะใบที่ไม่ยกเลิก:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">strftime</span>(<span class="s">'%Y-%m'</span>, o.ordered) <span class="k">AS</span> month,
+       <span class="f">count</span>(<span class="k">DISTINCT</span> <span class="k">CASE</span> <span class="k">WHEN</span> o.status = <span class="s">'paid'</span>    <span class="k">THEN</span> o.id <span class="k">END</span>) <span class="k">AS</span> paid,
+       <span class="f">count</span>(<span class="k">DISTINCT</span> <span class="k">CASE</span> <span class="k">WHEN</span> o.status = <span class="s">'shipped'</span> <span class="k">THEN</span> o.id <span class="k">END</span>) <span class="k">AS</span> shipped,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> o.status &lt;&gt; <span class="s">'cancelled'</span> <span class="k">THEN</span> i.qty * i.price <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> sales
+<span class="k">FROM</span> orders o
+<span class="k">JOIN</span> order_item i <span class="k">ON</span> i.order_id = o.id
+<span class="k">GROUP</span> <span class="k">BY</span> month;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>month</th><th>paid</th><th>shipped</th><th>sales</th></tr></thead><tbody><tr><td>2026-09</td><td class="num">2</td><td class="num">2</td><td class="num">820.0</td></tr><tr><td>2026-10</td><td class="num">3</td><td class="num">2</td><td class="num">1450.0</td></tr><tr><td>2026-11</td><td class="num">3</td><td class="num">1</td><td class="num">940.0</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p><code>CASE</code> ที่ไม่มี <code>ELSE</code> ได้ <code>NULL</code> สำหรับแถวที่ไม่ตรง และ <code>count</code> ไม่นับ <code>NULL</code> จึงนับได้เฉพาะใบที่ตรงสถานะ (<code>DISTINCT</code> เพราะหนึ่งใบมีหลายบรรทัด) ยอดขายตรงกับที่คิดในบทที่ 10: 820, 1,450 และ 940 บาท</p>
+<div class="note"><p>ใน SQLite และ phai-sql เงื่อนไขมีค่าเป็น 1 (จริง) หรือ 0 (เท็จ) จึงเขียนสั้นๆ ว่า <code>sum(status = 'paid')</code> ได้ผลเหมือน <code>sum(CASE WHEN status = 'paid' THEN 1 ELSE 0 END)</code> แต่แบบ <code>CASE</code> ใช้ได้กับฐานข้อมูลทุกตัว</p>
+</div>
+<h2 id="coalesce-nullif-และ-iif">coalesce, nullif และ iif</h2>
+<p>สามฟังก์ชันนี้คือ <code>CASE</code> แบบย่อที่ใช้บ่อยจนมีชื่อของตัวเอง</p>
+<p><strong><code>coalesce(a, b, ...)</code></strong> ได้ค่าแรกที่ไม่ใช่ <code>NULL</code> ใช้แทนค่าว่างด้วยค่าที่อ่านรู้เรื่อง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, <span class="f">coalesce</span>(phone, <span class="s">'(no phone)'</span>) <span class="k">AS</span> phone
+<span class="k">FROM</span> customer
+<span class="k">WHERE</span> city <span class="k">IN</span> (<span class="s">'Bangkok'</span>, <span class="s">'Phuket'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>phone</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>081-234-5678</td></tr><tr><td>Anan Wongsa</td><td>(no phone)</td></tr><tr><td>Pim Chaiya</td><td>086-555-0101</td></tr><tr><td>Wichai Saelim</td><td>083-999-0000</td></tr><tr><td>Siriporn Kaewdee</td><td>(no phone)</td></tr><tr><td>Lalita Meesuk</td><td>087-654-3210</td></tr></tbody></table></div><div class="count">6 แถว</div></div></div>
+<p><code>Anan Wongsa</code> กับ <code>Siriporn Kaewdee</code> ไม่มีเบอร์ จึงได้ <code>(no phone)</code> แทน <code>NULL</code> เท่ากับเขียนว่า <code>CASE WHEN phone IS NOT NULL THEN phone ELSE '(no phone)' END</code></p>
+<p><strong><code>nullif(a, b)</code></strong> กลับกัน ได้ <code>NULL</code> ถ้า <code>a</code> เท่ากับ <code>b</code> ไม่งั้นได้ <code>a</code> ใช้บ่อยที่สุดเพื่อ <strong>กันการหารด้วยศูนย์</strong> เช่น ขายไปแล้วกี่เท่าของของที่เหลือในคลัง สินค้าที่หมดคลังมี <code>stock</code> เป็น 0:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, p.stock,
+       <span class="f">coalesce</span>(<span class="f">sum</span>(i.qty), <span class="n">0</span>) <span class="k">AS</span> sold,
+       <span class="f">round</span>(<span class="n">1.0</span> * <span class="f">coalesce</span>(<span class="f">sum</span>(i.qty), <span class="n">0</span>) / <span class="f">nullif</span>(p.stock, <span class="n">0</span>), <span class="n">2</span>) <span class="k">AS</span> sold_per_stock
+<span class="k">FROM</span> product p
+<span class="k">LEFT</span> <span class="k">JOIN</span> order_item i <span class="k">ON</span> i.product_id = p.id
+<span class="k">GROUP</span> <span class="k">BY</span> p.id, p.name, p.stock
+<span class="k">ORDER</span> <span class="k">BY</span> p.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th><th>sold</th><th>sold_per_stock</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">120</td><td class="num">7</td><td class="num">0.06</td></tr><tr><td>Green Tea</td><td class="num">80</td><td class="num">5</td><td class="num">0.06</td></tr><tr><td>Orange Juice</td><td class="num">0</td><td class="num">2</td><td class="null">NULL</td></tr><tr><td>Croissant</td><td class="num">30</td><td class="num">6</td><td class="num">0.2</td></tr><tr><td>Banana Bread</td><td class="num">12</td><td class="num">3</td><td class="num">0.25</td></tr><tr><td>Cheesecake</td><td class="num">8</td><td class="num">3</td><td class="num">0.38</td></tr><tr><td>Potato Chips</td><td class="num">200</td><td class="num">11</td><td class="num">0.06</td></tr><tr><td>Dried Mango</td><td class="num">45</td><td class="num">4</td><td class="num">0.09</td></tr><tr><td>Cashew Nuts</td><td class="num">20</td><td class="num">2</td><td class="num">0.1</td></tr><tr><td>Notebook</td><td class="num">75</td><td class="num">18</td><td class="num">0.24</td></tr><tr><td>Pen</td><td class="num">300</td><td class="num">35</td><td class="num">0.12</td></tr><tr><td>Highlighter</td><td class="num">0</td><td class="num">0</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">12 แถว</div></div></div>
+<p><code>nullif(p.stock, 0)</code> เปลี่ยน 0 เป็น <code>NULL</code> หารด้วย <code>NULL</code> ได้ <code>NULL</code> แทนที่จะพัง <code>Orange Juice</code> กับ <code>Highlighter</code> จึงได้ <code>NULL</code> (แปลว่า &quot;คิดไม่ได้&quot;) ส่วน <code>coalesce(sum(i.qty), 0)</code> ทำให้ <code>Highlighter</code> ที่ไม่เคยขายได้ 0 แทน <code>NULL</code> (ตามที่บอกไว้ในบทที่ 9) และ <code>1.0 *</code> ทำให้หารได้ทศนิยม</p>
+<div class="note"><p>SQLite กับ phai-sql หารด้วยศูนย์ได้ <code>NULL</code> อยู่แล้ว ไม่มี error แต่ฐานข้อมูลอื่นหลายตัวจะหยุดด้วย error &quot;division by zero&quot; ใส่ <code>nullif</code> ไว้ให้เป็นนิสัย คำสั่งจะใช้ได้ทุกที่ และคนอ่านเห็นชัดว่าเราคิดเรื่องศูนย์ไว้แล้ว</p>
+</div>
+<p><strong><code>iif(เงื่อนไข, ค่าถ้าจริง, ค่าถ้าไม่จริง)</code></strong> คือ <code>CASE WHEN ... THEN ... ELSE ... END</code> ที่มีเงื่อนไขเดียว เขียนสั้นกว่า:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, stock, <span class="f">iif</span>(stock &gt; <span class="n">0</span>, <span class="s">'in stock'</span>, <span class="s">'sold out'</span>) <span class="k">AS</span> shelf
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th><th>shelf</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">120</td><td>in stock</td></tr><tr><td>Green Tea</td><td class="num">80</td><td>in stock</td></tr><tr><td>Orange Juice</td><td class="num">0</td><td>sold out</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p><code>iif</code> มีใน SQLite (ตั้งแต่ 3.32) และ phai-sql ส่วน SQL Server ก็มีชื่อเดียวกัน ฐานข้อมูลอื่นบางตัวไม่มี ถ้าต้องย้ายไปที่อื่น ใช้ <code>CASE</code></p>
+<div class="try"><ol><li>แสดงชื่อลูกค้าทุกคน กับคำว่า <code>'has phone'</code> หรือ <code>'no phone'</code> (ใช้ <code>CASE</code> หรือ <code>iif</code>)</li><li>ลูกค้าแต่ละคน (<code>customer_id</code>) มีใบสั่งซื้อที่จ่ายแล้วกี่ใบ และยกเลิกกี่ใบ ในแถวเดียวกัน</li><li>แสดงสินค้าทั้งหมด ให้ชิ้นที่หมดคลัง (<code>stock = 0</code>) ขึ้นก่อน ที่เหลือเรียงตามชื่อ</li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, <span class="f">iif</span>(phone <span class="k">IS</span> <span class="k">NULL</span>, <span class="s">'no phone'</span>, <span class="s">'has phone'</span>) <span class="k">AS</span> phone <span class="k">FROM</span> customer;
+<span class="k">SELECT</span> customer_id, <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'paid'</span> <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> paid, <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'cancelled'</span> <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> cancelled <span class="k">FROM</span> orders <span class="k">GROUP</span> <span class="k">BY</span> customer_id;
+<span class="k">SELECT</span> name, stock <span class="k">FROM</span> product <span class="k">ORDER</span> <span class="k">BY</span> <span class="k">CASE</span> <span class="k">WHEN</span> stock = <span class="n">0</span> <span class="k">THEN</span> <span class="n">0</span> <span class="k">ELSE</span> <span class="n">1</span> <span class="k">END</span>, name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>phone</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>has phone</td></tr><tr><td>Malee Srisuk</td><td>has phone</td></tr><tr><td>Anan Wongsa</td><td>no phone</td></tr><tr><td>Pim Chaiya</td><td>has phone</td></tr><tr><td>Narin Thongdee</td><td>has phone</td></tr><tr><td>Kanya Boonmee</td><td>has phone</td></tr><tr><td>Wichai Saelim</td><td>has phone</td></tr><tr><td>Siriporn Kaewdee</td><td>no phone</td></tr><tr><td>Tawan Rungruang</td><td>has phone</td></tr><tr><td>Lalita Meesuk</td><td>has phone</td></tr></tbody></table></div><div class="count">10 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>paid</th><th>cancelled</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">2</td><td class="num">0</td></tr><tr><td class="num">2</td><td class="num">1</td><td class="num">0</td></tr><tr><td class="num">3</td><td class="num">1</td><td class="num">1</td></tr><tr><td class="num">4</td><td class="num">1</td><td class="num">1</td></tr><tr><td class="num">5</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="num">6</td><td class="num">1</td><td class="num">0</td></tr><tr><td class="num">7</td><td class="num">2</td><td class="num">0</td></tr><tr><td class="num">8</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><div class="count">8 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th></tr></thead><tbody><tr><td>Highlighter</td><td class="num">0</td></tr><tr><td>Orange Juice</td><td class="num">0</td></tr><tr><td>Banana Bread</td><td class="num">12</td></tr><tr><td>Cashew Nuts</td><td class="num">20</td></tr><tr><td>Cheesecake</td><td class="num">8</td></tr><tr><td>Coffee</td><td class="num">120</td></tr><tr><td>Croissant</td><td class="num">30</td></tr><tr><td>Dried Mango</td><td class="num">45</td></tr><tr><td>Green Tea</td><td class="num">80</td></tr><tr><td>Notebook</td><td class="num">75</td></tr><tr><td>Pen</td><td class="num">300</td></tr><tr><td>Potato Chips</td><td class="num">200</td></tr></tbody></table></div><div class="count">12 แถว</div></div></details>
+<div class="pager"><a href="14-union.html">← 14. UNION: รวมผลของหลาย SELECT</a><a href="16-insert.html">16. INSERT: เพิ่มข้อมูลลงตาราง →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

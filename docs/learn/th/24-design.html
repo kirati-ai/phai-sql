@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>24. ออกแบบตารางให้ดี - เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/24-design.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html" class="here" aria-current="page"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>24. ออกแบบตารางให้ดี</h1>
+<p class="lead">ตารางละเรื่อง ข้อเท็จจริงเดียวอยู่ที่เดียว ตารางของร้านค้าถูกวาดมาอย่างไร และทำไม</p>
+<h2 id="ตารางละเรื-อง">ตารางละเรื่อง</h2>
+<p>ร้านค้าจะเก็บทุกอย่างไว้ในแผ่นงานใหญ่แผ่นเดียวก็ได้ หนึ่งบรรทัดคือหนึ่งใบสั่งซื้อ มีชื่อลูกค้า เมือง เบอร์โทร และสินค้าเรียงกันไป วันแรกดูง่ายดี แต่ร้านของเราแบ่งเป็น 5 ตาราง แต่ละตารางเก็บ <strong>เรื่องเดียว</strong>:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>ตาราง</th><th>หนึ่งแถวคือ</th></tr></thead><tbody><tr><td><code>category</code></td><td>หมวดสินค้าหนึ่งหมวด</td></tr><tr><td><code>product</code></td><td>สินค้าหนึ่งชิ้น</td></tr><tr><td><code>customer</code></td><td>ลูกค้าหนึ่งคน</td></tr><tr><td><code>orders</code></td><td>ใบสั่งซื้อหนึ่งใบ</td></tr><tr><td><code>order_item</code></td><td>สินค้าหนึ่งชิ้นในใบสั่งซื้อหนึ่งใบ</td></tr></tbody></table></div>
+<p>แถวต่างๆ ชี้หากันด้วยเลข <code>id</code> (บทที่ 22) วิธีทดสอบตารางง่ายๆ คือ พูดได้ไหมในประโยคสั้นๆ ว่าหนึ่งแถวคืออะไร &quot;ลูกค้าหนึ่งคน&quot; ดี ถ้าเป็น &quot;ใบสั่งซื้อ พร้อมลูกค้า และสินค้าบางส่วน&quot; แปลว่ามีหลายเรื่องเบียดกันอยู่ในตารางเดียว</p>
+<h2 id="ข-อเท-จจริงเดียวอยู-ที-เดียว">ข้อเท็จจริงเดียวอยู่ที่เดียว</h2>
+<p>เหตุผลคือกฎข้อหนึ่งที่ควรจำไว้ <strong>ข้อเท็จจริงทุกข้อเขียนไว้ครั้งเดียว</strong> เมืองของสมชายอยู่ในแถวเดียวของ <code>customer</code> ไม่มีที่อื่นอีก ลองดูว่าถ้าคัดลอกไปหลายที่จะเกิดอะไร นี่คือตารางที่เก็บชื่อและเมืองของลูกค้าไว้ในใบสั่งซื้อทุกใบ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">order_flat</span> (
+  order_id      <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  customer_name <span class="t">TEXT</span>,
+  customer_city <span class="t">TEXT</span>,
+  ordered       <span class="t">TEXT</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> order_flat
+  <span class="k">SELECT</span> o.id, c.name, c.city, o.ordered
+  <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">JOIN</span> customer <span class="k">AS</span> c <span class="k">ON</span> c.id = o.customer_id;
+<span class="k">SELECT</span> * <span class="k">FROM</span> order_flat <span class="k">WHERE</span> customer_name = <span class="s">'Somchai Jaidee'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>customer_name</th><th>customer_city</th><th>ordered</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td><td>Bangkok</td><td>2026-09-02</td></tr><tr><td class="num">3</td><td>Somchai Jaidee</td><td>Bangkok</td><td>2026-09-12</td></tr><tr><td class="num">10</td><td>Somchai Jaidee</td><td>Bangkok</td><td>2026-10-28</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>ตอนนี้เมืองของสมชายถูกเขียนไว้ 3 ที่ แล้วเขาย้ายไปเชียงใหม่ พนักงานหน้าร้านแก้แค่ใบสั่งซื้อที่อยู่ตรงหน้า:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> order_flat <span class="k">SET</span> customer_city = <span class="s">'Chiang Mai'</span> <span class="k">WHERE</span> order_id = <span class="n">10</span>;
+<span class="k">SELECT</span> <span class="k">DISTINCT</span> customer_city <span class="k">FROM</span> order_flat
+<span class="k">WHERE</span> customer_name = <span class="s">'Somchai Jaidee'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
+<p>สมชายอยู่ที่ไหนกันแน่ ตารางบอกสองอย่าง และไม่มีอะไรบอกว่าอันไหนจริง นี่เรียกว่า <strong>ความผิดปกติตอนแก้ข้อมูล</strong> (update anomaly) การคัดลอกยังทำให้เกิดอีกสองแบบ:</p>
+<ul><li><strong>ตอนเพิ่ม</strong> ลูกค้าใหม่ที่ยังไม่เคยสั่งซื้อ ไม่มีแถวให้เขียนลงไป</li><li><strong>ตอนลบ</strong> ลบใบสั่งซื้อใบสุดท้ายของพิม ชื่อ เมือง และเบอร์โทรของเธอก็หายไปด้วย</li></ul>
+<p>ในแบบของร้านเราไม่มีเรื่องเหล่านี้ การย้ายบ้านคือ <code class="sql"><span class="k">UPDATE</span> customer ... <span class="k">WHERE</span> id = <span class="n">1</span></code> คำสั่งเดียว ใบสั่งซื้อทุกใบเห็นทันทีผ่าน <code>JOIN</code> ลูกค้ามีตัวตนได้แม้ไม่มีใบสั่งซื้อ และการลบใบสั่งซื้อไม่เคยลบลูกค้า</p>
+<h2 id="normal-form-แบบภาษาคน">Normal form แบบภาษาคน</h2>
+<p>คนทำฐานข้อมูลอธิบายตารางที่ดีด้วย <strong>normal form</strong> (การทำให้เป็นบรรทัดฐาน หรือ normalization) สามขั้นแรกก็พอสำหรับโปรแกรมแทบทุกตัว และแต่ละขั้นคือกฎง่ายๆ ข้อเดียว:</p>
+<ol><li><strong>Normal form ที่ 1 (1NF): ช่องละค่าเดียว</strong> ไม่มีรายการในคอลัมน์ (&quot;Coffee x2, Croissant x2&quot;) และไม่มีคอลัมน์ซ้ำๆ (<code>product1</code>, <code>product2</code>, <code>product3</code>) รายการในช่องเดียว JOIN ไม่ได้ นับไม่ได้ ตรวจไม่ได้ คำถามว่า &quot;ใบสั่งซื้อไหนมีกาแฟ&quot; กลายเป็นการเดาด้วย <code>LIKE</code> ร้านของเราจึงให้สินค้าแต่ละชิ้นของใบสั่งซื้ออยู่คนละแถวใน <code>order_item</code></li><li><strong>Normal form ที่ 2 (2NF): ทุกคอลัมน์ขึ้นกับคีย์ทั้งตัว</strong> คีย์ของ <code>order_item</code> มีสองคอลัมน์ <code>(order_id, product_id)</code> คอลัมน์ <code>qty</code> ต้องใช้ทั้งสอง (สินค้า <em>ชิ้นนี้</em> ในใบสั่งซื้อ <em>ใบนี้</em> กี่ชิ้น) แต่ชื่อสินค้าขึ้นกับ <code>product_id</code> อย่างเดียว จึงควรอยู่ใน <code>product</code> ไม่ใช่ใน <code>order_item</code></li><li><strong>Normal form ที่ 3 (3NF): ไม่มีคอลัมน์ไหนขึ้นกับคอลัมน์อื่นที่ไม่ใช่คีย์</strong> ใน <code>order_flat</code> เมืองขึ้นกับลูกค้า ไม่ได้ขึ้นกับใบสั่งซื้อ จึงผิดพลาดอย่างที่เห็น เมืองควรอยู่ใน <code>customer</code></li></ol>
+<p>คนมักสรุปว่า ทุกคอลัมน์ต้องบอกเรื่องของ <strong>คีย์ คีย์ทั้งตัว และไม่มีอะไรนอกจากคีย์</strong></p>
+<h2 id="หนึ-งต-อหลาย-และหลายต-อหลาย">หนึ่งต่อหลาย และหลายต่อหลาย</h2>
+<p>สายโยงระหว่างตารางมีสองแบบ</p>
+<p><strong>หนึ่งต่อหลาย</strong> (one-to-many) ลูกค้าหนึ่งคนมีหลายใบสั่งซื้อ ใบสั่งซื้อหนึ่งใบมีลูกค้าคนเดียว foreign key อยู่ฝั่ง &quot;หลาย&quot; คือ <code>orders.customer_id</code> ลองนับใบสั่งซื้อของลูกค้าแต่ละคน:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, <span class="f">COUNT</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> customer <span class="k">AS</span> c <span class="k">LEFT</span> <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id
+<span class="k">ORDER</span> <span class="k">BY</span> orders <span class="k">DESC</span>, c.name
+<span class="k">LIMIT</span> <span class="n">5</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">3</td></tr><tr><td>Anan Wongsa</td><td class="num">2</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td></tr><tr><td>Pim Chaiya</td><td class="num">2</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p><strong>หลายต่อหลาย</strong> (many-to-many) ใบสั่งซื้อหนึ่งใบมีสินค้าหลายชิ้น สินค้าหนึ่งชิ้นก็อยู่ในหลายใบสั่งซื้อ ฝั่งไหนก็ถือ foreign key ตัวเดียวไม่ได้ จึงต้องมี <strong>ตารางเชื่อม</strong> (linking table) อยู่ตรงกลาง หนึ่งแถวต่อหนึ่งคู่ ตารางนั้นคือ <code>order_item</code> มี foreign key ไปทั้งสองฝั่ง และใช้คู่นั้นเป็น primary key สินค้าชิ้นหนึ่งจึงอยู่ในใบสั่งซื้อใบหนึ่งได้ครั้งเดียว มองจากฝั่งใบสั่งซื้อ ใบที่ 9 มีอะไรบ้าง:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, i.qty
+<span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+<span class="k">WHERE</span> i.order_id = <span class="n">9</span>
+<span class="k">ORDER</span> <span class="k">BY</span> p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>qty</th></tr></thead><tbody><tr><td>Cheesecake</td><td class="num">2</td></tr><tr><td>Coffee</td><td class="num">2</td></tr><tr><td>Croissant</td><td class="num">4</td></tr></tbody></table></div><div class="count">3 แถว</div></div></div>
+<p>มองจากฝั่งสินค้า ใบสั่งซื้อไหนมีกาแฟ (สินค้าหมายเลข 1):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> o.id, o.ordered, i.qty
+<span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.id = i.order_id
+<span class="k">WHERE</span> i.product_id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> o.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th><th>qty</th></tr></thead><tbody><tr><td class="num">1</td><td>2026-09-02</td><td class="num">2</td></tr><tr><td class="num">3</td><td>2026-09-12</td><td class="num">1</td></tr><tr><td class="num">7</td><td>2026-10-10</td><td class="num">1</td></tr><tr><td class="num">9</td><td>2026-10-22</td><td class="num">2</td></tr><tr><td class="num">12</td><td>2026-11-05</td><td class="num">1</td></tr></tbody></table></div><div class="count">5 แถว</div></div></div>
+<p>ตารางเชื่อมเก็บข้อเท็จจริงที่เป็นของ <em>คู่</em> นั้นได้ด้วย เช่น กี่ชิ้น (<code>qty</code>) และราคาเท่าไร</p>
+<h2 id="ทำไม-order-item-มีราคาของตัวเอง">ทำไม order_item มีราคาของตัวเอง</h2>
+<p>เดี๋ยวก่อน <code>product</code> มีราคา <code>order_item</code> ก็มีราคา นี่ไม่ใช่ข้อเท็จจริงเดียวอยู่สองที่หรือ ไม่ใช่ครับ เพราะเป็น <strong>ข้อเท็จจริงคนละข้อ</strong> <code>product.price</code> คือราคาวันนี้ ส่วน <code>order_item.price</code> คือราคาที่ลูกค้าจ่ายจริงในวันนั้น ลองขึ้นราคากาแฟเป็น 60:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="n">60</span> <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result ok">✓ เปลี่ยน 1 แถว</div></div>
+<p>ใบสั่งซื้อที่ 1 (กาแฟสองแก้ว ครัวซองต์สองชิ้น) จ่ายด้วยราคาเก่า เทียบยอดรวมจาก <code>order_item</code> กับยอดที่คิดจากราคาวันนี้:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">SUM</span>(i.qty * i.price) <span class="k">AS</span> paid,
+       <span class="f">SUM</span>(i.qty * p.price) <span class="k">AS</span> at_todays_prices
+<span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+<span class="k">WHERE</span> i.order_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>paid</th><th>at_todays_prices</th></tr></thead><tbody><tr><td class="num">180.0</td><td class="num">190.0</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ใบสั่งซื้อยังบอก 180 ซึ่งเป็นเงินที่จ่ายจริง ถ้าร้านคิดใบสั่งซื้อเก่าจาก <code>product.price</code> ใบเสร็จทุกใบจะเปลี่ยนไปทุกครั้งที่ราคาเปลี่ยน</p>
+<div class="note"><p>การคัดลอกโดยตั้งใจทำได้ เมื่อสำเนานั้นเป็นข้อเท็จจริง <strong>ของช่วงเวลานั้น</strong> เช่น ราคาตอนขาย ที่อยู่ที่พิมพ์บนใบกำกับภาษี (ใบกำกับภาษีต้องแสดงที่อยู่ตามวันที่ออก) รายงานประจำเดือนที่เก็บไว้ตามที่เป็น วิธีทดสอบคือ ถ้าต้นฉบับเปลี่ยน สำเนาควรเปลี่ยนตามไหม ถ้าควร อย่าคัดลอก ใช้ <code>JOIN</code> แทน ถ้าไม่ควร สำเนานั้นคือข้อเท็จจริงอีกข้อ และอยู่ถูกที่แล้ว</p>
+</div>
+<h2 id="การตั-งชื-อ-และเรื-องเงิน">การตั้งชื่อ และเรื่องเงิน</h2>
+<p><strong>การตั้งชื่อ</strong> เลือกครั้งเดียวแล้วใช้แบบเดียวกันทั้งฐานข้อมูล:</p>
+<ul><li>ตัวเล็กทั้งหมด คั่นคำด้วย <code>_</code> เช่น <code>order_item</code>, <code>customer_id</code> ไม่มีช่องว่าง จะได้ไม่ต้องใส่เครื่องหมายคำพูดเลย</li><li>คีย์ของทุกตารางชื่อ <code>id</code> คอลัมน์ที่ชี้ไปตารางอื่นใช้ชื่อตารางนั้นตามด้วย <code>_id</code></li><li>เรื่องเดียวกันใช้ชื่อเดียวกันทุกที่ ไม่ใช่ <code>cust_id</code> ในตารางหนึ่ง แล้ว <code>customer_id</code> ในอีกตาราง</li><li>หลีกเลี่ยงคำของ SQL เอง ตารางใบสั่งซื้อของร้านชื่อ <code>orders</code> เพราะ <code>ORDER</code> เป็นคำของ SQL (<code>ORDER BY</code>) ถ้าตั้งชื่อ <code>order</code> ต้องใส่เครื่องหมายคำพูดทุกคำสั่ง</li></ul>
+<p><strong>เรื่องเงิน</strong> ร้านเก็บราคาเป็น <code>REAL</code> ซึ่งพอสำหรับการเรียน แต่ <code>REAL</code> คือเศษส่วนฐานสอง เก็บทศนิยมส่วนใหญ่ได้ไม่ตรงเป๊ะ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="n">0.1</span> + <span class="n">0.2</span>, <span class="n">0.1</span> + <span class="n">0.2</span> = <span class="n">0.3</span>, <span class="n">0.1</span> + <span class="n">0.2</span> - <span class="n">0.3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>0.1 + 0.2</th><th>0.1 + 0.2 = 0.3</th><th>0.1 + 0.2 - 0.3</th></tr></thead><tbody><tr><td class="num">0.3</td><td class="num">0</td><td class="num">5.55111512312578e-17</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>ผลบวกแสดงเป็น 0.3 เพราะตัวเลขถูกปัดก่อนแสดง แต่การเปรียบเทียบได้ 0 (เท็จ) ผลบวกจริงๆ เกิน 0.3 ไปนิดเดียว ลบ 0.3 ออกแล้วเหลือ 0.0000000000000000555 (<code>5.55111512312578e-17</code>) ไม่ใช่ 0 ใบเสร็จใบเดียวไม่มีใครเห็น แต่ยอดขายทั้งปีเศษเหล่านี้สะสมกัน และการตรวจแบบ &quot;เงินที่จ่ายเท่ากับยอดในบิลไหม&quot; จะพลาด วิธีที่ปลอดภัยคือเก็บเงินเป็น <strong>สตางค์เต็มจำนวนใน <code>INTEGER</code></strong> 55.50 บาทคือ 5550 จำนวนเต็มบวกกันได้ตรงเสมอ:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="n">10</span> + <span class="n">20</span>, <span class="n">10</span> + <span class="n">20</span> = <span class="n">30</span>, <span class="f">printf</span>(<span class="s">'%.2f'</span>, <span class="n">5550</span> / <span class="n">100.0</span>) <span class="k">AS</span> baht;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>10 + 20</th><th>10 + 20 = 30</th><th>baht</th></tr></thead><tbody><tr><td class="num">30</td><td class="num">1</td><td>55.50</td></tr></tbody></table></div><div class="count">1 แถว</div></div></div>
+<p>หารด้วย 100 เฉพาะตอนแสดงให้คนดู (ถ้าจำเป็นต้องใช้ <code>REAL</code> ฟังก์ชัน <code>round()</code> ในบทที่ 7 ช่วยได้ แต่เก็บเป็นสตางค์ดีกว่า)</p>
+<div class="warn"><p>การเปลี่ยนแบบของตารางที่ใช้งานอยู่แล้ว คือการสร้างตารางใหม่ (บทที่ 23) และแก้ทุกโปรแกรมที่ใช้มัน ใช้กระดาษสักสิบนาทีก่อน <code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span></code> ประหยัดเวลาได้หลายวัน เขียนไว้ว่าแต่ละตาราง &quot;หนึ่งแถวคือ...&quot; คีย์คืออะไร และโยงกับอะไร</p>
+</div>
+<div class="try"><ol><li>แสดงลูกค้าทุกคนพร้อมจำนวนใบสั่งซื้อ รวมคนที่ไม่เคยสั่งด้วย (ให้ขึ้น 0)</li><li>ร้านซื้อของจากผู้ขายส่ง (supplier) ผู้ขายรายหนึ่งขายสินค้าหลายชิ้น สินค้าชิ้นหนึ่งก็มาจากผู้ขายได้หลายราย สร้าง <code>supplier (id, name)</code> กับตารางเชื่อม <code>product_supplier</code> โยงกาแฟ (1) กับผู้ขายสองราย แล้วแสดงผู้ขายกาแฟทั้งหมด</li><li>แสดงชื่อสินค้าทุกชิ้นกับราคาเป็นสตางค์เต็มจำนวน ชนิด <code>INTEGER</code></li></ol>
+</div>
+<details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, <span class="f">COUNT</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> customer <span class="k">AS</span> c <span class="k">LEFT</span> <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;
+
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">supplier</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">product_supplier</span> (
+  product_id  <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id),
+  supplier_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">supplier</span>(id),
+  <span class="k">PRIMARY</span> <span class="k">KEY</span> (product_id, supplier_id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> supplier <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Doi Farm'</span>), (<span class="n">2</span>, <span class="s">'River Beans'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> product_supplier <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>), (<span class="n">1</span>, <span class="n">2</span>);
+<span class="k">SELECT</span> s.name
+<span class="k">FROM</span> product_supplier <span class="k">AS</span> ps <span class="k">JOIN</span> supplier <span class="k">AS</span> s <span class="k">ON</span> s.id = ps.supplier_id
+<span class="k">WHERE</span> ps.product_id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> s.name;
+
+<span class="k">SELECT</span> name, <span class="k">CAST</span>(<span class="f">round</span>(price * <span class="n">100</span>) <span class="k">AS</span> <span class="t">INTEGER</span>) <span class="k">AS</span> satang <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">3</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td></tr><tr><td>Anan Wongsa</td><td class="num">2</td></tr><tr><td>Pim Chaiya</td><td class="num">2</td></tr><tr><td>Narin Thongdee</td><td class="num">1</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td></tr><tr><td>Wichai Saelim</td><td class="num">2</td></tr><tr><td>Siriporn Kaewdee</td><td class="num">1</td></tr><tr><td>Tawan Rungruang</td><td class="num">0</td></tr><tr><td>Lalita Meesuk</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody><tr><td>Doi Farm</td></tr><tr><td>River Beans</td></tr></tbody></table></div><div class="count">2 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>satang</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">6000</td></tr><tr><td>Green Tea</td><td class="num">4500</td></tr><tr><td>Orange Juice</td><td class="num">4000</td></tr><tr><td>Croissant</td><td class="num">3500</td></tr><tr><td>Banana Bread</td><td class="num">6000</td></tr><tr><td>Cheesecake</td><td class="num">12000</td></tr><tr><td>Potato Chips</td><td class="num">2500</td></tr><tr><td>Dried Mango</td><td class="num">9000</td></tr><tr><td>Cashew Nuts</td><td class="num">15000</td></tr><tr><td>Notebook</td><td class="num">3000</td></tr><tr><td>Pen</td><td class="num">1500</td></tr><tr><td>Highlighter</td><td class="num">2500</td></tr></tbody></table></div><div class="count">12 แถว</div></div></details>
+<div class="pager"><a href="23-alter.html">← 23. ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</a><a href="25-indexes.html">25. Index: หาแถวให้เร็ว →</a></div>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

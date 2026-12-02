@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>26. WITH: naming the steps of a query - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/26-with.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html" class="here" aria-current="page"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>26. WITH: naming the steps of a query</h1>
+<p class="lead">Common table expressions: break a long query into named steps that read from the top down.</p>
+<h2 id="a-query-in-steps">A query in steps</h2>
+<p>Some questions take several steps: first work out each order's total, then pick the big ones, then find who placed them. With subqueries the steps nest inside each other, and you read the query from the inside out. Here are the orders worth 300 baht or more, written with a subquery in <code>FROM</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> order_id, total
+<span class="k">FROM</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+)
+<span class="k">WHERE</span> total &gt;= <span class="n">300</span>
+<span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td></tr><tr><td class="num">8</td><td class="num">390.0</td></tr><tr><td class="num">15</td><td class="num">375.0</td></tr><tr><td class="num">4</td><td class="num">300.0</td></tr><tr><td class="num">11</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p><code>WITH</code> lets you take the inner step out, give it a name, and put it first:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> order_total <span class="k">AS</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+)
+<span class="k">SELECT</span> order_id, total
+<span class="k">FROM</span> order_total
+<span class="k">WHERE</span> total &gt;= <span class="n">300</span>
+<span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td></tr><tr><td class="num">8</td><td class="num">390.0</td></tr><tr><td class="num">15</td><td class="num">375.0</td></tr><tr><td class="num">4</td><td class="num">300.0</td></tr><tr><td class="num">11</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>The same 5 rows. <code class="sql"><span class="k">WITH</span> name <span class="k">AS</span> (<span class="k">SELECT</span> ...)</code> makes a <strong>common table expression</strong> (CTE): a named result that the statement after it can use like a table. Now the query reads like a recipe: &quot;first, <code>order_total</code> is each order's total; then, from <code>order_total</code>, take those of 300 or more&quot;.</p>
+<p>A CTE lives only as long as its statement. It is not saved in the database: the next statement can't see <code>order_total</code> (for a query you want to keep, a view is the tool, chapter 30).</p>
+<h2 id="several-steps-one-after-another">Several steps one after another</h2>
+<p>After <code>WITH</code> come as many steps as you like, separated by commas, and each step can use the ones before it. Who are the best customers, counting only orders that weren't cancelled?</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span>
+kept <span class="k">AS</span> (
+  <span class="k">SELECT</span> id, customer_id <span class="k">FROM</span> orders <span class="k">WHERE</span> status &lt;&gt; <span class="s">'cancelled'</span>
+),
+order_total <span class="k">AS</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+),
+spent <span class="k">AS</span> (
+  <span class="k">SELECT</span> k.customer_id, <span class="f">COUNT</span>(*) <span class="k">AS</span> orders, <span class="f">SUM</span>(t.total) <span class="k">AS</span> spent
+  <span class="k">FROM</span> kept <span class="k">AS</span> k <span class="k">JOIN</span> order_total <span class="k">AS</span> t <span class="k">ON</span> t.order_id = k.id
+  <span class="k">GROUP</span> <span class="k">BY</span> k.customer_id
+)
+<span class="k">SELECT</span> c.name, s.orders, s.spent
+<span class="k">FROM</span> spent <span class="k">AS</span> s <span class="k">JOIN</span> customer <span class="k">AS</span> c <span class="k">ON</span> c.id = s.customer_id
+<span class="k">ORDER</span> <span class="k">BY</span> s.spent <span class="k">DESC</span>, c.name
+<span class="k">LIMIT</span> <span class="n">5</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th><th>spent</th></tr></thead><tbody><tr><td>Wichai Saelim</td><td class="num">2</td><td class="num">865.0</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td><td class="num">480.0</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td><td class="num">400.0</td></tr><tr><td>Somchai Jaidee</td><td class="num">3</td><td class="num">400.0</td></tr><tr><td>Anan Wongsa</td><td class="num">1</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>Read it from the top, one name at a time:</p>
+<ol><li><code>kept</code>: the orders that weren't cancelled.</li><li><code>order_total</code>: each order's total.</li><li><code>spent</code>: for each customer, how many kept orders and how much in all (it uses <code>kept</code> and <code>order_total</code>).</li><li>The last <code>SELECT</code> puts the names on and takes the top five.</li></ol>
+<p>Each step can be checked alone: put <code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> kept</code> after the <code>WITH</code> part and run it. When a long query gives a wrong answer, that is how you find the step that went wrong.</p>
+<div class="note"><p>Give the steps names that say what one row is: <code>order_total</code>, <code>spent</code>, <code>kept</code>. A query of named steps is easy to read a month later; <code>t1</code>, <code>t2</code>, <code>t3</code> are not.</p>
+</div>
+<h2 id="using-a-step-twice">Using a step twice</h2>
+<p>A subquery written in two places has to be written (and kept right) twice. A CTE is written once and used as often as you like. Which orders are worth more than the average order?</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> order_total <span class="k">AS</span> (
+  <span class="k">SELECT</span> order_id, <span class="f">SUM</span>(qty * price) <span class="k">AS</span> total
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> order_id
+)
+<span class="k">SELECT</span> order_id, total,
+       (<span class="k">SELECT</span> <span class="f">round</span>(<span class="f">AVG</span>(total), <span class="n">2</span>) <span class="k">FROM</span> order_total) <span class="k">AS</span> average
+<span class="k">FROM</span> order_total
+<span class="k">WHERE</span> total &gt; (<span class="k">SELECT</span> <span class="f">AVG</span>(total) <span class="k">FROM</span> order_total)
+<span class="k">ORDER</span> <span class="k">BY</span> total <span class="k">DESC</span>, order_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th><th>average</th></tr></thead><tbody><tr><td class="num">9</td><td class="num">490.0</td><td class="num">229.33</td></tr><tr><td class="num">8</td><td class="num">390.0</td><td class="num">229.33</td></tr><tr><td class="num">15</td><td class="num">375.0</td><td class="num">229.33</td></tr><tr><td class="num">4</td><td class="num">300.0</td><td class="num">229.33</td></tr><tr><td class="num">11</td><td class="num">300.0</td><td class="num">229.33</td></tr><tr><td class="num">6</td><td class="num">290.0</td><td class="num">229.33</td></tr><tr><td class="num">7</td><td class="num">235.0</td><td class="num">229.33</td></tr></tbody></table></div><div class="count">7 rows</div></div></div>
+<p><code>order_total</code> is used three times: as the table in <code>FROM</code>, and in two subqueries working out the average. 7 of the 15 orders are above the average of 229.33.</p>
+<p>A CTE can name its columns in brackets after its name, and its rows can come from <code>VALUES</code>. That makes a small table right inside the query, handy for a list of things to look for:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> <span class="f">wanted</span> (city) <span class="k">AS</span> (<span class="k">VALUES</span> (<span class="s">'Phuket'</span>), (<span class="s">'Khon Kaen'</span>))
+<span class="k">SELECT</span> c.name, c.city
+<span class="k">FROM</span> customer <span class="k">AS</span> c <span class="k">JOIN</span> wanted <span class="k">AS</span> w <span class="k">ON</span> w.city = c.city
+<span class="k">ORDER</span> <span class="k">BY</span> c.city, c.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th></tr></thead><tbody><tr><td>Narin Thongdee</td><td>Khon Kaen</td></tr><tr><td>Tawan Rungruang</td><td>Khon Kaen</td></tr><tr><td>Pim Chaiya</td><td>Phuket</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<h2 id="with-before-insert-update-and-delete">WITH before INSERT, UPDATE and DELETE</h2>
+<p><code>WITH</code> can also stand in front of a statement that changes data: its steps can then be used in the <code>SELECT</code> of an <code>INSERT</code>, or in the <code>WHERE</code> and <code>SET</code> of an <code>UPDATE</code> or <code>DELETE</code>. phai-sql takes it just as SQLite does.</p>
+<p>The shop wants a table of VIP customers: those who have spent 300 baht or more.</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">vip</span> (
+  customer_id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span> <span class="k">REFERENCES</span> <span class="f">customer</span>(id),
+  spent       <span class="t">REAL</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">WITH</span> spent <span class="k">AS</span> (
+  <span class="k">SELECT</span> o.customer_id, <span class="f">SUM</span>(i.qty * i.price) <span class="k">AS</span> spent
+  <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">JOIN</span> order_item <span class="k">AS</span> i <span class="k">ON</span> i.order_id = o.id
+  <span class="k">WHERE</span> o.status &lt;&gt; <span class="s">'cancelled'</span>
+  <span class="k">GROUP</span> <span class="k">BY</span> o.customer_id
+)
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">vip</span> (customer_id, spent)
+<span class="k">SELECT</span> customer_id, spent <span class="k">FROM</span> spent <span class="k">WHERE</span> spent &gt;= <span class="n">300</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> vip;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>spent</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">400.0</td></tr><tr><td class="num">2</td><td class="num">400.0</td></tr><tr><td class="num">3</td><td class="num">300.0</td></tr><tr><td class="num">6</td><td class="num">480.0</td></tr><tr><td class="num">7</td><td class="num">865.0</td></tr><tr><td class="num">8</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p>Restock the best sellers: every product with 10 or more sold gets 50 more in stock:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> sold <span class="k">AS</span> (
+  <span class="k">SELECT</span> product_id, <span class="f">SUM</span>(qty) <span class="k">AS</span> qty
+  <span class="k">FROM</span> order_item
+  <span class="k">GROUP</span> <span class="k">BY</span> product_id
+)
+<span class="k">UPDATE</span> product <span class="k">SET</span> stock = stock + <span class="n">50</span>
+<span class="k">WHERE</span> id <span class="k">IN</span> (<span class="k">SELECT</span> product_id <span class="k">FROM</span> sold <span class="k">WHERE</span> qty &gt;= <span class="n">10</span>);
+<span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id <span class="k">IN</span> (<span class="n">7</span>, <span class="n">10</span>, <span class="n">11</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">7</td><td>Potato Chips</td><td class="num">250</td></tr><tr><td class="num">10</td><td>Notebook</td><td class="num">125</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">350</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>And take off the VIP list anyone who has cancelled an order:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> cancelled <span class="k">AS</span> (
+  <span class="k">SELECT</span> <span class="k">DISTINCT</span> customer_id <span class="k">FROM</span> orders <span class="k">WHERE</span> status = <span class="s">'cancelled'</span>
+)
+<span class="k">DELETE</span> <span class="k">FROM</span> vip
+<span class="k">WHERE</span> customer_id <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> cancelled);
+<span class="k">SELECT</span> * <span class="k">FROM</span> vip;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>spent</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">400.0</td></tr><tr><td class="num">2</td><td class="num">400.0</td></tr><tr><td class="num">6</td><td class="num">480.0</td></tr><tr><td class="num">7</td><td class="num">865.0</td></tr><tr><td class="num">8</td><td class="num">300.0</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>Anan (customer 3) cancelled order 14, so he is gone from the list; 5 VIPs are left.</p>
+<div class="warn"><p>Don't give a step the same name as the table that the <code>UPDATE</code> or <code>DELETE</code> changes (<code class="sql"><span class="k">WITH</span> product <span class="k">AS</span> (...) <span class="k">UPDATE</span> product ...</code>). Which <code>product</code> does each part mean? SQLite always changes the real table and reads the step elsewhere, which is easy to misread; phai-sql refuses the statement. Give the step its own name, such as <code>sold</code> or <code>cancelled</code> above.</p>
+</div>
+<h2 id="when-to-use-with">When to use WITH</h2>
+<ul><li>A query has <strong>steps</strong>: a total, then a filter on it, then a join. Name each step.</li><li>The same subquery is needed <strong>twice or more</strong>.</li><li>A query has grown hard to read: rewriting its subqueries as CTEs, from the inside out, is often the quickest way to understand it.</li></ul>
+<p>For one short subquery, <code>WITH</code> adds nothing; <code>WHERE id IN (SELECT ...)</code> is fine. And <code>WITH</code> has one more power, a step that uses itself, which the next chapter is about.</p>
+<div class="try"><ol><li>With a CTE, work out how many items (the sum of <code>qty</code>) each category has sold, with the category's name.</li><li>Using one CTE twice, list the products whose price is above the average price.</li><li>With <code class="sql"><span class="k">WITH</span> ... <span class="k">UPDATE</span></code>, mark every order of a VIP customer that is still <code>paid</code> as <code>shipped</code>. How many orders change?</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">WITH</span> sold <span class="k">AS</span> (
+  <span class="k">SELECT</span> p.category_id, <span class="f">SUM</span>(i.qty) <span class="k">AS</span> items
+  <span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+  <span class="k">GROUP</span> <span class="k">BY</span> p.category_id
+)
+<span class="k">SELECT</span> c.name, s.items
+<span class="k">FROM</span> sold <span class="k">AS</span> s <span class="k">JOIN</span> category <span class="k">AS</span> c <span class="k">ON</span> c.id = s.category_id
+<span class="k">ORDER</span> <span class="k">BY</span> s.items <span class="k">DESC</span>;
+
+<span class="k">WITH</span> priced <span class="k">AS</span> (<span class="k">SELECT</span> id, name, price <span class="k">FROM</span> product)
+<span class="k">SELECT</span> name, price <span class="k">FROM</span> priced
+<span class="k">WHERE</span> price &gt; (<span class="k">SELECT</span> <span class="f">AVG</span>(price) <span class="k">FROM</span> priced)
+<span class="k">ORDER</span> <span class="k">BY</span> price <span class="k">DESC</span>;
+
+<span class="k">WITH</span> big <span class="k">AS</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> vip)
+<span class="k">UPDATE</span> orders <span class="k">SET</span> status = <span class="s">'shipped'</span>
+<span class="k">WHERE</span> status = <span class="s">'paid'</span> <span class="k">AND</span> customer_id <span class="k">IN</span> (<span class="k">SELECT</span> customer_id <span class="k">FROM</span> big);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>items</th></tr></thead><tbody><tr><td>Stationery</td><td class="num">53</td></tr><tr><td>Snacks</td><td class="num">17</td></tr><tr><td>Drinks</td><td class="num">14</td></tr><tr><td>Bakery</td><td class="num">12</td></tr></tbody></table></div><div class="count">4 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Cashew Nuts</td><td class="num">150.0</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td></tr></tbody></table></div><div class="count">4 rows</div></div></details>
+<div class="pager"><a href="25-indexes.html">← 25. Indexes: finding rows fast</a><a href="27-recursive.html">27. WITH RECURSIVE: a step that uses itself →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

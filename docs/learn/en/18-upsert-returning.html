@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>18. UPSERT and RETURNING - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/18-upsert-returning.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html" class="here" aria-current="page"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>18. UPSERT and RETURNING</h1>
+<p class="lead">&quot;Add it, or if it is already there, update it&quot; is one of the commonest jobs in a program. SQL does it in one statement, and RETURNING tells you what a change did.</p>
+<h2 id="when-the-row-may-already-be-there">When the row may already be there</h2>
+<p>Chapter 16 showed that adding a row whose key or <code>UNIQUE</code> value is taken fails. A program often doesn't know beforehand: the delivery list may hold both new products and ones the shop already sells; a counter's row may or may not exist yet. Instead of a <code>SELECT</code> first and then an <code>INSERT</code> or an <code>UPDATE</code>, SQL can say what to do when the row is already there. Adding-or-updating is called an <strong>upsert</strong> (update + insert).</p>
+<h2 id="insert-or-ignore-skip-what-is-there">INSERT OR IGNORE: skip what is there</h2>
+<p><code class="sql"><span class="k">INSERT</span> <span class="k">OR</span> <span class="k">IGNORE</span></code> adds the rows it can and quietly skips the ones that break a rule:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">OR</span> <span class="k">IGNORE</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Drinks'</span>), (<span class="s">'Frozen'</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> category;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">1</td><td>Drinks</td></tr><tr><td class="num">2</td><td>Bakery</td></tr><tr><td class="num">3</td><td>Snacks</td></tr><tr><td class="num">4</td><td>Stationery</td></tr><tr><td class="num">5</td><td>Frozen</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>1 row changed: <code>Frozen</code> came in, <code>Drinks</code> was already there and was skipped, with no error.</p>
+<div class="warn"><p><code>OR IGNORE</code> skips a row that breaks <strong>any</strong> rule (<code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code>), not only the one you had in mind, and says nothing. A row with a mistake in it just isn't there afterwards. When you mean &quot;skip it if the key is taken&quot;, say that with <code>ON CONFLICT ... DO NOTHING</code> (below).</p>
+</div>
+<h2 id="insert-or-replace-delete-then-insert">INSERT OR REPLACE: delete, then insert</h2>
+<p><code class="sql"><span class="k">INSERT</span> <span class="k">OR</span> <span class="k">REPLACE</span></code> (also written <code class="sql"><span class="k">REPLACE</span> <span class="k">INTO</span></code>) sounds like &quot;update the row that is there&quot;. It is not: when the new row clashes, the old row is <strong>deleted</strong> and the new one inserted in its place. Every column you don't give gets its default, not its old value. Watch the Pen's stock:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> * <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">11</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>category_id</th><th>price</th><th>stock</th></tr></thead><tbody><tr><td class="num">11</td><td>Pen</td><td class="num">4</td><td class="num">15.0</td><td class="num">300</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">OR</span> <span class="k">REPLACE</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, category_id, price) <span class="k">VALUES</span> (<span class="n">11</span>, <span class="s">'Pen'</span>, <span class="n">4</span>, <span class="n">18</span>);
+<span class="k">SELECT</span> * <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">11</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>category_id</th><th>price</th><th>stock</th></tr></thead><tbody><tr><td class="num">11</td><td>Pen</td><td class="num">4</td><td class="num">18.0</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The price became 18 as meant, but the 300 pens in stock became 0: the new row had no <code>stock</code>, so it took the default. Being a delete and an insert, <code>REPLACE</code> also sets off delete triggers (chapter 31) and foreign key actions on the old row (chapter 22).</p>
+<div class="note"><p>Use <code>REPLACE</code> only when the new row says everything about the thing, every column. To change some columns of a row that may be there, use <code>ON CONFLICT ... DO UPDATE</code>.</p>
+</div>
+<h2 id="on-conflict-say-exactly-what-to-do">ON CONFLICT: say exactly what to do</h2>
+<p>The upsert proper is <code class="sql"><span class="k">INSERT</span> ... <span class="k">ON</span> <span class="k">CONFLICT</span> (columns) <span class="k">DO</span> ...</code>. The columns in brackets are the key or <code>UNIQUE</code> columns whose clash you expect; after <code>DO</code> comes what to do then.</p>
+<p><code>DO NOTHING</code> skips the row, like <code>OR IGNORE</code>, but only for that clash:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Snacks'</span>) <span class="k">ON</span> <span class="k">CONFLICT</span> (name) <span class="k">DO</span> <span class="k">NOTHING</span>;</code></pre></div><div class="result ok">✓ 0 rows changed</div></div>
+<p>No row changed, no error. <code>DO UPDATE SET</code> changes the row that is there instead. A delivery comes in: Potato Chips, which the shop sells, and Rice Crackers, which it doesn't yet. Each known product gets the delivered amount added to its stock; a new one is added:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, category_id, price, stock) <span class="k">VALUES</span>
+  (<span class="n">7</span>,  <span class="s">'Potato Chips'</span>,  <span class="n">3</span>, <span class="n">25</span>, <span class="n">50</span>),
+  (<span class="n">13</span>, <span class="s">'Rice Crackers'</span>, <span class="n">3</span>, <span class="n">30</span>, <span class="n">40</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> stock = stock + excluded.stock;
+<span class="k">SELECT</span> * <span class="k">FROM</span> product <span class="k">WHERE</span> category_id = <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>category_id</th><th>price</th><th>stock</th></tr></thead><tbody><tr><td class="num">7</td><td>Potato Chips</td><td class="num">3</td><td class="num">25.0</td><td class="num">250</td></tr><tr><td class="num">8</td><td>Dried Mango</td><td class="num">3</td><td class="num">90.0</td><td class="num">45</td></tr><tr><td class="num">9</td><td>Cashew Nuts</td><td class="num">3</td><td class="num">150.0</td><td class="num">20</td></tr><tr><td class="num">13</td><td>Rice Crackers</td><td class="num">3</td><td class="num">30.0</td><td class="num">40</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>2 rows changed: the Potato Chips went from 200 to 250 and the Rice Crackers came in with 40. In <code>DO UPDATE</code>, a plain column name (<code>stock</code>) is the value of the row already there; <strong><code>excluded.stock</code></strong> is the value the <code>INSERT</code> tried to add (the row that was &quot;left out&quot;).</p>
+<p>A counter is the classic upsert. A little table counts how many times each product's page was viewed (<code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span></code>: chapter 20):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">product_view</span> (
+  product_id <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  views      <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);</code></pre></div><div class="result ok">✓ Done</div></div>
+<p>The same statement each time someone opens a page: the first time it adds the row with 1, after that it adds 1:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_view</span> (product_id, views) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (product_id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> views = views + <span class="n">1</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_view</span> (product_id, views) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (product_id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> views = views + <span class="n">1</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_view</span> (product_id, views) <span class="k">VALUES</span> (<span class="n">5</span>, <span class="n">1</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (product_id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> views = views + <span class="n">1</span>;
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product_view</span> (product_id, views) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (product_id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> views = views + <span class="n">1</span>;
+<span class="k">SELECT</span> * <span class="k">FROM</span> product_view;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>views</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">3</td></tr><tr><td class="num">5</td><td class="num">1</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Product 1 was viewed three times, product 5 once.</p>
+<div class="note"><p>The columns in <code>ON CONFLICT (...)</code> must be a primary key or have a <code>UNIQUE</code> rule (or a unique index, chapter 25); otherwise the statement is refused. Other databases spell upsert differently (MySQL has <code>ON DUPLICATE KEY UPDATE</code>); SQLite's and phai-sql's <code>ON CONFLICT</code> is the same as PostgreSQL's.</p>
+</div>
+<h2 id="returning-see-what-a-change-did">RETURNING: see what a change did</h2>
+<p>Add <code>RETURNING</code> and a list of columns at the end of an <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>, and it gives back the rows it changed, like a <code>SELECT</code>. The new order's number comes back in the same statement, without a <code>last_insert_rowid()</code> afterwards:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">orders</span> (customer_id, ordered, status) <span class="k">VALUES</span> (<span class="n">5</span>, <span class="s">'2026-12-01'</span>, <span class="s">'paid'</span>)
+<span class="k">RETURNING</span> id, customer_id, status;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>customer_id</th><th>status</th></tr></thead><tbody><tr><td class="num">16</td><td class="num">5</td><td>paid</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>On an <code>UPDATE</code>, it gives the rows as they are after the change. Bakery up by 5 baht:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> price = price + <span class="n">5</span> <span class="k">WHERE</span> category_id = <span class="n">2</span>
+<span class="k">RETURNING</span> id, name, price;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>price</th></tr></thead><tbody><tr><td class="num">4</td><td>Croissant</td><td class="num">40.0</td></tr><tr><td class="num">5</td><td>Banana Bread</td><td class="num">65.0</td></tr><tr><td class="num">6</td><td>Cheesecake</td><td class="num">125.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>On a <code>DELETE</code>, it gives the rows that were deleted, a last look at them on the way out. <code>*</code> means every column:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">DELETE</span> <span class="k">FROM</span> product_view <span class="k">WHERE</span> views &lt; <span class="n">2</span> <span class="k">RETURNING</span> *;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>views</th></tr></thead><tbody><tr><td class="num">5</td><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p><code>RETURNING</code> works on an upsert too, and shows each row as it ended up, added or updated:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, category_id, price, stock) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Coffee'</span>, <span class="n">1</span>, <span class="n">55</span>, <span class="n">30</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> stock = stock + excluded.stock
+<span class="k">RETURNING</span> id, name, stock;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">150</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<div class="try"><ol><li>Add the categories <code>'Bakery'</code> and <code>'Toys'</code> so that one already there is skipped without an error, and see how many rows changed.</li><li>A delivery of 20 Notebooks (<code>id</code> 10, 'Notebook', category 4, 30 baht) and 15 Erasers (a new product <code>id</code> 14, 'Eraser', category 4, 10 baht): add to the stock of what is there, add what isn't.</li><li>Raise the price of every product under 20 baht by 2 baht, getting back the name and new price of each.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">category</span> (name) <span class="k">VALUES</span> (<span class="s">'Bakery'</span>), (<span class="s">'Toys'</span>) <span class="k">ON</span> <span class="k">CONFLICT</span> (name) <span class="k">DO</span> <span class="k">NOTHING</span>;
+<span class="k">SELECT</span> <span class="f">changes</span>();
+<span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">product</span> (id, name, category_id, price, stock) <span class="k">VALUES</span>
+  (<span class="n">10</span>, <span class="s">'Notebook'</span>, <span class="n">4</span>, <span class="n">30</span>, <span class="n">20</span>),
+  (<span class="n">14</span>, <span class="s">'Eraser'</span>,   <span class="n">4</span>, <span class="n">10</span>, <span class="n">15</span>)
+<span class="k">ON</span> <span class="k">CONFLICT</span> (id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> stock = stock + excluded.stock
+<span class="k">RETURNING</span> id, name, stock;
+<span class="k">UPDATE</span> product <span class="k">SET</span> price = price + <span class="n">2</span> <span class="k">WHERE</span> price &lt; <span class="n">20</span> <span class="k">RETURNING</span> name, price;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>changes()</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">95</td></tr><tr><td class="num">14</td><td>Eraser</td><td class="num">15</td></tr></tbody></table></div><div class="count">2 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Pen</td><td class="num">20.0</td></tr><tr><td>Eraser</td><td class="num">12.0</td></tr></tbody></table></div><div class="count">2 rows</div></div></details>
+<div class="pager"><a href="17-update-delete.html">← 17. UPDATE and DELETE: changing and removing rows</a><a href="19-transactions.html">19. Transactions: all or nothing →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

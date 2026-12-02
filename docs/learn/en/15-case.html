@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>15. CASE: a value chosen by conditions - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/15-case.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html" class="here" aria-current="page"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>15. CASE: a value chosen by conditions</h1>
+<p class="lead">If it's like this, give this; if it's like that, give that. In SELECT, in ORDER BY and inside aggregates.</p>
+<h2 id="case-when-if-then">CASE WHEN: if... then...</h2>
+<p>Often we want a value that depends on a condition: products put into price bands, cheap, medium and expensive, say. <code>CASE</code> does it in one statement:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, price,
+       <span class="k">CASE</span>
+         <span class="k">WHEN</span> price &lt; <span class="n">30</span>  <span class="k">THEN</span> <span class="s">'cheap'</span>
+         <span class="k">WHEN</span> price &lt; <span class="n">100</span> <span class="k">THEN</span> <span class="s">'medium'</span>
+         <span class="k">ELSE</span> <span class="s">'expensive'</span>
+       <span class="k">END</span> <span class="k">AS</span> price_band
+<span class="k">FROM</span> product
+<span class="k">ORDER</span> <span class="k">BY</span> price, id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th><th>price_band</th></tr></thead><tbody><tr><td>Pen</td><td class="num">15.0</td><td>cheap</td></tr><tr><td>Potato Chips</td><td class="num">25.0</td><td>cheap</td></tr><tr><td>Highlighter</td><td class="num">25.0</td><td>cheap</td></tr><tr><td>Notebook</td><td class="num">30.0</td><td>medium</td></tr><tr><td>Croissant</td><td class="num">35.0</td><td>medium</td></tr><tr><td>Orange Juice</td><td class="num">40.0</td><td>medium</td></tr><tr><td>Green Tea</td><td class="num">45.0</td><td>medium</td></tr><tr><td>Coffee</td><td class="num">55.0</td><td>medium</td></tr><tr><td>Banana Bread</td><td class="num">60.0</td><td>medium</td></tr><tr><td>Dried Mango</td><td class="num">90.0</td><td>medium</td></tr><tr><td>Cheesecake</td><td class="num">120.0</td><td>expensive</td></tr><tr><td>Cashew Nuts</td><td class="num">150.0</td><td>expensive</td></tr></tbody></table></div><div class="count">12 rows</div></div></div>
+<p>The database reads the <code>WHEN</code>s one at a time, top to bottom. The <strong>first</strong> one that is true gives the value after its <code>THEN</code>, and it stops there. When none is true, you get the value after <code>ELSE</code>. It always ends with <code>END</code>.</p>
+<p>So the order of the <code>WHEN</code>s matters. <code>Pen</code>, at 15 baht, fits both <code>price &lt; 30</code> and <code>price &lt; 100</code>, but gets <code>cheap</code>, because the first one is true first.</p>
+<p>Without <code>ELSE</code>, a row that fits no <code>WHEN</code> gets <code>NULL</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, stock,
+       <span class="k">CASE</span>
+         <span class="k">WHEN</span> stock = <span class="n">0</span> <span class="k">THEN</span> <span class="s">'out of stock'</span>
+         <span class="k">WHEN</span> stock &lt; <span class="n">20</span> <span class="k">THEN</span> <span class="s">'low'</span>
+       <span class="k">END</span> <span class="k">AS</span> warning
+<span class="k">FROM</span> product
+<span class="k">ORDER</span> <span class="k">BY</span> stock, id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th><th>warning</th></tr></thead><tbody><tr><td>Orange Juice</td><td class="num">0</td><td>out of stock</td></tr><tr><td>Highlighter</td><td class="num">0</td><td>out of stock</td></tr><tr><td>Cheesecake</td><td class="num">8</td><td>low</td></tr><tr><td>Banana Bread</td><td class="num">12</td><td>low</td></tr><tr><td>Cashew Nuts</td><td class="num">20</td><td class="null">NULL</td></tr><tr><td>Croissant</td><td class="num">30</td><td class="null">NULL</td></tr><tr><td>Dried Mango</td><td class="num">45</td><td class="null">NULL</td></tr><tr><td>Notebook</td><td class="num">75</td><td class="null">NULL</td></tr><tr><td>Green Tea</td><td class="num">80</td><td class="null">NULL</td></tr><tr><td>Coffee</td><td class="num">120</td><td class="null">NULL</td></tr><tr><td>Potato Chips</td><td class="num">200</td><td class="null">NULL</td></tr><tr><td>Pen</td><td class="num">300</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">12 rows</div></div></div>
+<p>2 products are out of stock and 2 are low; the rest get <code>NULL</code>: nothing to warn about.</p>
+<h2 id="case-x-when-comparing-one-value">CASE x WHEN: comparing one value</h2>
+<p>When every condition compares the same column with different values, there is a short form: the column goes after <code>CASE</code>, and each <code>WHEN</code> takes just a value:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, status,
+       <span class="k">CASE</span> status
+         <span class="k">WHEN</span> <span class="s">'paid'</span>      <span class="k">THEN</span> <span class="s">'pack it'</span>
+         <span class="k">WHEN</span> <span class="s">'shipped'</span>   <span class="k">THEN</span> <span class="s">'done'</span>
+         <span class="k">WHEN</span> <span class="s">'cancelled'</span> <span class="k">THEN</span> <span class="s">'refund?'</span>
+       <span class="k">END</span> <span class="k">AS</span> todo
+<span class="k">FROM</span> orders
+<span class="k">WHERE</span> id &lt;= <span class="n">6</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>status</th><th>todo</th></tr></thead><tbody><tr><td class="num">1</td><td>paid</td><td>pack it</td></tr><tr><td class="num">2</td><td>shipped</td><td>done</td></tr><tr><td class="num">3</td><td>shipped</td><td>done</td></tr><tr><td class="num">4</td><td>paid</td><td>pack it</td></tr><tr><td class="num">5</td><td>cancelled</td><td>refund?</td></tr><tr><td class="num">6</td><td>shipped</td><td>done</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p><code>CASE status WHEN 'paid'</code> is <code>CASE WHEN status = 'paid'</code>. The short form only compares with &quot;equals&quot;; for <code>&lt;</code>, <code>LIKE</code>, <code>IS NULL</code> or several columns, use the full form.</p>
+<div class="warn"><p><code>CASE phone WHEN NULL THEN ...</code> is never true: the short form compares with <code>=</code>, and <code>NULL = NULL</code> is <code>NULL</code>, not true (chapter 5). To test for <code>NULL</code>, use the full form: <code>CASE WHEN phone IS NULL THEN ...</code>.</p>
+</div>
+<h2 id="case-in-order-by-an-order-of-your-own">CASE in ORDER BY: an order of your own</h2>
+<p>Statuses in alphabetical order come out <code>cancelled</code>, <code>paid</code>, <code>shipped</code>, which isn't the order of the work. The shop wants the orders to pack (<code>paid</code>) first, then the shipped ones, and the cancelled ones last. Turn each status into a number with <code>CASE</code>, and sort by that number:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> id, ordered, status
+<span class="k">FROM</span> orders
+<span class="k">ORDER</span> <span class="k">BY</span> <span class="k">CASE</span> status
+           <span class="k">WHEN</span> <span class="s">'paid'</span>    <span class="k">THEN</span> <span class="n">1</span>
+           <span class="k">WHEN</span> <span class="s">'shipped'</span> <span class="k">THEN</span> <span class="n">2</span>
+           <span class="k">ELSE</span> <span class="n">3</span>
+         <span class="k">END</span>,
+         ordered;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th><th>status</th></tr></thead><tbody><tr><td class="num">1</td><td>2026-09-02</td><td>paid</td></tr><tr><td class="num">4</td><td>2026-09-20</td><td>paid</td></tr><tr><td class="num">7</td><td>2026-10-10</td><td>paid</td></tr><tr><td class="num">9</td><td>2026-10-22</td><td>paid</td></tr><tr><td class="num">10</td><td>2026-10-28</td><td>paid</td></tr><tr><td class="num">12</td><td>2026-11-05</td><td>paid</td></tr><tr><td class="num">13</td><td>2026-11-11</td><td>paid</td></tr><tr><td class="num">15</td><td>2026-11-25</td><td>paid</td></tr><tr><td class="num">2</td><td>2026-09-05</td><td>shipped</td></tr><tr><td class="num">3</td><td>2026-09-12</td><td>shipped</td></tr><tr><td class="num">6</td><td>2026-10-03</td><td>shipped</td></tr><tr><td class="num">8</td><td>2026-10-15</td><td>shipped</td></tr><tr><td class="num">11</td><td>2026-11-02</td><td>shipped</td></tr><tr><td class="num">5</td><td>2026-10-01</td><td>cancelled</td></tr><tr><td class="num">14</td><td>2026-11-18</td><td>cancelled</td></tr></tbody></table></div><div class="count">15 rows</div></div></div>
+<p>The 8 <code>paid</code> orders come first (by date within the group), then the 5 <code>shipped</code>, and the 2 <code>cancelled</code> last. The number itself needn't be in the result.</p>
+<h2 id="case-inside-aggregates-counting-by-condition-in-one-row">CASE inside aggregates: counting by condition in one row</h2>
+<p>Chapter 10 counted the orders of each status with <code>GROUP BY status</code>, one row per status. To see every status as a <em>column</em> in one row, put <code>CASE</code> inside an aggregate:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">AS</span> all_orders,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'paid'</span>      <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> paid,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'shipped'</span>   <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> shipped,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'cancelled'</span> <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> cancelled
+<span class="k">FROM</span> orders;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>all_orders</th><th>paid</th><th>shipped</th><th>cancelled</th></tr></thead><tbody><tr><td class="num">15</td><td class="num">8</td><td class="num">5</td><td class="num">2</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Each row gives 1 when its status matches and 0 when it doesn't, so the sum is the number of matching rows: 15 orders, split into 8, 5 and 2.</p>
+<p>With <code>GROUP BY</code> it makes a cross table. For each month, the number of orders by status, and the sales of orders not cancelled:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">strftime</span>(<span class="s">'%Y-%m'</span>, o.ordered) <span class="k">AS</span> month,
+       <span class="f">count</span>(<span class="k">DISTINCT</span> <span class="k">CASE</span> <span class="k">WHEN</span> o.status = <span class="s">'paid'</span>    <span class="k">THEN</span> o.id <span class="k">END</span>) <span class="k">AS</span> paid,
+       <span class="f">count</span>(<span class="k">DISTINCT</span> <span class="k">CASE</span> <span class="k">WHEN</span> o.status = <span class="s">'shipped'</span> <span class="k">THEN</span> o.id <span class="k">END</span>) <span class="k">AS</span> shipped,
+       <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> o.status &lt;&gt; <span class="s">'cancelled'</span> <span class="k">THEN</span> i.qty * i.price <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> sales
+<span class="k">FROM</span> orders o
+<span class="k">JOIN</span> order_item i <span class="k">ON</span> i.order_id = o.id
+<span class="k">GROUP</span> <span class="k">BY</span> month;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>month</th><th>paid</th><th>shipped</th><th>sales</th></tr></thead><tbody><tr><td>2026-09</td><td class="num">2</td><td class="num">2</td><td class="num">820.0</td></tr><tr><td>2026-10</td><td class="num">3</td><td class="num">2</td><td class="num">1450.0</td></tr><tr><td>2026-11</td><td class="num">3</td><td class="num">1</td><td class="num">940.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>A <code>CASE</code> without <code>ELSE</code> gives <code>NULL</code> for rows that don't match, and <code>count</code> skips <code>NULL</code>, so it counts only the orders of that status (<code>DISTINCT</code> because one order has several lines). The sales match chapter 10's: 820, 1,450 and 940 baht.</p>
+<div class="note"><p>In SQLite and phai-sql a condition is worth 1 (true) or 0 (false), so <code>sum(status = 'paid')</code> gives the same as <code>sum(CASE WHEN status = 'paid' THEN 1 ELSE 0 END)</code>. The <code>CASE</code> form works in every database, though.</p>
+</div>
+<h2 id="coalesce-nullif-and-iif">coalesce, nullif and iif</h2>
+<p>These three are short <code>CASE</code>s used so often that they have names of their own.</p>
+<p><strong><code>coalesce(a, b, ...)</code></strong> gives the first value that isn't <code>NULL</code>. Use it to put something readable where there is nothing:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, <span class="f">coalesce</span>(phone, <span class="s">'(no phone)'</span>) <span class="k">AS</span> phone
+<span class="k">FROM</span> customer
+<span class="k">WHERE</span> city <span class="k">IN</span> (<span class="s">'Bangkok'</span>, <span class="s">'Phuket'</span>);</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>phone</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>081-234-5678</td></tr><tr><td>Anan Wongsa</td><td>(no phone)</td></tr><tr><td>Pim Chaiya</td><td>086-555-0101</td></tr><tr><td>Wichai Saelim</td><td>083-999-0000</td></tr><tr><td>Siriporn Kaewdee</td><td>(no phone)</td></tr><tr><td>Lalita Meesuk</td><td>087-654-3210</td></tr></tbody></table></div><div class="count">6 rows</div></div></div>
+<p><code>Anan Wongsa</code> and <code>Siriporn Kaewdee</code> have no number, so they get <code>(no phone)</code> instead of <code>NULL</code>. It is the same as <code>CASE WHEN phone IS NOT NULL THEN phone ELSE '(no phone)' END</code>.</p>
+<p><strong><code>nullif(a, b)</code></strong> is the other way round: <code>NULL</code> when <code>a</code> equals <code>b</code>, otherwise <code>a</code>. Its most common use is <strong>avoiding division by zero</strong>. How many times its stock left has each product sold? The products out of stock have a <code>stock</code> of 0:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, p.stock,
+       <span class="f">coalesce</span>(<span class="f">sum</span>(i.qty), <span class="n">0</span>) <span class="k">AS</span> sold,
+       <span class="f">round</span>(<span class="n">1.0</span> * <span class="f">coalesce</span>(<span class="f">sum</span>(i.qty), <span class="n">0</span>) / <span class="f">nullif</span>(p.stock, <span class="n">0</span>), <span class="n">2</span>) <span class="k">AS</span> sold_per_stock
+<span class="k">FROM</span> product p
+<span class="k">LEFT</span> <span class="k">JOIN</span> order_item i <span class="k">ON</span> i.product_id = p.id
+<span class="k">GROUP</span> <span class="k">BY</span> p.id, p.name, p.stock
+<span class="k">ORDER</span> <span class="k">BY</span> p.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th><th>sold</th><th>sold_per_stock</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">120</td><td class="num">7</td><td class="num">0.06</td></tr><tr><td>Green Tea</td><td class="num">80</td><td class="num">5</td><td class="num">0.06</td></tr><tr><td>Orange Juice</td><td class="num">0</td><td class="num">2</td><td class="null">NULL</td></tr><tr><td>Croissant</td><td class="num">30</td><td class="num">6</td><td class="num">0.2</td></tr><tr><td>Banana Bread</td><td class="num">12</td><td class="num">3</td><td class="num">0.25</td></tr><tr><td>Cheesecake</td><td class="num">8</td><td class="num">3</td><td class="num">0.38</td></tr><tr><td>Potato Chips</td><td class="num">200</td><td class="num">11</td><td class="num">0.06</td></tr><tr><td>Dried Mango</td><td class="num">45</td><td class="num">4</td><td class="num">0.09</td></tr><tr><td>Cashew Nuts</td><td class="num">20</td><td class="num">2</td><td class="num">0.1</td></tr><tr><td>Notebook</td><td class="num">75</td><td class="num">18</td><td class="num">0.24</td></tr><tr><td>Pen</td><td class="num">300</td><td class="num">35</td><td class="num">0.12</td></tr><tr><td>Highlighter</td><td class="num">0</td><td class="num">0</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">12 rows</div></div></div>
+<p><code>nullif(p.stock, 0)</code> turns 0 into <code>NULL</code>, and dividing by <code>NULL</code> gives <code>NULL</code> instead of breaking: <code>Orange Juice</code> and <code>Highlighter</code> get <code>NULL</code> (&quot;can't be worked out&quot;). <code>coalesce(sum(i.qty), 0)</code> gives <code>Highlighter</code>, never sold, a 0 instead of <code>NULL</code> (as chapter 9 said), and <code>1.0 *</code> makes the division give decimals.</p>
+<div class="note"><p>SQLite and phai-sql already give <code>NULL</code> for a division by zero, with no error, but many other databases stop with a &quot;division by zero&quot; error. Make <code>nullif</code> a habit: the statement works everywhere, and the reader sees that zero was thought of.</p>
+</div>
+<p><strong><code>iif(condition, value if true, value if not)</code></strong> is a <code>CASE WHEN ... THEN ... ELSE ... END</code> with one condition, written shorter:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, stock, <span class="f">iif</span>(stock &gt; <span class="n">0</span>, <span class="s">'in stock'</span>, <span class="s">'sold out'</span>) <span class="k">AS</span> shelf
+<span class="k">FROM</span> product
+<span class="k">WHERE</span> category_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th><th>shelf</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">120</td><td>in stock</td></tr><tr><td>Green Tea</td><td class="num">80</td><td>in stock</td></tr><tr><td>Orange Juice</td><td class="num">0</td><td>sold out</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p><code>iif</code> is in SQLite (since 3.32) and phai-sql, and SQL Server has one of the same name; some other databases haven't. For SQL that has to move, use <code>CASE</code>.</p>
+<div class="try"><ol><li>Show every customer's name with <code>'has phone'</code> or <code>'no phone'</code> (with <code>CASE</code> or <code>iif</code>).</li><li>For each customer (<code>customer_id</code>), how many orders are paid and how many cancelled, in one row.</li><li>Show every product, the ones out of stock (<code>stock = 0</code>) first, the rest by name.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> name, <span class="f">iif</span>(phone <span class="k">IS</span> <span class="k">NULL</span>, <span class="s">'no phone'</span>, <span class="s">'has phone'</span>) <span class="k">AS</span> phone <span class="k">FROM</span> customer;
+<span class="k">SELECT</span> customer_id, <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'paid'</span> <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> paid, <span class="f">sum</span>(<span class="k">CASE</span> <span class="k">WHEN</span> status = <span class="s">'cancelled'</span> <span class="k">THEN</span> <span class="n">1</span> <span class="k">ELSE</span> <span class="n">0</span> <span class="k">END</span>) <span class="k">AS</span> cancelled <span class="k">FROM</span> orders <span class="k">GROUP</span> <span class="k">BY</span> customer_id;
+<span class="k">SELECT</span> name, stock <span class="k">FROM</span> product <span class="k">ORDER</span> <span class="k">BY</span> <span class="k">CASE</span> <span class="k">WHEN</span> stock = <span class="n">0</span> <span class="k">THEN</span> <span class="n">0</span> <span class="k">ELSE</span> <span class="n">1</span> <span class="k">END</span>, name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>phone</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>has phone</td></tr><tr><td>Malee Srisuk</td><td>has phone</td></tr><tr><td>Anan Wongsa</td><td>no phone</td></tr><tr><td>Pim Chaiya</td><td>has phone</td></tr><tr><td>Narin Thongdee</td><td>has phone</td></tr><tr><td>Kanya Boonmee</td><td>has phone</td></tr><tr><td>Wichai Saelim</td><td>has phone</td></tr><tr><td>Siriporn Kaewdee</td><td>no phone</td></tr><tr><td>Tawan Rungruang</td><td>has phone</td></tr><tr><td>Lalita Meesuk</td><td>has phone</td></tr></tbody></table></div><div class="count">10 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>paid</th><th>cancelled</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">2</td><td class="num">0</td></tr><tr><td class="num">2</td><td class="num">1</td><td class="num">0</td></tr><tr><td class="num">3</td><td class="num">1</td><td class="num">1</td></tr><tr><td class="num">4</td><td class="num">1</td><td class="num">1</td></tr><tr><td class="num">5</td><td class="num">0</td><td class="num">0</td></tr><tr><td class="num">6</td><td class="num">1</td><td class="num">0</td></tr><tr><td class="num">7</td><td class="num">2</td><td class="num">0</td></tr><tr><td class="num">8</td><td class="num">0</td><td class="num">0</td></tr></tbody></table></div><div class="count">8 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>stock</th></tr></thead><tbody><tr><td>Highlighter</td><td class="num">0</td></tr><tr><td>Orange Juice</td><td class="num">0</td></tr><tr><td>Banana Bread</td><td class="num">12</td></tr><tr><td>Cashew Nuts</td><td class="num">20</td></tr><tr><td>Cheesecake</td><td class="num">8</td></tr><tr><td>Coffee</td><td class="num">120</td></tr><tr><td>Croissant</td><td class="num">30</td></tr><tr><td>Dried Mango</td><td class="num">45</td></tr><tr><td>Green Tea</td><td class="num">80</td></tr><tr><td>Notebook</td><td class="num">75</td></tr><tr><td>Pen</td><td class="num">300</td></tr><tr><td>Potato Chips</td><td class="num">200</td></tr></tbody></table></div><div class="count">12 rows</div></div></details>
+<div class="pager"><a href="14-union.html">← 14. UNION: putting SELECTs together</a><a href="16-insert.html">16. INSERT: adding rows →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

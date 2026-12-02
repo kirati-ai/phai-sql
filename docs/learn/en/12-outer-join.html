@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>12. LEFT JOIN and the other joins - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/12-outer-join.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html" class="here" aria-current="page"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>12. LEFT JOIN and the other joins</h1>
+<p class="lead">Keep the rows that find no partner too, to answer who has never bought and which product doesn't sell.</p>
+<h2 id="left-join-keeps-every-row-of-the-left-table">LEFT JOIN keeps every row of the left table</h2>
+<p>Chapter 11 showed that <code>JOIN</code> (inner) drops the rows that find no partner: 10 customers, but only 8 left after joining the orders. Some questions want the rows without a partner as well: &quot;every customer, with their orders (if any)&quot;.</p>
+<p><code>LEFT JOIN</code> (or <code>LEFT OUTER JOIN</code>) keeps <strong>every row of the left table</strong> (the one after <code>FROM</code>). When a row finds no partner in the right table, the right table's columns are <code>NULL</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.id, c.name, o.id <span class="k">AS</span> order_id, o.status
+<span class="k">FROM</span> customer c
+<span class="k">LEFT</span> <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">ORDER</span> <span class="k">BY</span> c.id, o.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>order_id</th><th>status</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td><td class="num">1</td><td>paid</td></tr><tr><td class="num">1</td><td>Somchai Jaidee</td><td class="num">3</td><td>shipped</td></tr><tr><td class="num">1</td><td>Somchai Jaidee</td><td class="num">10</td><td>paid</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td><td class="num">2</td><td>shipped</td></tr><tr><td class="num">2</td><td>Malee Srisuk</td><td class="num">7</td><td>paid</td></tr><tr><td class="num">3</td><td>Anan Wongsa</td><td class="num">4</td><td>paid</td></tr><tr><td class="num">3</td><td>Anan Wongsa</td><td class="num">14</td><td>cancelled</td></tr><tr><td class="num">4</td><td>Pim Chaiya</td><td class="num">5</td><td>cancelled</td></tr><tr><td class="num">4</td><td>Pim Chaiya</td><td class="num">12</td><td>paid</td></tr><tr><td class="num">5</td><td>Narin Thongdee</td><td class="num">6</td><td>shipped</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td><td class="num">8</td><td>shipped</td></tr><tr><td class="num">6</td><td>Kanya Boonmee</td><td class="num">13</td><td>paid</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td><td class="num">9</td><td>paid</td></tr><tr><td class="num">7</td><td>Wichai Saelim</td><td class="num">15</td><td>paid</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td><td class="num">11</td><td>shipped</td></tr><tr><td class="num">9</td><td>Tawan Rungruang</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">17 rows</div></div></div>
+<p>17 rows: the 15 orders, plus 2 customers who never ordered (<code>Tawan Rungruang</code> and <code>Lalita Meesuk</code>). Their <code>order_id</code> and <code>status</code> are <code>NULL</code>: &quot;no order to go with this&quot;.</p>
+<p>Left and right are about places in the statement: the table written before <code>LEFT JOIN</code> is the left one, the one after it the right. Swap them and the result changes.</p>
+<h2 id="finding-what-has-no-partner-left-join-where-is-null">Finding what has no partner: LEFT JOIN ... WHERE ... IS NULL</h2>
+<p>A row with no partner has <code>NULL</code> in the right table's columns, so those rows can be picked out. The customers who have never ordered:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.id, c.name, c.joined
+<span class="k">FROM</span> customer c
+<span class="k">LEFT</span> <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">WHERE</span> o.id <span class="k">IS</span> <span class="k">NULL</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>joined</th></tr></thead><tbody><tr><td class="num">9</td><td>Tawan Rungruang</td><td>2026-05-21</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td><td>2026-08-03</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>These two joined last (May and August 2026); the shop might send them a coupon to try it.</p>
+<p>The products that never sold, the same way with <code>product</code> and <code>order_item</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.id, p.name, p.stock
+<span class="k">FROM</span> product p
+<span class="k">LEFT</span> <span class="k">JOIN</span> order_item i <span class="k">ON</span> i.product_id = p.id
+<span class="k">WHERE</span> i.product_id <span class="k">IS</span> <span class="k">NULL</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">12</td><td>Highlighter</td><td class="num">0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Just one: no one has ever bought a <code>Highlighter</code>.</p>
+<div class="note"><p>For the <code>IS NULL</code> test, pick a right-table column that <strong>can never be NULL</strong> in real data, such as its primary key or the column you join on. Then <code>NULL</code> can only mean &quot;no partner&quot;. With a column that is already <code>NULL</code> in some rows, rows that do have a partner slip in too.</p>
+</div>
+<h2 id="counting-to-zero-count-column-not-count">Counting to zero: count(column), not count(*)</h2>
+<p>To count the orders of every customer, those who never ordered included, use <code>LEFT JOIN</code> with <code>GROUP BY</code>, and choose carefully what to count:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, <span class="f">count</span>(*) <span class="k">AS</span> wrong, <span class="f">count</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> customer c
+<span class="k">LEFT</span> <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id, c.name
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>wrong</th><th>orders</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">3</td><td class="num">3</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td><td class="num">2</td></tr><tr><td>Anan Wongsa</td><td class="num">2</td><td class="num">2</td></tr><tr><td>Pim Chaiya</td><td class="num">2</td><td class="num">2</td></tr><tr><td>Narin Thongdee</td><td class="num">1</td><td class="num">1</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td><td class="num">2</td></tr><tr><td>Wichai Saelim</td><td class="num">2</td><td class="num">2</td></tr><tr><td>Siriporn Kaewdee</td><td class="num">1</td><td class="num">1</td></tr><tr><td>Tawan Rungruang</td><td class="num">1</td><td class="num">0</td></tr><tr><td>Lalita Meesuk</td><td class="num">1</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 rows</div></div></div>
+<p>For the last two customers, <code>count(*)</code> gives 1, because each has one row (the one with <code>NULL</code>s), while <code>count(o.id)</code> rightly gives 0: <code>count(column)</code> skips <code>NULL</code>, as chapter 9 said.</p>
+<h2 id="a-condition-in-on-or-in-where">A condition in ON or in WHERE</h2>
+<p>With a plain <code>JOIN</code>, a condition gives the same result in <code>ON</code> or in <code>WHERE</code>. With <code>LEFT JOIN</code> it makes a big difference. Say we want &quot;every customer, with their paid orders&quot;. Written like this:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, o.id <span class="k">AS</span> order_id, o.status
+<span class="k">FROM</span> customer c
+<span class="k">LEFT</span> <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">WHERE</span> o.status = <span class="s">'paid'</span>
+<span class="k">ORDER</span> <span class="k">BY</span> c.id, o.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>order_id</th><th>status</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">1</td><td>paid</td></tr><tr><td>Somchai Jaidee</td><td class="num">10</td><td>paid</td></tr><tr><td>Malee Srisuk</td><td class="num">7</td><td>paid</td></tr><tr><td>Anan Wongsa</td><td class="num">4</td><td>paid</td></tr><tr><td>Pim Chaiya</td><td class="num">12</td><td>paid</td></tr><tr><td>Kanya Boonmee</td><td class="num">13</td><td>paid</td></tr><tr><td>Wichai Saelim</td><td class="num">9</td><td>paid</td></tr><tr><td>Wichai Saelim</td><td class="num">15</td><td>paid</td></tr></tbody></table></div><div class="count">8 rows</div></div></div>
+<p>we get 8 rows, the 8 paid orders of 6 customers: every customer without a paid order is gone. <code>WHERE</code> works <em>after</em> the join: a row whose <code>o.status</code> is <code>NULL</code> fails <code>o.status = 'paid'</code>, and the <code>LEFT JOIN</code> has quietly turned into a plain <code>JOIN</code>.</p>
+<p>Move the condition into <code>ON</code>, and it becomes part of <em>finding the partner</em>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, o.id <span class="k">AS</span> order_id, o.status
+<span class="k">FROM</span> customer c
+<span class="k">LEFT</span> <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id <span class="k">AND</span> o.status = <span class="s">'paid'</span>
+<span class="k">ORDER</span> <span class="k">BY</span> c.id, o.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>order_id</th><th>status</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">1</td><td>paid</td></tr><tr><td>Somchai Jaidee</td><td class="num">10</td><td>paid</td></tr><tr><td>Malee Srisuk</td><td class="num">7</td><td>paid</td></tr><tr><td>Anan Wongsa</td><td class="num">4</td><td>paid</td></tr><tr><td>Pim Chaiya</td><td class="num">12</td><td>paid</td></tr><tr><td>Narin Thongdee</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td>Kanya Boonmee</td><td class="num">13</td><td>paid</td></tr><tr><td>Wichai Saelim</td><td class="num">9</td><td>paid</td></tr><tr><td>Wichai Saelim</td><td class="num">15</td><td>paid</td></tr><tr><td>Siriporn Kaewdee</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td>Tawan Rungruang</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td>Lalita Meesuk</td><td class="null">NULL</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">12 rows</div></div></div>
+<p>12 rows, with all 10 customers: the 8 paid orders, plus the 4 customers without one, who get <code>NULL</code>.</p>
+<div class="warn"><p>With <code>LEFT JOIN</code>, conditions on the <strong>right table</strong> go in <code>ON</code>; conditions on the <strong>left table</strong> (only Bangkok customers, say) go in <code>WHERE</code>. When you see a right-table column in <code>WHERE</code> other than in <code>IS NULL</code>, suspect a mistake.</p>
+</div>
+<h2 id="right-join-and-full-join">RIGHT JOIN and FULL JOIN</h2>
+<p><code>RIGHT JOIN</code> is <code>LEFT JOIN</code> the other way round: it keeps every row of the <strong>right</strong> table. This gives the same as <code>customer LEFT JOIN orders</code> above:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, o.id <span class="k">AS</span> order_id
+<span class="k">FROM</span> orders o
+<span class="k">RIGHT</span> <span class="k">JOIN</span> customer c <span class="k">ON</span> c.id = o.customer_id
+<span class="k">ORDER</span> <span class="k">BY</span> c.id, o.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>order_id</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">1</td></tr><tr><td>Somchai Jaidee</td><td class="num">3</td></tr><tr><td>Somchai Jaidee</td><td class="num">10</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td></tr><tr><td>Malee Srisuk</td><td class="num">7</td></tr><tr><td>Anan Wongsa</td><td class="num">4</td></tr><tr><td>Anan Wongsa</td><td class="num">14</td></tr><tr><td>Pim Chaiya</td><td class="num">5</td></tr><tr><td>Pim Chaiya</td><td class="num">12</td></tr><tr><td>Narin Thongdee</td><td class="num">6</td></tr><tr><td>Kanya Boonmee</td><td class="num">8</td></tr><tr><td>Kanya Boonmee</td><td class="num">13</td></tr><tr><td>Wichai Saelim</td><td class="num">9</td></tr><tr><td>Wichai Saelim</td><td class="num">15</td></tr><tr><td>Siriporn Kaewdee</td><td class="num">11</td></tr><tr><td>Tawan Rungruang</td><td class="null">NULL</td></tr><tr><td>Lalita Meesuk</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">17 rows</div></div></div>
+<p>Most people write <code>LEFT JOIN</code> with the table to keep whole on the left, which reads more easily, so <code>RIGHT JOIN</code> is rarely used.</p>
+<p><code>FULL JOIN</code> (or <code>FULL OUTER JOIN</code>) keeps every row of <strong>both</strong> sides. Make a table of delivery fees by city: the shop delivers to 4 cities, which don't match the customers' cities exactly:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">delivery</span> (city <span class="t">TEXT</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>, fee <span class="t">INTEGER</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> delivery <span class="k">VALUES</span> (<span class="s">'Bangkok'</span>, <span class="n">30</span>), (<span class="s">'Chiang Mai'</span>, <span class="n">50</span>), (<span class="s">'Phuket'</span>, <span class="n">60</span>), (<span class="s">'Hat Yai'</span>, <span class="n">60</span>);</code></pre></div><div class="result ok">✓ 4 rows changed</div></div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, c.city, d.city <span class="k">AS</span> delivery_city, d.fee
+<span class="k">FROM</span> customer c
+<span class="k">FULL</span> <span class="k">JOIN</span> delivery d <span class="k">ON</span> d.city = c.city
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>city</th><th>delivery_city</th><th>fee</th></tr></thead><tbody><tr><td class="null">NULL</td><td class="null">NULL</td><td>Hat Yai</td><td class="num">60</td></tr><tr><td>Somchai Jaidee</td><td>Bangkok</td><td>Bangkok</td><td class="num">30</td></tr><tr><td>Malee Srisuk</td><td>Chiang Mai</td><td>Chiang Mai</td><td class="num">50</td></tr><tr><td>Anan Wongsa</td><td>Bangkok</td><td>Bangkok</td><td class="num">30</td></tr><tr><td>Pim Chaiya</td><td>Phuket</td><td>Phuket</td><td class="num">60</td></tr><tr><td>Narin Thongdee</td><td>Khon Kaen</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td>Kanya Boonmee</td><td>Chiang Mai</td><td>Chiang Mai</td><td class="num">50</td></tr><tr><td>Wichai Saelim</td><td>Bangkok</td><td>Bangkok</td><td class="num">30</td></tr><tr><td>Siriporn Kaewdee</td><td>Phuket</td><td>Phuket</td><td class="num">60</td></tr><tr><td>Tawan Rungruang</td><td>Khon Kaen</td><td class="null">NULL</td><td class="null">NULL</td></tr><tr><td>Lalita Meesuk</td><td>Bangkok</td><td>Bangkok</td><td class="num">30</td></tr></tbody></table></div><div class="count">11 rows</div></div></div>
+<p>11 rows. The two customers in <code>Khon Kaen</code> have no fee (the shop doesn't deliver there yet), and the first row, <code>Hat Yai</code>, has no customer (the shop delivers there, but no one lives there yet). <code>NULL</code> sorts before every other value, so that row comes first.</p>
+<div class="note"><p>SQLite has taken <code>RIGHT JOIN</code> and <code>FULL JOIN</code> since version 3.39 (2022), and phai-sql does both. An older SQLite gives an error.</p>
+</div>
+<h2 id="self-join-a-table-joined-to-itself">Self join: a table joined to itself</h2>
+<p>A table can be joined to itself: just give it two short names to tell the sides apart. Pairs of customers in the same city (they might order together and get one delivery):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> a.name, b.name <span class="k">AS</span> same_city_as, a.city
+<span class="k">FROM</span> customer a
+<span class="k">JOIN</span> customer b <span class="k">ON</span> b.city = a.city <span class="k">AND</span> a.id &lt; b.id
+<span class="k">ORDER</span> <span class="k">BY</span> a.city, a.id, b.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>same_city_as</th><th>city</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td>Anan Wongsa</td><td>Bangkok</td></tr><tr><td>Somchai Jaidee</td><td>Wichai Saelim</td><td>Bangkok</td></tr><tr><td>Somchai Jaidee</td><td>Lalita Meesuk</td><td>Bangkok</td></tr><tr><td>Anan Wongsa</td><td>Wichai Saelim</td><td>Bangkok</td></tr><tr><td>Anan Wongsa</td><td>Lalita Meesuk</td><td>Bangkok</td></tr><tr><td>Wichai Saelim</td><td>Lalita Meesuk</td><td>Bangkok</td></tr><tr><td>Malee Srisuk</td><td>Kanya Boonmee</td><td>Chiang Mai</td></tr><tr><td>Narin Thongdee</td><td>Tawan Rungruang</td><td>Khon Kaen</td></tr><tr><td>Pim Chaiya</td><td>Siriporn Kaewdee</td><td>Phuket</td></tr></tbody></table></div><div class="count">9 rows</div></div></div>
+<p><code>a.id &lt; b.id</code> makes each pair come out once and never pairs someone with themselves. 9 pairs: Bangkok's 4 customers make 6 pairs, the other three cities 1 pair each.</p>
+<h2 id="cross-join-every-row-with-every-row">CROSS JOIN: every row with every row</h2>
+<p><code>CROSS JOIN</code> pairs every row on the left with every row on the right, with no <code>ON</code>. It is useful when you want &quot;every combination&quot;: an empty grid for sales targets, say, every category in every city the shop delivers to:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> cat.name <span class="k">AS</span> category, d.city
+<span class="k">FROM</span> category cat
+<span class="k">CROSS</span> <span class="k">JOIN</span> delivery d
+<span class="k">ORDER</span> <span class="k">BY</span> cat.id, d.city;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>category</th><th>city</th></tr></thead><tbody><tr><td>Drinks</td><td>Bangkok</td></tr><tr><td>Drinks</td><td>Chiang Mai</td></tr><tr><td>Drinks</td><td>Hat Yai</td></tr><tr><td>Drinks</td><td>Phuket</td></tr><tr><td>Bakery</td><td>Bangkok</td></tr><tr><td>Bakery</td><td>Chiang Mai</td></tr><tr><td>Bakery</td><td>Hat Yai</td></tr><tr><td>Bakery</td><td>Phuket</td></tr><tr><td>Snacks</td><td>Bangkok</td></tr><tr><td>Snacks</td><td>Chiang Mai</td></tr><tr><td>Snacks</td><td>Hat Yai</td></tr><tr><td>Snacks</td><td>Phuket</td></tr><tr><td>Stationery</td><td>Bangkok</td></tr><tr><td>Stationery</td><td>Chiang Mai</td></tr><tr><td>Stationery</td><td>Hat Yai</td></tr><tr><td>Stationery</td><td>Phuket</td></tr></tbody></table></div><div class="count">16 rows</div></div></div>
+<p>4 categories × 4 cities = 16 rows. Take care with big tables: two tables of 1,000 rows make a million.</p>
+<div class="try"><ol><li>Show every product with how many of it sold altogether (<code>sum(i.qty)</code>), those never sold included, by <code>id</code>.</li><li>Which customers have no paid (<code>paid</code>) order at all?</li><li>Which cities in <code>delivery</code> have no customer yet?</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.id, p.name, <span class="f">sum</span>(i.qty) <span class="k">AS</span> sold <span class="k">FROM</span> product p <span class="k">LEFT</span> <span class="k">JOIN</span> order_item i <span class="k">ON</span> i.product_id = p.id <span class="k">GROUP</span> <span class="k">BY</span> p.id, p.name <span class="k">ORDER</span> <span class="k">BY</span> p.id;
+<span class="k">SELECT</span> c.id, c.name <span class="k">FROM</span> customer c <span class="k">LEFT</span> <span class="k">JOIN</span> orders o <span class="k">ON</span> o.customer_id = c.id <span class="k">AND</span> o.status = <span class="s">'paid'</span> <span class="k">WHERE</span> o.id <span class="k">IS</span> <span class="k">NULL</span> <span class="k">ORDER</span> <span class="k">BY</span> c.id;
+<span class="k">SELECT</span> d.city <span class="k">FROM</span> delivery d <span class="k">LEFT</span> <span class="k">JOIN</span> customer c <span class="k">ON</span> c.city = d.city <span class="k">WHERE</span> c.id <span class="k">IS</span> <span class="k">NULL</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>sold</th></tr></thead><tbody><tr><td class="num">1</td><td>Coffee</td><td class="num">7</td></tr><tr><td class="num">2</td><td>Green Tea</td><td class="num">5</td></tr><tr><td class="num">3</td><td>Orange Juice</td><td class="num">2</td></tr><tr><td class="num">4</td><td>Croissant</td><td class="num">6</td></tr><tr><td class="num">5</td><td>Banana Bread</td><td class="num">3</td></tr><tr><td class="num">6</td><td>Cheesecake</td><td class="num">3</td></tr><tr><td class="num">7</td><td>Potato Chips</td><td class="num">11</td></tr><tr><td class="num">8</td><td>Dried Mango</td><td class="num">4</td></tr><tr><td class="num">9</td><td>Cashew Nuts</td><td class="num">2</td></tr><tr><td class="num">10</td><td>Notebook</td><td class="num">18</td></tr><tr><td class="num">11</td><td>Pen</td><td class="num">35</td></tr><tr><td class="num">12</td><td>Highlighter</td><td class="null">NULL</td></tr></tbody></table></div><div class="count">12 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th></tr></thead><tbody><tr><td class="num">5</td><td>Narin Thongdee</td></tr><tr><td class="num">8</td><td>Siriporn Kaewdee</td></tr><tr><td class="num">9</td><td>Tawan Rungruang</td></tr><tr><td class="num">10</td><td>Lalita Meesuk</td></tr></tbody></table></div><div class="count">4 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th></tr></thead><tbody><tr><td>Hat Yai</td></tr></tbody></table></div><div class="count">1 row</div></div></details>
+<div class="pager"><a href="11-join.html">← 11. JOIN: reading several tables at once</a><a href="13-subqueries.html">13. Subqueries: a statement inside a statement →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

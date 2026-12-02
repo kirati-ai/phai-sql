@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>เรียน SQL กับ Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">เรียน SQL กับ Phai</a><button class="nav-close" type="button" title="ปิดเมนู" aria-label="ปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="ค้นหาในเมนู…" aria-label="ค้นหาในเมนู…"></div>
+<div class="nav-body">
+<a href="index.html" class="here" aria-current="page"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>หน้าแรก</span></a>
+<a class="nav-lang" href="../en/index.html" hreflang="en" lang="en"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>English</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เริ่มต้น</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>ฐานข้อมูลและ SQL คืออะไร</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: อ่านข้อมูลจากตาราง</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: เลือกเฉพาะแถวที่ต้องการ</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN และ BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE และ NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY และ LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>การคำนวณและฟังก์ชัน</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>วันที่และเวลา</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>สรุปและรวมข้อมูล</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>ฟังก์ชันสรุปผล: นับ รวม เฉลี่ย</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: สรุปผลทีละกลุ่ม</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: อ่านหลายตารางพร้อมกัน</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN และ JOIN แบบอื่น</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subquery: คำสั่งซ้อนในคำสั่ง</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: รวมผลของหลาย SELECT</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: เลือกค่าตามเงื่อนไข</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>เปลี่ยนข้อมูล</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: เพิ่มข้อมูลลงตาราง</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE และ DELETE: แก้และลบข้อมูล</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT และ RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transaction: ทั้งหมดหรือไม่มีเลย</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ออกแบบฐานข้อมูล</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: สร้างตาราง</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign key: สายโยงที่ไม่มีวันขาด</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: แก้ตารางที่มีข้อมูลอยู่แล้ว</span></a>
+<a href="24-design.html"><span class="num">24</span><span>ออกแบบตารางให้ดี</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Index: หาแถวให้เร็ว</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ขั้นสูง</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: ขั้นที่เรียกใช้ตัวเอง</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>กรอบของหน้าต่าง: ยอดสะสม ค่าเฉลี่ยเคลื่อนที่ lag และ lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>View: ตั้งชื่อให้คำสั่ง SELECT</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Trigger: คำสั่งที่ทำงานเอง</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON ในคอลัมน์</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>ข้อความและภาษาไทย</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>ใช้งานจริง</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>ทำให้คิวรีเร็ว</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>ใช้ฐานข้อมูลอย่างปลอดภัย</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>สรุปคำสั่งในหน้าเดียว</span></a>
+</div></details>
+<p class="nav-none" hidden>ไม่พบหน้าที่ตรงกัน</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="เปิดเมนู" aria-label="เปิดเมนู"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>เรียน SQL กับ Phai</h1>
+<p class="lead">SQL ภาษาไทย ตั้งแต่ก้าวแรกจนถึงขั้นสูง อธิบายทีละขั้นด้วยข้อมูลร้านค้าเล็กๆ ร้านเดียวตลอดทั้งเล่ม ให้เป็นวิทยาทาน ใช้ฟรี เรียนฟรี ส่งต่อได้</p>
+<h2 id="เริ-มจากตรงไหนดี">เริ่มจากตรงไหนดี</h2>
+<div class="cards">
+  <a class="card" href="01-welcome.html"><b>เริ่มต้น</b><span>ฐานข้อมูลคืออะไร SELECT WHERE เรียงลำดับ คำนวณ และวันที่</span></a>
+  <a class="card" href="09-aggregates.html"><b>สรุปและรวมข้อมูล</b><span>นับ รวม เฉลี่ย จัดกลุ่ม JOIN หลายตาราง คิวรีซ้อน และ CASE</span></a>
+  <a class="card" href="16-insert.html"><b>เปลี่ยนข้อมูล</b><span>เพิ่ม แก้ ลบ UPSERT RETURNING และ transaction</span></a>
+  <a class="card" href="20-create-table.html"><b>ออกแบบฐานข้อมูล</b><span>สร้างตาราง กฎของข้อมูล foreign key ออกแบบให้ดี และ index</span></a>
+  <a class="card" href="26-with.html"><b>ขั้นสูง</b><span>WITH คิวรีเรียกตัวเอง window function view trigger JSON และภาษาไทย</span></a>
+  <a class="card" href="34-performance.html"><b>ใช้งานจริง</b><span>ทำให้เร็ว ป้องกัน SQL injection และสรุปคำสั่งทั้งหมดในหน้าเดียว</span></a>
+</div>
+<h2 id="ถ-าคุณไม-เคยเขียน-sql-เลย">ถ้าคุณไม่เคยเขียน SQL เลย</h2>
+<p>ไม่เป็นไรครับ คู่มือนี้เขียนให้คนที่เริ่มจากศูนย์อ่านได้ แนะนำให้ทำแบบนี้:</p>
+<ol><li>อ่าน <a href="01-welcome.html">บทที่ 1</a> ให้รู้จักร้านค้าฝึกหัดก่อน ทุกบทใช้ข้อมูลชุดนี้</li><li>เรียนตามลำดับ พิมพ์ตัวอย่างเองทุกอัน แล้วลองแก้ดูว่าผลเปลี่ยนอย่างไร</li><li>ทำ <strong>ลองทำ</strong> ท้ายบททุกข้อ ทำเองก่อนค่อยเปิดเฉลย</li><li>ภาคแรกกับภาคที่สองคือสิ่งที่ใช้ทุกวัน เรียนสองภาคนี้ให้แน่น ภาคที่เหลือค่อยๆ ตามไปได้</li></ol>
+<div class="note"><p>ทุกตัวอย่างในคู่มือนี้รันจริงตอนสร้างหน้า บน <strong>phai-sql</strong> ฐานข้อมูลของ Phai และตรวจกับ SQLite ว่าได้ผลตรงกัน ตารางผลลัพธ์ที่เห็นจึงเป็นผลจริง ถ้าลองเองแล้วได้ต่างไป แปลว่ามีอะไรพิมพ์ไม่เหมือนกัน</p>
+</div>
+<h2 id="ลองไปพร-อมกับโปรแกรม">ลองไปพร้อมกับโปรแกรม</h2>
+<p>ใน <strong>Phai Database Studio</strong> เปิดเมนู <em>Help &gt; SQL Lessons</em> (<kbd>F1</kbd>) จะมีร้านค้าชุดเดียวกับคู่มือนี้ พิมพ์ SQL แล้วรันได้ทันที มีปุ่มตรวจคำตอบ และปุ่มทำข้อมูลใหม่ถ้าลบเล่นจนหมด</p>
+
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+</main>
+</div>
+</body>
+</html>

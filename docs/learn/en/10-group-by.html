@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10. GROUP BY: a summary for each group - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/10-group-by.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html" class="here" aria-current="page"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>10. GROUP BY: a summary for each group</h1>
+<p class="lead">Split the rows into groups and sum up each one: customers per city, sales per product, per month.</p>
+<h2 id="splitting-rows-into-groups-with-group-by">Splitting rows into groups with GROUP BY</h2>
+<p>In the last chapter <code>count(*)</code> found 10 customers. To know how many live in <em>each city</em>, the database has to split the rows into groups by city first, then count inside each group. That is what <code>GROUP BY</code> does:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> city, <span class="f">count</span>(*) <span class="k">AS</span> customers
+<span class="k">FROM</span> customer
+<span class="k">GROUP</span> <span class="k">BY</span> city;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th><th>customers</th></tr></thead><tbody><tr><td>Bangkok</td><td class="num">4</td></tr><tr><td>Chiang Mai</td><td class="num">2</td></tr><tr><td>Khon Kaen</td><td class="num">2</td></tr><tr><td>Phuket</td><td class="num">2</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>Rows with the same <code>city</code> go into one group, and each group comes out as one row. The 10 customers become 4 rows: <code>Bangkok</code> has 4, and <code>Chiang Mai</code>, <code>Khon Kaen</code> and <code>Phuket</code> 2 each.</p>
+<p>Now <code>city</code> beside <code>count(*)</code> means something: inside a group, <code>city</code> has just one value.</p>
+<p>Orders by status:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> status, <span class="f">count</span>(*) <span class="k">AS</span> orders
+<span class="k">FROM</span> orders
+<span class="k">GROUP</span> <span class="k">BY</span> status;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>status</th><th>orders</th></tr></thead><tbody><tr><td>cancelled</td><td class="num">2</td></tr><tr><td>paid</td><td class="num">8</td></tr><tr><td>shipped</td><td class="num">5</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>8 paid, 5 shipped, 2 cancelled: 15 orders in all.</p>
+<h2 id="several-summaries-for-each-group">Several summaries for each group</h2>
+<p>Every aggregate from chapter 9 works on groups, and you can use several at once. The products of each category:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> category_id, <span class="f">count</span>(*) <span class="k">AS</span> products, <span class="f">min</span>(price), <span class="f">max</span>(price), <span class="f">sum</span>(stock) <span class="k">AS</span> in_stock
+<span class="k">FROM</span> product
+<span class="k">GROUP</span> <span class="k">BY</span> category_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>category_id</th><th>products</th><th>min(price)</th><th>max(price)</th><th>in_stock</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">3</td><td class="num">40.0</td><td class="num">55.0</td><td class="num">200</td></tr><tr><td class="num">2</td><td class="num">3</td><td class="num">35.0</td><td class="num">120.0</td><td class="num">50</td></tr><tr><td class="num">3</td><td class="num">3</td><td class="num">25.0</td><td class="num">150.0</td><td class="num">265</td></tr><tr><td class="num">4</td><td class="num">3</td><td class="num">15.0</td><td class="num">30.0</td><td class="num">375</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>Each category has 3 products. Category 3 (snacks) has the widest spread of prices, from 25 to 150 baht.</p>
+<p>Sales per product, from <code>order_item</code>, best first with <code>ORDER BY</code> (which comes after <code>GROUP BY</code>):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id, <span class="f">sum</span>(qty) <span class="k">AS</span> sold, <span class="f">sum</span>(qty * price) <span class="k">AS</span> sales
+<span class="k">FROM</span> order_item
+<span class="k">GROUP</span> <span class="k">BY</span> product_id
+<span class="k">ORDER</span> <span class="k">BY</span> sales <span class="k">DESC</span>, product_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>sold</th><th>sales</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">18</td><td class="num">540.0</td></tr><tr><td class="num">11</td><td class="num">35</td><td class="num">525.0</td></tr><tr><td class="num">1</td><td class="num">7</td><td class="num">385.0</td></tr><tr><td class="num">6</td><td class="num">3</td><td class="num">360.0</td></tr><tr><td class="num">8</td><td class="num">4</td><td class="num">360.0</td></tr><tr><td class="num">9</td><td class="num">2</td><td class="num">300.0</td></tr><tr><td class="num">7</td><td class="num">11</td><td class="num">275.0</td></tr><tr><td class="num">2</td><td class="num">5</td><td class="num">225.0</td></tr><tr><td class="num">4</td><td class="num">6</td><td class="num">210.0</td></tr><tr><td class="num">5</td><td class="num">3</td><td class="num">180.0</td></tr><tr><td class="num">3</td><td class="num">2</td><td class="num">80.0</td></tr></tbody></table></div><div class="count">11 rows</div></div></div>
+<p>Product 10 (<code>Notebook</code>) made the most money, 540 baht, but product 11 (<code>Pen</code>) sold the most items, 35. Product 12 doesn't appear at all: it never sold, so <code>order_item</code> has no row of it to group.</p>
+<div class="note"><p>Products 6 and 8 both sold 360 baht, so <code>product_id</code> follows in <code>ORDER BY</code> to make the order certain every time. Without it, rows with equal values may come in any order.</p>
+</div>
+<h2 id="grouping-by-several-columns-or-by-an-expression">Grouping by several columns, or by an expression</h2>
+<p><code>GROUP BY</code> takes several columns; rows share a group when <em>every</em> one of them matches. How many orders of each status each customer has:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> customer_id, status, <span class="f">count</span>(*) <span class="k">AS</span> orders
+<span class="k">FROM</span> orders
+<span class="k">GROUP</span> <span class="k">BY</span> customer_id, status;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>status</th><th>orders</th></tr></thead><tbody><tr><td class="num">1</td><td>paid</td><td class="num">2</td></tr><tr><td class="num">1</td><td>shipped</td><td class="num">1</td></tr><tr><td class="num">2</td><td>paid</td><td class="num">1</td></tr><tr><td class="num">2</td><td>shipped</td><td class="num">1</td></tr><tr><td class="num">3</td><td>cancelled</td><td class="num">1</td></tr><tr><td class="num">3</td><td>paid</td><td class="num">1</td></tr><tr><td class="num">4</td><td>cancelled</td><td class="num">1</td></tr><tr><td class="num">4</td><td>paid</td><td class="num">1</td></tr><tr><td class="num">5</td><td>shipped</td><td class="num">1</td></tr><tr><td class="num">6</td><td>paid</td><td class="num">1</td></tr><tr><td class="num">6</td><td>shipped</td><td class="num">1</td></tr><tr><td class="num">7</td><td>paid</td><td class="num">2</td></tr><tr><td class="num">8</td><td>shipped</td><td class="num">1</td></tr></tbody></table></div><div class="count">13 rows</div></div></div>
+<p>Customer 1 has two rows: 2 paid and 1 shipped. The 15 orders make 13 groups.</p>
+<p>An expression works too. By month, cutting the date down with <code>strftime('%Y-%m', ...)</code> from chapter 8:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">strftime</span>(<span class="s">'%Y-%m'</span>, ordered) <span class="k">AS</span> month, <span class="f">count</span>(*) <span class="k">AS</span> orders
+<span class="k">FROM</span> orders
+<span class="k">GROUP</span> <span class="k">BY</span> month;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>month</th><th>orders</th></tr></thead><tbody><tr><td>2026-09</td><td class="num">4</td></tr><tr><td>2026-10</td><td class="num">6</td></tr><tr><td>2026-11</td><td class="num">5</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>4 in September, 6 in October, 5 in November. Note that <code>GROUP BY month</code> uses the name given with <code>AS</code>: SQLite and phai-sql allow it. For SQL that may move to another database, repeat the whole expression in <code>GROUP BY</code> instead.</p>
+<h2 id="sales-per-month-and-per-category">Sales per month and per category</h2>
+<p>Sales per month need two tables: the date is in <code>orders</code>, the quantity and price in <code>order_item</code>. Putting two tables together is a <code>JOIN</code>, which chapter 11 explains step by step. For now, just see that <code>GROUP BY</code> works on a join's result as it does on one table:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">strftime</span>(<span class="s">'%Y-%m'</span>, o.ordered) <span class="k">AS</span> month, <span class="f">sum</span>(i.qty * i.price) <span class="k">AS</span> sales
+<span class="k">FROM</span> orders <span class="k">AS</span> o
+<span class="k">JOIN</span> order_item <span class="k">AS</span> i <span class="k">ON</span> i.order_id = o.id
+<span class="k">WHERE</span> o.status &lt;&gt; <span class="s">'cancelled'</span>
+<span class="k">GROUP</span> <span class="k">BY</span> month;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>month</th><th>sales</th></tr></thead><tbody><tr><td>2026-09</td><td class="num">820.0</td></tr><tr><td>2026-10</td><td class="num">1450.0</td></tr><tr><td>2026-11</td><td class="num">940.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Leaving out cancelled orders: 820 baht in September, 1,450 in October, 940 in November.</p>
+<p>Sales per category, with the category's name from <code>category</code>:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name <span class="k">AS</span> category, <span class="f">sum</span>(i.qty * i.price) <span class="k">AS</span> sales
+<span class="k">FROM</span> order_item <span class="k">AS</span> i
+<span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+<span class="k">JOIN</span> category <span class="k">AS</span> c <span class="k">ON</span> c.id = p.category_id
+<span class="k">GROUP</span> <span class="k">BY</span> c.name
+<span class="k">ORDER</span> <span class="k">BY</span> sales <span class="k">DESC</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>category</th><th>sales</th></tr></thead><tbody><tr><td>Stationery</td><td class="num">1065.0</td></tr><tr><td>Snacks</td><td class="num">935.0</td></tr><tr><td>Bakery</td><td class="num">750.0</td></tr><tr><td>Drinks</td><td class="num">690.0</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p>Stationery sold the most, 1,065 baht, and drinks the least, 690 baht (this one doesn't leave out cancelled orders).</p>
+<h2 id="having-filtering-groups">HAVING: filtering groups</h2>
+<p><code>WHERE</code> filters <strong>rows</strong>, before the grouping. <code>HAVING</code> filters <strong>groups</strong>, after the summing up, so it can use aggregates. Orders worth 300 baht or more:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> order_id, <span class="f">sum</span>(qty * price) <span class="k">AS</span> total
+<span class="k">FROM</span> order_item
+<span class="k">GROUP</span> <span class="k">BY</span> order_id
+<span class="k">HAVING</span> <span class="f">sum</span>(qty * price) &gt;= <span class="n">300</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>total</th></tr></thead><tbody><tr><td class="num">4</td><td class="num">300.0</td></tr><tr><td class="num">8</td><td class="num">390.0</td></tr><tr><td class="num">9</td><td class="num">490.0</td></tr><tr><td class="num">11</td><td class="num">300.0</td></tr><tr><td class="num">15</td><td class="num">375.0</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>5 orders; order 9 is the largest, at 490 baht.</p>
+<p>Both can be in one statement. Customers with 2 or more orders, not counting cancelled ones:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> customer_id, <span class="f">count</span>(*) <span class="k">AS</span> orders
+<span class="k">FROM</span> orders
+<span class="k">WHERE</span> status &lt;&gt; <span class="s">'cancelled'</span>
+<span class="k">GROUP</span> <span class="k">BY</span> customer_id
+<span class="k">HAVING</span> <span class="f">count</span>(*) &gt;= <span class="n">2</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>orders</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">3</td></tr><tr><td class="num">2</td><td class="num">2</td></tr><tr><td class="num">6</td><td class="num">2</td></tr><tr><td class="num">7</td><td class="num">2</td></tr></tbody></table></div><div class="count">4 rows</div></div></div>
+<p><code>WHERE</code> drops the cancelled orders (2 of them) first; then the groups are counted; last, <code>HAVING</code> keeps the groups that counted 2 or more. That leaves 4 customers. Customers 3 and 4 drop out, because their other order was cancelled.</p>
+<div class="warn"><p>A condition that has nothing to do with a summary belongs in <code>WHERE</code>, not <code>HAVING</code>. The result is the same, but <code>WHERE</code> drops the rows at the start, so the database does less work, and the statement is easier to read. A condition on <code>count</code>, <code>sum</code> and the like can only go in <code>HAVING</code>.</p>
+</div>
+<h2 id="the-order-you-write-and-the-order-it-works">The order you write and the order it works</h2>
+<p>A <code>SELECT</code>'s parts are always written in this order, but the database works them out in another:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Written</th><th>Worked out</th><th>What it does</th></tr></thead><tbody><tr><td>1. <code>SELECT</code></td><td>5</td><td>picks columns, works out expressions, names them</td></tr><tr><td>2. <code>FROM</code></td><td>1</td><td>reads the tables (and <code>JOIN</code>s)</td></tr><tr><td>3. <code>WHERE</code></td><td>2</td><td>filters rows</td></tr><tr><td>4. <code>GROUP BY</code></td><td>3</td><td>groups and sums up</td></tr><tr><td>5. <code>HAVING</code></td><td>4</td><td>filters groups</td></tr><tr><td>6. <code>ORDER BY</code></td><td>6</td><td>sorts</td></tr><tr><td>7. <code>LIMIT</code></td><td>7</td><td>keeps only some rows</td></tr></tbody></table></div>
+<p>The working order explains a lot: <code>WHERE</code> can't use <code>count(*)</code> because nothing is grouped yet; <code>ORDER BY</code> can use the names given in <code>SELECT</code> because it comes after; and <code>LIMIT</code> cuts after the sorting, so you get the right &quot;top few&quot;. The 3 best-selling products:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> product_id, <span class="f">sum</span>(qty * price) <span class="k">AS</span> sales
+<span class="k">FROM</span> order_item
+<span class="k">GROUP</span> <span class="k">BY</span> product_id
+<span class="k">ORDER</span> <span class="k">BY</span> sales <span class="k">DESC</span>
+<span class="k">LIMIT</span> <span class="n">3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>sales</th></tr></thead><tbody><tr><td class="num">10</td><td class="num">540.0</td></tr><tr><td class="num">11</td><td class="num">525.0</td></tr><tr><td class="num">1</td><td class="num">385.0</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<h2 id="a-bare-column-in-a-grouped-query">A bare column in a grouped query</h2>
+<p>Standard SQL's rule: in a statement with <code>GROUP BY</code>, every column in <code>SELECT</code> must be one of the grouping columns or sit inside an aggregate. SQLite and phai-sql don't enforce it:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> customer_id, ordered, <span class="f">count</span>(*) <span class="k">AS</span> orders
+<span class="k">FROM</span> orders
+<span class="k">GROUP</span> <span class="k">BY</span> customer_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>ordered</th><th>orders</th></tr></thead><tbody><tr><td class="num">1</td><td>2026-09-02</td><td class="num">3</td></tr><tr><td class="num">2</td><td>2026-09-05</td><td class="num">2</td></tr><tr><td class="num">3</td><td>2026-09-20</td><td class="num">2</td></tr><tr><td class="num">4</td><td>2026-10-01</td><td class="num">2</td></tr><tr><td class="num">5</td><td>2026-10-03</td><td class="num">1</td></tr><tr><td class="num">6</td><td>2026-10-15</td><td class="num">2</td></tr><tr><td class="num">7</td><td>2026-10-22</td><td class="num">2</td></tr><tr><td class="num">8</td><td>2026-11-02</td><td class="num">1</td></tr></tbody></table></div><div class="count">8 rows</div></div></div>
+<p>Customer 1 ordered 3 times (2 and 12 September, 28 October), but <code>ordered</code> shows only <code>2026-09-02</code>: the value of some row in the group, not the first or latest date chosen on purpose.</p>
+<div class="warn"><p>Don't rely on a bare column like this. It isn't an error, so nothing warns you, but the value means nothing, and other databases refuse the statement. For the latest order date, say so: <code>max(ordered)</code>.</p>
+</div>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> customer_id, <span class="f">min</span>(ordered) <span class="k">AS</span> first_order, <span class="f">max</span>(ordered) <span class="k">AS</span> last_order, <span class="f">count</span>(*) <span class="k">AS</span> orders
+<span class="k">FROM</span> orders
+<span class="k">GROUP</span> <span class="k">BY</span> customer_id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_id</th><th>first_order</th><th>last_order</th><th>orders</th></tr></thead><tbody><tr><td class="num">1</td><td>2026-09-02</td><td>2026-10-28</td><td class="num">3</td></tr><tr><td class="num">2</td><td>2026-09-05</td><td>2026-10-10</td><td class="num">2</td></tr><tr><td class="num">3</td><td>2026-09-20</td><td>2026-11-18</td><td class="num">2</td></tr><tr><td class="num">4</td><td>2026-10-01</td><td>2026-11-05</td><td class="num">2</td></tr><tr><td class="num">5</td><td>2026-10-03</td><td>2026-10-03</td><td class="num">1</td></tr><tr><td class="num">6</td><td>2026-10-15</td><td>2026-11-11</td><td class="num">2</td></tr><tr><td class="num">7</td><td>2026-10-22</td><td>2026-11-25</td><td class="num">2</td></tr><tr><td class="num">8</td><td>2026-11-02</td><td>2026-11-02</td><td class="num">1</td></tr></tbody></table></div><div class="count">8 rows</div></div></div>
+<div class="try"><ol><li>Count the products of each category (<code>category_id</code>), only those still in stock (<code>stock &gt; 0</code>).</li><li>How many items (<code>sum(qty)</code>) each order has, most first; equal ones by order number.</li><li>Which cities have more than 2 customers?</li><li>Sales per product (<code>product_id</code>), only products that sold 300 baht or more altogether.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> category_id, <span class="f">count</span>(*) <span class="k">FROM</span> product <span class="k">WHERE</span> stock &gt; <span class="n">0</span> <span class="k">GROUP</span> <span class="k">BY</span> category_id;
+<span class="k">SELECT</span> order_id, <span class="f">sum</span>(qty) <span class="k">AS</span> items <span class="k">FROM</span> order_item <span class="k">GROUP</span> <span class="k">BY</span> order_id <span class="k">ORDER</span> <span class="k">BY</span> items <span class="k">DESC</span>, order_id;
+<span class="k">SELECT</span> city, <span class="f">count</span>(*) <span class="k">FROM</span> customer <span class="k">GROUP</span> <span class="k">BY</span> city <span class="k">HAVING</span> <span class="f">count</span>(*) &gt; <span class="n">2</span>;
+<span class="k">SELECT</span> product_id, <span class="f">sum</span>(qty * price) <span class="k">AS</span> sales <span class="k">FROM</span> order_item <span class="k">GROUP</span> <span class="k">BY</span> product_id <span class="k">HAVING</span> sales &gt;= <span class="n">300</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>category_id</th><th>count(*)</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">2</td></tr><tr><td class="num">2</td><td class="num">3</td></tr><tr><td class="num">3</td><td class="num">3</td></tr><tr><td class="num">4</td><td class="num">2</td></tr></tbody></table></div><div class="count">4 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>items</th></tr></thead><tbody><tr><td class="num">8</td><td class="num">23</td></tr><tr><td class="num">4</td><td class="num">15</td></tr><tr><td class="num">15</td><td class="num">15</td></tr><tr><td class="num">9</td><td class="num">8</td></tr><tr><td class="num">6</td><td class="num">7</td></tr><tr><td class="num">11</td><td class="num">7</td></tr><tr><td class="num">1</td><td class="num">4</td></tr><tr><td class="num">2</td><td class="num">4</td></tr><tr><td class="num">7</td><td class="num">3</td></tr><tr><td class="num">12</td><td class="num">3</td></tr><tr><td class="num">3</td><td class="num">2</td></tr><tr><td class="num">14</td><td class="num">2</td></tr><tr><td class="num">5</td><td class="num">1</td></tr><tr><td class="num">10</td><td class="num">1</td></tr><tr><td class="num">13</td><td class="num">1</td></tr></tbody></table></div><div class="count">15 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>city</th><th>count(*)</th></tr></thead><tbody><tr><td>Bangkok</td><td class="num">4</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>sales</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">385.0</td></tr><tr><td class="num">6</td><td class="num">360.0</td></tr><tr><td class="num">8</td><td class="num">360.0</td></tr><tr><td class="num">9</td><td class="num">300.0</td></tr><tr><td class="num">10</td><td class="num">540.0</td></tr><tr><td class="num">11</td><td class="num">525.0</td></tr></tbody></table></div><div class="count">6 rows</div></div></details>
+<div class="pager"><a href="09-aggregates.html">← 9. Aggregates: counting, adding up, averaging</a><a href="11-join.html">11. JOIN: reading several tables at once →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>

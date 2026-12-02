@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>24. Designing tables well - Learn SQL with Phai</title>
+<link rel="icon" href="../mark.svg">
+<link rel="stylesheet" href="../learn.css">
+<script>try{if(JSON.parse(localStorage.getItem('phai-learn-hidden'))&&innerWidth>860)document.documentElement.classList.add('nav-hidden')}catch(e){}</script>
+<script src="../learn.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<nav id="nav">
+<div class="nav-head"><a class="brand" href="index.html"><img src="../mark.svg" alt="" width="26" height="26">Learn SQL with Phai</a><button class="nav-close" type="button" title="Close the menu" aria-label="Close the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/><path d="M20 6l-6 6 6 6"/></svg></button><input class="nav-search" type="search" placeholder="Search the menu…" aria-label="Search the menu…"></div>
+<div class="nav-body">
+<a href="index.html"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></a>
+<a class="nav-lang" href="../th/24-design.html" hreflang="th" lang="th"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span>ภาษาไทย</span></a>
+<details class="grp" data-key="Getting started" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Getting started</span></summary><div class="grp-body">
+<a href="01-welcome.html"><span class="num">1</span><span>What a database and SQL are</span></a>
+<a href="02-select.html"><span class="num">2</span><span>SELECT: reading a table</span></a>
+<a href="03-where.html"><span class="num">3</span><span>WHERE: only the rows you want</span></a>
+<a href="04-and-or-in.html"><span class="num">4</span><span>AND, OR, IN and BETWEEN</span></a>
+<a href="05-like-null.html"><span class="num">5</span><span>LIKE and NULL</span></a>
+<a href="06-order-limit.html"><span class="num">6</span><span>ORDER BY and LIMIT</span></a>
+<a href="07-expressions.html"><span class="num">7</span><span>Calculations and functions</span></a>
+<a href="08-dates.html"><span class="num">8</span><span>Dates and times</span></a>
+</div></details>
+<details class="grp" data-key="Summing up and combining" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Summing up and combining</span></summary><div class="grp-body">
+<a href="09-aggregates.html"><span class="num">9</span><span>Aggregates: counting, adding up, averaging</span></a>
+<a href="10-group-by.html"><span class="num">10</span><span>GROUP BY: a summary for each group</span></a>
+<a href="11-join.html"><span class="num">11</span><span>JOIN: reading several tables at once</span></a>
+<a href="12-outer-join.html"><span class="num">12</span><span>LEFT JOIN and the other joins</span></a>
+<a href="13-subqueries.html"><span class="num">13</span><span>Subqueries: a statement inside a statement</span></a>
+<a href="14-union.html"><span class="num">14</span><span>UNION: putting SELECTs together</span></a>
+<a href="15-case.html"><span class="num">15</span><span>CASE: a value chosen by conditions</span></a>
+</div></details>
+<details class="grp" data-key="Changing data" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Changing data</span></summary><div class="grp-body">
+<a href="16-insert.html"><span class="num">16</span><span>INSERT: adding rows</span></a>
+<a href="17-update-delete.html"><span class="num">17</span><span>UPDATE and DELETE: changing and removing rows</span></a>
+<a href="18-upsert-returning.html"><span class="num">18</span><span>UPSERT and RETURNING</span></a>
+<a href="19-transactions.html"><span class="num">19</span><span>Transactions: all or nothing</span></a>
+</div></details>
+<details class="grp" data-key="Designing a database" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Designing a database</span></summary><div class="grp-body">
+<a href="20-create-table.html"><span class="num">20</span><span>CREATE TABLE: making tables</span></a>
+<a href="21-constraints.html"><span class="num">21</span><span>Constraints: rules that keep data right</span></a>
+<a href="22-foreign-keys.html"><span class="num">22</span><span>Foreign keys: links that hold</span></a>
+<a href="23-alter.html"><span class="num">23</span><span>ALTER TABLE: changing a table that holds data</span></a>
+<a href="24-design.html" class="here" aria-current="page"><span class="num">24</span><span>Designing tables well</span></a>
+<a href="25-indexes.html"><span class="num">25</span><span>Indexes: finding rows fast</span></a>
+</div></details>
+<details class="grp" data-key="Advanced" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>Advanced</span></summary><div class="grp-body">
+<a href="26-with.html"><span class="num">26</span><span>WITH: naming the steps of a query</span></a>
+<a href="27-recursive.html"><span class="num">27</span><span>WITH RECURSIVE: a step that uses itself</span></a>
+<a href="28-window.html"><span class="num">28</span><span>Window functions</span></a>
+<a href="29-window-frames.html"><span class="num">29</span><span>Window frames: running totals, moving averages, lag and lead</span></a>
+<a href="30-views.html"><span class="num">30</span><span>Views: a query with a name</span></a>
+<a href="31-triggers.html"><span class="num">31</span><span>Triggers: statements that run by themselves</span></a>
+<a href="32-json.html"><span class="num">32</span><span>JSON in a column</span></a>
+<a href="33-text-thai.html"><span class="num">33</span><span>Text and Thai</span></a>
+</div></details>
+<details class="grp" data-key="In real work" open><summary><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>In real work</span></summary><div class="grp-body">
+<a href="34-performance.html"><span class="num">34</span><span>Making queries fast</span></a>
+<a href="35-safety.html"><span class="num">35</span><span>Using a database safely</span></a>
+<a href="36-cheatsheet.html"><span class="num">36</span><span>The whole guide on one page</span></a>
+</div></details>
+<p class="nav-none" hidden>No page matches</p></div>
+</nav>
+<div class="nav-shade"></div>
+<main>
+<button class="nav-open" type="button" title="Open the menu" aria-label="Open the menu"><svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<h1>24. Designing tables well</h1>
+<p class="lead">One thing per table, one fact in one place: how the shop's tables were drawn, and why.</p>
+<h2 id="one-thing-per-table">One thing per table</h2>
+<p>The shop could have kept everything in one big sheet: each line an order, with the customer's name, city and phone, and the products, all side by side. It would look simple on the first day. The shop instead has five tables, each about <strong>one kind of thing</strong>:</p>
+<div class="scroll"><table class="doc"><thead><tr><th>Table</th><th>One row is</th></tr></thead><tbody><tr><td><code>category</code></td><td>one kind of product</td></tr><tr><td><code>product</code></td><td>one product</td></tr><tr><td><code>customer</code></td><td>one customer</td></tr><tr><td><code>orders</code></td><td>one order</td></tr><tr><td><code>order_item</code></td><td>one product in one order</td></tr></tbody></table></div>
+<p>The rows point at each other through <code>id</code> numbers (chapter 22). A good test for a table: can you say in one short sentence what one row is? &quot;One customer&quot; is good. &quot;An order, with the customer, and some of the products&quot; is a sign that several things are squeezed into one table.</p>
+<h2 id="one-fact-in-one-place">One fact in one place</h2>
+<p>The reason is a rule worth remembering: <strong>every fact is written down once</strong>. Somchai's city is in one row of <code>customer</code>, and nowhere else. Let's see what goes wrong when it is copied. Here is a table that keeps the customer's name and city in every order:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">order_flat</span> (
+  order_id      <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  customer_name <span class="t">TEXT</span>,
+  customer_city <span class="t">TEXT</span>,
+  ordered       <span class="t">TEXT</span>
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> order_flat
+  <span class="k">SELECT</span> o.id, c.name, c.city, o.ordered
+  <span class="k">FROM</span> orders <span class="k">AS</span> o <span class="k">JOIN</span> customer <span class="k">AS</span> c <span class="k">ON</span> c.id = o.customer_id;
+<span class="k">SELECT</span> * <span class="k">FROM</span> order_flat <span class="k">WHERE</span> customer_name = <span class="s">'Somchai Jaidee'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>order_id</th><th>customer_name</th><th>customer_city</th><th>ordered</th></tr></thead><tbody><tr><td class="num">1</td><td>Somchai Jaidee</td><td>Bangkok</td><td>2026-09-02</td></tr><tr><td class="num">3</td><td>Somchai Jaidee</td><td>Bangkok</td><td>2026-09-12</td></tr><tr><td class="num">10</td><td>Somchai Jaidee</td><td>Bangkok</td><td>2026-10-28</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>Somchai's city is now written three times. He moves to Chiang Mai, and the person at the counter fixes only the order in front of them:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> order_flat <span class="k">SET</span> customer_city = <span class="s">'Chiang Mai'</span> <span class="k">WHERE</span> order_id = <span class="n">10</span>;
+<span class="k">SELECT</span> <span class="k">DISTINCT</span> customer_city <span class="k">FROM</span> order_flat
+<span class="k">WHERE</span> customer_name = <span class="s">'Somchai Jaidee'</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>customer_city</th></tr></thead><tbody><tr><td>Bangkok</td></tr><tr><td>Chiang Mai</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
+<p>Where does Somchai live? The table now says two things, and nothing tells which is true. That is an <strong>update anomaly</strong>. Copying causes two more:</p>
+<ul><li><strong>Insert</strong>: a new customer who hasn't ordered yet has no row to be written in.</li><li><strong>Delete</strong>: delete Pim's last order and her name, city and phone are gone with it.</li></ul>
+<p>In the shop's design none of this happens: the move is one <code class="sql"><span class="k">UPDATE</span> customer ... <span class="k">WHERE</span> id = <span class="n">1</span></code>, every order sees it at once through a <code>JOIN</code>, a customer exists without orders, and deleting an order never deletes a customer.</p>
+<h2 id="normal-forms-in-plain-words">Normal forms in plain words</h2>
+<p>Database people describe good tables with <strong>normal forms</strong> (normalization). The first three are enough for nearly every program, and each is one plain rule:</p>
+<ol><li><strong>First normal form (1NF): one value in each cell.</strong> No lists in a column (&quot;Coffee x2, Croissant x2&quot;), and no repeated columns (<code>product1</code>, <code>product2</code>, <code>product3</code>). A list in one cell can't be joined, counted or checked; &quot;which orders have coffee&quot; becomes a guess with <code>LIKE</code>. The shop puts each product of an order in its own row of <code>order_item</code>.</li><li><strong>Second normal form (2NF): every column depends on the whole key.</strong> <code>order_item</code>'s key is two columns, <code>(order_id, product_id)</code>. <code>qty</code> needs both (how many of <em>this</em> product in <em>this</em> order). A product's name would need only <code>product_id</code>, so it belongs in <code>product</code>, not in <code>order_item</code>.</li><li><strong>Third normal form (3NF): no column depends on another column that isn't the key.</strong> In <code>order_flat</code>, the city depends on the customer, not on the order. That is why it went wrong. The city belongs in <code>customer</code>.</li></ol>
+<p>People sum it up as: every column says something about <strong>the key, the whole key, and nothing but the key</strong>.</p>
+<h2 id="one-to-many-and-many-to-many">One-to-many and many-to-many</h2>
+<p>Ties between tables come in two shapes.</p>
+<p><strong>One-to-many</strong>: one customer has many orders; each order has one customer. The foreign key goes on the &quot;many&quot; side: <code>orders.customer_id</code>. Count each customer's orders:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, <span class="f">COUNT</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> customer <span class="k">AS</span> c <span class="k">LEFT</span> <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id
+<span class="k">ORDER</span> <span class="k">BY</span> orders <span class="k">DESC</span>, c.name
+<span class="k">LIMIT</span> <span class="n">5</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">3</td></tr><tr><td>Anan Wongsa</td><td class="num">2</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td></tr><tr><td>Pim Chaiya</td><td class="num">2</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p><strong>Many-to-many</strong>: one order has many products, and one product is in many orders. Neither side can hold a single foreign key, so a <strong>linking table</strong> sits between them, with one row for each pair. That is <code>order_item</code>: a foreign key to each side, and the pair as its primary key, so a product appears in an order only once. From the order's side, what's in order 9:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> p.name, i.qty
+<span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+<span class="k">WHERE</span> i.order_id = <span class="n">9</span>
+<span class="k">ORDER</span> <span class="k">BY</span> p.name;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>qty</th></tr></thead><tbody><tr><td>Cheesecake</td><td class="num">2</td></tr><tr><td>Coffee</td><td class="num">2</td></tr><tr><td>Croissant</td><td class="num">4</td></tr></tbody></table></div><div class="count">3 rows</div></div></div>
+<p>And from the product's side, which orders have Coffee (product 1):</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> o.id, o.ordered, i.qty
+<span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.id = i.order_id
+<span class="k">WHERE</span> i.product_id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> o.id;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>ordered</th><th>qty</th></tr></thead><tbody><tr><td class="num">1</td><td>2026-09-02</td><td class="num">2</td></tr><tr><td class="num">3</td><td>2026-09-12</td><td class="num">1</td></tr><tr><td class="num">7</td><td>2026-10-10</td><td class="num">1</td></tr><tr><td class="num">9</td><td>2026-10-22</td><td class="num">2</td></tr><tr><td class="num">12</td><td>2026-11-05</td><td class="num">1</td></tr></tbody></table></div><div class="count">5 rows</div></div></div>
+<p>A linking table can also hold facts that belong to the <em>pair</em>: how many (<code>qty</code>), and at what price.</p>
+<h2 id="why-order-item-keeps-its-own-price">Why order_item keeps its own price</h2>
+<p>Wait: <code>product</code> has a price, and <code>order_item</code> has a price too. Isn't that a fact in two places? It isn't, because they are <strong>two different facts</strong>: <code>product.price</code> is the price today; <code>order_item.price</code> is the price the customer actually paid on that day. Raise the price of Coffee to 60:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">UPDATE</span> product <span class="k">SET</span> price = <span class="n">60</span> <span class="k">WHERE</span> id = <span class="n">1</span>;</code></pre></div><div class="result ok">✓ 1 row changed</div></div>
+<p>Order 1 (two coffees and two croissants) was paid at the old price. Compare its total from <code>order_item</code> with what it would be from today's prices:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="f">SUM</span>(i.qty * i.price) <span class="k">AS</span> paid,
+       <span class="f">SUM</span>(i.qty * p.price) <span class="k">AS</span> at_todays_prices
+<span class="k">FROM</span> order_item <span class="k">AS</span> i <span class="k">JOIN</span> product <span class="k">AS</span> p <span class="k">ON</span> p.id = i.product_id
+<span class="k">WHERE</span> i.order_id = <span class="n">1</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>paid</th><th>at_todays_prices</th></tr></thead><tbody><tr><td class="num">180.0</td><td class="num">190.0</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The order still says 180, what was really paid. Had the shop worked out old orders from <code>product.price</code>, every receipt would change each time a price changed.</p>
+<div class="note"><p>Copying on purpose is fine when the copy is a fact <strong>of its own moment</strong>: the price at the sale, the address printed on an invoice (a tax invoice must keep showing the address it was issued to), a monthly report kept as it was. The test: when the original changes, should the copy change too? If yes, don't copy; use a <code>JOIN</code>. If no, the copy is a different fact and belongs where it is.</p>
+</div>
+<h2 id="names-and-money">Names, and money</h2>
+<p><strong>Names.</strong> Choose them once and keep to them, the whole database through:</p>
+<ul><li>Small letters and <code>_</code> between words: <code>order_item</code>, <code>customer_id</code>. No spaces, so no quotes are ever needed.</li><li>Each table's key is <code>id</code>; a column that points at another table is that table's name plus <code>_id</code>.</li><li>The same thing has the same name everywhere: not <code>cust_id</code> in one table and <code>customer_id</code> in another.</li><li>Keep away from SQL's own words. The shop's orders table is <code>orders</code> because <code>ORDER</code> is a word of SQL (<code>ORDER BY</code>); <code>order</code> would need quotes in every statement.</li></ul>
+<p><strong>Money.</strong> The shop keeps prices in <code>REAL</code>, which is fine for learning, but a <code>REAL</code> is a binary fraction and can't hold most decimals exactly:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="n">0.1</span> + <span class="n">0.2</span>, <span class="n">0.1</span> + <span class="n">0.2</span> = <span class="n">0.3</span>, <span class="n">0.1</span> + <span class="n">0.2</span> - <span class="n">0.3</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>0.1 + 0.2</th><th>0.1 + 0.2 = 0.3</th><th>0.1 + 0.2 - 0.3</th></tr></thead><tbody><tr><td class="num">0.3</td><td class="num">0</td><td class="num">5.55111512312578e-17</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>The sum is shown as 0.3, because a result is rounded for showing, yet the test says 0 (false): the sum is a hair above 0.3, and taking 0.3 away leaves 0.0000000000000000555 (<code>5.55111512312578e-17</code>), not 0. On one receipt nobody notices; across a year of sales the hairs add up, and a check like &quot;does this payment equal the bill&quot; fails. The safe way is to keep money as <strong>whole satang in an <code>INTEGER</code></strong>: 55.50 baht is 5550. Whole numbers add up exactly:</p>
+<div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> <span class="n">10</span> + <span class="n">20</span>, <span class="n">10</span> + <span class="n">20</span> = <span class="n">30</span>, <span class="f">printf</span>(<span class="s">'%.2f'</span>, <span class="n">5550</span> / <span class="n">100.0</span>) <span class="k">AS</span> baht;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>10 + 20</th><th>10 + 20 = 30</th><th>baht</th></tr></thead><tbody><tr><td class="num">30</td><td class="num">1</td><td>55.50</td></tr></tbody></table></div><div class="count">1 row</div></div></div>
+<p>Divide by 100 only when you show the amount to people. (Chapter 7's <code>round()</code> helps when you must work with <code>REAL</code>; whole satang is better still.)</p>
+<div class="warn"><p>Changing a working table's design later means rebuilding it (chapter 23) and changing every program that uses it. Ten minutes with paper before <code class="sql"><span class="k">CREATE</span> <span class="k">TABLE</span></code> saves days afterwards: write each table's &quot;one row is ...&quot;, its key, and its links.</p>
+</div>
+<div class="try"><ol><li>List every customer with the number of orders they have, those with none too (they show 0).</li><li>The shop buys from suppliers. One supplier sells many products, and one product can come from several suppliers. Make <code>supplier (id, name)</code> and the linking table <code>product_supplier</code>, link Coffee (1) to two suppliers, and list Coffee's suppliers.</li><li>Show each product's name and its price in whole satang, as an <code>INTEGER</code>.</li></ol>
+</div>
+<details class="answer"><summary>Show the answer</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">SELECT</span> c.name, <span class="f">COUNT</span>(o.id) <span class="k">AS</span> orders
+<span class="k">FROM</span> customer <span class="k">AS</span> c <span class="k">LEFT</span> <span class="k">JOIN</span> orders <span class="k">AS</span> o <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP</span> <span class="k">BY</span> c.id
+<span class="k">ORDER</span> <span class="k">BY</span> c.id;
+
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">supplier</span> (
+  id   <span class="t">INTEGER</span> <span class="k">PRIMARY</span> <span class="k">KEY</span>,
+  name <span class="t">TEXT</span> <span class="k">NOT</span> <span class="k">NULL</span>
+);
+<span class="k">CREATE</span> <span class="k">TABLE</span> <span class="f">product_supplier</span> (
+  product_id  <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">product</span>(id),
+  supplier_id <span class="t">INTEGER</span> <span class="k">NOT</span> <span class="k">NULL</span> <span class="k">REFERENCES</span> <span class="f">supplier</span>(id),
+  <span class="k">PRIMARY</span> <span class="k">KEY</span> (product_id, supplier_id)
+);
+<span class="k">INSERT</span> <span class="k">INTO</span> supplier <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'Doi Farm'</span>), (<span class="n">2</span>, <span class="s">'River Beans'</span>);
+<span class="k">INSERT</span> <span class="k">INTO</span> product_supplier <span class="k">VALUES</span> (<span class="n">1</span>, <span class="n">1</span>), (<span class="n">1</span>, <span class="n">2</span>);
+<span class="k">SELECT</span> s.name
+<span class="k">FROM</span> product_supplier <span class="k">AS</span> ps <span class="k">JOIN</span> supplier <span class="k">AS</span> s <span class="k">ON</span> s.id = ps.supplier_id
+<span class="k">WHERE</span> ps.product_id = <span class="n">1</span>
+<span class="k">ORDER</span> <span class="k">BY</span> s.name;
+
+<span class="k">SELECT</span> name, <span class="k">CAST</span>(<span class="f">round</span>(price * <span class="n">100</span>) <span class="k">AS</span> <span class="t">INTEGER</span>) <span class="k">AS</span> satang <span class="k">FROM</span> product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>orders</th></tr></thead><tbody><tr><td>Somchai Jaidee</td><td class="num">3</td></tr><tr><td>Malee Srisuk</td><td class="num">2</td></tr><tr><td>Anan Wongsa</td><td class="num">2</td></tr><tr><td>Pim Chaiya</td><td class="num">2</td></tr><tr><td>Narin Thongdee</td><td class="num">1</td></tr><tr><td>Kanya Boonmee</td><td class="num">2</td></tr><tr><td>Wichai Saelim</td><td class="num">2</td></tr><tr><td>Siriporn Kaewdee</td><td class="num">1</td></tr><tr><td>Tawan Rungruang</td><td class="num">0</td></tr><tr><td>Lalita Meesuk</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th></tr></thead><tbody><tr><td>Doi Farm</td></tr><tr><td>River Beans</td></tr></tbody></table></div><div class="count">2 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>satang</th></tr></thead><tbody><tr><td>Coffee</td><td class="num">6000</td></tr><tr><td>Green Tea</td><td class="num">4500</td></tr><tr><td>Orange Juice</td><td class="num">4000</td></tr><tr><td>Croissant</td><td class="num">3500</td></tr><tr><td>Banana Bread</td><td class="num">6000</td></tr><tr><td>Cheesecake</td><td class="num">12000</td></tr><tr><td>Potato Chips</td><td class="num">2500</td></tr><tr><td>Dried Mango</td><td class="num">9000</td></tr><tr><td>Cashew Nuts</td><td class="num">15000</td></tr><tr><td>Notebook</td><td class="num">3000</td></tr><tr><td>Pen</td><td class="num">1500</td></tr><tr><td>Highlighter</td><td class="num">2500</td></tr></tbody></table></div><div class="count">12 rows</div></div></details>
+<div class="pager"><a href="23-alter.html">← 23. ALTER TABLE: changing a table that holds data</a><a href="25-indexes.html">25. Indexes: finding rows fast →</a></div>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+</main>
+</div>
+</body>
+</html>
