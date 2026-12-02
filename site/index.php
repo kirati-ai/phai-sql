@@ -137,12 +137,20 @@ $T = $th ? [
     'quote' => 'เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็เรียน ใช้ และต่อยอดได้ ฟรี',
     'family' => 'ตระกูลไผ่',
     'suite' => [
-        ['https://phai-studio.monrak.net/', 'Phai Studio', 'สร้างโปรแกรม Windows ด้วย Rust ออกแบบหน้าจอแบบลากวาง', 'phai-studio.svg'],
+        ['https://phai-studio.monrak.net/', 'Phai Studio', 'เขียนโปรแกรม Windows ด้วย Rust ออกแบบหน้าจอแบบลากวาง', 'phai-studio.svg'],
         ['https://phai-dbstudio.monrak.net/', 'Phai Database Studio', 'ดูแลฐานข้อมูลทั้งไฟล์และเซิร์ฟเวอร์ หน้าจอภาษาไทย', 'phai-dbstudio.png'],
-        ['https://phai-erp.monrak.net/', 'Phai ERP', 'ERP ไทย: ซื้อ ขาย สต็อก ผลิต บัญชี และภาษีไทย', 'phai-erp.svg'],
-        ['https://phai-desk.monrak.net/', 'Phai Desk', 'ช่วยเหลือระยะไกล และดูแลคอมพิวเตอร์ในสำนักงาน', 'phai-desk.svg'],
-        ['https://phai-suite.monrak.net/', 'Phai Suite', 'เซิร์ฟเวอร์สำนักงานสำเร็จรูป ติดตั้งครั้งเดียวได้ทุกโปรแกรม', 'phai-suite.svg'],
-        ['https://www.monrak.net/', 'Monrak Net', 'บ้านของตระกูลไผ่ ตั้งแต่ปี 2545', 'monrak.png'],
+        ['https://phai-erp.monrak.net/', 'Phai ERP', 'ERP ภาษาไทย จัดซื้อ ขาย คลัง ผลิต บัญชี และภาษีไทย', 'phai-erp.svg'],
+        ['https://phai-desk.monrak.net/', 'Phai Desk', 'รีโมทและดูแลเครื่อง Windows ในสำนักงาน', 'phai-desk.svg'],
+        ['https://phai-suite.monrak.net/', 'Phai Suite', 'เซิร์ฟเวอร์สำนักงานสำเร็จรูป ลงครั้งเดียวได้ Phai ERP และ Phai Desk', 'phai-suite.svg'],
+        ['https://www.monrak.net/#products', 'Phai Sign', 'เร็ว ๆ นี้ · ให้คู่ค้าและลูกค้านอกบริษัทเซ็นเอกสารออนไลน์ได้ ผลกลับเข้า Phai ERP พร้อมหลักฐานการลงนาม', 'phai-sign.svg'],
+        ['https://www.monrak.net/#products', 'Phai AI', 'อยู่ในแผน · กล่อง AI ที่ตั้งในบริษัท ถามข้อมูลและเอกสารของบริษัทเป็นภาษาคนได้ ข้อมูลไม่ออกไปนอกบริษัท', 'ti-sparkles'],
+        ['https://www.monrak.net/#products', 'PhaiCity', 'เร็ว ๆ นี้ · เกมสร้างและบริหารเมือง 3 มิติธีมไทย เล่นบนเว็บเบราว์เซอร์', 'phaicity.png'],
+    ],
+    'moreH' => 'ซอฟต์แวร์อื่นจาก Monrak Net',
+    'more' => [
+        ['https://desktopserver.monrak.net/', 'Monrak Desktop Server', 'Apache, MySQL และ PHP บน Windows ติดตั้งครั้งเดียวใช้ได้ทันที', 'desktopserver.png'],
+        ['https://desktopaccess.monrak.net/', 'Monrak Desktop Access', 'รีโมตเดสก์ท็อปสำหรับองค์กร ใช้ผ่าน LAN และ VPN ไม่พึ่งเซิร์ฟเวอร์ภายนอก', 'desktopaccess.png'],
+        ['https://www.monrak.net/', 'Monrak Net', 'บ้านของซอฟต์แวร์ตระกูลไผ่ ตั้งแต่ปี 2545', 'monrak.png'],
     ],
 ] : [
     'title' => 'phai-sql — the Phai family\'s database, in Rust: SQLite files, encryption, safe for AI, free',
@@ -190,7 +198,15 @@ $T = $th ? [
         ['https://phai-dbstudio.monrak.net/', 'Phai Database Studio', 'Care for databases, files and servers, in Thai', 'phai-dbstudio.png'],
         ['https://phai-erp.monrak.net/', 'Phai ERP', 'A Thai ERP: purchasing, sales, inventory, production, accounting and Thai tax', 'phai-erp.svg'],
         ['https://phai-desk.monrak.net/', 'Phai Desk', 'Remote support and care for the office\'s Windows computers', 'phai-desk.svg'],
-        ['https://phai-suite.monrak.net/', 'Phai Suite', 'A ready-made office server: every program in one install', 'phai-suite.svg'],
+        ['https://phai-suite.monrak.net/', 'Phai Suite', 'A ready-made office server: Phai ERP and Phai Desk in one install', 'phai-suite.svg'],
+        ['https://www.monrak.net/#products', 'Phai Sign', 'Coming soon · Partners and customers sign documents online, the result back in Phai ERP with proof of signing', 'phai-sign.svg'],
+        ['https://www.monrak.net/#products', 'Phai AI', 'Planned · An AI box in the company: ask its data and documents in plain words, nothing leaves the company', 'ti-sparkles'],
+        ['https://www.monrak.net/#products', 'PhaiCity', 'Coming soon · A 3D city-building game with a Thai look, played in the browser', 'phaicity.png'],
+    ],
+    'moreH' => 'More from Monrak Net',
+    'more' => [
+        ['https://desktopserver.monrak.net/', 'Monrak Desktop Server', 'Apache, MySQL and PHP on Windows, installed once and ready', 'desktopserver.png'],
+        ['https://desktopaccess.monrak.net/', 'Monrak Desktop Access', 'Remote desktop for organizations over LAN and VPN, no outside server', 'desktopaccess.png'],
         ['https://www.monrak.net/', 'Monrak Net', 'The home of the Phai family, since 2002', 'monrak.png'],
     ],
 ];
@@ -333,7 +349,13 @@ $base = 'https://phai-sql.monrak.net/';
         <h3><?= e($T['family']) ?></h3>
         <div class="grid g3 family">
             <?php foreach ($T['suite'] as [$href, $b, $s, $logo]): ?>
-                <a class="card" href="<?= $href ?>"><img class="family-logo" src="<?= v('family/' . $logo) ?>" alt="" width="40" height="40" loading="lazy"><b><?= e($b) ?></b><span><?= e($s) ?></span></a>
+                <a class="card" href="<?= $href ?>"><?php if (str_starts_with($logo, 'ti-')): ?><span class="family-logo icon-only"><i class="ti <?= $logo ?>"></i></span><?php else: ?><img class="family-logo" src="<?= v('family/' . $logo) ?>" alt="" width="40" height="40" loading="lazy"><?php endif ?><b><?= e($b) ?></b><span><?= e($s) ?></span></a>
+            <?php endforeach ?>
+        </div>
+        <h3 class="mt"><?= e($T['moreH']) ?></h3>
+        <div class="grid g3 family">
+            <?php foreach ($T['more'] as [$href, $b, $s, $logo]): ?>
+                <a class="card" href="<?= $href ?>"><?php if (str_starts_with($logo, 'ti-')): ?><span class="family-logo icon-only"><i class="ti <?= $logo ?>"></i></span><?php else: ?><img class="family-logo" src="<?= v('family/' . $logo) ?>" alt="" width="40" height="40" loading="lazy"><?php endif ?><b><?= e($b) ?></b><span><?= e($s) ?></span></a>
             <?php endforeach ?>
         </div>
         <p class="copy">© 2026 <a href="https://www.monrak.net/">Monrak Net</a> · <?= $th ? 'ทำด้วยความรักในอินเทอร์เน็ต' : 'made with a love of the internet' ?></p>
