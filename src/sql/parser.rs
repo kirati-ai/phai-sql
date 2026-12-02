@@ -350,7 +350,18 @@ impl<'a> Parser<'a> {
             let name = if self.peek().k == K::End || self.is_op(";") { None } else { Some(self.table_name()?) };
             return Ok(Stmt::Reindex(name));
         }
-        for w in ["ATTACH", "DETACH", "ANALYZE"] {
+        if self.eat_kw("ANALYZE") {
+            if self.peek().k == K::End || self.is_op(";") {
+                return Ok(Stmt::Analyze { schema: None, name: None });
+            }
+            let first = self.name()?;
+            if self.eat_op(".") {
+                let second = self.name()?;
+                return Ok(Stmt::Analyze { schema: Some(first), name: Some(second) });
+            }
+            return Ok(Stmt::Analyze { schema: None, name: Some(first) });
+        }
+        for w in ["ATTACH", "DETACH"] {
             if self.is_kw(w) {
                 self.skip_statement();
                 return Ok(Stmt::Other(w.to_string()));

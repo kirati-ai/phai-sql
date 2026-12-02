@@ -316,6 +316,8 @@ pub enum Stmt {
     CreateTrigger { def: TriggerDef, if_not_exists: bool, sql: String, temp: bool },
     Drop { kind: DropKind, name: String, if_exists: bool },
     AddColumn { table: String, column: String },
+    /// ANALYZE [schema.]name, ANALYZE schema, ANALYZE.
+    Analyze { schema: Option<String>, name: Option<String> },
     RenameTable { table: String, to: String },
     /// `to_quoted`: the new name was written in quotes (it then goes in quotes everywhere).
     RenameColumn { table: String, from: String, to: String, to_quoted: bool },

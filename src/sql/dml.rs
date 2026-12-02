@@ -22,6 +22,15 @@ use crate::file::write::{alloc, AppendHint, IxHint, Tree};
 use crate::schema::{self, Affinity, Table};
 use crate::value::Value;
 
+mod analyze;
+pub(crate) use analyze::TblHash;
+
+/// PRAGMA optimize: its rows (only with the 0x01 mask: the ANALYZE statements it would run).
+pub(crate) fn optimize_pragma(db: &Database, arg: Option<&str>) -> Result<QueryResult> {
+    let rows = W::new(db).optimize(arg)?;
+    Ok(QueryResult { columns: vec!["optimize".into()], rows: rows.into_iter().map(|s| vec![Value::Text(s)]).collect() })
+}
+
 /// How a constraint is resolved: the statement's OR clause, else the constraint's own ON
 /// CONFLICT clause, else ABORT (insert.c, OE_Default).
 fn mode(stmt: Conflict, own: Option<Conflict>) -> Conflict {
@@ -1356,6 +1365,12 @@ impl<'d> W<'d> {
     }
 
     fn change_stmt(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
+        // sqlite_stat1 changed by a statement: SQLite keeps what it read last (PRAGMA optimize).
+        if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
+            if table.eq_ignore_ascii_case("sqlite_stat1") {
+                self.db.stat1_stale.set(true);
+            }
+        }
         if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
             if self.db.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
                 return self.view_change(table, st, params);
@@ -1379,8 +1394,14 @@ impl<'d> W<'d> {
                 self.start_returning(table, returning.as_deref())?;
                 self.delete(table, filter.clone(), params)
             }
-            Stmt::CreateTable { name, if_not_exists, sql, .. } => self.create_table(name, *if_not_exists, sql),
-            Stmt::CreateTableAs { name, if_not_exists, select, .. } => self.create_table_as(name, *if_not_exists, select, params),
+            Stmt::CreateTable { name, if_not_exists, sql, .. } => self.create_table(name, *if_not_exists, sql).map(|n| {
+                self.tbl_created(name);
+                n
+            }),
+            Stmt::CreateTableAs { name, if_not_exists, select, .. } => self.create_table_as(name, *if_not_exists, select, params).map(|n| {
+                self.tbl_created(name);
+                n
+            }),
             Stmt::CreateIndex { name, table, unique, if_not_exists, sql } => self.create_index(name, table, *unique, *if_not_exists, sql),
             Stmt::CreateView { name, if_not_exists, sql, .. } => {
                 if name.to_ascii_lowercase().starts_with("sqlite_") {
@@ -1392,14 +1413,28 @@ impl<'d> W<'d> {
                 }
                 self.insert_schema_row("view", name, name, 0, Some(sql))?;
                 self.schema_changed()?;
+                self.tbl_created(name);
                 Ok(0)
             }
-            Stmt::Drop { kind, name, if_exists } => self.drop(*kind, name, *if_exists),
+            Stmt::Drop { kind, name, if_exists } => {
+                // The hash as SQLite has it before the drop takes the name out of it.
+                let named = matches!(kind, DropKind::Table | DropKind::View);
+                if named && !self.temp.get() {
+                    self.tbl_hash()?;
+                }
+                let r = self.drop(*kind, name, *if_exists)?;
+                if named {
+                    self.tbl_dropped(name);
+                }
+                Ok(r)
+            }
+            Stmt::Analyze { schema, name } => self.analyze(schema.as_deref(), name.as_deref()),
             Stmt::Reindex(name) => self.reindex(name.as_deref()),
-            Stmt::AddColumn { table, column } => self.add_column(table, column),
-            Stmt::RenameTable { table, to } => self.rename_table(table, to),
-            Stmt::RenameColumn { table, from, to, to_quoted } => self.rename_column(table, from, to, *to_quoted),
-            Stmt::DropColumn { table, column } => self.drop_column(table, column),
+            // ALTER TABLE: SQLite reads the whole schema again (renameReloadSchema).
+            Stmt::AddColumn { table, column } => self.add_column(table, column).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
+            Stmt::RenameTable { table, to } => self.rename_table(table, to).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
+            Stmt::RenameColumn { table, from, to, to_quoted } => self.rename_column(table, from, to, *to_quoted).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
+            Stmt::DropColumn { table, column } => self.drop_column(table, column).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
             _ => unreachable!("handled by run_one"),
         }
     }
@@ -1447,6 +1482,8 @@ impl<'d> W<'d> {
             return Ok(());
         }
         self.db.bump_schema_cookie()?;
+        // SQLite's DBFLAG_SchemaChange: a rollback now reads the schema again.
+        self.db.schema_txn.set(true);
         self.db.reload_schema()
     }
 

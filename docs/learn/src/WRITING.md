@@ -70,8 +70,9 @@ The look is Phai Studio's help (phai-studio/docs/help); don't restyle it.
   median either).
 - An alias or `INDEXED BY` on the table of UPDATE / DELETE (`UPDATE product AS p`): refused.
 - A WITH name that is the name of the table an UPDATE or DELETE changes: refused.
-- `ATTACH`, virtual tables (FTS5, R-Tree), `ANALYZE`, `PRAGMA optimize` (it runs ANALYZE):
-  not there.
+- `ATTACH`, virtual tables (FTS5, R-Tree): not there. `ANALYZE` is (sqlite_stat1 and
+  sqlite_stat4 as SQLite writes them); `PRAGMA optimize` refuses when its choice would hang on
+  SQLite's query planner having used the statistics.
 - `COLLATE THAI` (Thai dictionary order) is phai-sql's own: `sql phai` blocks.
 - What it does: everything else of SQLite 3.54's SQL that a guide like this needs: joins of
   every kind, subqueries, CTEs (also WITH ... INSERT / UPDATE / DELETE), window functions,

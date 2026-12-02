@@ -247,6 +247,15 @@ pub struct Database {
     pub(crate) literal_shapes: RefCell<std::collections::HashMap<String, Option<String>>>,
     /// `PRAGMA foreign_keys`: off by default, as in SQLite.
     pub(crate) fk_on: Cell<bool>,
+    /// The main schema's tables in the order SQLite's hash keeps them in this connection (None:
+    /// to be built from the schema, as SQLite reads it again).
+    pub(crate) tbl_hash: RefCell<Option<crate::sql::dml::TblHash>>,
+    /// The schema changed in this transaction (SQLite's DBFLAG_SchemaChange).
+    pub(crate) schema_txn: Cell<bool>,
+    /// PRAGMA analysis_limit.
+    pub(crate) analysis_limit: Cell<i32>,
+    /// sqlite_stat1 changed by a statement since SQLite would have read it.
+    pub(crate) stat1_stale: Cell<bool>,
     /// How many triggers are running (RAISE() is only for them).
     pub(crate) in_trigger: Cell<u32>,
     /// Foreign key violations outstanding: of immediate keys in the statement running, and of
@@ -832,6 +841,10 @@ impl Database {
             last_dml: RefCell::new(None),
             literal_shapes: RefCell::new(std::collections::HashMap::new()),
             fk_on: Cell::new(false),
+            tbl_hash: RefCell::new(None),
+            schema_txn: Cell::new(false),
+            analysis_limit: Cell::new(0),
+            stat1_stale: Cell::new(false),
             in_trigger: Cell::new(0),
             fk_statement: Cell::new(0),
             fk_deferred: Cell::new(0),
@@ -1111,6 +1124,8 @@ impl Database {
         let cookie_moved = header.schema_cookie != self.header.borrow().schema_cookie || self.stale.get();
         *self.header.borrow_mut() = header;
         if cookie_moved {
+            *self.tbl_hash.borrow_mut() = None;
+            self.stat1_stale.set(false);
             let h = self.header.borrow().clone();
             *self.schema.borrow_mut() = Rc::new(load_schema(&self.pager, &h)?);
             self.memo.borrow_mut().clear();
@@ -1838,6 +1853,8 @@ impl Database {
     /// Makes the transaction's changes permanent: originals into the journal and flushed, new
     /// pages into the file and flushed, the journal deleted.
     pub(crate) fn commit(&self) -> Result<()> {
+        // The schema's changes are kept now (sqlite3CommitInternalChanges).
+        self.schema_txn.set(false);
         // A statement's time limit doesn't stop its commit halfway.
         self.pager.set_deadline(None);
         // The TEMP tables' changes go with the transaction (in memory: nothing can half-fail).
@@ -2021,6 +2038,11 @@ impl Database {
             }
         }
         self.pager.rolled_back();
+        // A transaction that changed the schema: SQLite reads it again (sqlite3RollbackAll).
+        if self.schema_txn.replace(false) {
+            *self.tbl_hash.borrow_mut() = None;
+            self.stat1_stale.set(false);
+        }
         self.fk_deferred.set(0);
         self.fk_statement.set(0);
         self.end_savepoints();
@@ -2178,6 +2200,22 @@ impl Database {
                 }
                 Ok(one("wal_autocheckpoint", Value::Integer(i64::from(self.autocheckpoint.get()))))
             }
+            // PRAGMA analysis_limit [= N]: N read as sqlite3DecOrHexToI64 reads it, kept when
+            // not negative.
+            "analysis_limit" => {
+                if let Some(v) = value.as_deref() {
+                    let v = v.trim();
+                    let n = match v.strip_prefix("0x") {
+                        Some(h) => u64::from_str_radix(h, 16).ok().map(|x| x as i64),
+                        None => v.parse::<i64>().ok(),
+                    };
+                    if let Some(n) = n.filter(|n| *n >= 0) {
+                        self.analysis_limit.set((n & 0x7fff_ffff) as i32);
+                    }
+                }
+                Ok(one("analysis_limit", Value::Integer(i64::from(self.analysis_limit.get()))))
+            }
+            "optimize" => crate::sql::dml::optimize_pragma(self, value.as_deref()),
             "cache_size" => {
                 if let Some(v) = value.as_deref() {
                     // SQLite reads the number as atoi does: its leading digits, else 0.

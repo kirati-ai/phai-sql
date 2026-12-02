@@ -5294,3 +5294,60 @@ Tests: tests/quiet_differences.rs (six tests; Pair against SQLite with integrity
 'now' on ours alone: 200,000 rows and 50,000 trigger runs with one time); the whole suite
 (60 test runs, all pass). sqllogictest not run (parser, exec and dml changed: run it when the
 owner says). No soak needed (wal.rs, pager.rs and the B-tree writer untouched).
+
+## 2026-12-02: ANALYZE, PRAGMA analysis_limit, PRAGMA optimize
+
+The next item of the list the owner said to finish ("ทำให้ครบๆ เลย"). ANALYZE was refused; now
+it writes sqlite_stat1 and sqlite_stat4 as SQLite 3.54.1 built with SQLITE_ENABLE_STAT4 writes
+them (rusqlite's bundled build, the referee, has it). Ported from analyze.c, pragma.c and hash.c
+(public domain; read in rusqlite's bundled sqlite3.c). New file src/sql/dml/analyze.rs (a module
+of dml, for W's insides).
+
+- **ANALYZE, ANALYZE main, ANALYZE [main.]table, ANALYZE index** (sqlite3Analyze): the stat
+  tables made when missing (`CREATE TABLE sqlite_stat1(tbl,idx,stat)`, then sqlite_stat4), their
+  rows cleared (all) or deleted for the table / index; a view gets only that. TEMP refused
+  (Unsupported). changes() and total_changes() are left as they were.
+- **Each index scanned in its order** (analyzeOneTable): the columns compared for a change
+  (nColTest: all but the rowid; the key less one for a UNIQUE NOT NULL index; a WITHOUT ROWID
+  key's all but its last), NULLs equal, by each column's collation; a one-column UNIQUE index
+  stops comparing after its first non-NULL value. The indexes in the table's list as SQLite
+  links them (`Info::ixs`, the WITHOUT ROWID key at `pk_at`), the stat1 line from the distinct
+  counts ((K+D-1)/D, 1 for "just over one"); a table with no index (or only partial ones) gets
+  its row count; an empty one nothing (a partial index gets "0 0").
+- **stat4** (stat_init / stat_push / stat_get, `Accum`): 24 samples, periodic ones every
+  nEst/9+1 rows, the best per prefix by repeats, ties by SQLite's pseudo-random hash (seeded
+  from the column count and the entry count); each sample's row read again from the table and
+  its index columns recorded (REAL columns as floats, expression columns worked out, the rowid
+  or the key's columns last); a WITHOUT ROWID sample's "rowid" is its key as a record.
+- **The order of the rows is SQLite's schema hash** (hash.c, `TblHash`): strHash, a bucket
+  table grown to count*3 at 5 elements and over 2 per bucket, at most 64 buckets
+  (SQLITE_MALLOC_SOFT_LIMIT), new elements at the head of their bucket's group. Kept in
+  `Database::tbl_hash` as SQLite keeps its hash in the connection: a table or view made goes in,
+  a dropped one comes out, and it is built again (sqlite_master first, then the schema in rowid
+  order) after ALTER TABLE, after a rollback of a transaction that changed the schema
+  (`schema_txn`, DBFLAG_SchemaChange) and when another connection changed the schema. Checked
+  with 40 tables, drops, a rename and a rolled-back CREATE.
+- **PRAGMA analysis_limit [= N]**: a partial scan (stat_push's skip-ahead: past the first
+  column's value with OP_SeekGT, then OP_Next), the stat1 line's first number the index's size,
+  no stat4 samples.
+- **PRAGMA optimize[(MASK)]** (pragma.c): the tables in hash order, ordinary and not sqlite_*;
+  one with an index lacking stat1 rows is analyzed when not empty, with an analysis_limit of 2000
+  (0x10; scaled down past 100 B-trees); 0x10000 looks at every table and analyzes it when its
+  estimated size (sqlite3BtreeRowCountEst along the first leaf's path, as a LogEst) moved
+  10-fold from stat1's; 0x01 gives the ANALYZE statements instead of running them. **Refused**
+  (Unsupported) where SQLite's answer hangs on its query planner having used the table's
+  statistics in this connection (TF_MaybeReanalyze, set by its planner, which phai-sql hasn't):
+  every index analyzed and the size moved 10-fold. Also refused after sqlite_stat1 was changed
+  by a statement (SQLite goes by what it read last).
+
+Found on the way, not fixed: NULLS (and other keywords SQLite takes as names through its
+fallback list) can't be a table's name here ("near "nulls": syntax error"); noted before in
+review 4's list.
+
+The guide's WRITING.md: ANALYZE is there now.
+
+Tests: tests/analyze.rs (five tests, Pair against SQLite, the files compared whole: indexes of
+every kind and table kinds, the forms of ANALYZE and running it again, 40 tables' order,
+analysis_limit, PRAGMA optimize); the whole suite (61 test runs, all pass; server_security's
+5-second time limit read 6 s once while the suite ran in parallel, and passed alone and in the
+next full run). sqllogictest not run (parser and dml changed). No soak needed.
