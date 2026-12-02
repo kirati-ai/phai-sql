@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Phai Server mark for light backgrounds: the ring of the Phai family (as on Phai ERP's mark) around three
+       bamboo culms laid flat like the units of a server, each with a node and a status light, and one leaf.
+       phai-server-logo-light.svg is the white one for dark backgrounds. -->
+  <circle cx="32" cy="32" r="30.5" fill="none" stroke="#146637" stroke-width="1.6"/>
+  <rect x="16" y="18" width="32" height="7" rx="2" fill="#146637"/>
+  <rect x="16" y="28.5" width="32" height="7" rx="2" fill="#146637"/>
+  <rect x="16" y="39" width="32" height="7" rx="2" fill="#146637"/>
+  <path d="M38 18v7M38 28.5v7M38 39v7" stroke="#d4f7e5" stroke-width="1.6" fill="none"/>
+  <circle cx="21" cy="21.5" r="1.5" fill="#d4f7e5"/>
+  <circle cx="21" cy="32" r="1.5" fill="#d4f7e5"/>
+  <circle cx="21" cy="42.5" r="1.5" fill="#d4f7e5"/>
+  <path d="M42 17C43 12.5 46 10.5 50 10.5C49.5 14.5 47 17 42 17Z" fill="#2fb07c"/>
+</svg>

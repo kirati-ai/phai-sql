@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Phai Desk mark for light backgrounds: the ring of the Phai family around a screen that stands on a bamboo
+       culm, with the pointer of someone working on it from afar. Sea green, to tell it from Phai ERP at a glance.
+       phai-desk-logo-light.svg is the white one for dark backgrounds. Phai Desk's mark everywhere: this dashboard,
+       the console's icon, its windows and its setup, phai-desk.monrak.net. -->
+  <circle cx="32" cy="32" r="30.5" fill="none" stroke="#0f6f73" stroke-width="1.6"/>
+  <rect x="15" y="18" width="34" height="22" rx="3" fill="none" stroke="#0f6f73" stroke-width="2.6"/>
+  <rect x="29" y="41" width="6" height="8" fill="#1aa0a0"/>
+  <path d="M29 45h6" stroke="#c9f1ee" stroke-width="1.4" fill="none"/>
+  <path d="M23 50h18" stroke="#0f6f73" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+  <path d="M26 22.5L26 34L29.2 31.2L31.4 36L33.6 35L31.4 30.3L35.6 30Z" fill="#1aa0a0"/>
+</svg>
