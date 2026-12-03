@@ -5541,3 +5541,43 @@ inline code and code blocks, the crate and the repository.
 3. When the owner says: the count(*) shortcut above, then measure again and update facts.md and
    the site. Then reading every row through the server, index ranges, RAM while writing.
 4. The rest of the 1.0 criteria, then stage 7.
+
+## 2026-12-03, morning: phai-sql.monrak.net is live; two crashes on damaged files fixed
+
+**The website is up** (the owner: "อัพขึ้น เว็บเลย phai-sql.monrak.net เลย"):
+- The URL rewrite (site/nginx.conf.example) in /www/server/panel/vhost/rewrite/phai-sql.monrak.net.conf,
+  nginx tested and reloaded; aaPanel's default index.html removed.
+- Let's Encrypt through aaPanel's own code, as phai-dbstudio's (`acme_v2().apply_cert_api`, HTTP
+  check, then `panelSite().SetSSL` and `HttpToHttps`): issuer Let's Encrypt YR2, valid to
+  2 Mar 2027, aaPanel renews it.
+- `bash site/deploy.sh`. Checked with curl: http 301 to https; /, ?lang=en, /learn/ pages, assets
+  200; release.json, storage/, nginx.conf.example and unknown paths 404; /download/server 302 to
+  the zip, whose SHA-256 is the page's (a505806...). The two test downloads were taken off
+  storage/counts.json (3 to 1).
+- The name on the web, the guide and README is "Phai SQL" (the owner); GitHub's About has a
+  description and https://phai-sql.monrak.net (`gh repo edit`). README links the site and the guide
+  there (GitHub shows the guide's HTML as source). A GitHub link in the site's menu, hero and footer.
+
+**Two crashes on damaged files, fixed** (both found by the `file` fuzz target, both in
+`src/file/write.rs`, both now refused as damaged where they used to panic):
+1. A spilled row whose overflow chain starts at page 0 (last night's; see the section before).
+2. A leaf whose cells overlap (a cell claiming more payload than it has, running over the cells
+   next to it). DELETE's scan rewrites a leaf from the cells it keeps (`write_table_leaf_spans`),
+   trusting they fit because the page held them; overlapping, they do not, and the rewrite sliced
+   outside the page. Now the rewrite counts the cells first and refuses with "the cells of a leaf
+   overlap: they do not fit on its page". SQLite refuses the same DELETE as malformed; the
+   statements that touch one cell (DELETE by rowid, UPDATE of one row) run on both, as before.
+   Test: tests/integrity.rs `cells_that_overlap_on_a_leaf` (panics at write.rs:1803 without the
+   check, as the fuzzer did).
+
+Checks with both fixes: the 10-minute soak OK (rollback 10,407 rows, WAL 11,757 commits and 48
+checkpoints, integrity_check ok on both), `file` fuzzing 15 minutes, 149,047 runs, nothing found;
+the whole suite passes (65 test binaries ok). The first run of these (with fix 1 only) passed
+the soak and the suite but found crash 2 after 4.5 minutes of fuzzing. sqllogictest not run
+(nothing that decides a query's result changed).
+
+### Next, in this order
+1. When the owner says: count(*)'s shortcut (the 2026-12-03 speed section), measure again,
+   update docs/facts.md and the site.
+2. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+   DBeaver, the Windows service and the shell, release builds. Then stage 7.

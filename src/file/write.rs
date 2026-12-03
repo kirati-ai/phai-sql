@@ -1770,6 +1770,11 @@ impl<'a> Tree<'a> {
         let start = off + n1 + n2;
         let local = local_size(p, self.usable, true);
         let ovfl = if local < p { u32_at(page, start + local).ok_or_else(short)? } else { 0 };
+        // A spilled payload whose first overflow page is 0 (a damaged file): callers read the
+        // payload in place when `ovfl` is 0, past the page's end (cargo-fuzz, 2026-12-02).
+        if local < p && ovfl == 0 {
+            return Err(corrupt("an overflow chain starts at page 0"));
+        }
         let end = start + local + if local < p { 4 } else { 0 };
         if end > page.len() {
             return Err(short());
@@ -1786,6 +1791,12 @@ impl<'a> Tree<'a> {
     pub(crate) fn write_table_leaf_spans(&self, pgno: u32, arena: &[u8], spans: &[(u32, u16)]) -> Result<()> {
         let hdr = Self::hdr(pgno);
         let usable = self.usable;
+        // The cells came off a page that held them, but a damaged page's cells can overlap (a
+        // cell claiming more bytes than it has): together they need not fit (cargo-fuzz, 2026-12-03).
+        let used: usize = spans.iter().map(|&(_, len)| (len as usize).max(4) + 2).sum();
+        if used > self.room(pgno, true) {
+            return Err(corrupt("the cells of a leaf overlap: they do not fit on its page"));
+        }
         self.pager.modify(pgno, |b| {
             b[hdr] = 13;
             b[hdr + 1..hdr + 3].fill(0);

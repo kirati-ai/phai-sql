@@ -206,3 +206,67 @@ fn auto_vacuum_files() {
     let p = made("ic-incr", "PRAGMA auto_vacuum = INCREMENTAL; CREATE TABLE t(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) INSERT INTO t SELECT randomblob(2000) FROM n; DELETE FROM t WHERE rowid > 100;");
     same(&p);
 }
+
+/// A row spilled to overflow pages whose first overflow page number is 0, met by statements, not
+/// the check. DELETE's scan read the payload in place, past the page's end, and panicked
+/// (cargo-fuzz, 2026-12-02). Now the row is refused as damaged wherever it is read: where SQLite
+/// refuses too, and where SQLite gets by on the row's header alone (length() of the blob).
+#[test]
+fn a_spilled_row_whose_chain_starts_at_page_0() {
+    // An index on the table: DELETE's scan reads each row it deletes, to delete its index entries.
+    let setup = "PRAGMA page_size = 1024; CREATE TABLE big(x, y); CREATE INDEX big_y ON big(y); INSERT INTO big(rowid, x, y) VALUES (2, zeroblob(10), 2), (3, randomblob(5000), 1);";
+    for sql in ["DELETE FROM big WHERE rowid % 3 = 0", "DELETE FROM big WHERE y = 1", "DELETE FROM big WHERE length(x) > 100", "UPDATE big SET y = y + 1", "SELECT count(*) FROM big WHERE length(x) > 100", "SELECT y FROM big ORDER BY x"] {
+        let p = made("ic-ovfl0", setup);
+        let r = root(&p, "big");
+        patch(&p, |b, ps| {
+            // The first cell (the content area's last-written one may differ: find the 5000-byte row).
+            let page = (r - 1) * ps;
+            let n = u16::from_be_bytes([b[page + 3], b[page + 4]]) as usize;
+            for i in 0..n {
+                let mut at = page + u16::from_be_bytes([b[page + 8 + 2 * i], b[page + 9 + 2 * i]]) as usize;
+                let (payload, k) = varint(&b[at..]);
+                if payload < 1000 {
+                    continue;
+                }
+                at += k;
+                at += varint(&b[at..]).1;
+                let (u, p) = (ps, payload as usize);
+                let (x, m) = (u - 35, (u - 12) * 32 / 255 - 23);
+                let k = m + (p - m) % (u - 4);
+                let local = if k <= x { k } else { m };
+                b[at + local..at + local + 4].copy_from_slice(&[0, 0, 0, 0]);
+            }
+        });
+        let theirs = Connection::open(&p).unwrap().execute_batch(sql);
+        assert_eq!(theirs.is_err(), !(sql.starts_with("SELECT") && sql.contains("length")), "SQLite on {sql}: {theirs:?}");
+        let db = Database::open_writable(&p).unwrap();
+        let ours = if sql.starts_with("SELECT") { db.query(sql, &[]).map(|_| ()) } else { db.execute(sql, &[]).map(|_| ()) };
+        assert!(ours.is_err(), "phai-sql ran {sql}");
+    }
+}
+
+#[test]
+fn cells_that_overlap_on_a_leaf() {
+    // Three rows of 147-byte cells on a 512-byte leaf; the last one written (the lowest in the
+    // content area) then claims 400 payload bytes in place of 144, running over the cells above
+    // it. Once a DELETE takes the first row, the rows it keeps add up to more than the page holds
+    // (cargo-fuzz found this, 2026-12-03: the rewrite sliced outside the page and panicked).
+    let setup = "PRAGMA page_size = 512; CREATE TABLE t(x, y); CREATE INDEX t_y ON t(y); INSERT INTO t(rowid, x, y) VALUES (1, zeroblob(139), 1), (2, zeroblob(139), 2), (3, zeroblob(139), 3);";
+    for sql in ["DELETE FROM t WHERE rowid = 1", "DELETE FROM t WHERE rowid % 3 = 1", "DELETE FROM t WHERE y = 1", "DELETE FROM t WHERE y % 3 = 1", "UPDATE t SET y = 1 WHERE rowid = 1"] {
+        let p = made("ic-overlap", setup);
+        let r = root(&p, "t");
+        patch(&p, |b, ps| {
+            let page = (r - 1) * ps;
+            let n = u16::from_be_bytes([b[page + 3], b[page + 4]]) as usize;
+            assert_eq!(n, 3);
+            let at = (0..n).map(|i| page + u16::from_be_bytes([b[page + 8 + 2 * i], b[page + 9 + 2 * i]]) as usize).min().unwrap();
+            assert_eq!(varint(&b[at..]), (144, 2));
+            b[at..at + 2].copy_from_slice(&[0x83, 0x10]); // 400
+        });
+        let theirs = Connection::open(&p).unwrap().execute_batch(sql);
+        let db = Database::open_writable(&p).unwrap();
+        let ours = db.execute(sql, &[]).map(|_| ());
+        // SQLite refuses the DELETE that scans (it reads the page whole); the others touch one cell.
+        assert_eq!(ours.is_err(), theirs.is_err(), "{sql}: phai-sql {ours:?}, SQLite {theirs:?}");
+    }
+}
