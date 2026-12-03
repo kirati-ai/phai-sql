@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/brand/phai-sql-mark.svg" alt="phai-sql" width="112" height="112">
+  <img src="docs/brand/phai-sql-mark.svg" alt="Phai SQL" width="112" height="112">
 </p>
 
-<h1 align="center">phai-sql</h1>
+<h1 align="center">Phai SQL</h1>
 
 <p align="center">
   <b>ฐานข้อมูลของ Phai เขียนด้วย Rust ล้วน</b><br>
@@ -10,10 +10,11 @@
 </p>
 
 <p align="center">
+  <a href="https://phai-sql.monrak.net/"><b>phai-sql.monrak.net</b></a> ·
   <a href="#ภาษาไทย">ภาษาไทย</a> ·
   <a href="#english">English</a> ·
-  <a href="docs/learn/th/index.html">เรียน SQL (คู่มือภาษาไทย)</a> ·
-  <a href="docs/learn/en/index.html">Learn SQL (guide)</a>
+  <a href="https://phai-sql.monrak.net/learn/th/index.html">เรียน SQL (คู่มือภาษาไทย)</a> ·
+  <a href="https://phai-sql.monrak.net/learn/en/index.html">Learn SQL (guide)</a>
 </p>
 
 <p align="center">
@@ -29,14 +30,14 @@
 
 ## ภาษาไทย
 
-### phai-sql คืออะไร
+### Phai SQL คืออะไร
 
-phai-sql คือเครื่องฐานข้อมูล (database engine) ของ **Phai (ไผ่)** เขียนด้วยภาษา Rust ทั้งหมด
+Phai SQL คือเครื่องฐานข้อมูล (database engine) ของ **Phai (ไผ่)** เขียนด้วยภาษา Rust ทั้งหมด
 ตามข้อกำหนดที่เผยแพร่ของรูปแบบไฟล์ SQLite ไม่ได้ห่อหรือเรียกโค้ดของใคร
 
-- **ไฟล์เปิดได้ทุกที่:** ไฟล์ที่ phai-sql เขียน คือไฟล์ SQLite 3 ที่ถูกต้องทุกไบต์ โปรแกรมไหนเปิด
-  ไฟล์ SQLite ได้ ก็เปิดไฟล์ของ phai-sql ได้ และ phai-sql ก็เปิดไฟล์ SQLite ของคนอื่นได้
-  เลิกใช้ phai-sql เมื่อไร ข้อมูลก็ยังอยู่ครบ ไม่ถูกผูกมัด
+- **ไฟล์เปิดได้ทุกที่:** ไฟล์ที่ Phai SQL เขียน คือไฟล์ SQLite 3 ที่ถูกต้องทุกไบต์ โปรแกรมไหนเปิด
+  ไฟล์ SQLite ได้ ก็เปิดไฟล์ของ Phai SQL ได้ และ Phai SQL ก็เปิดไฟล์ SQLite ของคนอื่นได้
+  เลิกใช้ Phai SQL เมื่อไร ข้อมูลก็ยังอยู่ครบ ไม่ถูกผูกมัด
 - **ข้อมูลอยู่ในเครื่องของคุณ:** ทำงานได้โดยไม่ต้องต่อเน็ต ไม่พึ่งบริการของใคร
 - **ให้เป็นวิทยาทาน:** ใช้ฟรี เรียนจากโค้ดได้ และต่อยอดได้ (MIT)
 
@@ -58,12 +59,12 @@ phai-sql คือเครื่องฐานข้อมูล (database eng
 
 - **sqllogictest** ชุดทดสอบ SQL ของ SQLite: ผ่าน **622 จาก 622 ไฟล์** query 5,729,093 ข้อ ผิด 0
 - **ทดสอบเทียบกับ SQLite 3.54.1 ทุกข้อ:** คำสั่งเดียวกันรันทั้งสองฝั่ง แล้วเทียบผลทุกแถว
-  ข้อความ error และตัวไฟล์ และทุกไฟล์ที่ phai-sql เขียนต้องผ่าน `PRAGMA integrity_check`
+  ข้อความ error และตัวไฟล์ และทุกไฟล์ที่ Phai SQL เขียนต้องผ่าน `PRAGMA integrity_check`
 - **ทนไฟดับ:** crash test จำลองไฟดับทุกจังหวะของการเขียน (รวมเขียนได้ครึ่งหน้า) ทุกครั้งไฟล์อยู่ใน
   สภาพก่อนหรือหลัง commit
 - **ไฟล์เสีย:** fuzzing ด้วย cargo-fuzz จุดที่เจอแก้หมดแล้ว ไฟล์เสียได้ error บอกว่าไฟล์เสีย
   ไม่ใช่โปรแกรมพัง (fuzz มาเป็นหลักนาทีถึงชั่วโมง ยังไม่ถึงหลายวัน)
-- สิ่งที่ทำแบบ SQLite ไม่ได้ phai-sql จะปฏิเสธพร้อมบอกเหตุผลชัดเจน (`Error::Unsupported`)
+- สิ่งที่ทำแบบ SQLite ไม่ได้ Phai SQL จะปฏิเสธพร้อมบอกเหตุผลชัดเจน (`Error::Unsupported`)
   ไม่ทำให้ต่างไปเงียบๆ
 
 ### เริ่มใช้
@@ -109,8 +110,8 @@ cargo build --release --bin phai-sql-server
 
 ### เรียน SQL
 
-**[เรียน SQL กับ Phai](docs/learn/th/index.html)** คู่มือ SQL ภาษาไทยและอังกฤษ ตั้งแต่ก้าวแรกจนถึง
-ขั้นสูง 36 บท ด้วยข้อมูลร้านค้าเล็กๆ ร้านเดียว เป็นไฟล์ HTML เปิดในเบราว์เซอร์ได้เลยโดยไม่ต้องใช้เน็ต ทุกตัวอย่างในคู่มือรันจริงบน phai-sql และตรวจกับ
+**[เรียน SQL กับ Phai](https://phai-sql.monrak.net/learn/th/index.html)** คู่มือ SQL ภาษาไทยและอังกฤษ ตั้งแต่ก้าวแรกจนถึง
+ขั้นสูง 36 บท ด้วยข้อมูลร้านค้าเล็กๆ ร้านเดียว เป็นไฟล์ HTML เปิดในเบราว์เซอร์ได้เลยโดยไม่ต้องใช้เน็ต ทุกตัวอย่างในคู่มือรันจริงบน Phai SQL และตรวจกับ
 SQLite ตอนสร้างหน้า ผลลัพธ์ที่เห็นจึงเป็นผลจริง (สร้างใหม่ด้วย
 `cargo run --release --example learn`)
 
@@ -138,19 +139,19 @@ cargo test --release
 cargo run --release --example ask -- "CREATE TABLE t(x); INSERT INTO t VALUES(1),(2)" "SELECT sum(x) FROM t"
 ```
 
-`ask` รันคำสั่งเดียวกันบน phai-sql และ SQLite แล้วพิมพ์ผลทั้งสองฝั่ง
+`ask` รันคำสั่งเดียวกันบน Phai SQL และ SQLite แล้วพิมพ์ผลทั้งสองฝั่ง
 
 ---
 
 ## English
 
-### What phai-sql is
+### What Phai SQL is
 
-phai-sql is the database engine of **Phai** (ไผ่, bamboo), written entirely in Rust from the
+Phai SQL is the database engine of **Phai** (ไผ่, bamboo), written entirely in Rust from the
 published specification of the SQLite file format. It wraps no one else's code.
 
-- **Files that open anywhere:** a file phai-sql writes is a valid SQLite 3 file, byte for byte.
-  Whatever opens SQLite files opens phai-sql's, and phai-sql opens theirs. Stop using phai-sql
+- **Files that open anywhere:** a file Phai SQL writes is a valid SQLite 3 file, byte for byte.
+  Whatever opens SQLite files opens Phai SQL's, and Phai SQL opens theirs. Stop using Phai SQL
   any day and your data is still all there: no lock-in.
 - **Your data stays on your machine:** it works offline and depends on no one's service.
 - **Given freely (วิทยาทาน):** free to use, to learn from and to build on (MIT).
@@ -173,7 +174,7 @@ Every point has its evidence and source in [docs/facts.md](docs/facts.md) (in Th
 
 - **sqllogictest**, SQLite's SQL test corpus: **622 of 622 files** pass, 5,729,093 queries, 0 wrong.
 - **Tested against SQLite 3.54.1, statement by statement:** the same statements run on both, and
-  every row, error message and the file itself are compared; every file phai-sql writes must pass
+  every row, error message and the file itself are compared; every file Phai SQL writes must pass
   `PRAGMA integrity_check`.
 - **Power cuts:** the crash test cuts the power at every step of a write (half-written pages too);
   each time the file is as it was before the commit or after it.
@@ -226,10 +227,10 @@ It listens on this computer only unless told otherwise: to open it to others, gi
 
 ### Learn SQL
 
-**[Learn SQL with Phai](docs/learn/en/index.html)**: an SQL guide in Thai and English from the
+**[Learn SQL with Phai](https://phai-sql.monrak.net/learn/en/index.html)**: an SQL guide in Thai and English from the
 first step to the advanced, 36 chapters on one small shop's data, as HTML pages that open in a
 browser with no internet. Every example in it was run on
-phai-sql and checked against SQLite when the pages were made, so every result shown is real
+Phai SQL and checked against SQLite when the pages were made, so every result shown is real
 (build it again with `cargo run --release --example learn`).
 
 ### Not there yet
@@ -257,7 +258,7 @@ cargo test --release
 cargo run --release --example ask -- "CREATE TABLE t(x); INSERT INTO t VALUES(1),(2)" "SELECT sum(x) FROM t"
 ```
 
-`ask` runs the same statement on phai-sql and on SQLite and prints both answers.
+`ask` runs the same statement on Phai SQL and on SQLite and prints both answers.
 
 ---
 
