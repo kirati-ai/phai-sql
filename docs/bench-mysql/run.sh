@@ -6,14 +6,15 @@
 # disk (phai-sql's WAL at synchronous FULL; InnoDB's innodb_flush_log_at_trx_commit=1, its default), no binary log (phai-sql has none; MySQL
 # 8.0 writes one by default).
 H="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$H/../.." && pwd)"
 B="${BENCH_DIR:-$H}"   # where the servers' data goes (BENCH_DIR, else beside this script)
 MY=/d/DesktopServer/mysql80
 PHP=/d/DesktopServer/php82/php.exe
-PHAI=/d/Project.Rust/phai-sql/target/release/phai-sql-server.exe
+PHAI="${PHAI_BIN:-$REPO/target/release/phai-sql-server.exe}"
 peak() { powershell -NoProfile -Command "(Get-Process -Id $1).PeakWorkingSet64 / 1MB" | tr -d '\r'; }
 winpid() { powershell -NoProfile -Command "(Get-Process $1 | Sort-Object StartTime | Select-Object -Last 1).Id" | tr -d '\r'; }
 
-echo "== phai-sql-server ($(cd /d/Project.Rust/phai-sql && git log --oneline -1 | cut -c1-7))"
+echo "== phai-sql-server ($PHAI @ $(cd "$REPO" && git log --oneline -1 | cut -c1-7))"
 rm -rf "$B/phai"; mkdir -p "$B/phai"
 PHAI_PASSWORD=bench-123 "$PHAI" "$(cygpath -w "$B/phai")" --set-password admin --role owner
 "$PHAI" "$(cygpath -w "$B/phai")" --listen 127.0.0.1:3311 > "$B/phai.log" 2>&1 &

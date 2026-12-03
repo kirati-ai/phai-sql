@@ -5581,3 +5581,72 @@ the soak and the suite but found crash 2 after 4.5 minutes of fuzzing. sqllogict
    update docs/facts.md and the site.
 2. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.
+
+## 2026-12-03, night: Gemini's speed work, merged (the good parts)
+
+Gemini (Antigravity, "Gemini 4 Carbon") worked on speed in a copy,
+`D:\Project.Rust\phai-sql-gemini-carbon` (branch `gemini-carbon/speed`, never committed) and ran
+out of its quota before finishing. The owner: merge what is good, leave what is not. Its raw
+benchmark logs are in `docs/bench-logs/2026-12-03-gemini-carbon/` (UTF-16, as PowerShell wrote
+them; the machine was busy, CPU 1-35%, so only ratios within one run mean anything).
+
+**Taken:**
+- `count(*)` with no WHERE planned as an unbounded covering-index scan now takes the
+  count-from-page-headers shortcut (`exec.rs`, `count_only` accepts `Access::Index` with no
+  bounds and counts the planned index). This is the "count(*) 3.7x slower than SQLite" of
+  docs/facts.md. In Gemini's runs: 121-176 ms against SQLite's 452-609 ms. Partial indexes are
+  never planned, so they can't be counted by mistake.
+- `count(*)` over an index range: `Scan::count_index_range` (btree.rs) counts a whole leaf from
+  its cell count when its first and last cells are both in the range (entries are in order, so
+  every cell between is too), checking cells one by one only on the leaves at the ends.
+  Index-range scans that return rows go through `Scan::for_each_index_payload`, which reads a
+  leaf's cells in place. "Names in a range": 0.3-0.6 ms against SQLite's 4-19 ms.
+- `Scan::decode_rowid`: a lookup by rowid that reads cached pages in place (no frame stack, no
+  page clones); falls back to `lookup` for overflow pages and for tables with generated columns.
+- `seek_index` compares local payloads in place.
+- `Database::query_each_rows` and `last_select`: the last SELECT run is kept with its schema
+  cookie and run again without looking it up (cleared wherever the plans are).
+- `CorePlan.scratch`: the row and result buffers are reused between runs of a plan; a result that
+  is a run of the row's own columns is sent as a slice of the row.
+- The server: packets are written straight into the send buffer (`write_ok`, `write_eof`,
+  `write_col_def`, `write_text_row`, `write_binary_row`; flushed at 256 KB), the command packet's
+  buffer is reused, and a prepared statement that is one INSERT/REPLACE/UPDATE/DELETE without
+  RETURNING, or one SELECT on tables, runs on a short path (its column definitions kept with the
+  schema cookie and the USE count; parameters decoded into the kept values). Roles still hold:
+  they are set on the Database at USE. A test (`zero_alloc_packets_match_reference_bytes`) checks
+  the new writers send the same bytes as the old ones. Through PHP against MySQL 8.0, "read
+  every row" went from 5-13% slower than MySQL to a little faster (0.118-0.148 s against
+  0.143-0.174 s).
+- `dml.rs`: UPDATE's and DELETE's queued index changes are 12 bytes each instead of 24.
+- `docs/bench-mysql/run.sh` runs the server of the checkout it is in (`PHAI_BIN` to choose).
+
+**Fixed before merging:** `for_each_index_payload` and `count_index_range` took any cell whose
+first byte is under 0x80 (a payload of at most 127 bytes) as wholly on its page. On 512-byte pages
+an index cell keeps at most 102 bytes on the page, so entries of 103-127 bytes spill: they were
+read wrong, and DELETE reported "a payload runs past its page". tests/write.rs
+`random_changes_on_small_pages` failed in Gemini's copy; both now check `max_local` as the other
+paths do.
+
+**Left out:**
+- The smaller flush point for UPDATE's and DELETE's queued index changes (980,000 bytes instead
+  of 1,572,864) and fewer kept page buffers in the pager (64 instead of 512). They lowered the
+  Rust heap during UPDATE (13-15 MB against 18), but in Gemini's 10-million-row runs our writes
+  slowed more than SQLite's did on the same busy machine (UPDATE 33-54 s against 17-20 s before;
+  SQLite 46-51 s against 30-39 s), so ours went from 1.5-2.3x faster to between 6% slower and
+  1.4x faster. Not proven either way; left out until measured on an idle machine. With them out,
+  `pager.rs` is unchanged, so no soak was needed.
+
+Tests: tests/speed_gemini_carbon.rs (count(*) unbounded, NOT INDEXED, INDEXED BY; index ranges
+of 0, a few, one leaf and many leaves, strict and not, with NULLs; rowid lookups of rows with
+overflow and of rows from before an ALTER TABLE ADD COLUMN; IN lists; UPDATE and DELETE over
+many index entries). The whole suite passes (66 test binaries ok, random_changes_on_small_pages
+included). sqllogictest not run (exec.rs changed, so
+it should be, when the owner says).
+
+### Next, in this order
+1. On an idle machine: bench_db and bench_write at 10 million rows, and the server against MySQL;
+   then docs/facts.md and the site (count(*) and index ranges are now faster than SQLite).
+2. Then, measured the same way, whether the smaller index-change flush point is worth keeping.
+3. sqllogictest, when the owner says.
+4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+   DBeaver, the Windows service and the shell, release builds. Then stage 7.

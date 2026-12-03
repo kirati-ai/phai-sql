@@ -253,6 +253,8 @@ struct CorePlan {
     /// Whether results read columns of a group's row (bare columns), so it must be kept.
     needs_rep: bool,
     order: Vec<CE>,
+    /// Reusable `(row, vbuf)` buffers for `run_core_ref` so repeated executions allocate nothing.
+    scratch: RefCell<(Vec<Value>, Vec<Value>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -905,6 +907,7 @@ impl<'d> Compiler<'d> {
                     minmax: None,
                     needs_rep: false,
                     order: Vec::new(),
+                    scratch: RefCell::new((Vec::new(), Vec::new())),
                 };
                 if !order.is_empty() {
                     return Err(Error::Unsupported("ORDER BY on VALUES alone".into()));
@@ -1408,6 +1411,7 @@ impl<'d> Compiler<'d> {
             minmax,
             needs_rep,
             order: order_ce,
+            scratch: RefCell::new((Vec::new(), Vec::new())),
         };
         Ok((plan, names, affs, colls, used))
     }
@@ -3049,24 +3053,71 @@ impl<'d> Runner<'d> {
             return Ok(false);
         }
         let subs = self.core_subs(c, outer, params)?;
-        let mut row = vec![Value::Null; c.width];
-        {
-            let env = Env { row: &row, aggs: &[], outer, params };
+        let mut guard = c.scratch.try_borrow_mut().ok();
+        let mut fallback = (Vec::new(), Vec::new());
+        let (row, vbuf) = match guard.as_deref_mut() {
+            Some(pair) => (&mut pair.0, &mut pair.1),
+            None => (&mut fallback.0, &mut fallback.1),
+        };
+        if row.len() != c.width {
+            row.resize(c.width, Value::Null);
+        }
+        if !c.pre.is_empty() {
+            for v in row.iter_mut() {
+                if !matches!(v, Value::Text(_) | Value::Blob(_)) {
+                    *v = Value::Null;
+                }
+            }
+            let env = Env { row: &*row, aggs: &[], outer, params };
             for p in &c.pre {
                 if truth(&self.eval(p, &env)?) != Some(true) {
                     return Ok(true);
                 }
             }
         }
-        let mut vbuf: Vec<Value> = Vec::with_capacity(c.result.len());
-        self.join_all(c, &mut row, &subs, outer, params, &mut |r| {
-            let env = Env { row: r, aggs: &[], outer, params };
-            vbuf.clear();
-            for e in &c.result {
-                vbuf.push(self.eval(e, &env)?);
+        let contiguous: Option<(usize, usize)> = match c.result.first() {
+            Some(CE::Col { depth: 0, idx: first }) => c
+                .result
+                .iter()
+                .enumerate()
+                .all(|(k, e)| matches!(e, CE::Col { depth: 0, idx } if *idx == first + k))
+                .then_some((*first, *first + c.result.len())),
+            _ => None,
+        };
+        let res = if let Some((lo, hi)) = contiguous {
+            self.join_all(c, row, &subs, outer, params, &mut |r| emit(&r[lo..hi]))
+        } else {
+            if vbuf.len() != c.result.len() {
+                vbuf.resize(c.result.len(), Value::Null);
             }
-            emit(&vbuf)
-        })?;
+            self.join_all(c, row, &subs, outer, params, &mut |r| {
+                let env = Env { row: r, aggs: &[], outer, params };
+                for (j, e) in c.result.iter().enumerate() {
+                    if let CE::Col { depth: 0, idx } = e {
+                        match (&mut vbuf[j], &r[*idx]) {
+                            (Value::Text(dst), Value::Text(src)) => {
+                                dst.clear();
+                                dst.push_str(src);
+                            }
+                            (Value::Blob(dst), Value::Blob(src)) => {
+                                dst.clear();
+                                dst.extend_from_slice(src);
+                            }
+                            (dst, src) => *dst = src.clone(),
+                        }
+                    } else {
+                        vbuf[j] = self.eval(e, &env)?;
+                    }
+                }
+                emit(vbuf)
+            })
+        };
+        for v in row.iter_mut().chain(vbuf.iter_mut()) {
+            if matches!(v, Value::Text(s) if s.capacity() > 4096) || matches!(v, Value::Blob(b) if b.capacity() > 4096) {
+                *v = Value::Null;
+            }
+        }
+        res?;
         Ok(true)
     }
 
@@ -3159,13 +3210,15 @@ impl<'d> Runner<'d> {
             rep,
             ordered: c.aggs.iter().map(|_| Vec::new()).collect(),
         };
-        // count(*) of a whole table: count the cells, read no rows.
+        // count(*) of a whole table (whether planned as a table scan or an unbounded covering
+        // index scan): count the cells from page headers, read no rows.
         let count_only = pre_ok
             && c.group.is_empty()
             && c.levels.len() == 1
             && c.levels[0].on.is_empty()
             && c.levels[0].filters.is_empty()
-            && matches!(c.levels[0].access, Access::Scan)
+            && (matches!(c.levels[0].access, Access::Scan)
+                || matches!(&c.levels[0].access, Access::Index { eq, lo: None, hi: None, .. } if eq.is_empty()))
             && c.aggs.len() == 1
             && c.aggs[0].name == "count"
             && c.aggs[0].args.is_empty()
@@ -3198,15 +3251,20 @@ impl<'d> Runner<'d> {
         if count_only {
             if let Src::Table(t) = &c.levels[0].src {
                 // Every full index holds one entry per row, and an index is usually far smaller
-                // than its table: count the one with the fewest columns, as SQLite counts its
-                // smallest index.
-                let schema = self.db.schema_for(t.temp);
-                let (root, index) = schema
-                    .indexes
-                    .iter()
-                    .filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0)
-                    .min_by_key(|x| x.columns.as_ref().map_or(usize::MAX, |c| c.len()))
-                    .map_or((t.root, t.without_rowid), |x| (x.root, true));
+                // than its table: count the planned index when one was chosen, or the one with the
+                // fewest columns, as SQLite counts its smallest index.
+                let (root, index) = match &c.levels[0].access {
+                    Access::Index { root, .. } => (*root, true),
+                    _ => {
+                        let schema = self.db.schema_for(t.temp);
+                        schema
+                            .indexes
+                            .iter()
+                            .filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0)
+                            .min_by_key(|x| x.columns.as_ref().map_or(usize::MAX, |c| c.len()))
+                            .map_or((t.root, t.without_rowid), |x| (x.root, true))
+                    }
+                };
                 let n = Scan::new(self.db.pager_for(t.temp), self.db.cached_header().usable_size() as usize, root, index).count_entries()?;
                 let mut g = new_group(vec![Value::Null; c.width]);
                 g.states[0] = AggState::Count(n as i64);
@@ -3963,19 +4021,37 @@ impl<'d> Runner<'d> {
                         }
                         ids.sort_unstable();
                         ids.dedup();
-                        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
-                        for id in ids {
-                            if let Some(e) = scan.lookup(id)? {
-                                fill(e.rowid, &e.payload, row)?;
-                                if !each(row, &mut matched)? {
-                                    return Ok(false);
+                        let pager = self.db.pager_for(t.temp);
+                        if lv.gen.is_empty() {
+                            for id in ids {
+                                if Scan::decode_rowid(pager, usable, t.root, id, |payload| fill(id, payload, row))? {
+                                    if !each(row, &mut matched)? {
+                                        return Ok(false);
+                                    }
+                                }
+                            }
+                        } else {
+                            let mut scan = Scan::new(pager, usable, t.root, false);
+                            for id in ids {
+                                if let Some(e) = scan.lookup(id)? {
+                                    fill(e.rowid, &e.payload, row)?;
+                                    if !each(row, &mut matched)? {
+                                        return Ok(false);
+                                    }
                                 }
                             }
                         }
                     }
                     Access::Rowid { eq: Some(k), .. } => {
                         if let Some(id) = rowid_key(key_env_eval(k, row)?) {
-                            if let Some(e) = Scan::new(self.db.pager_for(t.temp), usable, t.root, false).lookup(id)? {
+                            let pager = self.db.pager_for(t.temp);
+                            if lv.gen.is_empty() {
+                                if Scan::decode_rowid(pager, usable, t.root, id, |payload| fill(id, payload, row))? {
+                                    if !each(row, &mut matched)? {
+                                        return Ok(false);
+                                    }
+                                }
+                            } else if let Some(e) = Scan::new(pager, usable, t.root, false).lookup(id)? {
                                 fill(e.rowid, &e.payload, row)?;
                                 if !each(row, &mut matched)? {
                                     return Ok(false);
@@ -4063,16 +4139,57 @@ impl<'d> Runner<'d> {
                             if !start.is_empty() {
                                 scan.seek_index(&|p| prefix(p, &start))?;
                             }
+                            if counting {
+                                let added = scan.count_index_range(|payload| {
+                                    if n > 0 && prefix(payload, &key)? != Ordering::Equal {
+                                        return Ok(crate::file::btree::RangeHit::Stop);
+                                    }
+                                    if !ranged {
+                                        return Ok(crate::file::btree::RangeHit::Hit);
+                                    }
+                                    let mut skip = false;
+                                    let mut past = false;
+                                    record::each_raw(payload, |j, v| {
+                                        if j == n {
+                                            if matches!(v, record::Raw::Null) {
+                                                skip = true;
+                                                return false;
+                                            }
+                                            if let Some((l, true)) = &lo_v {
+                                                if compare_raw(&v, l, colls[n], enc) != Ordering::Greater {
+                                                    skip = true;
+                                                    return false;
+                                                }
+                                            }
+                                            if let Some((h, excl)) = &hi_v {
+                                                let c = compare_raw(&v, h, colls[n], enc);
+                                                if c == Ordering::Greater || (*excl && c == Ordering::Equal) {
+                                                    past = true;
+                                                    return false;
+                                                }
+                                            }
+                                            return false;
+                                        }
+                                        true
+                                    })?;
+                                    Ok(if past {
+                                        crate::file::btree::RangeHit::Stop
+                                    } else if skip {
+                                        crate::file::btree::RangeHit::Skip
+                                    } else {
+                                        crate::file::btree::RangeHit::Hit
+                                    })
+                                })?;
+                                self.counted.set(self.counted.get() + added);
+                                continue;
+                            }
                             let want = |col: usize| lv.wanted.as_ref().is_none_or(|w| w.get(col).copied().unwrap_or(true));
                             let base = lv.offset + 1;
                             let mut table = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
-                            while let Some((_, payload)) = scan.next_payload()? {
+                            let mut caller_stopped = false;
+                            scan.for_each_index_payload(|payload| {
                                 if n > 0 && prefix(payload, &key)? != Ordering::Equal {
-                                    break;
-                                }
-                                if counting && !ranged {
-                                    self.counted.set(self.counted.get() + 1);
-                                    continue;
+                                    return Ok(false);
                                 }
                                 // The range column: skip what a strict or NULL bound leaves
                                 // out, stop past the upper bound. The range is then exact.
@@ -4098,9 +4215,6 @@ impl<'d> Runner<'d> {
                                                 return false;
                                             }
                                         }
-                                        if counting {
-                                            return false;
-                                        }
                                     }
                                     if j < cols.len() {
                                         if *covering && want(cols[j]) {
@@ -4112,16 +4226,12 @@ impl<'d> Runner<'d> {
                                     true
                                 })?;
                                 if past {
-                                    break;
+                                    return Ok(false);
                                 }
                                 if skip {
-                                    continue;
+                                    return Ok(true);
                                 }
-                                if counting {
-                                    self.counted.set(self.counted.get() + 1);
-                                    continue;
-                                }
-                                let Some(id) = id else { continue };
+                                let Some(id) = id else { return Ok(true) };
                                 if *covering {
                                     // Every column read is in the entry: the table isn't visited.
                                     row[lv.offset] = Value::Integer(id);
@@ -4134,16 +4244,29 @@ impl<'d> Runner<'d> {
                                         }
                                     }
                                     if !each(row, &mut matched)? {
+                                        caller_stopped = true;
                                         return Ok(false);
                                     }
-                                    continue;
+                                    return Ok(true);
                                 }
-                                if let Some(te) = table.lookup(id)? {
+                                if lv.gen.is_empty() {
+                                    if Scan::decode_rowid(self.db.pager_for(t.temp), usable, t.root, id, |tp| fill(id, tp, row))? {
+                                        if !each(row, &mut matched)? {
+                                            caller_stopped = true;
+                                            return Ok(false);
+                                        }
+                                    }
+                                } else if let Some(te) = table.lookup(id)? {
                                     fill(te.rowid, &te.payload, row)?;
                                     if !each(row, &mut matched)? {
+                                        caller_stopped = true;
                                         return Ok(false);
                                     }
                                 }
+                                Ok(true)
+                            })?;
+                            if caller_stopped {
+                                return Ok(false);
                             }
                             }
                         }

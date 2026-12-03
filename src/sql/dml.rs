@@ -3211,30 +3211,34 @@ impl<'d> W<'d> {
                         let mut bal_spans: Vec<(u8, u32, u16)> = Vec::new();
                         let mut bal_sizes: Vec<usize> = Vec::new();
                         let mut ix_bytes: Vec<u8> = Vec::new();
-                        let mut ix_ops: Vec<(usize, bool, u32, u32, u32)> = Vec::new();
+                        // Packed 12-byte entry `(ix_idx, is_add, hdr_len, cs, ce)` (was 24 bytes).
+                        let mut ix_ops: Vec<(u16, bool, u8, u32, u32)> = Vec::new();
                         let mut scratch_ix: Vec<u8> = Vec::new();
-                        let flush_ix_ops = |ops: &mut Vec<(usize, bool, u32, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
+                        let flush_ix_ops = |ops: &mut Vec<(u16, bool, u8, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
                             if ops.is_empty() {
                                 return Ok(());
                             }
-                            ops.sort_unstable_by(|&(x1, a1, _, es1, ce1), &(x2, a2, _, es2, ce2)| {
+                            ops.sort_unstable_by(|&(x1, a1, ea1, cs1, ce1), &(x2, a2, ea2, cs2, ce2)| {
                                 x1.cmp(&x2).then_with(|| a1.cmp(&a2)).then_with(|| {
-                                    let ix = &info.ixs[x1];
-                                    cmp_entries(&bytes[es1 as usize..ce1 as usize], &bytes[es2 as usize..ce2 as usize], &ix.colls, &ix.descs, self.enc).unwrap_or(Ordering::Equal)
+                                    let ix = &info.ixs[usize::from(x1)];
+                                    let es1 = cs1 as usize + usize::from(ea1);
+                                    let es2 = cs2 as usize + usize::from(ea2);
+                                    cmp_entries(&bytes[es1..ce1 as usize], &bytes[es2..ce2 as usize], &ix.colls, &ix.descs, self.enc).unwrap_or(Ordering::Equal)
                                 })
                             });
                             let hint = std::cell::Cell::new(IxHint::default());
-                            let mut prev_phase: Option<(usize, bool)> = None;
-                            for &(x, is_add, cs, es, ce) in ops.iter() {
+                            let mut prev_phase: Option<(u16, bool)> = None;
+                            for &(x, is_add, ea, cs, ce) in ops.iter() {
                                 if prev_phase != Some((x, is_add)) {
                                     hint.set(IxHint::default());
                                     prev_phase = Some((x, is_add));
                                 }
-                                let ix = &info.ixs[x];
+                                let ix = &info.ixs[usize::from(x)];
+                                let es = cs as usize + usize::from(ea);
                                 if is_add {
-                                    self.insert_ix_cell_hinted(ix, &bytes[cs as usize..ce as usize], (es - cs) as usize, &hint)?;
+                                    self.insert_ix_cell_hinted(ix, &bytes[cs as usize..ce as usize], usize::from(ea), &hint)?;
                                 } else {
-                                    self.delete_ix_entry_hinted(ix, &bytes[es as usize..ce as usize], &hint)?;
+                                    self.delete_ix_entry_hinted(ix, &bytes[es..ce as usize], &hint)?;
                                 }
                             }
                             ops.clear();
@@ -3367,7 +3371,7 @@ impl<'d> W<'d> {
                                             let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                                             let cs = ix_bytes.len() as u32;
                                             ix_bytes.extend_from_slice(&scratch_ix);
-                                            ix_ops.push((x, false, cs, cs + ea as u32, ix_bytes.len() as u32));
+                                            ix_ops.push((x as u16, false, ea as u8, cs, ix_bytes.len() as u32));
                                         }
                                         for (j, &ci) in targets.iter().enumerate() {
                                             copy_val(&mut cols[ci], &saved_new[j]);
@@ -3378,7 +3382,7 @@ impl<'d> W<'d> {
                                             let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                                             let cs = ix_bytes.len() as u32;
                                             ix_bytes.extend_from_slice(&scratch_ix);
-                                            ix_ops.push((x, true, cs, cs + ea as u32, ix_bytes.len() as u32));
+                                            ix_ops.push((x as u16, true, ea as u8, cs, ix_bytes.len() as u32));
                                         }
                                     }
                                     let chosen: &[u8] = if unchanged { &page[cell_off..cell_off + cell_len] } else { &cellbuf };
@@ -3852,26 +3856,26 @@ impl<'d> W<'d> {
                         let mut leaf_spans: Vec<(u32, u16)> = Vec::new();
                         let mut leaf_ovfls: Vec<u32> = Vec::new();
                         let mut ix_bytes: Vec<u8> = Vec::new();
-                        let mut ix_ops: Vec<(usize, u32, u32)> = Vec::new();
+                        let mut ix_ops: Vec<(u32, u32, u32)> = Vec::new();
                         let mut scratch_ix: Vec<u8> = Vec::new();
-                        let flush_ix_dels = |ops: &mut Vec<(usize, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
+                        let flush_ix_dels = |ops: &mut Vec<(u32, u32, u32)>, bytes: &mut Vec<u8>| -> Result<()> {
                             if ops.is_empty() {
                                 return Ok(());
                             }
                             ops.sort_unstable_by(|&(x1, es1, ce1), &(x2, es2, ce2)| {
                                 x1.cmp(&x2).then_with(|| {
-                                    let ix = &info.ixs[x1];
+                                    let ix = &info.ixs[x1 as usize];
                                     cmp_entries(&bytes[es1 as usize..ce1 as usize], &bytes[es2 as usize..ce2 as usize], &ix.colls, &ix.descs, self.enc).unwrap_or(Ordering::Equal)
                                 })
                             });
                             let hint = std::cell::Cell::new(IxHint::default());
-                            let mut prev_x: Option<usize> = None;
+                            let mut prev_x: Option<u32> = None;
                             for &(x, es, ce) in ops.iter() {
                                 if prev_x != Some(x) {
                                     hint.set(IxHint::default());
                                     prev_x = Some(x);
                                 }
-                                self.delete_ix_entry_hinted(&info.ixs[x], &bytes[es as usize..ce as usize], &hint)?;
+                                self.delete_ix_entry_hinted(&info.ixs[x as usize], &bytes[es as usize..ce as usize], &hint)?;
                             }
                             ops.clear();
                             bytes.clear();
@@ -3937,7 +3941,7 @@ impl<'d> W<'d> {
                                         let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                                         let es = ix_bytes.len() as u32;
                                         ix_bytes.extend_from_slice(&scratch_ix[ea..]);
-                                        ix_ops.push((x, es, ix_bytes.len() as u32));
+                                        ix_ops.push((x as u32, es, ix_bytes.len() as u32));
                                     }
                                 }
                                 n += 1;

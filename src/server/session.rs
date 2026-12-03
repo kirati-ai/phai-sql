@@ -199,16 +199,31 @@ fn mysql_error(e: &Error, db: Option<&str>) -> MyErr {
     }
 }
 
+enum PrepKind {
+    /// Single non-RETURNING INSERT / REPLACE / UPDATE / DELETE (not touching sqlite_sequence).
+    FastDml { is_update: bool },
+    /// Single non-virtual SELECT / WITH, parsed once at PREPARE time.
+    FastSelect {
+        tableless: bool,
+        sel: Box<crate::sql::ast::Select>,
+        gb_ok: Option<(u64, u32)>,
+        defs_cache: Option<(u64, u32, Vec<ColDef>)>,
+    },
+    Other,
+}
+
 struct Prepared {
     sqls: Vec<String>,
     params: usize,
     /// The parameter types the client last bound (type, unsigned).
     types: Vec<(u8, bool)>,
+    values: Vec<Value>,
     long: HashMap<usize, Vec<u8>>,
     /// Its long data went past max_allowed_packet: the next execute fails, as MySQL's does.
     too_long: bool,
     /// On information_schema or `mysql`: run on their tables, made at each execute.
     info: bool,
+    kind: PrepKind,
 }
 
 struct Session<'a> {
@@ -219,6 +234,7 @@ struct Session<'a> {
     caps: u32,
     db_name: Option<String>,
     db: Option<Database>,
+    db_gen: u64,
     autocommit: bool,
     last_id: u64,
     vars: HashMap<String, Value>,
@@ -392,25 +408,26 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
-    let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
+    let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
             return c.flush();
         }
     }
-    c.write(&ok_packet(0, 0, s.status(false), 0, false))?;
+    c.write_ok(0, 0, s.status(false), 0, false)?;
     c.flush()?;
     drop(_watchdog);
     c.max = MAX_PACKET;
     c.read_ahead();
     c.io.set_read_timeout(cfg.idle_timeout)?;
+    let mut p = Vec::with_capacity(256);
     loop {
-        let p = match c.read() {
-            Ok(p) => p,
+        match c.read_into(&mut p) {
+            Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e),
-        };
+        }
         let Some((&cmd, body)) = p.split_first() else { continue };
         let r = match cmd {
             COM_QUIT => return Ok(()),
@@ -709,7 +726,7 @@ impl Session<'_> {
     }
 
     fn ok(&self, c: &mut C, affected: u64, last_id: u64, more: bool) -> R<()> {
-        c.write(&ok_packet(affected, last_id, self.status(more), 0, false)).map_err(io_err)
+        c.write_ok(affected, last_id, self.status(more), 0, false).map_err(io_err)
     }
 
     /// ONLY_FULL_GROUP_BY is in the session's sql_mode (it is by default, as in MySQL 8).
@@ -761,6 +778,7 @@ impl Session<'_> {
     }
 
     fn use_db(&mut self, name: &str) -> R<()> {
+        self.db_gen = self.db_gen.wrapping_add(1);
         if name.eq_ignore_ascii_case("information_schema") {
             self.db = None;
             self.origins.borrow_mut().clear();
@@ -873,23 +891,21 @@ impl Session<'_> {
     }
 
     fn header(&self, c: &mut C, defs: &[ColDef]) -> io::Result<()> {
-        let mut n = Vec::new();
-        lenenc_int(&mut n, defs.len() as u64);
-        c.write(&n)?;
+        c.write_payload_with(|n| lenenc_int(n, defs.len() as u64))?;
         for d in defs {
-            c.write(&d.encode())?;
+            c.write_col_def(d)?;
         }
         if !self.deprecate_eof() {
-            c.write(&eof_packet(self.status(false), 0))?;
+            c.write_eof(self.status(false), 0)?;
         }
         Ok(())
     }
 
     fn end_rows(&self, c: &mut C, more: bool) -> io::Result<()> {
         if self.deprecate_eof() {
-            c.write(&ok_packet(0, 0, self.status(more), 0, true))
+            c.write_ok(0, 0, self.status(more), 0, true)
         } else {
-            c.write(&eof_packet(self.status(more), 0))
+            c.write_eof(self.status(more), 0)
         }
     }
 
@@ -899,7 +915,7 @@ impl Session<'_> {
         let defs = self.defs(&cols, rows.first().map(|r| r.as_slice()));
         self.header(c, &defs).map_err(io_err)?;
         for r in &rows {
-            c.write(&text_row(r)).map_err(io_err)?;
+            c.write_text_row(r).map_err(io_err)?;
         }
         self.end_rows(c, more).map_err(io_err)
     }
@@ -1166,12 +1182,14 @@ impl Session<'_> {
     }
 
     fn row(&self, c: &mut C, row: &[Value], defs: &[ColDef], binary: bool) -> R<()> {
-        let p = if binary {
-            binary_row(row, defs).map_err(|i| MyErr::new(1105, "HY000", format!("column {} holds values of more than one type (SQLite lets a column hold any), which a prepared statement's result can't carry: use a plain query, or CAST the column", defs[i].name)))?
+        if binary {
+            let io_res = c
+                .write_binary_row(row, defs)
+                .map_err(|i| MyErr::new(1105, "HY000", format!("column {} holds values of more than one type (SQLite lets a column hold any), which a prepared statement's result can't carry: use a plain query, or CAST the column", defs[i].name)))?;
+            io_res.map_err(io_err)
         } else {
-            text_row(row)
-        };
-        c.write(&p).map_err(io_err)
+            c.write_text_row(row).map_err(io_err)
+        }
     }
 
     // ------------------------------------------------------------ the session's statements
@@ -1878,13 +1896,62 @@ impl Session<'_> {
         }
         if let Some(cols) = &cols {
             for d in self.defs(cols, None) {
-                c.write(&d.encode()).map_err(io_err)?;
+                c.write_col_def(&d).map_err(io_err)?;
             }
             if !self.deprecate_eof() {
-                c.write(&eof_packet(self.status(false), 0)).map_err(io_err)?;
+                c.write_eof(self.status(false), 0).map_err(io_err)?;
             }
         }
-        self.stmts.insert(id, Prepared { sqls, params: nparams, types: vec![(T_VAR_STRING, false); nparams], long: HashMap::new(), too_long: false, info: info_stmt });
+        let kind = if !info_stmt && sqls.len() == 1 {
+            let s0 = &sqls[0];
+            let up = s0.to_ascii_uppercase();
+            let first = up.split_whitespace().next().unwrap_or("");
+            let has_returning = up.contains("RETURNING");
+            let vacuum_into = up.trim_start().starts_with("VACUUM") && up.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|w| w == "INTO");
+            if !vacuum_into && !has_returning && matches!(first, "INSERT" | "REPLACE" | "UPDATE" | "DELETE") {
+                PrepKind::FastDml { is_update: first == "UPDATE" }
+            } else if !vacuum_into && !has_returning && matches!(first, "SELECT" | "WITH") {
+                match crate::sql::parser::parse(s0) {
+                    Ok(crate::sql::ast::Stmt::Select(sel)) => {
+                        let tableless = first == "SELECT"
+                            && sel.rest.is_empty()
+                            && sel.with.is_empty()
+                            && matches!(&sel.first, crate::sql::ast::Core::Select { from: None, .. })
+                            && !up[6..].contains("SELECT");
+                        let defs_cache = match (&self.db, &cols) {
+                            (Some(db), Some(cs))
+                                if !tableless
+                                    && cs.iter().all(|(_, aff)| matches!(aff, Some(Affinity::Integer | Affinity::Real | Affinity::Text))) =>
+                            {
+                                let cookie = db.schema_cookie();
+                                let d = self.with_origins(db, s0, self.defs(cs, None));
+                                Some((self.db_gen, cookie, d))
+                            }
+                            _ => None,
+                        };
+                        PrepKind::FastSelect { tableless, sel: Box::new(sel), gb_ok: None, defs_cache }
+                    }
+                    _ => PrepKind::Other,
+                }
+            } else {
+                PrepKind::Other
+            }
+        } else {
+            PrepKind::Other
+        };
+        self.stmts.insert(
+            id,
+            Prepared {
+                sqls,
+                params: nparams,
+                types: vec![(T_VAR_STRING, false); nparams],
+                values: vec![Value::Null; nparams],
+                long: HashMap::new(),
+                too_long: false,
+                info: info_stmt,
+                kind,
+            },
+        );
         Ok(())
     }
 
@@ -1916,9 +1983,8 @@ impl Session<'_> {
         let _flags = r.u8().map_err(bad)?;
         let _iterations = r.u32().map_err(bad)?;
         let p = self.stmts.get_mut(&id).ok_or_else(|| MyErr::new(1243, "HY000", format!("Unknown prepared statement handler ({id}) given to mysqld_stmt_execute")))?;
-        let mut values = Vec::with_capacity(p.params);
         if p.params > 0 {
-            let nulls = r.bytes(p.params.div_ceil(8)).map_err(bad)?.to_vec();
+            let nulls = r.bytes(p.params.div_ceil(8)).map_err(bad)?;
             let bound = r.u8().map_err(bad)?;
             if bound == 1 {
                 for k in 0..p.params {
@@ -1931,33 +1997,163 @@ impl Session<'_> {
                 p.too_long = false;
                 return Err(MyErr::new(1153, "HY000", "Got a packet bigger than 'max_allowed_packet' bytes"));
             }
+            let has_long = !p.long.is_empty();
             for k in 0..p.params {
                 // Long data first: a client sends it for a parameter it binds as NULL (PHP's
                 // bind_param('b', $null) then send_long_data), and MySQL takes the data then.
-                if let Some(data) = p.long.remove(&k) {
-                    values.push(if (249..=252).contains(&p.types[k].0) {
-                        Value::Blob(data)
-                    } else {
-                        match String::from_utf8(data) {
-                            Ok(s) => Value::Text(s),
-                            Err(e) => Value::Blob(e.into_bytes()),
-                        }
-                    });
-                } else if nulls[k / 8] & (1 << (k % 8)) != 0 {
-                    values.push(Value::Null);
+                if has_long {
+                    if let Some(data) = p.long.remove(&k) {
+                        p.values[k] = if (249..=252).contains(&p.types[k].0) {
+                            Value::Blob(data)
+                        } else {
+                            match String::from_utf8(data) {
+                                Ok(s) => Value::Text(s),
+                                Err(e) => Value::Blob(e.into_bytes()),
+                            }
+                        };
+                        continue;
+                    }
+                }
+                if nulls[k / 8] & (1 << (k % 8)) != 0 {
+                    p.values[k] = Value::Null;
                 } else {
                     let (ty, unsigned) = p.types[k];
-                    values.push(binary_param(&mut r, ty, unsigned).map_err(bad)?);
+                    binary_param_into(&mut r, ty, unsigned, &mut p.values[k]).map_err(bad)?;
                 }
             }
         }
-        let sqls = p.sqls.clone();
-        if p.info {
-            let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
-            self.limit_role(&info);
-            return self.rows(c, &info, &sqls[0], &values, false, true, Some("information_schema"));
+        match &mut p.kind {
+            PrepKind::FastDml { is_update } => {
+                let is_update = *is_update;
+                let Some(db) = &self.db else {
+                    return Err(MyErr::new(1046, "3D000", "No database selected"));
+                };
+                let dbname = self.db_name.as_deref();
+                if !self.autocommit && !db.in_explicit() {
+                    db.execute("BEGIN", &[]).map_err(|e| mysql_error(&e, dbname))?;
+                }
+                let before = db.last_insert_rowid();
+                let (seen0, changed0) = db.update_rows.get();
+                let mut changed = db.execute(&p.sqls[0], &p.values).map_err(|e| mysql_error(&e, dbname))?;
+                let (seen1, changed1) = db.update_rows.get();
+                if is_update && seen1 > seen0 && self.caps & CLIENT_FOUND_ROWS == 0 {
+                    changed = (changed1 - changed0) as usize;
+                }
+                let after = db.last_insert_rowid();
+                let last_id = if after != before { after.max(0) as u64 } else { 0 };
+                if last_id != 0 {
+                    self.last_id = last_id;
+                }
+                let mut st = 0;
+                if self.autocommit {
+                    st |= STATUS_AUTOCOMMIT;
+                }
+                if db.in_explicit() {
+                    st |= STATUS_IN_TRANS;
+                }
+                c.write_ok(changed as u64, last_id, st, 0, false).map_err(io_err)
+            }
+            PrepKind::FastSelect { tableless: false, sel, gb_ok, defs_cache } if self.db.is_some() => {
+                let full_gb = matches!(self.vars.get("sql_mode"), None)
+                    || matches!(self.vars.get("sql_mode"), Some(Value::Text(m)) if m.to_ascii_uppercase().contains("ONLY_FULL_GROUP_BY"));
+                let db = self.db.as_ref().expect("checked");
+                let dbname = self.db_name.as_deref();
+                if !self.autocommit && !db.in_explicit() {
+                    db.execute("BEGIN", &[]).map_err(|e| mysql_error(&e, dbname))?;
+                }
+                let read = db.begin_read().map_err(|e| mysql_error(&e, dbname))?;
+                let cookie = db.schema_cookie();
+                let db_gen = self.db_gen;
+                if full_gb && *gb_ok != Some((db_gen, cookie)) {
+                    if let Some((code, msg)) = groupby::check(db, dbname.unwrap_or(""), sel) {
+                        return Err(MyErr::new(code, "42000", msg));
+                    }
+                    *gb_ok = Some((db_gen, cookie));
+                }
+                if let Some((cg, cc, cached_defs)) = defs_cache.as_ref() {
+                    if *cg == db_gen && *cc == cookie {
+                        let deprecate_eof = self.caps & CLIENT_DEPRECATE_EOF != 0;
+                        let st_false = {
+                            let mut st = 0;
+                            if self.autocommit {
+                                st |= STATUS_AUTOCOMMIT;
+                            }
+                            if db.in_explicit() {
+                                st |= STATUS_IN_TRANS;
+                            }
+                            st
+                        };
+                        let mut sent_header = false;
+                        let mut failed: Option<MyErr> = None;
+                        let r = db.query_each_rows(&p.sqls[0], &p.values, &mut |row| {
+                            if !sent_header {
+                                let hr = (|| -> io::Result<()> {
+                                    c.write_payload_with(|n| lenenc_int(n, cached_defs.len() as u64))?;
+                                    for d in cached_defs {
+                                        c.write_col_def(d)?;
+                                    }
+                                    if !deprecate_eof {
+                                        c.write_eof(st_false, 0)?;
+                                    }
+                                    Ok(())
+                                })();
+                                if let Err(e) = hr {
+                                    failed = Some(io_err(e));
+                                    return false;
+                                }
+                                sent_header = true;
+                            }
+                            match c.write_binary_row(row, cached_defs) {
+                                Ok(Ok(())) => true,
+                                Ok(Err(e)) => {
+                                    failed = Some(io_err(e));
+                                    false
+                                }
+                                Err(i) => {
+                                    failed = Some(MyErr::new(1105, "HY000", format!("column {} holds values of more than one type (SQLite lets a column hold any), which a prepared statement's result can't carry: use a plain query, or CAST the column", cached_defs[i].name)));
+                                    false
+                                }
+                            }
+                        });
+                        drop(read);
+                        if let Some(e) = failed {
+                            return Err(e);
+                        }
+                        if let Err(e) = r {
+                            return Err(mysql_error(&e, dbname));
+                        }
+                        if !sent_header {
+                            c.write_payload_with(|n| lenenc_int(n, cached_defs.len() as u64)).map_err(io_err)?;
+                            for d in cached_defs {
+                                c.write_col_def(d).map_err(io_err)?;
+                            }
+                            if !deprecate_eof {
+                                c.write_eof(st_false, 0).map_err(io_err)?;
+                            }
+                        }
+                        return if deprecate_eof {
+                            c.write_ok(0, 0, st_false, 0, true).map_err(io_err)
+                        } else {
+                            c.write_eof(st_false, 0).map_err(io_err)
+                        };
+                    }
+                }
+                drop(read);
+                let sql = p.sqls[0].clone();
+                let values = p.values.clone();
+                self.rows(c, db, &sql, &values, false, true, dbname)
+            }
+            _ => {
+                let sqls = p.sqls.clone();
+                let values = p.values.clone();
+                if p.info {
+                    let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
+                    self.limit_role(&info);
+                    return self.rows(c, &info, &sqls[0], &values, false, true, Some("information_schema"));
+                }
+                self.engine(c, &sqls, false, Some(&values))
+            }
         }
-        self.engine(c, &sqls, false, Some(&values))
     }
 }
 

@@ -234,6 +234,7 @@ pub struct Database {
     /// SELECTs compiled, by their text, with the schema cookie they were compiled against
     /// (prepared statements, kept without being asked). Cleared whenever the schema is read again.
     plans: RefCell<std::collections::HashMap<String, (u32, Rc<crate::sql::exec::SelPlan>)>>,
+    last_select: RefCell<Option<(String, u32, Rc<crate::sql::exec::SelPlan>)>>,
     /// What writing needs to know about each table, worked out once (cleared when the schema
     /// changes).
     pub(crate) memo: RefCell<std::collections::HashMap<String, Rc<dyn std::any::Any>>>,
@@ -839,6 +840,7 @@ impl Database {
             stale: Cell::new(false),
             parsed: RefCell::new(std::collections::HashMap::new()),
             plans: RefCell::new(std::collections::HashMap::new()),
+            last_select: RefCell::new(None),
             memo: RefCell::new(std::collections::HashMap::new()),
             dml_plans: RefCell::new(std::collections::HashMap::new()),
             last_dml: RefCell::new(None),
@@ -909,6 +911,7 @@ impl Database {
     /// Compiled SELECTs and DML plans forgotten (the temporary database's schema changed).
     pub(crate) fn clear_plans(&self) {
         self.plans.borrow_mut().clear();
+        *self.last_select.borrow_mut() = None;
         self.dml_plans.borrow_mut().clear();
         *self.last_dml.borrow_mut() = None;
     }
@@ -1134,6 +1137,7 @@ impl Database {
             *self.schema.borrow_mut() = Rc::new(load_schema(&self.pager, &h)?);
             self.memo.borrow_mut().clear();
             self.plans.borrow_mut().clear();
+            *self.last_select.borrow_mut() = None;
             self.dml_plans.borrow_mut().clear();
             *self.last_dml.borrow_mut() = None;
         }
@@ -1367,13 +1371,49 @@ impl Database {
         r
     }
 
+    /// Like `query_each`, without cloning the output column names when the caller already knows them.
+    pub(crate) fn query_each_rows(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<()> {
+        let outer = self.api_depth.get() == 0;
+        if outer && !self.restricted() && self.max_rows.get().is_none() {
+            if let Some(plan) = {
+                let b = self.last_select.borrow();
+                b.as_ref().filter(|(s, _, _)| s == sql).map(|(_, _, p)| p.clone())
+            } {
+                let _read = self.begin_read()?;
+                let cookie = self.header.borrow().schema_cookie;
+                if self.last_select.borrow().as_ref().is_some_and(|(s, c, _)| s == sql && *c == cookie) {
+                    self.pager.set_deadline(self.time_limit.get().map(|d| Instant::now() + d));
+                    crate::sql::datetime::new_statement();
+                    self.api_depth.set(1);
+                    let r = crate::sql::exec::run_plan_ref(self, &plan, params, &mut |row| Ok(f(row)));
+                    self.api_depth.set(0);
+                    self.pager.set_deadline(None);
+                    return r;
+                }
+            }
+        }
+        let _ = self.query_each(sql, params, f)?;
+        Ok(())
+    }
+
     fn query_each_inner(&self, sql: &str, params: &[Value], f: &mut dyn FnMut(&[Value]) -> bool) -> Result<Vec<String>> {
         // A SELECT run before goes straight to its kept plan: no parsing, no planning.
+        if let Some(plan) = {
+            let b = self.last_select.borrow();
+            b.as_ref().filter(|(s, _, _)| s == sql).map(|(_, _, p)| p.clone())
+        } {
+            let _read = self.begin_read()?;
+            let cookie = self.header.borrow().schema_cookie;
+            if self.last_select.borrow().as_ref().is_some_and(|(s, c, _)| s == sql && *c == cookie) {
+                return crate::sql::exec::run_plan(self, &plan, params, f);
+            }
+        }
         if self.plans.borrow().contains_key(sql) {
             let _read = self.begin_read()?;
             let cookie = self.header.borrow().schema_cookie;
             let kept = self.plans.borrow().get(sql).filter(|(c, _)| *c == cookie).map(|(_, p)| p.clone());
             if let Some(plan) = kept {
+                *self.last_select.borrow_mut() = Some((sql.to_string(), cookie, plan.clone()));
                 return crate::sql::exec::run_plan(self, &plan, params, f);
             }
         }
@@ -1381,12 +1421,14 @@ impl Database {
         if let crate::sql::ast::Stmt::Select(s) = &stmt {
             let _read = self.begin_read()?;
             let plan = crate::sql::exec::compile_select(self, s)?;
+            let cookie = self.header.borrow().schema_cookie;
             let mut plans = self.plans.borrow_mut();
             if plans.len() >= 256 {
                 plans.clear();
             }
-            plans.insert(sql.to_string(), (self.header.borrow().schema_cookie, plan.clone()));
+            plans.insert(sql.to_string(), (cookie, plan.clone()));
             drop(plans);
+            *self.last_select.borrow_mut() = Some((sql.to_string(), cookie, plan.clone()));
             return crate::sql::exec::run_plan(self, &plan, params, f);
         }
         // INSERT / UPDATE / DELETE ... RETURNING: run as a change, then its rows.
@@ -1840,6 +1882,7 @@ impl Database {
         *self.schema.borrow_mut() = Rc::new(s);
         self.memo.borrow_mut().clear();
         self.plans.borrow_mut().clear();
+        *self.last_select.borrow_mut() = None;
         self.dml_plans.borrow_mut().clear();
         *self.last_dml.borrow_mut() = None;
         Ok(())

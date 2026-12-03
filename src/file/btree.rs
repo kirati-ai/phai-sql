@@ -7,6 +7,17 @@ use super::pager::Pager;
 use super::{u16_at, u32_at, varint};
 use crate::error::{corrupt, Result};
 
+/// Outcome of checking one index entry during a range `count(*)`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RangeHit {
+    /// Entry precedes the lower bound (e.g. NULL or `<=` strict lower bound); keep scanning.
+    Skip,
+    /// Entry satisfies the range; count it.
+    Hit,
+    /// Entry is past the upper bound or prefix; stop scanning.
+    Stop,
+}
+
 /// One entry: a table row's rowid and record, or an index key's record (rowid 0).
 pub(crate) struct Entry {
     pub rowid: i64,
@@ -229,12 +240,31 @@ impl<'a> Scan<'a> {
         self.started = true;
         self.failed = false;
         self.enter(self.root)?;
+        let max_local = (self.usable - 12) * 64 / 255 - 23;
+        let short = || corrupt("a cell is cut short");
         loop {
             let leaf = self.stack.last().expect("entered").leaf;
             let i = self.first_ge(&mut |s, f, i| {
                 let off = f.cell_offset(i)?;
-                let e = if f.leaf { s.leaf_entry(&f.page, off)? } else { s.interior_key(&f.page, off)? };
-                Ok(cmp(&e.payload)? != std::cmp::Ordering::Less)
+                let at = if f.leaf { off } else { off + 4 };
+                let page: &[u8] = &f.page;
+                let b0 = *page.get(at).ok_or_else(short)?;
+                let (p, n1) = if b0 < 0x80 {
+                    (u64::from(b0), 1usize)
+                } else {
+                    varint::read(&page[at..]).ok_or_else(short)?
+                };
+                if p as usize <= max_local {
+                    let start = at + n1;
+                    let end = start + p as usize;
+                    if end > page.len() {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    Ok(cmp(&page[start..end])? != std::cmp::Ordering::Less)
+                } else {
+                    let e = if f.leaf { s.leaf_entry(&f.page, off)? } else { s.interior_key(&f.page, off)? };
+                    Ok(cmp(&e.payload)? != std::cmp::Ordering::Less)
+                }
             })?;
             let f = self.stack.last_mut().expect("entered");
             if leaf {
@@ -371,6 +401,282 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// Visits every entry of an index B-tree (from the start or after `seek_index`) leaf-by-leaf
+    /// in key order, including interior separator keys. Stops early when `visit` returns `Ok(false)`.
+    pub(crate) fn for_each_index_payload<F>(&mut self, mut visit: F) -> Result<bool>
+    where
+        F: FnMut(&[u8]) -> Result<bool>,
+    {
+        debug_assert!(self.index);
+        if !self.started {
+            self.started = true;
+            self.enter(self.root)?;
+        }
+        let max_local = (self.usable - 12) * 64 / 255 - 23;
+        let short = || corrupt("a cell is cut short");
+        loop {
+            let is_leaf = match self.stack.last() {
+                Some(f) => f.leaf,
+                None => return Ok(true),
+            };
+            if !is_leaf {
+                let f = self.stack.last_mut().expect("non-empty");
+                if f.key_due {
+                    f.key_due = false;
+                    let off = f.cell_offset(f.next - 1)?;
+                    let at = off + 4;
+                    let page: &[u8] = &f.page;
+                    let b0 = *page.get(at).ok_or_else(short)?;
+                    let (p, n1) = if b0 < 0x80 {
+                        (u64::from(b0), 1usize)
+                    } else {
+                        varint::read(&page[at..]).ok_or_else(short)?
+                    };
+                    let start = at + n1;
+                    if p as usize <= max_local {
+                        let end = start + p as usize;
+                        if end > page.len() {
+                            return Err(corrupt("a payload runs past its page"));
+                        }
+                        let page: &[u8] = &self.stack.last().expect("on a page").page;
+                        if !visit(&page[start..end])? {
+                            return Ok(false);
+                        }
+                    } else {
+                        let page_rc = f.page.clone();
+                        let ov = match self.payload(&page_rc, start, p, false)? {
+                            Payload::Owned(v) => v,
+                            Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+                        };
+                        if !visit(&ov)? {
+                            return Ok(false);
+                        }
+                    }
+                    continue;
+                }
+                let child = if f.next < f.cells {
+                    let off = f.cell_offset(f.next)?;
+                    f.key_due = true;
+                    u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+                } else if f.next == f.cells {
+                    u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+                } else {
+                    self.stack.pop();
+                    continue;
+                };
+                f.next += 1;
+                self.enter(child)?;
+                continue;
+            }
+            let f = self.stack.pop().expect("leaf");
+            let page: &[u8] = &f.page;
+            let page_len = page.len();
+            let ptr_base = f.hdr + 8;
+            for i in f.next..f.cells {
+                let ptr_at = ptr_base + 2 * i;
+                let off = usize::from(u16::from_be_bytes([page[ptr_at], page[ptr_at + 1]]));
+                if off < ptr_at || off >= page_len {
+                    return Err(corrupt(format!("a cell pointer ({off}) points outside the cells")));
+                }
+                let b0 = page[off];
+                if b0 < 0x80 && usize::from(b0) <= max_local {
+                    let p = usize::from(b0);
+                    let start = off + 1;
+                    let end = start + p;
+                    if end > page_len {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    if !visit(&page[start..end])? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                let (p, n1) = varint::read(&page[off..]).ok_or_else(short)?;
+                let start = off + n1;
+                if p as usize <= max_local {
+                    let end = start + p as usize;
+                    if end > page_len {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    if !visit(&page[start..end])? {
+                        return Ok(false);
+                    }
+                } else {
+                    let ov = match self.payload(&f.page, start, p, false)? {
+                        Payload::Owned(v) => v,
+                        Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+                    };
+                    if !visit(&ov)? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Counts matching index entries across a monotonic range (after an optional `seek_index`).
+    /// On each leaf where both the first remaining cell and the last cell are `RangeHit::Hit`,
+    /// every cell between them is guaranteed by B-tree order to be `RangeHit::Hit` as well and is
+    /// counted from the leaf's cell count without decoding intermediate records.
+    pub(crate) fn count_index_range<F>(&mut self, mut check: F) -> Result<u64>
+    where
+        F: FnMut(&[u8]) -> Result<RangeHit>,
+    {
+        debug_assert!(self.index);
+        if !self.started {
+            self.started = true;
+            self.enter(self.root)?;
+        }
+        let max_local = (self.usable - 12) * 64 / 255 - 23;
+        let short = || corrupt("a cell is cut short");
+        let mut count = 0u64;
+        loop {
+            let is_leaf = match self.stack.last() {
+                Some(f) => f.leaf,
+                None => return Ok(count),
+            };
+            if !is_leaf {
+                let f = self.stack.last_mut().expect("non-empty");
+                if f.key_due {
+                    f.key_due = false;
+                    let off = f.cell_offset(f.next - 1)?;
+                    let at = off + 4;
+                    let page: &[u8] = &f.page;
+                    let b0 = *page.get(at).ok_or_else(short)?;
+                    let (p, n1) = if b0 < 0x80 {
+                        (u64::from(b0), 1usize)
+                    } else {
+                        varint::read(&page[at..]).ok_or_else(short)?
+                    };
+                    let start = at + n1;
+                    let hit = if p as usize <= max_local {
+                        let end = start + p as usize;
+                        if end > page.len() {
+                            return Err(corrupt("a payload runs past its page"));
+                        }
+                        let page: &[u8] = &self.stack.last().expect("on a page").page;
+                        check(&page[start..end])?
+                    } else {
+                        let page_rc = f.page.clone();
+                        let ov = match self.payload(&page_rc, start, p, false)? {
+                            Payload::Owned(v) => v,
+                            Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+                        };
+                        check(&ov)?
+                    };
+                    match hit {
+                        RangeHit::Skip => {}
+                        RangeHit::Hit => count += 1,
+                        RangeHit::Stop => return Ok(count),
+                    }
+                    continue;
+                }
+                let child = if f.next < f.cells {
+                    let off = f.cell_offset(f.next)?;
+                    f.key_due = true;
+                    u32_at(&f.page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+                } else if f.next == f.cells {
+                    u32_at(&f.page, f.hdr + 8).expect("checked when the page was entered")
+                } else {
+                    self.stack.pop();
+                    continue;
+                };
+                f.next += 1;
+                self.enter(child)?;
+                continue;
+            }
+            let f = self.stack.pop().expect("leaf");
+            if f.next >= f.cells {
+                continue;
+            }
+            let page: &[u8] = &f.page;
+            let page_len = page.len();
+            let ptr_base = f.hdr + 8;
+            let check_cell = |i: usize, check: &mut F| -> Result<RangeHit> {
+                let ptr_at = ptr_base + 2 * i;
+                let off = usize::from(u16::from_be_bytes([page[ptr_at], page[ptr_at + 1]]));
+                if off < ptr_at || off >= page_len {
+                    return Err(corrupt(format!("a cell pointer ({off}) points outside the cells")));
+                }
+                let b0 = page[off];
+                if b0 < 0x80 && usize::from(b0) <= max_local {
+                    let p = usize::from(b0);
+                    let start = off + 1;
+                    let end = start + p;
+                    if end > page_len {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    return check(&page[start..end]);
+                }
+                let (p, n1) = varint::read(&page[off..]).ok_or_else(short)?;
+                let start = off + n1;
+                if p as usize <= max_local {
+                    let end = start + p as usize;
+                    if end > page_len {
+                        return Err(corrupt("a payload runs past its page"));
+                    }
+                    check(&page[start..end])
+                } else {
+                    let ov = match self.payload(&f.page, start, p, false)? {
+                        Payload::Owned(v) => v,
+                        Payload::Local(pg, s, e) => pg[s..e].to_vec(),
+                    };
+                    check(&ov)
+                }
+            };
+            if f.cells - f.next >= 4 {
+                match check_cell(f.next, &mut check)? {
+                    RangeHit::Stop => return Ok(count),
+                    RangeHit::Hit => match check_cell(f.cells - 1, &mut check)? {
+                        RangeHit::Hit => {
+                            count += (f.cells - f.next) as u64;
+                            continue;
+                        }
+                        RangeHit::Stop => {
+                            count += 1;
+                            for i in (f.next + 1)..(f.cells - 1) {
+                                match check_cell(i, &mut check)? {
+                                    RangeHit::Skip => {}
+                                    RangeHit::Hit => count += 1,
+                                    RangeHit::Stop => return Ok(count),
+                                }
+                            }
+                            return Ok(count);
+                        }
+                        RangeHit::Skip => {
+                            count += 1;
+                            for i in (f.next + 1)..(f.cells - 1) {
+                                match check_cell(i, &mut check)? {
+                                    RangeHit::Skip => {}
+                                    RangeHit::Hit => count += 1,
+                                    RangeHit::Stop => return Ok(count),
+                                }
+                            }
+                            continue;
+                        }
+                    },
+                    RangeHit::Skip => {
+                        for i in (f.next + 1)..f.cells {
+                            match check_cell(i, &mut check)? {
+                                RangeHit::Skip => {}
+                                RangeHit::Hit => count += 1,
+                                RangeHit::Stop => return Ok(count),
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            for i in f.next..f.cells {
+                match check_cell(i, &mut check)? {
+                    RangeHit::Skip => {}
+                    RangeHit::Hit => count += 1,
+                    RangeHit::Stop => return Ok(count),
+                }
+            }
+        }
+    }
+
     /// The next entry in key order, borrowed as next_row's are: for a table its rowid and record,
     /// for an index (rowid 0) the entry, interior keys included, in order. Follows the same steps
     /// as `step`, so it goes on from a seek.
@@ -444,6 +750,149 @@ impl<'a> Scan<'a> {
         match self.step()? {
             Some(e) if e.rowid == rowid => Ok(Some(e)),
             _ => Ok(None),
+        }
+    }
+
+    /// Finds `target` in a table B-tree without allocating a frame stack or cloning `Rc` pages
+    /// when pages are resident in `pager`, and invokes `decode` on the row's payload bytes.
+    /// `decode` MUST NOT touch `pager` (use `lookup` when decoding runs expressions/subqueries).
+    pub(crate) fn decode_rowid(
+        pager: &Pager,
+        usable: usize,
+        root: u32,
+        target: i64,
+        decode: impl FnOnce(&[u8]) -> Result<()>,
+    ) -> Result<bool> {
+        enum Step {
+            Child(u32),
+            Hit(usize, usize),
+            Overflow,
+            Miss,
+        }
+        let max_pages = pager.page_count();
+        let max_local = usable - 35;
+        let short = || corrupt("a cell is cut short");
+        let inspect = |page: &[u8], pg: u32| -> Result<Step> {
+            let hdr = if pg == 1 { 100 } else { 0 };
+            let kind = *page.get(hdr).ok_or_else(|| corrupt("a page is too short"))?;
+            let leaf = match kind {
+                13 => true,
+                5 => false,
+                _ => return Err(corrupt(format!("page {pg} has type {kind}, not a table B-tree page"))),
+            };
+            let cells = usize::from(u16_at(page, hdr + 3).ok_or_else(|| corrupt("a page header is cut short"))?);
+            let ptr_base = hdr + if leaf { 8 } else { 12 };
+            if ptr_base + 2 * cells > page.len() {
+                return Err(corrupt(format!("page {pg} claims {cells} cells, more than fit")));
+            }
+            let mut lo = 0usize;
+            let mut hi = cells;
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                let ptr_at = ptr_base + 2 * mid;
+                let off = usize::from(u16::from_be_bytes([page[ptr_at], page[ptr_at + 1]]));
+                if off < ptr_at || off >= page.len() {
+                    return Err(corrupt(format!("a cell pointer ({off}) points outside the cells")));
+                }
+                if Self::table_key(page, off, leaf)? >= target {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            if !leaf {
+                let child = if lo < cells {
+                    let ptr_at = ptr_base + 2 * lo;
+                    let off = usize::from(u16::from_be_bytes([page[ptr_at], page[ptr_at + 1]]));
+                    if off < ptr_at || off >= page.len() {
+                        return Err(corrupt(format!("a cell pointer ({off}) points outside the cells")));
+                    }
+                    u32_at(page, off).ok_or_else(|| corrupt("a child pointer is past the page"))?
+                } else {
+                    u32_at(page, hdr + 8).expect("checked when the page was entered")
+                };
+                return Ok(Step::Child(child));
+            }
+            if lo >= cells {
+                return Ok(Step::Miss);
+            }
+            let ptr_at = ptr_base + 2 * lo;
+            let off = usize::from(u16::from_be_bytes([page[ptr_at], page[ptr_at + 1]]));
+            if off < ptr_at || off >= page.len() {
+                return Err(corrupt(format!("a cell pointer ({off}) points outside the cells")));
+            }
+            let b0 = page[off];
+            let (p, n1) = if b0 < 0x80 {
+                (u64::from(b0), 1usize)
+            } else {
+                varint::read(&page[off..]).ok_or_else(short)?
+            };
+            let (r, n2) = varint::read(page.get(off + n1..).unwrap_or(&[])).ok_or_else(short)?;
+            if (r as i64) != target {
+                return Ok(Step::Miss);
+            }
+            let start = off + n1 + n2;
+            if (p as usize) <= max_local {
+                let end = start + p as usize;
+                if end > page.len() {
+                    return Err(corrupt("a payload runs past its page"));
+                }
+                Ok(Step::Hit(start, end))
+            } else {
+                Ok(Step::Overflow)
+            }
+        };
+        let mut pgno = root;
+        let mut entered = 0u32;
+        let mut decode = Some(decode);
+        loop {
+            entered += 1;
+            if entered > max_pages {
+                return Err(corrupt("a B-tree loops back on itself or shares pages"));
+            }
+            if entered > 64 {
+                return Err(corrupt("a B-tree is deeper than any real one"));
+            }
+            if let Some(res) = pager.with_resident_page(pgno, |page| -> Result<(Option<u32>, bool, bool)> {
+                match inspect(page, pgno)? {
+                    Step::Child(c) => Ok((Some(c), false, false)),
+                    Step::Miss => Ok((None, false, false)),
+                    Step::Overflow => Ok((None, true, false)),
+                    Step::Hit(s, e) => {
+                        let f = decode.take().expect("once");
+                        f(&page[s..e])?;
+                        Ok((None, false, true))
+                    }
+                }
+            })? {
+                match res? {
+                    (Some(c), _, _) => {
+                        pgno = c;
+                        continue;
+                    }
+                    (None, true, _) => break,
+                    (None, false, hit) => return Ok(hit),
+                }
+            }
+            let page = pager.page(pgno)?;
+            match inspect(&page, pgno)? {
+                Step::Child(c) => pgno = c,
+                Step::Miss => return Ok(false),
+                Step::Overflow => break,
+                Step::Hit(s, e) => {
+                    let f = decode.take().expect("once");
+                    f(&page[s..e])?;
+                    return Ok(true);
+                }
+            }
+        }
+        match Scan::new(pager, usable, root, false).lookup(target)? {
+            Some(e) => {
+                let f = decode.take().expect("once");
+                f(&e.payload)?;
+                Ok(true)
+            }
+            None => Ok(false),
         }
     }
 

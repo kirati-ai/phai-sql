@@ -73,6 +73,9 @@ pub(crate) const MAX_PACKET: usize = 64 << 20;
 /// Before the password is checked, nothing bigger than this is read.
 pub(crate) const MAX_LOGIN_PACKET: usize = 64 << 10;
 
+/// Flush queued outgoing packets once the send buffer reaches 256 KB.
+const OUT_FLUSH: usize = 256 << 10;
+
 /// Reads and writes packets, keeping their sequence numbers.
 pub(crate) struct Conn<S: Read + Write> {
     pub(crate) io: S,
@@ -123,9 +126,9 @@ impl<S: Read + Write> Conn<S> {
         Ok(())
     }
 
-    /// One whole payload (a packet of 16 MB - 1 bytes is followed by more of the same payload).
-    pub(crate) fn read(&mut self) -> io::Result<Vec<u8>> {
-        let mut payload = Vec::new();
+    /// Reads one whole payload into `payload` (reusing its allocation across commands).
+    pub(crate) fn read_into(&mut self, payload: &mut Vec<u8>) -> io::Result<()> {
+        payload.clear();
         loop {
             let mut head = [0u8; 4];
             self.take(&mut head)?;
@@ -139,9 +142,16 @@ impl<S: Read + Write> Conn<S> {
             self.take(&mut payload[at..])?;
             super::stats::add(&super::stats::BYTES_RECEIVED, len as u64 + 4);
             if len < 0xff_ffff {
-                return Ok(payload);
+                return Ok(());
             }
         }
+    }
+
+    /// One whole payload (a packet of 16 MB - 1 bytes is followed by more of the same payload).
+    pub(crate) fn read(&mut self) -> io::Result<Vec<u8>> {
+        let mut payload = Vec::new();
+        self.read_into(&mut payload)?;
+        Ok(payload)
     }
 
     /// Queues one payload (split into packets as needed); `flush` sends what is queued.
@@ -154,12 +164,113 @@ impl<S: Read + Write> Conn<S> {
             super::stats::add(&super::stats::BYTES_SENT, n as u64 + 4);
             self.seq = self.seq.wrapping_add(1);
             rest = &rest[n..];
-            if self.out.len() >= 1 << 16 {
+            if self.out.len() >= OUT_FLUSH {
                 self.flush()?;
             }
             if n < 0xff_ffff {
                 return Ok(());
             }
+        }
+    }
+
+    /// Encodes one packet payload directly into `self.out` with zero intermediate heap allocation,
+    /// falling back to multi-packet framing when the payload reaches `0xff_ffff` bytes.
+    #[inline]
+    pub(crate) fn write_payload_with(&mut self, build: impl FnOnce(&mut Vec<u8>)) -> io::Result<()> {
+        let hdr_at = self.out.len();
+        self.out.extend_from_slice(&[0, 0, 0, self.seq]);
+        build(&mut self.out);
+        let len = self.out.len() - hdr_at - 4;
+        if len < 0xff_ffff {
+            self.out[hdr_at] = len as u8;
+            self.out[hdr_at + 1] = (len >> 8) as u8;
+            self.out[hdr_at + 2] = (len >> 16) as u8;
+            super::stats::add(&super::stats::BYTES_SENT, len as u64 + 4);
+            self.seq = self.seq.wrapping_add(1);
+            if self.out.len() >= OUT_FLUSH {
+                self.flush()?;
+            }
+            Ok(())
+        } else {
+            let big = self.out.split_off(hdr_at);
+            self.write(&big[4..])
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_ok(&mut self, affected: u64, last_id: u64, status: u16, warnings: u16, eof_marker: bool) -> io::Result<()> {
+        self.write_payload_with(|p| {
+            p.push(if eof_marker { 0xfe } else { 0x00 });
+            lenenc_int(p, affected);
+            lenenc_int(p, last_id);
+            p.extend_from_slice(&status.to_le_bytes());
+            p.extend_from_slice(&warnings.to_le_bytes());
+        })
+    }
+
+    #[inline]
+    pub(crate) fn write_eof(&mut self, status: u16, warnings: u16) -> io::Result<()> {
+        self.write_payload_with(|p| {
+            p.push(0xfe);
+            p.extend_from_slice(&warnings.to_le_bytes());
+            p.extend_from_slice(&status.to_le_bytes());
+        })
+    }
+
+    #[inline]
+    pub(crate) fn write_col_def(&mut self, d: &ColDef) -> io::Result<()> {
+        self.write_payload_with(|p| d.encode_into(p))
+    }
+
+    #[inline]
+    pub(crate) fn write_text_row(&mut self, vals: &[Value]) -> io::Result<()> {
+        self.write_payload_with(|out| {
+            for v in vals {
+                write_text_val(out, v);
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn write_binary_row(&mut self, vals: &[Value], cols: &[ColDef]) -> std::result::Result<io::Result<()>, usize> {
+        let hdr_at = self.out.len();
+        let nb = (vals.len() + 7 + 2) / 8;
+        self.out.resize(hdr_at + 4 + 1 + nb, 0);
+        self.out[hdr_at + 3] = self.seq;
+        let bitmap_base = hdr_at + 5;
+        for (i, (v, c)) in vals.iter().zip(cols).enumerate() {
+            if matches!(v, Value::Null) {
+                let bit = i + 2;
+                self.out[bitmap_base + bit / 8] |= 1 << (bit % 8);
+                continue;
+            }
+            match (c.ty, v) {
+                (T_LONGLONG, Value::Integer(n)) => self.out.extend_from_slice(&n.to_le_bytes()),
+                (T_LONGLONG, Value::Real(r)) if r.fract() == 0.0 && r.abs() < 9.2e18 => self.out.extend_from_slice(&(*r as i64).to_le_bytes()),
+                (T_DOUBLE, Value::Real(r)) => self.out.extend_from_slice(&r.to_le_bytes()),
+                (T_DOUBLE, Value::Integer(n)) => self.out.extend_from_slice(&(*n as f64).to_le_bytes()),
+                (T_BLOB, Value::Blob(b)) => lenenc_str(&mut self.out, b),
+                (T_BLOB, v) | (T_VAR_STRING, v) => write_text_val(&mut self.out, v),
+                _ => {
+                    self.out.truncate(hdr_at);
+                    return Err(i);
+                }
+            }
+        }
+        let len = self.out.len() - hdr_at - 4;
+        if len < 0xff_ffff {
+            self.out[hdr_at] = len as u8;
+            self.out[hdr_at + 1] = (len >> 8) as u8;
+            self.out[hdr_at + 2] = (len >> 16) as u8;
+            super::stats::add(&super::stats::BYTES_SENT, len as u64 + 4);
+            self.seq = self.seq.wrapping_add(1);
+            if self.out.len() >= OUT_FLUSH {
+                return Ok(self.flush());
+            }
+            Ok(Ok(()))
+        } else {
+            let big = self.out.split_off(hdr_at);
+            Ok(self.write(&big[4..]))
         }
     }
 
@@ -276,6 +387,7 @@ impl<'a> Reader<'a> {
 
 // ---------------------------------------------------------------- packets
 
+#[cfg(test)]
 pub(crate) fn ok_packet(affected: u64, last_id: u64, status: u16, warnings: u16, eof_marker: bool) -> Vec<u8> {
     let mut p = vec![if eof_marker { 0xfe } else { 0x00 }];
     lenenc_int(&mut p, affected);
@@ -334,14 +446,13 @@ impl ColDef {
         ColDef { schema: String::new(), table: String::new(), org_table: String::new(), org_name: name.to_string(), name: name.to_string(), ty, charset, length, flags, decimals }
     }
 
-    pub(crate) fn encode(&self) -> Vec<u8> {
-        let mut p = Vec::with_capacity(64);
-        lenenc_str(&mut p, b"def");
-        lenenc_str(&mut p, self.schema.as_bytes());
-        lenenc_str(&mut p, self.table.as_bytes());
-        lenenc_str(&mut p, if self.org_table.is_empty() { self.table.as_bytes() } else { self.org_table.as_bytes() });
-        lenenc_str(&mut p, self.name.as_bytes());
-        lenenc_str(&mut p, self.org_name.as_bytes());
+    pub(crate) fn encode_into(&self, p: &mut Vec<u8>) {
+        lenenc_str(p, b"def");
+        lenenc_str(p, self.schema.as_bytes());
+        lenenc_str(p, self.table.as_bytes());
+        lenenc_str(p, if self.org_table.is_empty() { self.table.as_bytes() } else { self.org_table.as_bytes() });
+        lenenc_str(p, self.name.as_bytes());
+        lenenc_str(p, self.org_name.as_bytes());
         p.push(0x0c);
         p.extend_from_slice(&self.charset.to_le_bytes());
         p.extend_from_slice(&self.length.to_le_bytes());
@@ -349,7 +460,86 @@ impl ColDef {
         p.extend_from_slice(&self.flags.to_le_bytes());
         p.push(self.decimals);
         p.extend_from_slice(&[0, 0]);
+    }
+
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut p = Vec::with_capacity(64);
+        self.encode_into(&mut p);
         p
+    }
+}
+
+#[inline]
+fn fmt_i64(n: i64, buf: &mut [u8; 24]) -> &[u8] {
+    if n == 0 {
+        buf[23] = b'0';
+        return &buf[23..24];
+    }
+    let neg = n < 0;
+    let mut u = n.unsigned_abs();
+    let mut pos = 24;
+    while u > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (u % 10) as u8;
+        u /= 10;
+    }
+    if neg {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    &buf[pos..24]
+}
+
+struct StackStr {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl std::fmt::Write for StackStr {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let b = s.as_bytes();
+        if self.len + b.len() > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..self.len + b.len()].copy_from_slice(b);
+        self.len += b.len();
+        Ok(())
+    }
+}
+
+#[inline]
+fn fmt_real_stack<'a>(r: f64, sb: &'a mut StackStr) -> &'a [u8] {
+    use std::fmt::Write;
+    if r.is_nan() {
+        return b"NaN";
+    }
+    if r.is_infinite() {
+        return if r > 0.0 { b"inf" } else { b"-inf" };
+    }
+    sb.len = 0;
+    let a = r.abs();
+    if a != 0.0 && !(1e-4..1e15).contains(&a) {
+        let _ = write!(sb, "{r:e}");
+    } else {
+        let _ = write!(sb, "{r}");
+    }
+    &sb.buf[..sb.len]
+}
+
+#[inline]
+fn write_text_val(out: &mut Vec<u8>, v: &Value) {
+    match v {
+        Value::Null => out.push(0xfb),
+        Value::Integer(i) => {
+            let mut ibuf = [0u8; 24];
+            lenenc_str(out, fmt_i64(*i, &mut ibuf));
+        }
+        Value::Real(r) => {
+            let mut sb = StackStr { buf: [0u8; 64], len: 0 };
+            lenenc_str(out, fmt_real_stack(*r, &mut sb));
+        }
+        Value::Text(t) => lenenc_str(out, t.as_bytes()),
+        Value::Blob(b) => lenenc_str(out, b),
     }
 }
 
@@ -373,6 +563,7 @@ pub(crate) fn real_text(r: f64) -> String {
 }
 
 /// A value as the text protocol sends it (None: NULL).
+#[cfg(test)]
 pub(crate) fn text_value(v: &Value) -> Option<Vec<u8>> {
     match v {
         Value::Null => None,
@@ -383,6 +574,7 @@ pub(crate) fn text_value(v: &Value) -> Option<Vec<u8>> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn text_row(vals: &[Value]) -> Vec<u8> {
     let mut p = Vec::with_capacity(vals.len() * 8);
     for v in vals {
@@ -396,6 +588,7 @@ pub(crate) fn text_row(vals: &[Value]) -> Vec<u8> {
 
 /// A row in the binary protocol, each value in its column's type. A value that doesn't fit its
 /// column's type (SQLite lets a column hold any) can't be sent this way: Err names the column.
+#[cfg(test)]
 pub(crate) fn binary_row(vals: &[Value], cols: &[ColDef]) -> std::result::Result<Vec<u8>, usize> {
     let nb = (vals.len() + 7 + 2) / 8;
     let mut p = vec![0u8; 1 + nb];
@@ -484,6 +677,50 @@ pub(crate) fn binary_param(r: &mut Reader, ty: u8, unsigned: bool) -> io::Result
     })
 }
 
+/// Decodes a parameter of `COM_STMT_EXECUTE` into `slot`, reusing any existing `String` or
+/// `Vec<u8>` allocation held by `slot`.
+#[inline]
+pub(crate) fn binary_param_into(r: &mut Reader, ty: u8, unsigned: bool, slot: &mut Value) -> io::Result<()> {
+    match ty {
+        249..=252 => {
+            let b = r.lenenc_bytes()?;
+            if let Value::Blob(dst) = slot {
+                dst.clear();
+                dst.extend_from_slice(b);
+            } else {
+                *slot = Value::Blob(b.to_vec());
+            }
+            Ok(())
+        }
+        T_NULL | T_TINY | T_SHORT | T_YEAR | T_LONG | T_INT24 | T_LONGLONG | T_FLOAT | T_DOUBLE | T_DATE | T_DATETIME | T_TIMESTAMP | T_TIME => {
+            *slot = binary_param(r, ty, unsigned)?;
+            Ok(())
+        }
+        _ => {
+            let b = r.lenenc_bytes()?;
+            match std::str::from_utf8(b) {
+                Ok(s) => {
+                    if let Value::Text(dst) = slot {
+                        dst.clear();
+                        dst.push_str(s);
+                    } else {
+                        *slot = Value::Text(s.to_string());
+                    }
+                }
+                Err(_) => {
+                    if let Value::Blob(dst) = slot {
+                        dst.clear();
+                        dst.extend_from_slice(b);
+                    } else {
+                        *slot = Value::Blob(b.to_vec());
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,5 +749,65 @@ mod tests {
         assert!(r.lenenc().is_err());
         let mut r = Reader::new(&[5, 1, 2]);
         assert!(r.lenenc_bytes().is_err());
+    }
+
+    #[test]
+    fn zero_alloc_packets_match_reference_bytes() {
+        let vals = vec![
+            Value::Null,
+            Value::Integer(0),
+            Value::Integer(-1),
+            Value::Integer(i64::MIN),
+            Value::Integer(i64::MAX),
+            Value::Real(0.0),
+            Value::Real(-0.0),
+            Value::Real(3.141592653589793),
+            Value::Real(1e20),
+            Value::Real(-2.5e-7),
+            Value::Real(f64::NAN),
+            Value::Real(f64::INFINITY),
+            Value::Real(f64::NEG_INFINITY),
+            Value::Text(String::new()),
+            Value::Text("ข้าวหอมมะลิ 100%".into()),
+            Value::Text("x".repeat(300)),
+            Value::Blob(vec![0, 1, 2, 255]),
+        ];
+        let mut c1 = Conn::new(std::io::Cursor::new(Vec::<u8>::new()));
+        c1.write(&text_row(&vals)).unwrap();
+        c1.flush().unwrap();
+
+        let mut c2 = Conn::new(std::io::Cursor::new(Vec::<u8>::new()));
+        c2.write_text_row(&vals).unwrap();
+        c2.flush().unwrap();
+        assert_eq!(c1.io.into_inner(), c2.io.into_inner());
+
+        let cols = vec![
+            ColDef::new("a", T_LONGLONG),
+            ColDef::new("b", T_LONGLONG),
+            ColDef::new("c", T_DOUBLE),
+            ColDef::new("d", T_VAR_STRING),
+            ColDef::new("e", T_BLOB),
+        ];
+        let bvals = vec![
+            Value::Null,
+            Value::Integer(-9876543210),
+            Value::Real(42.5),
+            Value::Text("สวัสดี".into()),
+            Value::Blob(vec![9, 8, 7]),
+        ];
+        let mut b1 = Conn::new(std::io::Cursor::new(Vec::<u8>::new()));
+        b1.write(&binary_row(&bvals, &cols).unwrap()).unwrap();
+        b1.write(&ok_packet(1234, 5678, STATUS_AUTOCOMMIT, 0, false)).unwrap();
+        b1.write(&eof_packet(STATUS_AUTOCOMMIT, 2)).unwrap();
+        b1.write(&cols[3].encode()).unwrap();
+        b1.flush().unwrap();
+
+        let mut b2 = Conn::new(std::io::Cursor::new(Vec::<u8>::new()));
+        b2.write_binary_row(&bvals, &cols).unwrap().unwrap();
+        b2.write_ok(1234, 5678, STATUS_AUTOCOMMIT, 0, false).unwrap();
+        b2.write_eof(STATUS_AUTOCOMMIT, 2).unwrap();
+        b2.write_col_def(&cols[3]).unwrap();
+        b2.flush().unwrap();
+        assert_eq!(b1.io.into_inner(), b2.io.into_inner());
     }
 }
