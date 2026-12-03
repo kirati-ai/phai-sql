@@ -5688,10 +5688,13 @@ file. Deployed: the zip on phai-sql.monrak.net is 2,204,869 bytes, SHA-256 04af2
 through /download/server and on the page. On GitHub: main pushed, and a pre-release
 v0.1.0-preview with the same zip.
 
+**sqllogictest, 2026-12-04 (the owner: "ทำเลย"):** on main 7f30d70 (Gemini's speed work in): 622 of
+622 files clean, 210,786 statements and 5,729,093 queries, none failed, 1,466,249 skipped (other
+engines' records, as before), 62.1 s.
+
 ### Next, in this order
 1. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
 2. Single-row commits, where both SQLite and MySQL are a little ahead.
-3. sqllogictest, when the owner says (exec.rs changed in f47b2d7).
-4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+3. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.
