@@ -115,6 +115,17 @@ $T = $th ? [
         ['ti-git-merge', 'ใช้ไฟล์เดียวกันพร้อมกัน', 'transaction, savepoint, โหมด rollback journal และ WAL อ่านหลายคนพร้อมกัน ใช้ไฟล์ร่วมกับโปรแกรมอื่นได้ด้วย lock แบบเดียวกัน'],
         ['ti-brand-rust', 'Rust ทั้งหมด', 'เขียนจากข้อกำหนด ไม่ได้ห่อโค้ดของใคร cryptography จาก RustCrypto ใช้เป็น library ในโปรแกรม Rust หรือเปิดเป็นเซิร์ฟเวอร์'],
     ],
+    'secH' => 'ขโมยไฟล์ไป ก็อ่านไม่ได้', 'secNav' => 'ปลอดภัย',
+    'secSub' => 'ไฟล์ที่ Phai SQL เข้ารหัส ถ้าไม่มีรหัสผ่าน จะไม่เห็นอะไรเลย ไม่ใช่แค่ไม่เห็นข้อมูล แต่ไม่เห็นแม้แต่ชื่อตาราง ทั้งไฟล์เป็นไบต์สุ่ม',
+    'sec' => [
+        ['ti-eye-off', 'ไม่เห็นแม้แต่ชื่อตาราง', 'ทุกหน้าของไฟล์เข้ารหัสด้วย AES-256 รวมหัวไฟล์และโครงสร้าง โปรแกรมฐานข้อมูลทั่วไปเปิดแล้วได้คำตอบว่า "ไม่ใช่ฐานข้อมูล"'],
+        ['ti-key', 'รหัสผิดตัวเดียวก็เปิดไม่ได้', 'กุญแจได้จากรหัสผ่านผ่าน PBKDF2-HMAC-SHA512 256,000 รอบ การเดารหัสทีละตัวจึงช้ามากโดยตั้งใจ'],
+        ['ti-fingerprint', 'แก้ไฟล์แม้ 1 bit ก็รู้', 'ทุกหน้ามีลายเซ็น HMAC-SHA512 ตรวจก่อนอ่านทุกครั้ง หน้าที่ถูกแก้ถูกปฏิเสธ ไม่ถูกอ่านเป็นข้อมูลผิดๆ'],
+        ['ti-files', 'ไฟล์ข้างเคียงก็ไม่รั่ว', 'journal, WAL และไฟล์ชั่วคราวตอนเรียงข้อมูลใหญ่ เข้ารหัสทั้งหมด ข้อมูลไม่เคยลงดิสก์เป็นข้อความที่อ่านได้'],
+        ['ti-users', 'รหัสผ่านแยกรายคน', 'แต่ละคนมีรหัสของตัวเอง เพิ่มหรือถอดคนออกได้ มีกุญแจกู้คืนไว้พิมพ์เก็บ และใช้บัญชี Windows แทนการพิมพ์รหัสได้'],
+        ['ti-test-pipe', 'พิสูจน์ด้วยเทสต์', 'เทสต์ค้นหาข้อความลับในทุกไฟล์ที่ลงดิสก์จริง ระหว่างที่งานยังทำอยู่ และเปิดสลับกับ SQLCipher 4 ได้ทั้งสองทาง'],
+    ],
+    'secNote' => 'ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust และใน Phai Database Studio ส่วนเซิร์ฟเวอร์รุ่นทดลองยังเปิดไฟล์เข้ารหัสไม่ได้ · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่',
     'proofH' => 'ถูกต้องแค่ไหน', 'proofSub' => 'ตัวเลขทุกตัววัดจริง พร้อมที่มาและข้อจำกัดในเอกสารของโปรเจกต์',
     'proof' => [
         ['622 / 622', 'ไฟล์ของชุดทดสอบ SQL มาตรฐาน ผ่านทั้งหมด: 5,729,093 query และ 210,786 statement ผิด 0'],
@@ -176,6 +187,17 @@ $T = $th ? [
         ['ti-git-merge', 'One file, many users', 'Transactions, savepoints, rollback-journal and WAL modes, many readers at once, the file shared with other programs through the same locks'],
         ['ti-brand-rust', 'All Rust', 'Written from the specifications, wrapping nobody\'s code; cryptography from RustCrypto; a library in Rust programs or a server'],
     ],
+    'secH' => 'Stolen, and still unreadable', 'secNav' => 'Security',
+    'secSub' => 'A file Phai SQL encrypts shows nothing without its password: not the data, not even the names of its tables. The whole file is random bytes.',
+    'sec' => [
+        ['ti-eye-off', 'Not even the table names', 'Every page of the file is encrypted with AES-256, its header and structure too. Other database programs say it is "not a database".'],
+        ['ti-key', 'One wrong character, no entry', 'The key comes from the password through PBKDF2-HMAC-SHA512, 256,000 rounds, so guessing passwords one by one is slow on purpose.'],
+        ['ti-fingerprint', 'One changed bit is caught', 'Every page carries an HMAC-SHA512, checked before it is read. A changed page is refused, never read as wrong data.'],
+        ['ti-files', 'Nothing leaks beside it', 'The journal, the WAL and the temporary files of a big sort are encrypted too. The data never lies on disk as readable text.'],
+        ['ti-users', 'A password for each person', 'Each person has their own password, added or removed on their own; a recovery key to print and keep; or the Windows account instead of typing one.'],
+        ['ti-test-pipe', 'Proved by tests', 'Tests search every file that reaches the disk for the secret text, while the work is still running, and files open in SQLCipher 4 both ways.'],
+    ],
+    'secNote' => 'Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs and in Phai Database Studio; the preview server cannot open encrypted files yet. · Forget the password without a recovery key and nobody can open the file, not even us. · The file\'s size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.',
     'proofH' => 'How correct it is', 'proofSub' => 'Every number measured, with its source and limits in the project\'s documents',
     'proof' => [
         ['622 / 622', 'files of the standard SQL test suite pass: 5,729,093 queries and 210,786 statements, 0 wrong'],
@@ -309,10 +331,11 @@ $base = 'https://phai-sql.monrak.net/';
         <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.png') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai SQL</b></span></a>
         <nav class="nav">
             <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?= e($T['featH']) ?></a>
+            <a class="hide-sm" href="#secure"><i class="ti ti-lock"></i> <?= e($T['secNav']) ?></a>
             <a class="hide-sm" href="#proof"><i class="ti ti-shield-check"></i> <?= e($T['proofH']) ?></a>
             <a class="hide-sm" href="#speed"><i class="ti ti-gauge"></i> <?= e($T['speedH']) ?></a>
-            <a class="hide-sm" href="<?= $learn ?>"><i class="ti ti-school"></i> <?= e($T['learnH']) ?></a>
-            <a class="hide-sm" href="#install"><i class="ti ti-package"></i> <?= e($T['insH']) ?></a>
+            <a class="hide-sm hide-md" href="<?= $learn ?>"><i class="ti ti-school"></i> <?= e($T['learnH']) ?></a>
+            <a class="hide-sm hide-md" href="#install"><i class="ti ti-package"></i> <?= e($T['insH']) ?></a>
             <a class="gh hide-sm" href="https://github.com/kirati-ai/phai-sql" title="<?= $th ? 'ซอร์สโค้ดบน GitHub' : 'Source code on GitHub' ?>"><i class="ti ti-brand-github"></i> GitHub</a>
             <a class="lang" href="?lang=<?= $th ? 'en' : 'th' ?>"><i class="ti ti-world"></i> <?= $th ? 'EN' : 'ไทย' ?></a>
             <a class="cta" href="#download"><?= e($T['cta']) ?> <i class="ti ti-arrow-right"></i></a>
@@ -339,6 +362,20 @@ $base = 'https://phai-sql.monrak.net/';
             </div>
         </div>
         <div class="hero-art" aria-hidden="true"><img src="<?= v('logo.png') ?>" alt="" width="300" height="300"></div>
+    </div>
+</section>
+
+<section id="secure" class="section">
+    <div class="wrap">
+        <span class="label">Security</span>
+        <h2><?= e($T['secH']) ?></h2>
+        <p class="sub"><?= e($T['secSub']) ?></p>
+        <div class="grid g3">
+            <?php foreach ($T['sec'] as $i => [$icon, $h, $p]): ?>
+                <article class="card<?= $i === 0 ? ' main' : '' ?>"><div class="icon"><i class="ti <?= $icon ?>"></i></div><h3><?= e($h) ?></h3><p><?= e($p) ?></p></article>
+            <?php endforeach ?>
+        </div>
+        <p class="note mt"><i class="ti ti-info-circle"></i> <?= e($T['secNote']) ?></p>
     </div>
 </section>
 

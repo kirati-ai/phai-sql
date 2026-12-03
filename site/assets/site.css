@@ -57,11 +57,14 @@ main, .foot { position: relative; z-index: 2; }
 .brand small { font: 500 9px/1 var(--mono); letter-spacing: .24em; color: var(--muted); }
 .brand b { font-size: 1.05rem; font-weight: 700; }
 .nav { display: flex; align-items: center; gap: 22px; }
-.nav a { color: var(--muted); text-decoration: none; font-size: .92rem; }
+.nav a { color: var(--muted); text-decoration: none; font-size: .92rem; white-space: nowrap; }
 .nav a:hover { color: var(--green); }
 .nav .lang, .nav .gh { display: inline-flex; align-items: center; gap: 4px; }
 .nav .cta { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 600; }
 .nav .cta:hover { background: var(--green); color: #fff; }
+/* The menu stays on one line: narrower, its links lose their icons, then the two the hero's buttons repeat. */
+@media (max-width: 1240px) { .nav { gap: 14px; } .nav a.hide-sm:not(.gh) .ti { display: none; } }
+@media (max-width: 1060px) { .nav .hide-md { display: none; } }
 @media (max-width: 860px) { .nav .hide-sm { display: none; } }
 
 /* buttons */

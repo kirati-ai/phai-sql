@@ -5706,9 +5706,23 @@ runs on disk while its rows are read; plain SQLite says "not a database"; no key
 opens nothing; a plain file as the control does show the words. tests/sqlcipher.rs ran against
 DB Browser's sqlcipher.dll (not skipped): 5 passed.
 
+**"Stolen, and still unreadable" on the site and README, 2026-12-04 (the owner: point it out clearly,
+on the web and GitHub):** a #secure section right under the hero (site/index.php `sec*` strings, Thai
+and English; a Security link in the menu), six cards (not even the table names; one wrong
+character; one changed bit; nothing leaks beside it; a password for each person; proved by
+tests) and a note with the limits: encryption is per file, the preview server can't open encrypted
+files yet, a lost password without a recovery key is lost, the size shows, it guards a file taken
+away, not a computer with the database open. Worded "stolen, still unreadable", not "can't be
+stolen": a file can be copied. README has the same section in both languages and the tagline
+says it. The menu no longer wraps in English: links keep to one line, lose their icons below
+1240px and Learn/Install (repeated by the hero's buttons) go below 1060px (checked at 800-1440px,
+both languages). Deployed and checked with curl.
+
 ### Next, in this order
-1. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
+1. phai-sql-server opening encrypted files (a key per database, given how?): the site says it
+   can't yet. The owner to decide how a server gets a file's key.
+2. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
-2. Single-row commits, where both SQLite and MySQL are a little ahead.
-3. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+3. Single-row commits, where both SQLite and MySQL are a little ahead.
+4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.

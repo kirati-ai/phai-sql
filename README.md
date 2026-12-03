@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>ฐานข้อมูลของ Phai เขียนด้วย Rust ล้วน</b><br>
-  ไฟล์ <code>.phdb</code> คือไฟล์ SQLite 3 ทุกไบต์ · เข้ารหัสได้ในตัว · ปลอดภัยเมื่อให้ AI อ่าน · เรียงภาษาไทยถูก
+  ไฟล์ <code>.phdb</code> คือไฟล์ SQLite 3 ทุกไบต์ · <b>เข้ารหัสแล้ว ขโมยไฟล์ไปก็อ่านไม่ได้</b> · ปลอดภัยเมื่อให้ AI อ่าน · เรียงภาษาไทยถูก
 </p>
 
 <p align="center">
@@ -52,6 +52,27 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
 | **ภาษาไทย** | `COLLATE THAI` เรียงตามพจนานุกรม (สระหน้าเรียงตามพยัญชนะที่ตามมา) ใช้ใน query |
 | **vector สำหรับ AI** | เก็บ embedding เป็น BLOB ในตารางธรรมดา (ไฟล์ยังเป็นของ SQLite), `vec_distance_cosine`, `vec_distance_l2`, `vec_dot` และอื่นๆ, ค้นแถวที่ใกล้ที่สุดได้ โดยข้อมูลลับยังถูกบังเมื่อ AI เป็นคนค้น |
 | **เซิร์ฟเวอร์** | `phai-sql-server` พูดโปรโตคอลของ MySQL: ใช้กับ `mysql`, `mysqldump`, PHP (mysqli, PDO) และ phpMyAdmin ได้, TLS บน Windows, รันบน Linux ได้ (ยังเป็นรุ่นทดลอง) |
+
+### ขโมยไฟล์ไป ก็อ่านไม่ได้
+
+ไฟล์ที่ Phai SQL เข้ารหัส ถ้าไม่มีรหัสผ่าน จะไม่เห็นอะไรเลย ไม่ใช่แค่ไม่เห็นข้อมูล แต่ไม่เห็นแม้แต่ชื่อตาราง
+ทั้งไฟล์เป็นไบต์สุ่ม (ยกเว้นค่าสุ่ม 16 ไบต์ที่หัวไฟล์ ซึ่งไม่บอกอะไรเกี่ยวกับข้อมูล)
+
+- **ทุกหน้าเข้ารหัสด้วย AES-256** รวมหัวไฟล์และโครงสร้าง SQLite ธรรมดาเปิดแล้วได้คำตอบว่า "not a database"
+- **รหัสผิดตัวเดียวก็เปิดไม่ได้:** กุญแจได้จากรหัสผ่านผ่าน PBKDF2-HMAC-SHA512 256,000 รอบ
+- **แก้ไฟล์แม้ 1 bit ก็รู้:** ทุกหน้ามี HMAC-SHA512 ตรวจก่อนอ่าน หน้าที่ถูกแก้ถูกปฏิเสธ
+- **ไฟล์ข้างเคียงก็ไม่รั่ว:** journal, WAL, sub-journal และไฟล์ชั่วคราวตอนเรียงข้อมูลใหญ่ (AES-256-GCM)
+  เข้ารหัสทั้งหมด แถวที่ UPDATE/DELETE พักไว้อยู่ในหน่วยความจำ ไม่ลงดิสก์
+- **รหัสผ่านแยกรายคน** (key slot, Argon2id), กุญแจกู้คืน, บัญชี Windows (DPAPI), เปลี่ยนกุญแจได้
+- **พิสูจน์ด้วยเทสต์:** [`tests/encrypt.rs`](tests/encrypt.rs) `nothing_in_the_clear_on_disk` ค้นข้อความลับ
+  ชื่อตาราง และชื่อคอลัมน์ ในไฟล์, ใน `-journal` ระหว่าง transaction ที่ยังไม่ commit และในไฟล์ชั่วคราวระหว่างเรียงข้อมูล
+  ไม่พบ ส่วน [`tests/sqlcipher.rs`](tests/sqlcipher.rs) เปิดสลับกับ SQLCipher 4 ได้ทั้งสองทาง
+- cryptography ทั้งหมดจาก RustCrypto ไม่ได้เขียนเอง
+
+ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ต่อไฟล์ (`Database::create_encrypted`) ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา
+ใช้ได้ในโปรแกรม Rust และใน Phai Database Studio ส่วน `phai-sql-server` รุ่นทดลองยังเปิดไฟล์เข้ารหัสไม่ได้ ·
+ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน ·
+การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่
 
 ### ถูกต้องแค่ไหน
 
@@ -167,6 +188,34 @@ published specification of the SQLite file format. It wraps no one else's code.
 | **Thai** | `COLLATE THAI`: Thai dictionary order (a leading vowel sorts by the consonant after it), in queries |
 | **Vectors for AI** | embeddings as BLOBs in ordinary tables (the file stays SQLite's), `vec_distance_cosine`, `vec_distance_l2`, `vec_dot` and more, nearest-neighbour search, with private columns still masked when an AI searches |
 | **Server** | `phai-sql-server` speaks MySQL's protocol: works with `mysql`, `mysqldump`, PHP (mysqli, PDO) and phpMyAdmin; TLS on Windows; runs on Linux (still a preview) |
+
+### Stolen, and still unreadable
+
+A file Phai SQL encrypts shows nothing without its password: not the data, not even the names of its
+tables. The whole file is random bytes (but for a 16-byte random salt at its start, which says
+nothing about the data).
+
+- **Every page is encrypted with AES-256**, its header and structure too; plain SQLite says "not a
+  database".
+- **One wrong character, no entry:** the key comes from the password through PBKDF2-HMAC-SHA512,
+  256,000 rounds.
+- **One changed bit is caught:** every page carries an HMAC-SHA512, checked before it is read; a
+  changed page is refused.
+- **Nothing leaks beside it:** the journal, the WAL, the sub-journal and a big sort's temporary
+  files (AES-256-GCM) are encrypted; the rows an UPDATE or DELETE holds stay in memory.
+- **A password for each person** (key slots, Argon2id), a recovery key, the Windows account (DPAPI),
+  re-keying.
+- **Proved by tests:** [`tests/encrypt.rs`](tests/encrypt.rs) `nothing_in_the_clear_on_disk` looks for
+  the secret text, the table and the column names in the file, in the `-journal` of a transaction
+  not yet committed, and in a sort's temporary files while it runs, and finds none;
+  [`tests/sqlcipher.rs`](tests/sqlcipher.rs) opens files in SQLCipher 4 both ways.
+- All cryptography is RustCrypto's, none of it our own.
+
+Good to know: encryption is turned on per file (`Database::create_encrypted`); a file without a
+password is a plain SQLite file. It works in Rust programs and in Phai Database Studio; the preview
+`phai-sql-server` cannot open encrypted files yet. · Forget the password without a recovery key and
+nobody can open the file. · The file's size still shows roughly how much it holds. · Encryption
+protects a file that is taken away, not a computer while the database is open on it.
 
 ### How correct it is
 
