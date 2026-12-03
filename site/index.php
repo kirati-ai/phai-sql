@@ -124,7 +124,7 @@ $T = $th ? [
     'speedH' => 'เร็วแค่ไหน', 'speedSub' => 'วัดจริงบนเครื่องเดียวกัน วันที่ 3 ธันวาคม 2569 ตั้งค่าให้เท่ากันทุกตัว ทั้งข้อที่เร็วกว่าและข้อที่ยังช้ากว่า',
     'speedCol' => 'งาน', 'speedRes' => 'Phai SQL',
     'speedMachine' => 'เครื่องที่วัด: Intel Core Ultra 7 155H, RAM 32 GB, NVMe SSD, Windows 11 ตัวเลขดิบ คำสั่งที่ใช้ และข้อจำกัดทั้งหมด อยู่ในเอกสารของโปรเจกต์ (docs/facts.md)',
-    'speedPromise' => 'ข้อที่ยังช้ากว่า เราจะทำให้ดีขึ้น: count(*) ทั้งตาราง (พบสาเหตุแล้ว), อ่านทุกแถวผ่านเซิร์ฟเวอร์, ช่วงของ index และ RAM ตอนเขียนที่ยังมากกว่า SQLite ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง',
+    'speedPromise' => 'ข้อที่ยังช้ากว่า เราจะทำให้ดีขึ้น: commit ทีละแถวผ่านเซิร์ฟเวอร์ และ RAM ตอนเขียนที่ยังมากกว่า SQLite ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง',
     'aiH' => 'ข้อมูลของคุณ กับ AI ของคุณ', 'aiP' => 'Phai SQL คือส่วนค้นหาของ RAG: เก็บเอกสารและ vector ค้นตามความหมาย และคุมสิทธิ์ว่าใครค้นอะไรได้ ข้อมูลลับถูกบังก่อนถึงมือ AI ทุกครั้ง เมื่อทำงานคู่กับ Phai AI (กำลังสร้าง) จะได้ AI ที่ตอบจากข้อมูลของคุณเอง ทำงานบนเครื่องของคุณ ไม่ต้องส่งข้อมูลออกไปไหน',
     'learnH' => 'เรียน SQL กับ Phai', 'learnP' => 'คู่มือ SQL ภาษาไทยและอังกฤษ 36 บท ตั้งแต่ SELECT แรก จนถึง window function, trigger, JSON และภาษาไทย บนข้อมูลร้านค้าฝึกหัด ทุกตัวอย่างรันจริงและตรวจผลก่อนขึ้นเว็บ', 'learnBtn' => 'เปิดคู่มือ',
     'insH' => 'ติดตั้งเซิร์ฟเวอร์', 'insSub' => 'ไฟล์เดียว ไม่ต้องลงโปรแกรมอื่นเพิ่ม',
@@ -185,7 +185,7 @@ $T = $th ? [
     'speedH' => 'How fast it is', 'speedSub' => 'Measured on one machine on 3 December 2026, every engine set up alike: where Phai SQL is faster and where it is still slower',
     'speedCol' => 'Task', 'speedRes' => 'Phai SQL',
     'speedMachine' => 'The machine: Intel Core Ultra 7 155H, 32 GB RAM, NVMe SSD, Windows 11. The raw numbers, the commands and every limit are in the project\'s documents (docs/facts.md).',
-    'speedPromise' => 'Where it is still slower, we will make it better: count(*) of a whole table (the cause is found), reading every row through the server, index ranges, and RAM while writing, still above SQLite\'s. Each time it improves, it is measured again and shown here as it is.',
+    'speedPromise' => 'Where it is still behind, we will make it better: single-row commits through the server, and RAM while writing, still above SQLite\'s. Each time it improves, it is measured again and shown here as it is.',
     'aiH' => 'Your data, your AI', 'aiP' => 'Phai SQL is the retrieval half of RAG: it keeps the documents and vectors, searches by meaning, and decides who may find what; private data is masked before any AI sees it. Paired with Phai AI (in the making), you get an AI that answers from your own data, on your own machine, with nothing sent away.',
     'learnH' => 'Learn SQL with Phai', 'learnP' => 'An SQL guide in Thai and English, 36 chapters from the first SELECT to window functions, triggers, JSON and Thai text, on a practice shop. Every example is run and its result checked before the site is built.', 'learnBtn' => 'Open the guide',
     'insH' => 'Installing the server', 'insSub' => 'One file, nothing else to install',
@@ -219,7 +219,7 @@ $T = $th ? [
     ],
 ];
 
-// Speed against SQLite and MySQL, measured 2026-12-03 (docs/facts.md, docs/bench-logs/2026-12-03).
+// Speed against SQLite and MySQL, measured 2026-12-03 night on an idle machine (docs/facts.md, docs/bench-logs/2026-12-03-night).
 // The owner (2026-12-02): show them by name; where Phai SQL is slower, say it will be made better.
 // Each row: label (th, en), Phai SQL, the other, verdict kind, factor.
 $speed = [
@@ -228,16 +228,16 @@ $speed = [
         'cond' => ['ไฟล์เดียวกัน, page cache 8 MB ทั้งคู่, มิลลิวินาที (ค่าดีที่สุดจาก 3 รอบ วัด 2 ครั้ง)', 'The same file, an 8 MB page cache each, milliseconds (best of 3, measured twice)'],
         'other' => 'SQLite', 'unit' => 'ms',
         'rows' => [
-            [['ค้นด้วย id', 'Look up by id'], '0.03', '0.05', 'win', '1.7–2'],
-            [['ค้นด้วยชื่อ (index)', 'Look up by an indexed name'], '0.02', '0.05', 'win', '1.7–2.5'],
-            [['ช่วงของชื่อ (index range)', 'A range of names (index range)'], '4.11', '3.72', 'even', ''],
-            [['หน้าจอแรก 50 แถว', 'The first screen of 50'], '0.06', '0.14', 'win', '2.3–2.6'],
-            [['กระโดดไปกลางตาราง', 'Jump to the middle'], '0.06', '0.14', 'win', '2.3–2.5'],
-            [['count(*) ทั้งตาราง', 'count(*) of the whole table'], '519', '141', 'lose', '3.7'],
-            [['sum และ avg ทั้งตาราง', 'sum and avg over all'], '427', '895', 'win', '1.8–2.1'],
-            [['กรองโดยไม่มี index', 'A filter with no index'], '453', '699', 'win', '1.5'],
-            [['group by เดือน', 'Group by month'], '1,782', '6,668', 'win', '3.7–4'],
-            [['เรียงโดยไม่มี index (10 แถวแรก)', 'Sort with no index (top 10)'], '361', '846', 'win', '2.4'],
+            [['ค้นด้วย id', 'Look up by id'], '0.03', '0.08', 'win', '2.5–2.7'],
+            [['ค้นด้วยชื่อ (index)', 'Look up by an indexed name'], '0.04', '0.08', 'win', '2–2.5'],
+            [['ช่วงของชื่อ (index range)', 'A range of names (index range)'], '0.43', '7.22', 'win', '17'],
+            [['หน้าจอแรก 50 แถว', 'The first screen of 50'], '0.09', '0.25', 'win', '2.8–2.9'],
+            [['กระโดดไปกลางตาราง', 'Jump to the middle'], '0.10', '0.28', 'win', '2.1–2.8'],
+            [['count(*) ทั้งตาราง', 'count(*) of the whole table'], '80', '244', 'win', '3.1–3.4'],
+            [['sum และ avg ทั้งตาราง', 'sum and avg over all'], '724', '1,187', 'win', '1.6–1.8'],
+            [['กรองโดยไม่มี index', 'A filter with no index'], '719', '1,271', 'win', '1.6–1.8'],
+            [['group by เดือน', 'Group by month'], '2,924', '11,094', 'win', '3.8'],
+            [['เรียงโดยไม่มี index (10 แถวแรก)', 'Sort with no index (top 10)'], '682', '1,452', 'win', '2.1'],
         ],
     ],
     [
@@ -245,9 +245,9 @@ $speed = [
         'cond' => ['cache 8 MB ทั้งคู่, บันทึกลงดิสก์ทุก commit, วินาที (ค่าดีที่สุดจาก 2 คู่ ผลเทียบเป็นช่วงของแต่ละคู่)', 'An 8 MB cache each, every commit flushed to disk, seconds (best of 2 pairs; the comparison is the range over the pairs)'],
         'other' => 'SQLite', 'unit' => 's',
         'rows' => [
-            [['insert 10 ล้านแถว', 'Insert 10 million rows'], '152.8', '224.3', 'win', '1.2–1.5'],
-            [['UPDATE หนึ่งในสิบ', 'UPDATE a tenth'], '16.6', '29.6', 'win', '1.5–2.3'],
-            [['DELETE หนึ่งในสิบ', 'DELETE a tenth'], '7.4', '21.3', 'win', '2.6–4'],
+            [['insert 10 ล้านแถว', 'Insert 10 million rows'], '209.8', '251.0', 'win', '1.2–1.4'],
+            [['UPDATE หนึ่งในสิบ', 'UPDATE a tenth'], '18.7', '44.2', 'win', '2.3–2.4'],
+            [['DELETE หนึ่งในสิบ', 'DELETE a tenth'], '8.5', '30.1', 'win', '3.5–4.3'],
             [['RAM สูงสุด (MB)', 'Peak RAM (MB)'], '26', '16–20', 'more', '1.3–1.6'],
         ],
     ],
@@ -256,16 +256,16 @@ $speed = [
         'cond' => ['PHP 8.2 mysqli ผ่าน TCP, 100,000 แถว, MySQL ใช้ค่าปกติ (buffer pool 128 MB, flush ทุก commit), วินาที (ค่าดีที่สุดจาก 3 รอบ ผลเทียบเป็นช่วงของแต่ละรอบ)', 'PHP 8.2 mysqli over TCP, 100,000 rows, MySQL as it comes (128 MB buffer pool, every commit flushed), seconds (best of 3 rounds; the comparison is the range over the rounds)'],
         'other' => 'MySQL', 'unit' => 's',
         'rows' => [
-            [['insert ใน transaction เดียว', 'Insert in one transaction'], '10.37', '10.97', 'win', '1.1–1.5'],
-            [['commit ทีละแถว 500 ครั้ง', '500 single-row commits'], '0.159', '0.183', 'even', ''],
-            [['ค้นด้วย id 20,000 ครั้ง', '20,000 lookups by id'], '1.76', '2.40', 'win', '1.4–1.5'],
-            [['ค้นผ่าน index 5,000 ครั้ง', '5,000 lookups by index'], '0.478', '0.804', 'win', '1.7–2.4'],
-            [['count, sum, avg ×5', 'count, sum, avg ×5'], '0.020', '0.099', 'win', '3.9–6.1'],
-            [['GROUP BY ×5', 'GROUP BY ×5'], '0.088', '0.312', 'win', '2.9–4.1'],
-            [['อ่านทุกแถว', 'Read every row'], '0.137', '0.125', 'lose%', '5–13'],
-            [['UPDATE ทุกแถว', 'UPDATE every row'], '0.044', '0.287', 'win', '4.7–9.4'],
-            [['DELETE ครึ่งตาราง', 'DELETE half'], '0.187', '0.320', 'win', '1.7–1.8'],
-            [['หน่วยความจำสูงสุด (MB)', 'Peak memory (MB)'], '26.9', '38.6', 'less%', '30'],
+            [['insert ใน transaction เดียว', 'Insert in one transaction'], '7.86', '8.43', 'win', '1.0–1.2'],
+            [['commit ทีละแถว 500 ครั้ง', '500 single-row commits'], '0.146', '0.140', 'lose%', '4–16'],
+            [['ค้นด้วย id 20,000 ครั้ง', '20,000 lookups by id'], '1.20', '1.84', 'win', '1.5–1.6'],
+            [['ค้นผ่าน index 5,000 ครั้ง', '5,000 lookups by index'], '0.329', '0.542', 'win', '1.6–1.9'],
+            [['count, sum, avg ×5', 'count, sum, avg ×5'], '0.019', '0.098', 'win', '3.3–5.2'],
+            [['GROUP BY ×5', 'GROUP BY ×5'], '0.087', '0.265', 'win', '3.0–4.1'],
+            [['อ่านทุกแถว', 'Read every row'], '0.068', '0.105', 'win', '1.3–1.7'],
+            [['UPDATE ทุกแถว', 'UPDATE every row'], '0.036', '0.224', 'win', '5.5–10.7'],
+            [['DELETE ครึ่งตาราง', 'DELETE half'], '0.135', '0.225', 'win', '1.6–3.1'],
+            [['หน่วยความจำสูงสุด (MB)', 'Peak memory (MB)'], '27.0', '38.6', 'less%', '30'],
         ],
     ],
 ];

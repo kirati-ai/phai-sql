@@ -5670,11 +5670,17 @@ docs/compare-3-databases.md.
   PhaiSQL Server beats MySQL 8.0 in 8 of 9 (single-row commits 4-16% slower); "read every row" now
   1.3-1.7x faster (was 5-13% slower).
 
+**The site, 2026-12-04 (the owner: "เอาขึ้นเลย"):** site/index.php `$speed` has the night's numbers
+(10M reads and writes against SQLite, the server against MySQL), and the promise now names only
+single-row commits through the server and RAM while writing. Checked at http://localhost:8792
+(both languages; `.claude/launch.json` has a "site" entry for it), then `bash site/deploy.sh`;
+curl: / and ?lang=en 200 with the new numbers, the old ones gone, /learn/ 200. The download
+zip is the same as before (SHA-256 a505806...): the server in it is not rebuilt.
+
 ### Next, in this order
-1. The site (phai-sql.monrak.net): the new numbers, when the owner says.
-2. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
+1. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
-3. Single-row commits, where both SQLite and MySQL are a little ahead.
-4. sqllogictest, when the owner says (exec.rs changed in f47b2d7).
-5. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+2. Single-row commits, where both SQLite and MySQL are a little ahead.
+3. sqllogictest, when the owner says (exec.rs changed in f47b2d7).
+4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.
