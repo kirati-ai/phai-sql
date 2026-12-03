@@ -5692,6 +5692,20 @@ v0.1.0-preview with the same zip.
 622 files clean, 210,786 statements and 5,729,093 queries, none failed, 1,466,249 skipped (other
 engines' records, as before), 62.1 s.
 
+**Encryption checked, 2026-12-04 (the owner asked whether it is done right):** read crypt.rs,
+keyslots.rs, spill.rs and the pager's sub-journal, and Phai Database Studio's engine.rs, slots.rs,
+saved.rs. SQLCipher 4's codec from RustCrypto (AES-256-CBC per page with a random IV, HMAC-SHA512
+over each page checked before it is read, PBKDF2-HMAC-SHA512 256,000 rounds); only page 1's 16-byte
+random salt is in the clear. Journal, WAL and sub-journal pages go out encrypted; sort runs are
+sealed with AES-256-GCM under a key made for that sort; an UPDATE's/DELETE's row list stays in
+memory for an encrypted file; the temp database is in memory. Studio keeps a file's password in
+its saved connections under DPAPI and slot-unlocked keys in memory for the run only.
+New test tests/encrypt.rs `nothing_in_the_clear_on_disk`: secrets, table and column names absent
+from the file, from the -journal of an open transaction bigger than the cache, and from a sort's
+runs on disk while its rows are read; plain SQLite says "not a database"; no key or a wrong one
+opens nothing; a plain file as the control does show the words. tests/sqlcipher.rs ran against
+DB Browser's sqlcipher.dll (not skipped): 5 passed.
+
 ### Next, in this order
 1. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
