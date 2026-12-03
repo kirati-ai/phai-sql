@@ -122,7 +122,7 @@ ORDER BY word;
 
 เกาะ, แกง, โต๊ะ, ใจ and ไก่ are all at the bottom, after จาน.
 
-**phai-sql** has a collation of its own for this, `COLLATE THAI`: Thai **dictionary order**. A leading vowel is sorted after the consonant it is written before (as it is said), and tone marks only decide between words that are otherwise the same (กา before ก่า before ก้า):
+**Phai SQL** has a collation of its own for this, `COLLATE THAI`: Thai **dictionary order**. A leading vowel is sorted after the consonant it is written before (as it is said), and tone marks only decide between words that are otherwise the same (กา before ก่า before ก้า):
 
 ```sql phai
 SELECT column1 AS word FROM (VALUES ('ไก่'), ('กา'), ('เกาะ'), ('ขนม'), ('แกง'), ('โต๊ะ'), ('ข้าว'), ('ใจ'), ('จาน'), ('ก้าว'))
@@ -138,9 +138,9 @@ SELECT name FROM product_th ORDER BY name COLLATE THAI;
 `เม็ดมะม่วงหิมพานต์` is now among the ม words, after มันฝรั่งทอด and before สมุด.
 
 > [!NOTE]
-> `COLLATE THAI` is phai-sql's own; SQLite hasn't got it. The same query in SQLite stops with the error "no such collation sequence: THAI". The blocks marked phai-sql in this chapter run on phai-sql only.
+> `COLLATE THAI` is Phai SQL's own; SQLite hasn't got it. The same query in SQLite stops with the error "no such collation sequence: THAI". The blocks marked Phai SQL in this chapter run on Phai SQL only.
 
-Because a phai-sql file must stay a SQLite file that SQLite can read and check, `COLLATE THAI` is for queries only (`ORDER BY`, `WHERE`, `GROUP BY`), never part of a table or an index. phai-sql refuses it there, with a clear message:
+Because a Phai SQL file must stay a SQLite file that SQLite can read and check, `COLLATE THAI` is for queries only (`ORDER BY`, `WHERE`, `GROUP BY`), never part of a table or an index. Phai SQL refuses it there, with a clear message:
 
 ```sql phai error
 CREATE TABLE word (w TEXT COLLATE THAI);
@@ -207,7 +207,7 @@ SELECT name, city FROM customer_th ORDER BY city COLLATE THAI, name COLLATE THAI
 > [!TRY]
 > 1. Show the Thai names of the products that have กา in them, with their length in characters.
 > 2. From `customer`, show the customers whose city is `BANGKOK`, ignoring capitals, sorted by name.
-> 3. (phai-sql) Show the Thai names of all customers in Thai dictionary order.
+> 3. (Phai SQL) Show the Thai names of all customers in Thai dictionary order.
 
 ```sql answer
 SELECT name, length(name) FROM product_th WHERE name LIKE '%กา%' ORDER BY product_id;

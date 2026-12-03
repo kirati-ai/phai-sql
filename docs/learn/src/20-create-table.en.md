@@ -95,7 +95,7 @@ SELECT qty, typeof(qty) FROM stock_count;
 ```
 
 > [!TIP]
-> For a new table, `STRICT` is a good habit: a mistake in a program shows up as an error the day it happens, not as odd data months later. A table made by phai-sql with `STRICT` opens in SQLite (3.37 or later) with the same rules.
+> For a new table, `STRICT` is a good habit: a mistake in a program shows up as an error the day it happens, not as odd data months later. A table made by Phai SQL with `STRICT` opens in SQLite (3.37 or later) with the same rules.
 
 ## IF NOT EXISTS, and DROP TABLE
 

@@ -84,7 +84,7 @@ SELECT name, city FROM customer WHERE city = 'bangkok';
 
 Spaces count too: `'Bangkok '` with a space at the end isn't `'Bangkok'` either. Chapter 5 shows `LIKE`, which ignores capitals.
 
-What about double quotes? In SQL, double quotes are for *names* (of columns and tables), not for text. SQLite and phai-sql forgive `"Bangkok"` when there is no column of that name, but that only hides the mistake until the day the word is also a column's name. Here `"city"` is the column `city`, compared with itself, so every row passes:
+What about double quotes? In SQL, double quotes are for *names* (of columns and tables), not for text. SQLite and Phai SQL forgive `"Bangkok"` when there is no column of that name, but that only hides the mistake until the day the word is also a column's name. Here `"city"` is the column `city`, compared with itself, so every row passes:
 
 ```sql
 SELECT name, city FROM customer WHERE city = "city";

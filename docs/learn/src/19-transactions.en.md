@@ -124,7 +124,7 @@ The promises a transaction makes are often called **ACID**, after their four Eng
 | I | Isolation | Others don't see a transaction's changes until its `COMMIT`; they see the data as it was before. |
 | D | Durability | After `COMMIT` says done, the change is on the disk: a power cut a second later doesn't lose it. |
 
-phai-sql keeps all four, the same way SQLite does, and its files are SQLite files, so a transaction left halfway by a power cut is undone the next time the file is opened, by either program.
+Phai SQL keeps all four, the same way SQLite does, and its files are SQLite files, so a transaction left halfway by a power cut is undone the next time the file is opened, by either program.
 
 ## One writer at a time
 
@@ -135,7 +135,7 @@ A database file can keep its changes in one of two ways, its **journal mode**:
 - **rollback journal** (the default): before a page of the file changes, a copy of the old page goes into a side file, so the change can be undone. While someone commits, readers wait a moment.
 - **WAL** (write-ahead log), turned on with `PRAGMA journal_mode = WAL`: new changes are written to a side file first and moved into the database later. Readers keep reading the last committed data while a writer works, so reading and writing don't hold each other up. Busy programs with many readers usually choose WAL.
 
-phai-sql does both, as SQLite does. Either way, still one writer at a time.
+Phai SQL does both, as SQLite does. Either way, still one writer at a time.
 
 > [!TRY]
 > 1. In a transaction, delete order 2 and its lines (lines first), look that it is gone, then `ROLLBACK` and look that it is back.

@@ -648,7 +648,7 @@ fn sql_block(info: &str, sql: &str, run: &mut Runner) -> String {
     let has = |f: &str| flags.contains(&f);
     let lang = run.lang;
     let phai = has("phai");
-    let badge = phai.then_some("phai-sql");
+    let badge = phai.then_some("Phai SQL");
     if has("norun") {
         return code_block(sql, badge);
     }
@@ -969,8 +969,8 @@ fn page(lang: Lang, title: &str, main: &str, sidebar: &str) -> String {
         full = esc(&full),
         open = lang.t("เปิดเมนู", "Open the menu"),
         foot = lang.t(
-            "ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า",
-            "Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made"
+            "ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน Phai SQL และตรวจกับ SQLite ตอนสร้างหน้า",
+            "Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on Phai SQL and checked against SQLite when the page was made"
         ),
     )
 }

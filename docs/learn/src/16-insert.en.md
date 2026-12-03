@@ -94,7 +94,7 @@ SELECT last_insert_rowid();
 The new order is number 16. The next section uses it to add the order's lines.
 
 > [!NOTE]
-> `last_insert_rowid()` remembers only the last row that our own connection added: other people adding rows at the same time don't mix in. A Rust program using phai-sql can read this number directly too.
+> `last_insert_rowid()` remembers only the last row that our own connection added: other people adding rows at the same time don't mix in. A Rust program using Phai SQL can read this number directly too.
 
 ## INSERT ... SELECT: adding what a SELECT finds
 

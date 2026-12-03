@@ -86,7 +86,7 @@ SELECT * FROM product_view;
 สินค้าเลข 1 ถูกเปิดดู 3 ครั้ง สินค้าเลข 5 ครั้งเดียว
 
 > [!NOTE]
-> คอลัมน์ใน `ON CONFLICT (...)` ต้องเป็นคีย์หลัก หรือมีกฎ `UNIQUE` (หรือ unique index บทที่ 25) ไม่อย่างนั้นคำสั่งจะถูกปฏิเสธ ฐานข้อมูลอื่นเขียน upsert ต่างไป (MySQL ใช้ `ON DUPLICATE KEY UPDATE`) ส่วน `ON CONFLICT` ของ SQLite และ phai-sql เหมือนของ PostgreSQL
+> คอลัมน์ใน `ON CONFLICT (...)` ต้องเป็นคีย์หลัก หรือมีกฎ `UNIQUE` (หรือ unique index บทที่ 25) ไม่อย่างนั้นคำสั่งจะถูกปฏิเสธ ฐานข้อมูลอื่นเขียน upsert ต่างไป (MySQL ใช้ `ON DUPLICATE KEY UPDATE`) ส่วน `ON CONFLICT` ของ SQLite และ Phai SQL เหมือนของ PostgreSQL
 
 ## RETURNING: ดูว่าการเปลี่ยนได้ผลอะไร
 

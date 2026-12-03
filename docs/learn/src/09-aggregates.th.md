@@ -122,7 +122,7 @@ SELECT count(*), sum(price), total(price), avg(price), max(price) FROM product W
 ถ้าอยากได้ 0 แทน NULL แต่อยากใช้ `sum` ตามมาตรฐาน ใช้ `coalesce(sum(price), 0)` ก็ได้ (บทที่ 15 จะเล่าเรื่อง `coalesce`)
 
 > [!NOTE]
-> `total()` มีใน SQLite และ phai-sql เท่านั้น ฐานข้อมูลอื่นไม่มี ถ้าเขียน SQL ที่ต้องย้ายไปใช้ที่อื่น ใช้ `coalesce(sum(...), 0)` จะปลอดภัยกว่า
+> `total()` มีใน SQLite และ Phai SQL เท่านั้น ฐานข้อมูลอื่นไม่มี ถ้าเขียน SQL ที่ต้องย้ายไปใช้ที่อื่น ใช้ `coalesce(sum(...), 0)` จะปลอดภัยกว่า
 
 ## ต่อข้อความด้วย group_concat และ string_agg
 
@@ -140,7 +140,7 @@ SELECT string_agg(name, ' / ') AS drinks FROM product WHERE category_id = 1;
 
 `DISTINCT` ใช้ใน `group_concat` ได้เหมือน `count` แต่ต้องมีค่าเดียวในวงเล็บ (ใช้ตัวคั่นเองไม่ได้ จะได้จุลภาคเสมอ)
 
-ใส่ `ORDER BY` ในวงเล็บได้ด้วย (SQLite ตั้งแต่รุ่น 3.44 และ phai-sql) เพื่อกำหนดลำดับของค่าในข้อความ เช่น เรียงจากถูกไปแพง:
+ใส่ `ORDER BY` ในวงเล็บได้ด้วย (SQLite ตั้งแต่รุ่น 3.44 และ Phai SQL) เพื่อกำหนดลำดับของค่าในข้อความ เช่น เรียงจากถูกไปแพง:
 
 ```sql
 SELECT string_agg(name, ', ' ORDER BY price) FROM product WHERE category_id = 1;
@@ -157,7 +157,7 @@ SELECT string_agg(name, ', ' ORDER BY price) FROM product WHERE category_id = 1;
 SELECT city, count(*) FROM customer;
 ```
 
-ฐานข้อมูลส่วนใหญ่จะปฏิเสธคำสั่งนี้ SQLite กับ phai-sql ยอมรัน แต่เมืองที่ได้เป็นเมืองของแถวใดแถวหนึ่ง *ไม่มีความหมาย* อ่านแล้วอาจเข้าใจผิดว่าลูกค้าทั้ง 10 คนอยู่ `Bangkok`
+ฐานข้อมูลส่วนใหญ่จะปฏิเสธคำสั่งนี้ SQLite กับ Phai SQL ยอมรัน แต่เมืองที่ได้เป็นเมืองของแถวใดแถวหนึ่ง *ไม่มีความหมาย* อ่านแล้วอาจเข้าใจผิดว่าลูกค้าทั้ง 10 คนอยู่ `Bangkok`
 
 ข้อยกเว้นเดียวที่มีประโยชน์ของ SQLite: ถ้ามี `min()` หรือ `max()` ตัวเดียว คอลัมน์ธรรมดาจะมาจากแถวที่ได้ค่านั้น:
 
@@ -165,7 +165,7 @@ SELECT city, count(*) FROM customer;
 SELECT name, max(price) FROM product;
 ```
 
-สินค้าแพงสุดคือ `Cashew Nuts` ราคา 150 บาท แต่วิธีนี้ใช้ได้แค่ใน SQLite และ phai-sql เท่านั้น
+สินค้าแพงสุดคือ `Cashew Nuts` ราคา 150 บาท แต่วิธีนี้ใช้ได้แค่ใน SQLite และ Phai SQL เท่านั้น
 
 อีกที่หนึ่งที่ใช้ฟังก์ชันสรุปผลไม่ได้คือใน `WHERE` เพราะ `WHERE` ตัดสินทีละแถว ตอนนั้นยังไม่มีค่าสรุป ลองถามว่า "สินค้าที่แพงกว่าราคาเฉลี่ยมีกี่ชิ้น" ตรงๆ:
 

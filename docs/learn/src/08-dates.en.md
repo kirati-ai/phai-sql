@@ -4,7 +4,7 @@
 
 ## Dates are text in ISO form
 
-SQLite and phai-sql have no separate date type. A date is kept as **text in ISO 8601 form**, the international standard order: year, month, day, then the time in 24-hour form:
+SQLite and Phai SQL have no separate date type. A date is kept as **text in ISO 8601 form**, the international standard order: year, month, day, then the time in 24-hour form:
 
 | Form | Example |
 |---|---|

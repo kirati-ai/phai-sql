@@ -78,7 +78,7 @@ SELECT city FROM supplier;
 ```
 
 > [!WARN]
-> In `ORDER BY`, use the column names of the first `SELECT` (or column numbers, such as `ORDER BY 1`). SQLite and phai-sql accept names from the other `SELECT`s as well, but many other databases don't. Written this way, it works everywhere.
+> In `ORDER BY`, use the column names of the first `SELECT` (or column numbers, such as `ORDER BY 1`). SQLite and Phai SQL accept names from the other `SELECT`s as well, but many other databases don't. Written this way, it works everywhere.
 
 ## INTERSECT and EXCEPT
 

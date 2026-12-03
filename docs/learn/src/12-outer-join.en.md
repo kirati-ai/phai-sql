@@ -118,7 +118,7 @@ ORDER BY c.id;
 11 rows. The two customers in `Khon Kaen` have no fee (the shop doesn't deliver there yet), and the first row, `Hat Yai`, has no customer (the shop delivers there, but no one lives there yet). `NULL` sorts before every other value, so that row comes first.
 
 > [!NOTE]
-> SQLite has taken `RIGHT JOIN` and `FULL JOIN` since version 3.39 (2022), and phai-sql does both. An older SQLite gives an error.
+> SQLite has taken `RIGHT JOIN` and `FULL JOIN` since version 3.39 (2022), and Phai SQL does both. An older SQLite gives an error.
 
 ## Self join: a table joined to itself
 

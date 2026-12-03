@@ -91,7 +91,7 @@ SELECT name, price FROM product ORDER BY 2 DESC, 1;
 
 ## Where NULL goes: NULLS FIRST and NULLS LAST
 
-In SQLite and phai-sql, `NULL` counts as smaller than any value, so it comes first in ascending order and last in descending. The 2 customers without a phone lead the list:
+In SQLite and Phai SQL, `NULL` counts as smaller than any value, so it comes first in ascending order and last in descending. The 2 customers without a phone lead the list:
 
 ```sql
 SELECT name, phone FROM customer ORDER BY phone;

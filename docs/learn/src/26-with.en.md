@@ -102,7 +102,7 @@ ORDER BY c.city, c.name;
 
 ## WITH before INSERT, UPDATE and DELETE
 
-`WITH` can also stand in front of a statement that changes data: its steps can then be used in the `SELECT` of an `INSERT`, or in the `WHERE` and `SET` of an `UPDATE` or `DELETE`. phai-sql takes it just as SQLite does.
+`WITH` can also stand in front of a statement that changes data: its steps can then be used in the `SELECT` of an `INSERT`, or in the `WHERE` and `SET` of an `UPDATE` or `DELETE`. Phai SQL takes it just as SQLite does.
 
 The shop wants a table of VIP customers: those who have spent 300 baht or more.
 
@@ -149,7 +149,7 @@ SELECT * FROM vip;
 Anan (customer 3) cancelled order 14, so he is gone from the list; 5 VIPs are left.
 
 > [!WARN]
-> Don't give a step the same name as the table that the `UPDATE` or `DELETE` changes (`WITH product AS (...) UPDATE product ...`). Which `product` does each part mean? SQLite always changes the real table and reads the step elsewhere, which is easy to misread; phai-sql refuses the statement. Give the step its own name, such as `sold` or `cancelled` above.
+> Don't give a step the same name as the table that the `UPDATE` or `DELETE` changes (`WITH product AS (...) UPDATE product ...`). Which `product` does each part mean? SQLite always changes the real table and reads the step elsewhere, which is easy to misread; Phai SQL refuses the statement. Give the step its own name, such as `sold` or `cancelled` above.
 
 ## When to use WITH
 

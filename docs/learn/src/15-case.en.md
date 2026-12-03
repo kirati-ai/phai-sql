@@ -101,7 +101,7 @@ GROUP BY month;
 A `CASE` without `ELSE` gives `NULL` for rows that don't match, and `count` skips `NULL`, so it counts only the orders of that status (`DISTINCT` because one order has several lines). The sales match chapter 10's: 820, 1,450 and 940 baht.
 
 > [!TIP]
-> In SQLite and phai-sql a condition is worth 1 (true) or 0 (false), so `sum(status = 'paid')` gives the same as `sum(CASE WHEN status = 'paid' THEN 1 ELSE 0 END)`. The `CASE` form works in every database, though.
+> In SQLite and Phai SQL a condition is worth 1 (true) or 0 (false), so `sum(status = 'paid')` gives the same as `sum(CASE WHEN status = 'paid' THEN 1 ELSE 0 END)`. The `CASE` form works in every database, though.
 
 ## coalesce, nullif and iif
 
@@ -132,7 +132,7 @@ ORDER BY p.id;
 `nullif(p.stock, 0)` turns 0 into `NULL`, and dividing by `NULL` gives `NULL` instead of breaking: `Orange Juice` and `Highlighter` get `NULL` ("can't be worked out"). `coalesce(sum(i.qty), 0)` gives `Highlighter`, never sold, a 0 instead of `NULL` (as chapter 9 said), and `1.0 *` makes the division give decimals.
 
 > [!NOTE]
-> SQLite and phai-sql already give `NULL` for a division by zero, with no error, but many other databases stop with a "division by zero" error. Make `nullif` a habit: the statement works everywhere, and the reader sees that zero was thought of.
+> SQLite and Phai SQL already give `NULL` for a division by zero, with no error, but many other databases stop with a "division by zero" error. Make `nullif` a habit: the statement works everywhere, and the reader sees that zero was thought of.
 
 **`iif(condition, value if true, value if not)`** is a `CASE WHEN ... THEN ... ELSE ... END` with one condition, written shorter:
 
@@ -142,7 +142,7 @@ FROM product
 WHERE category_id = 1;
 ```
 
-`iif` is in SQLite (since 3.32) and phai-sql, and SQL Server has one of the same name; some other databases haven't. For SQL that has to move, use `CASE`.
+`iif` is in SQLite (since 3.32) and Phai SQL, and SQL Server has one of the same name; some other databases haven't. For SQL that has to move, use `CASE`.
 
 > [!TRY]
 > 1. Show every customer's name with `'has phone'` or `'no phone'` (with `CASE` or `iif`).

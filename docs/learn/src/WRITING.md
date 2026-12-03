@@ -18,7 +18,7 @@ The look is Phai Studio's help (phai-studio/docs/help); don't restyle it.
 ## Check and see
 
 - `./target/release/examples/learn.exe 05` checks every chapter whose name starts with `05`:
-  each statement runs on phai-sql and on SQLite; the run fails if they disagree, if a block
+  each statement runs on Phai SQL and on SQLite; the run fails if they disagree, if a block
   marked `error` doesn't fail, or a block not so marked does. **A chapter is done only when its
   check passes.**
 - `PHAI_LEARN_SHOW=1 ./target/release/examples/learn.exe 05` also prints every statement with
@@ -36,13 +36,13 @@ The look is Phai Studio's help (phai-studio/docs/help); don't restyle it.
 - Boxes: a block of `> ` lines starting with `> [!NOTE]` or `> [!TIP]` (green note), `> [!WARN]`
   (yellow warning), `> [!TRY]` (the exercise box, "ลองทำ" / "Try it").
 - Fenced blocks: ```` ```sql ```` runs and shows its result. After `sql`:
-  - `norun`: shown, not run (for what phai-sql can't run; say so in the text).
+  - `norun`: shown, not run (for what Phai SQL can't run; say so in the text).
   - `hide`: run, not shown (setup a later block needs).
   - `error`: its last statement must fail on both engines (those before it must not); the error
     message is shown.
   - `answer`: an exercise's answer, folded under "ดูเฉลย / Show the answer", run on a copy so it
     changes nothing after it. Put it right after the `> [!TRY]` box.
-  - `phai`: run on phai-sql only (SQLite hasn't got it, e.g. `COLLATE THAI`); badge "phai-sql".
+  - `phai`: run on Phai SQL only (SQLite hasn't got it, e.g. `COLLATE THAI`); badge "Phai SQL".
   - `all`: show every row (else the first 20).
   - Several statements in one block run in order; each result with rows is shown, else the
     last statement's outcome ("3 rows changed").
@@ -60,9 +60,9 @@ The look is Phai Studio's help (phai-studio/docs/help); don't restyle it.
   `> [!WARN]` or `> [!TIP]` where beginners really trip; ends with a `> [!TRY]` box of 2 to 4
   numbered exercises and one `sql answer` block answering all of them.
 - Detailed, not padded: a beginner should be able to learn the topic from the chapter alone.
-- Never claim what you haven't run. What phai-sql can't do, say plainly (and use `norun`).
+- Never claim what you haven't run. What Phai SQL can't do, say plainly (and use `norun`).
 
-## What phai-sql doesn't do (2026-12-02)
+## What Phai SQL doesn't do (2026-12-02)
 
 - `EXPLAIN QUERY PLAN` / `EXPLAIN` (a syntax error): show plans as `norun` text, and say Phai
   Database Studio shows a query's plan (*Display Plan*).
@@ -73,7 +73,7 @@ The look is Phai Studio's help (phai-studio/docs/help); don't restyle it.
 - `ATTACH`, virtual tables (FTS5, R-Tree): not there. `ANALYZE` is (sqlite_stat1 and
   sqlite_stat4 as SQLite writes them); `PRAGMA optimize` refuses when its choice would hang on
   SQLite's query planner having used the statistics.
-- `COLLATE THAI` (Thai dictionary order) is phai-sql's own: `sql phai` blocks.
+- `COLLATE THAI` (Thai dictionary order) is Phai SQL's own: `sql phai` blocks.
 - What it does: everything else of SQLite 3.54's SQL that a guide like this needs: joins of
   every kind, subqueries, CTEs (also WITH ... INSERT / UPDATE / DELETE), window functions,
   UPSERT, RETURNING, triggers, views, an aggregate's own ORDER BY and FILTER, generated columns, STRICT tables, JSON (json_extract,

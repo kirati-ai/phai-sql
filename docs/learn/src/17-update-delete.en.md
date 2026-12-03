@@ -104,7 +104,7 @@ SELECT id, name, stock FROM product WHERE id IN (1, 4, 6);
 The Coffee went from 120 to 118, the Croissant from 30 to 26, the Cheesecake from 8 to 6.
 
 > [!NOTE]
-> Write the table being changed by its own name (`product`), with no `AS` short name: phai-sql refuses a short name on the table of an `UPDATE` or a `DELETE`. A short name on the table after `FROM` (`order_item AS item`) is fine. When the `FROM` finds several rows for one row being changed, only one of them is used, so join on something that finds one.
+> Write the table being changed by its own name (`product`), with no `AS` short name: Phai SQL refuses a short name on the table of an `UPDATE` or a `DELETE`. A short name on the table after `FROM` (`order_item AS item`) is fine. When the `FROM` finds several rows for one row being changed, only one of them is used, so join on something that finds one.
 
 ## Removing rows with DELETE
 

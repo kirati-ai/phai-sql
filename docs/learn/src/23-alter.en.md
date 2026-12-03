@@ -4,7 +4,7 @@
 
 ## Tables change as the shop grows
 
-A table is rarely right forever. The shop starts sending receipts by email and needs an `email` column; a column name turns out to be unclear; a column is no longer used. `ALTER TABLE` changes a table **without losing the rows in it**. In SQLite (and phai-sql) it can do four things:
+A table is rarely right forever. The shop starts sending receipts by email and needs an `email` column; a column name turns out to be unclear; a column is no longer used. `ALTER TABLE` changes a table **without losing the rows in it**. In SQLite (and Phai SQL) it can do four things:
 
 | Statement | What it does |
 |---|---|

@@ -25,7 +25,7 @@ SELECT name, price FROM product WHERE id = 5;
 
 ## Seeing the plan
 
-In SQLite, `EXPLAIN QUERY PLAN` tells you a query's plan. phai-sql doesn't have that statement yet (it is an error), so this example is shown, not run:
+In SQLite, `EXPLAIN QUERY PLAN` tells you a query's plan. Phai SQL doesn't have that statement yet (it is an error), so this example is shown, not run:
 
 ```sql norun
 EXPLAIN QUERY PLAN SELECT id, name FROM customer WHERE city = 'Phuket';
@@ -37,7 +37,7 @@ With no index yet, the plan says every row of `customer` has to be read:
 SCAN customer
 ```
 
-**Phai Database Studio** shows the plan for a phai-sql file: type the query in the SQL tab and press *Plan* (or *Table > Display Plan*, <kbd>Ctrl</kbd>+<kbd>L</kbd>). It shows the plan without running the query, in the same words SQLite uses:
+**Phai Database Studio** shows the plan for a Phai SQL file: type the query in the SQL tab and press *Plan* (or *Table > Display Plan*, <kbd>Ctrl</kbd>+<kbd>L</kbd>). It shows the plan without running the query, in the same words SQLite uses:
 
 | In the plan | Means |
 |---|---|
@@ -47,7 +47,7 @@ SCAN customer
 | `USING COVERING INDEX` | every column asked for is in the index: the table isn't opened at all |
 | `USE TEMP B-TREE FOR ORDER BY` | the rows are sorted after they are read (no index has them in order) |
 
-The plans in this chapter are the ones SQLite makes. phai-sql makes its own; mostly they are the same, but for some queries it may choose differently. For the real plan on your own file, use *Display Plan*.
+The plans in this chapter are the ones SQLite makes. Phai SQL makes its own; mostly they are the same, but for some queries it may choose differently. For the real plan on your own file, use *Display Plan*.
 
 ## Indexes for WHERE, JOIN and ORDER BY
 
@@ -143,7 +143,7 @@ SELECT name, city FROM customer WHERE city LIKE '%et';
 Both find the same 2 Phuket customers, but with a lot of data only the "starts with" one has a chance to be fast.
 
 > [!NOTE]
-> `LIKE` ignores the case of English letters, so SQLite uses an index for `LIKE 'Ph%'` only when that index was made with `COLLATE NOCASE`. phai-sql today reads every row for a `LIKE`. For a fast "starts with" search on both, write a range instead: `city >= 'Ph' AND city < 'Pi'` uses an ordinary index (but, unlike `LIKE`, it minds upper and lower case).
+> `LIKE` ignores the case of English letters, so SQLite uses an index for `LIKE 'Ph%'` only when that index was made with `COLLATE NOCASE`. Phai SQL today reads every row for a `LIKE`. For a fast "starts with" search on both, write a range instead: `city >= 'Ph' AND city < 'Pi'` uses an ordinary index (but, unlike `LIKE`, it minds upper and lower case).
 
 ```sql
 SELECT name, city FROM customer WHERE city >= 'Ph' AND city < 'Pi';

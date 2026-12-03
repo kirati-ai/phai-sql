@@ -104,7 +104,7 @@
 <span class="k">GROUP</span> <span class="k">BY</span> day.d
 <span class="k">ORDER</span> <span class="k">BY</span> day.d;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>d</th><th>orders</th></tr></thead><tbody><tr><td>2026-11-01</td><td class="num">0</td></tr><tr><td>2026-11-02</td><td class="num">1</td></tr><tr><td>2026-11-03</td><td class="num">0</td></tr><tr><td>2026-11-04</td><td class="num">0</td></tr><tr><td>2026-11-05</td><td class="num">1</td></tr><tr><td>2026-11-06</td><td class="num">0</td></tr><tr><td>2026-11-07</td><td class="num">0</td></tr><tr><td>2026-11-08</td><td class="num">0</td></tr><tr><td>2026-11-09</td><td class="num">0</td></tr><tr><td>2026-11-10</td><td class="num">0</td></tr></tbody></table></div><div class="count">10 แถว</div></div></div>
 <p>ได้ 10 วันครบทุกวัน วันที่ 2 มี 1 ใบ วันที่ 5 มี 1 ใบ อีกแปดวันเป็น 0 <code>date(d, '+1 day')</code> (บทที่ 8) ทำหน้าที่นับ ถ้าใช้ <code>'+7 days'</code> หรือ <code>'+1 month'</code> ก็ได้เป็นสัปดาห์หรือเดือนด้วยวิธีเดียวกัน</p>
-<div class="note"><p>SQLite ไม่มี <code>generate_series()</code> และ phai-sql ก็ไม่มี CTE แบบเรียกซ้ำอย่างข้างบนคือวิธีสร้างชุดตัวเลขหรือวันที่</p>
+<div class="note"><p>SQLite ไม่มี <code>generate_series()</code> และ Phai SQL ก็ไม่มี CTE แบบเรียกซ้ำอย่างข้างบนคือวิธีสร้างชุดตัวเลขหรือวันที่</p>
 </div>
 <h2 id="ต-นไม-พนักงานของร-าน">ต้นไม้: พนักงานของร้าน</h2>
 <p>ที่ที่การเรียกซ้ำเก่งจริงๆ คือ <strong>ต้นไม้</strong> (tree) คือแถวที่ชี้ไปหาแถวอื่นในตารางเดียวกัน พนักงานของร้าน แต่ละคนมีหัวหน้า (<code>boss_id</code> ชี้กลับเข้ามาในตารางเดียวกัน เจ้าของร้านไม่มีหัวหน้า):</p>
@@ -199,7 +199,7 @@
 )
 <span class="k">SELECT</span> level, name <span class="k">FROM</span> up <span class="k">ORDER</span> <span class="k">BY</span> level;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>n</th></tr></thead><tbody><tr><td class="num">2</td></tr><tr><td class="num">4</td></tr><tr><td class="num">6</td></tr><tr><td class="num">8</td></tr><tr><td class="num">10</td></tr><tr><td class="num">12</td></tr><tr><td class="num">14</td></tr><tr><td class="num">16</td></tr><tr><td class="num">18</td></tr><tr><td class="num">20</td></tr></tbody></table></div><div class="count">10 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>d</th></tr></thead><tbody><tr><td>2026-01-01</td></tr><tr><td>2026-02-01</td></tr><tr><td>2026-03-01</td></tr><tr><td>2026-04-01</td></tr><tr><td>2026-05-01</td></tr><tr><td>2026-06-01</td></tr><tr><td>2026-07-01</td></tr><tr><td>2026-08-01</td></tr><tr><td>2026-09-01</td></tr><tr><td>2026-10-01</td></tr><tr><td>2026-11-01</td></tr><tr><td>2026-12-01</td></tr></tbody></table></div><div class="count">12 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>level</th><th>name</th></tr></thead><tbody><tr><td class="num">0</td><td>Golf</td></tr><tr><td class="num">1</td><td>Ton</td></tr><tr><td class="num">2</td><td>Pranee</td></tr></tbody></table></div><div class="count">3 แถว</div></div></details>
 <div class="pager"><a href="26-with.html">← 26. WITH: ตั้งชื่อให้แต่ละขั้นของคำสั่ง</a><a href="28-window.html">28. Window functions: คำนวณข้ามแถวโดยไม่ยุบแถว →</a></div>
-<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน Phai SQL และตรวจกับ SQLite ตอนสร้างหน้า</p>
 </main>
 </div>
 </body>

@@ -27,7 +27,7 @@ SELECT name, price FROM product;
 SQL is a standard that has been in use for more than 50 years. Learn it once and it works with almost every database, and it will be with us for a long time yet.
 
 > [!NOTE]
-> The statements in this guide are written in SQLite's SQL, which is what **phai-sql**, Phai's own database, speaks. Most of it is the same in other databases; where they differ, the chapter says so.
+> The statements in this guide are written in SQLite's SQL, which is what **Phai SQL**, Phai's own database, speaks. Most of it is the same in other databases; where they differ, the chapter says so.
 
 ## The practice shop
 
@@ -47,7 +47,7 @@ Here is the whole category table:
 SELECT * FROM category;
 ```
 
-The table under a statement is **the real result**. When this page was made, every statement in it was run on phai-sql and checked against SQLite to give the same answer. Run it yourself and you will see exactly the same.
+The table under a statement is **the real result**. When this page was made, every statement in it was run on Phai SQL and checked against SQLite to give the same answer. Run it yourself and you will see exactly the same.
 
 `product` has a `category_id` that says which category a product is in: `Coffee` has `category_id` 1, the `Drinks` category. Linking tables by their `id` numbers like this is the heart of a database; the JOIN chapters use it a lot.
 
@@ -58,8 +58,8 @@ SELECT * FROM product;
 ## Where to run the statements
 
 - **Phai Database Studio**: open *Help > SQL Lessons* (or press <kbd>F1</kbd>). It has this same practice shop, ready to type into and run, with a button that checks your answer.
-- **phai-sql in a Rust program**: `Database::query` and `Database::execute` (see phai-sql's README).
-- **Any other program that opens SQLite files**: a phai-sql file is a SQLite file, byte for byte.
+- **Phai SQL in a Rust program**: `Database::query` and `Database::execute` (see Phai SQL's README).
+- **Any other program that opens SQLite files**: a Phai SQL file is a SQLite file, byte for byte.
 
 The whole shop is in [practice.sql](../src/practice.sql): run it in an empty database and you have the shop of this guide.
 

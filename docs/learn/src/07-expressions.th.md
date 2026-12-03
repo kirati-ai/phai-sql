@@ -55,7 +55,7 @@ SELECT order_id, qty * price AS line_total FROM order_item WHERE order_id <= 3 O
 SELECT name AS product, price * 1.07 AS "price with VAT" FROM product WHERE category_id = 1;
 ```
 
-ชื่อแฝงเป็นชื่อของคอลัมน์ในผลลัพธ์ ไม่ได้เปลี่ยนชื่ออะไรในตาราง ใช้เรียงได้ (`ORDER BY line_total` อย่างในบทที่ 6) SQLite และ phai-sql ยอมให้ใช้ใน `WHERE` ด้วย:
+ชื่อแฝงเป็นชื่อของคอลัมน์ในผลลัพธ์ ไม่ได้เปลี่ยนชื่ออะไรในตาราง ใช้เรียงได้ (`ORDER BY line_total` อย่างในบทที่ 6) SQLite และ Phai SQL ยอมให้ใช้ใน `WHERE` ด้วย:
 
 ```sql
 SELECT order_id, qty * price AS line_total FROM order_item WHERE line_total > 200;

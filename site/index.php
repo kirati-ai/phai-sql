@@ -1,5 +1,5 @@
 <?php
-// phai-sql.monrak.net - phai-sql's own page, in the look of the other Phai sites (phai-studio's
+// phai-sql.monrak.net - Phai SQL's own page, in the look of the other Phai sites (phai-studio's
 // styles and scripts). Thai or English (?lang=, then a cookie, then the browser's language).
 // The server download is on this site (files/), through /download/server, which counts it; /seen
 // counts visitors (storage/counts.json, kept when the site is uploaded again). The SQL guide is
@@ -96,16 +96,16 @@ $preview = !empty($release['preview']);
 $learn = $B . 'learn/' . ($th ? 'th' : 'en') . '/index.html';
 
 $T = $th ? [
-    'title' => 'phai-sql — ฐานข้อมูลของตระกูลไผ่ เขียนด้วย Rust ไฟล์ SQLite เข้ารหัสได้ ให้ AI ใช้อย่างปลอดภัย ใช้ฟรี',
-    'desc' => 'phai-sql ฐานข้อมูลที่เขียนด้วย Rust อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสได้ ให้ AI อ่านข้อมูลโดยไม่เห็นข้อมูลส่วนตัว มีเซิร์ฟเวอร์ที่โปรแกรมแบบ MySQL ต่อได้ เรียงภาษาไทยตามพจนานุกรม พร้อมคู่มือเรียน SQL ภาษาไทย 36 บท',
+    'title' => 'Phai SQL — ฐานข้อมูลของตระกูลไผ่ เขียนด้วย Rust ไฟล์ SQLite เข้ารหัสได้ ให้ AI ใช้อย่างปลอดภัย ใช้ฟรี',
+    'desc' => 'Phai SQL ฐานข้อมูลที่เขียนด้วย Rust อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสได้ ให้ AI อ่านข้อมูลโดยไม่เห็นข้อมูลส่วนตัว มีเซิร์ฟเวอร์ที่โปรแกรมแบบ MySQL ต่อได้ เรียงภาษาไทยตามพจนานุกรม พร้อมคู่มือเรียน SQL ภาษาไทย 36 บท',
     'tag' => 'วิทยาทาน · ใช้ฟรี · ภาษาไทย',
     'h1' => 'ฐานข้อมูลของตระกูลไผ่ <em>ทำงานในเครื่องของคุณ ข้อมูลเป็นของคุณ</em>',
-    'lead' => 'phai-sql เขียนด้วยภาษา Rust ตั้งแต่ศูนย์ อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสไฟล์ได้ ให้ AI ใช้ข้อมูลโดยไม่เห็นเลขบัตร เบอร์โทร หรือเงินเดือน และเปิดเป็นเซิร์ฟเวอร์ให้โปรแกรมในสำนักงานต่อได้ ไม่ต้องพึ่งบริการบนคลาวด์',
+    'lead' => 'Phai SQL เขียนด้วยภาษา Rust ตั้งแต่ศูนย์ อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสไฟล์ได้ ให้ AI ใช้ข้อมูลโดยไม่เห็นเลขบัตร เบอร์โทร หรือเงินเดือน และเปิดเป็นเซิร์ฟเวอร์ให้โปรแกรมในสำนักงานต่อได้ ไม่ต้องพึ่งบริการบนคลาวด์',
     'btnDownload' => 'ดาวน์โหลดเซิร์ฟเวอร์', 'btnLearn' => 'เรียน SQL กับ Phai',
     'statTests' => 'ชุดทดสอบ SQL', 'statOs' => 'ใช้บน', 'statVersion' => 'เวอร์ชัน', 'cta' => 'ดาวน์โหลด',
     'featH' => 'ความสามารถ', 'featSub' => 'ทุกข้อทดสอบทีละคำสั่งว่าให้ผลเหมือนต้นแบบ ทั้งผลลัพธ์ ข้อความ error และไฟล์',
     'feat' => [
-        ['ti-database', 'ไฟล์ที่ใครก็เปิดได้', 'เก็บข้อมูลเป็นไฟล์ SQLite มาตรฐาน โปรแกรมอื่นเปิดไฟล์ของ phai-sql ได้ และ phai-sql เปิดไฟล์ของโปรแกรมอื่นได้'],
+        ['ti-database', 'ไฟล์ที่ใครก็เปิดได้', 'เก็บข้อมูลเป็นไฟล์ SQLite มาตรฐาน โปรแกรมอื่นเปิดไฟล์ของ Phai SQL ได้ และ Phai SQL เปิดไฟล์ของโปรแกรมอื่นได้'],
         ['ti-code', 'SQL ครบ', 'JOIN ทุกชนิด, subquery, WITH และ WITH RECURSIVE, window function, UPSERT, RETURNING, view, trigger, JSON และ JSON5, ฟังก์ชันวันที่'],
         ['ti-lock', 'เข้ารหัสไฟล์', 'AES-256 กับ HMAC-SHA512 รูปแบบเดียวกับ SQLCipher 4 รหัสผ่านแยกรายคน กุญแจกู้คืน เปลี่ยนกุญแจได้'],
         ['ti-robot', 'ให้ AI ใช้อย่างปลอดภัย', 'AI อ่านได้อย่างเดียว คอลัมน์ส่วนตัวถูกบัง (081*****78) และใช้เดาค่าไม่ได้ จำกัดแถวและเวลา บันทึกทุกคำสั่ง'],
@@ -122,10 +122,10 @@ $T = $th ? [
         ['ไฟล์เสียไม่ทำให้พัง', 'ทดสอบด้วยไบต์มั่ว (fuzzing) ไฟล์ที่เสียได้คำตอบว่า "ไฟล์เสีย" ไม่ใช่โปรแกรมค้างหรือหลุด'],
     ],
     'speedH' => 'เร็วแค่ไหน', 'speedSub' => 'วัดจริงบนเครื่องเดียวกัน วันที่ 3 ธันวาคม 2569 ตั้งค่าให้เท่ากันทุกตัว ทั้งข้อที่เร็วกว่าและข้อที่ยังช้ากว่า',
-    'speedCol' => 'งาน', 'speedRes' => 'phai-sql',
+    'speedCol' => 'งาน', 'speedRes' => 'Phai SQL',
     'speedMachine' => 'เครื่องที่วัด: Intel Core Ultra 7 155H, RAM 32 GB, NVMe SSD, Windows 11 ตัวเลขดิบ คำสั่งที่ใช้ และข้อจำกัดทั้งหมด อยู่ในเอกสารของโปรเจกต์ (docs/facts.md)',
     'speedPromise' => 'ข้อที่ยังช้ากว่า เราจะทำให้ดีขึ้น: count(*) ทั้งตาราง (พบสาเหตุแล้ว), อ่านทุกแถวผ่านเซิร์ฟเวอร์, ช่วงของ index และ RAM ตอนเขียนที่ยังมากกว่า SQLite ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง',
-    'aiH' => 'ข้อมูลของคุณ กับ AI ของคุณ', 'aiP' => 'phai-sql คือส่วนค้นหาของ RAG: เก็บเอกสารและ vector ค้นตามความหมาย และคุมสิทธิ์ว่าใครค้นอะไรได้ ข้อมูลลับถูกบังก่อนถึงมือ AI ทุกครั้ง เมื่อทำงานคู่กับ Phai AI (กำลังสร้าง) จะได้ AI ที่ตอบจากข้อมูลของคุณเอง ทำงานบนเครื่องของคุณ ไม่ต้องส่งข้อมูลออกไปไหน',
+    'aiH' => 'ข้อมูลของคุณ กับ AI ของคุณ', 'aiP' => 'Phai SQL คือส่วนค้นหาของ RAG: เก็บเอกสารและ vector ค้นตามความหมาย และคุมสิทธิ์ว่าใครค้นอะไรได้ ข้อมูลลับถูกบังก่อนถึงมือ AI ทุกครั้ง เมื่อทำงานคู่กับ Phai AI (กำลังสร้าง) จะได้ AI ที่ตอบจากข้อมูลของคุณเอง ทำงานบนเครื่องของคุณ ไม่ต้องส่งข้อมูลออกไปไหน',
     'learnH' => 'เรียน SQL กับ Phai', 'learnP' => 'คู่มือ SQL ภาษาไทยและอังกฤษ 36 บท ตั้งแต่ SELECT แรก จนถึง window function, trigger, JSON และภาษาไทย บนข้อมูลร้านค้าฝึกหัด ทุกตัวอย่างรันจริงและตรวจผลก่อนขึ้นเว็บ', 'learnBtn' => 'เปิดคู่มือ',
     'insH' => 'ติดตั้งเซิร์ฟเวอร์', 'insSub' => 'ไฟล์เดียว ไม่ต้องลงโปรแกรมอื่นเพิ่ม',
     'ins' => [
@@ -134,10 +134,10 @@ $T = $th ? [
         'เปิดเซิร์ฟเวอร์: <code>phai-sql-server.exe D:\\data --listen 127.0.0.1:3306</code> แล้วต่อด้วย Phai Database Studio, phpMyAdmin หรือ PHP ได้เลย',
     ],
     'insNote' => 'แต่ละไฟล์ .phdb ในโฟลเดอร์คือหนึ่งฐานข้อมูล ค่าเริ่มต้นฟังเฉพาะเครื่องนี้ อย่าเปิดออกอินเทอร์เน็ต ถ้าให้เครื่องอื่นต่อให้ใช้ผ่าน VPN',
-    'dlH' => 'ดาวน์โหลด', 'dlName' => 'phai-sql เซิร์ฟเวอร์ สำหรับ Windows 64-bit',
+    'dlH' => 'ดาวน์โหลด', 'dlName' => 'Phai SQL เซิร์ฟเวอร์ สำหรับ Windows 64-bit',
     'dlDesc' => $preview ? 'รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service, โปรแกรม shell และตัวสำหรับ Linux' : 'พร้อมใช้งาน',
     'dlMeta' => fn ($c) => 'ดาวน์โหลดแล้ว ' . number_format($c['downloads']) . ' ครั้ง · ' . $release['date'],
-    'license' => 'ใช้ฟรีทุกงาน (MIT) · ชื่อและโลโก้ phai-sql เป็นของ Monrak Net',
+    'license' => 'ใช้ฟรีทุกงาน (MIT) · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net',
     'quote' => 'เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็เรียน ใช้ และต่อยอดได้ ฟรี',
     'family' => 'ตระกูลไผ่',
     'suite' => [
@@ -157,16 +157,16 @@ $T = $th ? [
         ['https://www.monrak.net/', 'Monrak Net', 'บ้านของซอฟต์แวร์ตระกูลไผ่ ตั้งแต่ปี 2545', 'monrak.png'],
     ],
 ] : [
-    'title' => 'phai-sql — the Phai family\'s database, in Rust: SQLite files, encryption, safe for AI, free',
-    'desc' => 'phai-sql, a database written in Rust: it reads and writes SQLite files both ways, encrypts them, lets an AI read without seeing private data, serves programs that speak MySQL\'s protocol, sorts Thai in dictionary order, with a 36-chapter SQL guide in Thai and English.',
+    'title' => 'Phai SQL — the Phai family\'s database, in Rust: SQLite files, encryption, safe for AI, free',
+    'desc' => 'Phai SQL, a database written in Rust: it reads and writes SQLite files both ways, encrypts them, lets an AI read without seeing private data, serves programs that speak MySQL\'s protocol, sorts Thai in dictionary order, with a 36-chapter SQL guide in Thai and English.',
     'tag' => 'A gift of knowledge · Free · Thai first',
     'h1' => 'The Phai family\'s database <em>on your own machine, your data your own</em>',
-    'lead' => 'phai-sql is written in Rust from the ground up. It reads and writes SQLite files both ways, encrypts them, lets an AI use your data without seeing ID numbers, phone numbers or salaries, and runs as a server for the office\'s programs. No cloud service needed.',
+    'lead' => 'Phai SQL is written in Rust from the ground up. It reads and writes SQLite files both ways, encrypts them, lets an AI use your data without seeing ID numbers, phone numbers or salaries, and runs as a server for the office\'s programs. No cloud service needed.',
     'btnDownload' => 'Download the server', 'btnLearn' => 'Learn SQL with Phai',
     'statTests' => 'SQL test suite', 'statOs' => 'Runs on', 'statVersion' => 'Version', 'cta' => 'Download',
     'featH' => 'What it does', 'featSub' => 'Each checked statement by statement to give the same results, error messages and file as the reference',
     'feat' => [
-        ['ti-database', 'Files anyone can open', 'Data kept in standard SQLite files: other programs open phai-sql\'s files, and phai-sql opens theirs'],
+        ['ti-database', 'Files anyone can open', 'Data kept in standard SQLite files: other programs open Phai SQL\'s files, and Phai SQL opens theirs'],
         ['ti-code', 'Full SQL', 'Every kind of JOIN, subqueries, WITH and WITH RECURSIVE, window functions, UPSERT, RETURNING, views, triggers, JSON and JSON5, date functions'],
         ['ti-lock', 'Encrypted files', 'AES-256 and HMAC-SHA512 in SQLCipher 4\'s format; a password for each person, a recovery key, re-keying'],
         ['ti-robot', 'Safe for AI', 'An AI only reads; private columns come masked (081*****78) and can\'t be used to guess; row and time limits; every statement logged'],
@@ -182,11 +182,11 @@ $T = $th ? [
         ['Power cut at any moment', 'a cut simulated at every step of a commit (half-written pages too), plain, WAL and encrypted: the file is always as before or after'],
         ['A damaged file is no crash', 'fuzzed with random bytes: a damaged file gets the answer "damaged", never a hang or a crash'],
     ],
-    'speedH' => 'How fast it is', 'speedSub' => 'Measured on one machine on 3 December 2026, every engine set up alike: where phai-sql is faster and where it is still slower',
-    'speedCol' => 'Task', 'speedRes' => 'phai-sql',
+    'speedH' => 'How fast it is', 'speedSub' => 'Measured on one machine on 3 December 2026, every engine set up alike: where Phai SQL is faster and where it is still slower',
+    'speedCol' => 'Task', 'speedRes' => 'Phai SQL',
     'speedMachine' => 'The machine: Intel Core Ultra 7 155H, 32 GB RAM, NVMe SSD, Windows 11. The raw numbers, the commands and every limit are in the project\'s documents (docs/facts.md).',
     'speedPromise' => 'Where it is still slower, we will make it better: count(*) of a whole table (the cause is found), reading every row through the server, index ranges, and RAM while writing, still above SQLite\'s. Each time it improves, it is measured again and shown here as it is.',
-    'aiH' => 'Your data, your AI', 'aiP' => 'phai-sql is the retrieval half of RAG: it keeps the documents and vectors, searches by meaning, and decides who may find what; private data is masked before any AI sees it. Paired with Phai AI (in the making), you get an AI that answers from your own data, on your own machine, with nothing sent away.',
+    'aiH' => 'Your data, your AI', 'aiP' => 'Phai SQL is the retrieval half of RAG: it keeps the documents and vectors, searches by meaning, and decides who may find what; private data is masked before any AI sees it. Paired with Phai AI (in the making), you get an AI that answers from your own data, on your own machine, with nothing sent away.',
     'learnH' => 'Learn SQL with Phai', 'learnP' => 'An SQL guide in Thai and English, 36 chapters from the first SELECT to window functions, triggers, JSON and Thai text, on a practice shop. Every example is run and its result checked before the site is built.', 'learnBtn' => 'Open the guide',
     'insH' => 'Installing the server', 'insSub' => 'One file, nothing else to install',
     'ins' => [
@@ -195,10 +195,10 @@ $T = $th ? [
         'Start it: <code>phai-sql-server.exe D:\\data --listen 127.0.0.1:3306</code>, then connect with Phai Database Studio, phpMyAdmin or PHP',
     ],
     'insNote' => 'Each .phdb file in the folder is one database. By default it listens on this machine only; never open it to the internet, use a VPN for other machines.',
-    'dlH' => 'Download', 'dlName' => 'phai-sql server for 64-bit Windows',
+    'dlH' => 'Download', 'dlName' => 'Phai SQL server for 64-bit Windows',
     'dlDesc' => $preview ? 'A preview: for test data, or data you have backed up. 1.0 brings a Windows service, a shell program and a Linux build.' : 'Ready for use',
     'dlMeta' => fn ($c) => number_format($c['downloads']) . ' downloads · ' . $release['date'],
-    'license' => 'Free for any work (MIT) · The phai-sql name and logo are Monrak Net\'s',
+    'license' => 'Free for any work (MIT) · The Phai SQL name and logo are Monrak Net\'s',
     'quote' => 'We have learned a great deal from other people\'s software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
     'family' => 'The Phai family',
     'suite' => [
@@ -220,11 +220,11 @@ $T = $th ? [
 ];
 
 // Speed against SQLite and MySQL, measured 2026-12-03 (docs/facts.md, docs/bench-logs/2026-12-03).
-// The owner (2026-12-02): show them by name; where phai-sql is slower, say it will be made better.
-// Each row: label (th, en), phai-sql, the other, verdict kind, factor.
+// The owner (2026-12-02): show them by name; where Phai SQL is slower, say it will be made better.
+// Each row: label (th, en), Phai SQL, the other, verdict kind, factor.
 $speed = [
     [
-        'h' => ['phai-sql กับ SQLite 3.54.1: อ่านตาราง 10 ล้านแถว', 'phai-sql and SQLite 3.54.1: reading a 10-million-row table'],
+        'h' => ['Phai SQL กับ SQLite 3.54.1: อ่านตาราง 10 ล้านแถว', 'Phai SQL and SQLite 3.54.1: reading a 10-million-row table'],
         'cond' => ['ไฟล์เดียวกัน, page cache 8 MB ทั้งคู่, มิลลิวินาที (ค่าดีที่สุดจาก 3 รอบ วัด 2 ครั้ง)', 'The same file, an 8 MB page cache each, milliseconds (best of 3, measured twice)'],
         'other' => 'SQLite', 'unit' => 'ms',
         'rows' => [
@@ -241,7 +241,7 @@ $speed = [
         ],
     ],
     [
-        'h' => ['phai-sql กับ SQLite 3.54.1: เขียน 10 ล้านแถว', 'phai-sql and SQLite 3.54.1: writing 10 million rows'],
+        'h' => ['Phai SQL กับ SQLite 3.54.1: เขียน 10 ล้านแถว', 'Phai SQL and SQLite 3.54.1: writing 10 million rows'],
         'cond' => ['cache 8 MB ทั้งคู่, บันทึกลงดิสก์ทุก commit, วินาที (ค่าดีที่สุดจาก 2 คู่ ผลเทียบเป็นช่วงของแต่ละคู่)', 'An 8 MB cache each, every commit flushed to disk, seconds (best of 2 pairs; the comparison is the range over the pairs)'],
         'other' => 'SQLite', 'unit' => 's',
         'rows' => [
@@ -252,7 +252,7 @@ $speed = [
         ],
     ],
     [
-        'h' => ['PhaiSQL Server กับ MySQL 8.0: ผ่านเครือข่ายจาก PHP', 'PhaiSQL Server and MySQL 8.0: over the network from PHP'],
+        'h' => ['Phai SQL Server กับ MySQL 8.0: ผ่านเครือข่ายจาก PHP', 'Phai SQL Server and MySQL 8.0: over the network from PHP'],
         'cond' => ['PHP 8.2 mysqli ผ่าน TCP, 100,000 แถว, MySQL ใช้ค่าปกติ (buffer pool 128 MB, flush ทุก commit), วินาที (ค่าดีที่สุดจาก 3 รอบ ผลเทียบเป็นช่วงของแต่ละรอบ)', 'PHP 8.2 mysqli over TCP, 100,000 rows, MySQL as it comes (128 MB buffer pool, every commit flushed), seconds (best of 3 rounds; the comparison is the range over the rounds)'],
         'other' => 'MySQL', 'unit' => 's',
         'rows' => [
@@ -293,7 +293,7 @@ $base = 'https://phai-sql.monrak.net/';
     <link rel="canonical" href="<?= $base ?>">
     <link rel="alternate" hreflang="th" href="<?= $base ?>?lang=th">
     <link rel="alternate" hreflang="en" href="<?= $base ?>?lang=en">
-    <meta property="og:title" content="phai-sql">
+    <meta property="og:title" content="Phai SQL">
     <meta property="og:description" content="<?= e($T['desc']) ?>">
     <meta property="og:type" content="website">
     <meta property="og:image" content="<?= $base ?>assets/logo.png">
@@ -306,7 +306,7 @@ $base = 'https://phai-sql.monrak.net/';
 
 <header class="top">
     <div class="wrap top-row">
-        <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.png') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>phai-sql</b></span></a>
+        <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.png') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai SQL</b></span></a>
         <nav class="nav">
             <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?= e($T['featH']) ?></a>
             <a class="hide-sm" href="#proof"><i class="ti ti-shield-check"></i> <?= e($T['proofH']) ?></a>

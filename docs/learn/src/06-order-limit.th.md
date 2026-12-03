@@ -91,7 +91,7 @@ SELECT name, price FROM product ORDER BY 2 DESC, 1;
 
 ## NULL ไปอยู่ไหน: NULLS FIRST และ NULLS LAST
 
-ใน SQLite และ phai-sql `NULL` นับว่าน้อยกว่าทุกค่า จึงมาก่อนเมื่อเรียงน้อยไปมาก และมาท้ายเมื่อเรียงมากไปน้อย ลูกค้า 2 คนที่ไม่มีเบอร์โทรขึ้นนำ:
+ใน SQLite และ Phai SQL `NULL` นับว่าน้อยกว่าทุกค่า จึงมาก่อนเมื่อเรียงน้อยไปมาก และมาท้ายเมื่อเรียงมากไปน้อย ลูกค้า 2 คนที่ไม่มีเบอร์โทรขึ้นนำ:
 
 ```sql
 SELECT name, phone FROM customer ORDER BY phone;

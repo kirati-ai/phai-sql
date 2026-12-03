@@ -127,12 +127,12 @@
 <h2 id="acid-แบบภาษาคน">ACID แบบภาษาคน</h2>
 <p>คำสัญญาของ transaction มักเรียกว่า <strong>ACID</strong> ตามตัวอักษรแรกของคำภาษาอังกฤษสี่คำ:</p>
 <div class="scroll"><table class="doc"><thead><tr><th>ตัวอักษร</th><th>คำ</th><th>ความหมายสำหรับร้านของเรา</th></tr></thead><tbody><tr><td>A</td><td>Atomicity (ทำครบหรือไม่ทำเลย)</td><td>transaction เกิดครบทุกคำสั่ง หรือไม่เกิดเลย ไม่มีใบสั่งซื้อที่ขาดรายการ</td></tr><tr><td>C</td><td>Consistency (ถูกกฎเสมอ)</td><td>กฎของตาราง (<code>NOT NULL</code>, <code>UNIQUE</code>, foreign key...) ยังเป็นจริงหลังทุก transaction</td></tr><tr><td>I</td><td>Isolation (ไม่เห็นงานที่ยังไม่เสร็จ)</td><td>คนอื่นไม่เห็นการเปลี่ยนแปลงของ transaction จนกว่าจะ <code>COMMIT</code> เขาเห็นข้อมูลแบบก่อนเปลี่ยน</td></tr><tr><td>D</td><td>Durability (บันทึกแล้วไม่หาย)</td><td>พอ <code>COMMIT</code> บอกว่าเสร็จ ข้อมูลก็อยู่บนดิสก์แล้ว ไฟดับวินาทีต่อมาก็ไม่หาย</td></tr></tbody></table></div>
-<p>phai-sql รักษาทั้งสี่ข้อแบบเดียวกับ SQLite และไฟล์ของมันคือไฟล์ SQLite transaction ที่ค้างครึ่งทางเพราะไฟดับ จะถูกยกเลิกในครั้งถัดไปที่เปิดไฟล์ ไม่ว่าจะเปิดด้วยโปรแกรมไหน</p>
+<p>Phai SQL รักษาทั้งสี่ข้อแบบเดียวกับ SQLite และไฟล์ของมันคือไฟล์ SQLite transaction ที่ค้างครึ่งทางเพราะไฟดับ จะถูกยกเลิกในครั้งถัดไปที่เปิดไฟล์ ไม่ว่าจะเปิดด้วยโปรแกรมไหน</p>
 <h2 id="เขียนได-ทีละคน">เขียนได้ทีละคน</h2>
 <p>หลายคนอ่านฐานข้อมูลพร้อมกันได้ แต่ <strong>เขียนได้ทีละ transaction</strong> ถ้า transaction ที่สองอยากเขียนตอนที่อันแรกยังเขียนอยู่ มันต้องรอให้อันแรกเสร็จก่อน (ฐานข้อมูลถือ <strong>lock</strong> ไว้ เหมือนป้าย &quot;ไม่ว่าง&quot; หน้าประตู) ถ้ารอนานเกินไปจะได้ error <code>database is locked</code> นี่คือเหตุผลหลักที่ transaction ควรสั้น <code>BEGIN</code> แก้ แล้ว <code>COMMIT</code> อย่ารอให้คนกดปุ่มอะไรอยู่ระหว่างทาง</p>
 <p>ไฟล์ฐานข้อมูลเก็บการเปลี่ยนแปลงได้สองแบบ เรียกว่า <strong>journal mode</strong>:</p>
 <ul><li><strong>rollback journal</strong> (ค่าเริ่มต้น): ก่อนหน้าใดในไฟล์จะเปลี่ยน สำเนาของหน้าเดิมจะถูกเก็บไว้ในไฟล์ข้างๆ เพื่อย้อนกลับได้ ระหว่างที่มีคน commit ผู้อ่านต้องรอครู่หนึ่ง</li><li><strong>WAL</strong> (write-ahead log) เปิดด้วย <code class="sql"><span class="k">PRAGMA</span> journal_mode = WAL</code>: การเปลี่ยนแปลงใหม่ถูกเขียนลงไฟล์ข้างๆ ก่อน แล้วค่อยย้ายเข้าฐานข้อมูลทีหลัง ผู้อ่านอ่านข้อมูลที่ commit ล่าสุดต่อไปได้ระหว่างที่มีคนเขียน การอ่านกับการเขียนจึงไม่ขวางกัน โปรแกรมที่มีผู้อ่านมากมักเลือก WAL</li></ul>
-<p>phai-sql ทำได้ทั้งสองแบบเหมือน SQLite แต่ไม่ว่าแบบไหน ก็ยังเขียนได้ทีละคน</p>
+<p>Phai SQL ทำได้ทั้งสองแบบเหมือน SQLite แต่ไม่ว่าแบบไหน ก็ยังเขียนได้ทีละคน</p>
 <div class="try"><ol><li>ใน transaction ให้ลบใบสั่งซื้อที่ 2 กับรายการของมัน (ลบรายการก่อน) ดูว่าหายไปแล้ว จากนั้น <code>ROLLBACK</code> แล้วดูว่ากลับมา</li><li>เริ่ม transaction เพิ่ม <code>stock</code> ของสินค้าทุกชิ้นอีก 10 ปักหมุด savepoint แล้วตั้ง <code>stock</code> ของทุกชิ้นเป็น 0 ย้อนกลับไปที่หมุด แล้ว commit สุดท้ายปากกา (<code>id</code> 11) เหลือกี่ด้าม</li></ol>
 </div>
 <details class="answer"><summary>ดูเฉลย</summary><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">BEGIN</span>;
@@ -149,7 +149,7 @@
 <span class="k">COMMIT</span>;
 <span class="k">SELECT</span> id, name, stock <span class="k">FROM</span> product <span class="k">WHERE</span> id = <span class="n">11</span>;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">0</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>count(*)</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">11</td><td>Pen</td><td class="num">310</td></tr></tbody></table></div><div class="count">1 แถว</div></div></details>
 <div class="pager"><a href="18-upsert-returning.html">← 18. UPSERT และ RETURNING</a><a href="20-create-table.html">20. CREATE TABLE: สร้างตาราง →</a></div>
-<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน Phai SQL และตรวจกับ SQLite ตอนสร้างหน้า</p>
 </main>
 </div>
 </body>

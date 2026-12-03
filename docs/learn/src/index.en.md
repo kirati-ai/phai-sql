@@ -21,7 +21,7 @@ That's fine: this guide is written for people starting from zero. A way through 
 4. The first two parts are what you will use every day: learn them well. The rest can come later.
 
 > [!NOTE]
-> Every example in this guide was run when the page was made, on **phai-sql**, Phai's own database, and checked against SQLite to give the same answer. The results you see are real: if yours differ, something was typed differently.
+> Every example in this guide was run when the page was made, on **Phai SQL**, Phai's own database, and checked against SQLite to give the same answer. The results you see are real: if yours differ, something was typed differently.
 
 ## Learn alongside the program
 

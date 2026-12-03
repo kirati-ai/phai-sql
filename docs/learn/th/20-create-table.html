@@ -115,7 +115,7 @@
 <p>ค่าที่แปลงเป็นชนิดนั้นได้โดยไม่เสียอะไร ยังรับและแปลงให้ <code>'120'</code> ลง <code>qty</code> เป็นตัวเลข 120:</p>
 <div class="example"><div class="code"><button class="copy" type="button" aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button><pre><code class="sql"><span class="k">INSERT</span> <span class="k">INTO</span> <span class="f">stock_count</span> (product_id, counted, qty) <span class="k">VALUES</span> (<span class="n">1</span>, <span class="s">'2026-12-02'</span>, <span class="s">'120'</span>);
 <span class="k">SELECT</span> qty, <span class="f">typeof</span>(qty) <span class="k">FROM</span> stock_count;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>qty</th><th>typeof(qty)</th></tr></thead><tbody><tr><td class="num">118</td><td>integer</td></tr><tr><td class="num">120</td><td>integer</td></tr></tbody></table></div><div class="count">2 แถว</div></div></div>
-<div class="note"><p>ตารางใหม่ใช้ <code>STRICT</code> เป็นนิสัยที่ดี โปรแกรมเขียนผิดจะเห็นเป็น error ในวันที่ผิด ไม่ใช่เห็นข้อมูลแปลกๆ อีกหลายเดือนต่อมา ตาราง <code>STRICT</code> ที่ phai-sql สร้าง เปิดใน SQLite (รุ่น 3.37 ขึ้นไป) ก็ได้กฎเดียวกัน</p>
+<div class="note"><p>ตารางใหม่ใช้ <code>STRICT</code> เป็นนิสัยที่ดี โปรแกรมเขียนผิดจะเห็นเป็น error ในวันที่ผิด ไม่ใช่เห็นข้อมูลแปลกๆ อีกหลายเดือนต่อมา ตาราง <code>STRICT</code> ที่ Phai SQL สร้าง เปิดใน SQLite (รุ่น 3.37 ขึ้นไป) ก็ได้กฎเดียวกัน</p>
 </div>
 <h2 id="if-not-exists-และ-drop-table">IF NOT EXISTS และ DROP TABLE</h2>
 <p>สร้างตารางด้วยชื่อที่มีอยู่แล้วจะเกิด error:</p>
@@ -157,7 +157,7 @@
 <span class="k">DROP</span> <span class="k">TABLE</span> <span class="k">IF</span> <span class="k">EXISTS</span> cheap_product;
 <span class="k">DROP</span> <span class="k">TABLE</span> <span class="k">IF</span> <span class="k">EXISTS</span> cheap_product;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>salary</th></tr></thead><tbody><tr><td class="num">1</td><td>Suda</td><td class="num">15000.0</td></tr></tbody></table></div><div class="count">1 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>salary</th><th>typeof(salary)</th></tr></thead><tbody><tr><td>Suda</td><td class="num">15000.0</td><td>real</td></tr><tr><td>Krit</td><td class="num">18000.0</td><td>real</td></tr></tbody></table></div><div class="count">2 แถว</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Potato Chips</td><td class="num">25.0</td></tr><tr><td>Pen</td><td class="num">15.0</td></tr><tr><td>Highlighter</td><td class="num">25.0</td></tr></tbody></table></div><div class="count">3 แถว</div></div></details>
 <div class="pager"><a href="19-transactions.html">← 19. Transaction: ทั้งหมดหรือไม่มีเลย</a><a href="21-constraints.html">21. Constraint: กฎที่รักษาข้อมูลให้ถูกต้อง →</a></div>
-<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน phai-sql และตรวจกับ SQLite ตอนสร้างหน้า</p>
+<p class="foot">ไผ่ (Phai) ให้เป็นวิทยาทาน: ใช้ เรียน และส่งต่อได้ฟรี · ตัวอย่างทุกอันในหน้านี้รันจริงบน Phai SQL และตรวจกับ SQLite ตอนสร้างหน้า</p>
 </main>
 </div>
 </body>

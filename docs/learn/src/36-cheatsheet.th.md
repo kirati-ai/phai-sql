@@ -231,7 +231,7 @@ DROP TRIGGER take_stock;
 SELECT name || ' (' || city || ')' AS who FROM customer WHERE city = 'Phuket';
 ```
 
-การเรียงตามพจนานุกรมไทยใช้ `COLLATE THAI` ซึ่งเป็นของ phai-sql เอง (SQLite ไม่มี) สังเกตว่า "ไก่" มาก่อน "ขนม" เพราะเรียงตามพยัญชนะ ก ก่อน ข:
+การเรียงตามพจนานุกรมไทยใช้ `COLLATE THAI` ซึ่งเป็นของ Phai SQL เอง (SQLite ไม่มี) สังเกตว่า "ไก่" มาก่อน "ขนม" เพราะเรียงตามพยัญชนะ ก ก่อน ข:
 
 ```sql phai
 SELECT column1 AS word FROM (VALUES ('ขนม'), ('ไก่'), ('กาแฟ')) ORDER BY word COLLATE THAI;
@@ -249,7 +249,7 @@ SELECT column1 AS word FROM (VALUES ('ขนม'), ('ไก่'), ('กาแฟ
 | ตรวจไฟล์ | `PRAGMA integrity_check;` | [35](35-safety.html) |
 
 > [!TIP]
-> phai-sql ยังไม่มี `EXPLAIN QUERY PLAN` ดูแผนการรันของคิวรีได้ใน Phai Database Studio: ปุ่ม *แผนการรัน* ในแท็บ SQL (หรือ <kbd>Ctrl</kbd>+<kbd>L</kbd>) ([บทที่ 34](34-performance.html))
+> Phai SQL ยังไม่มี `EXPLAIN QUERY PLAN` ดูแผนการรันของคิวรีได้ใน Phai Database Studio: ปุ่ม *แผนการรัน* ในแท็บ SQL (หรือ <kbd>Ctrl</kbd>+<kbd>L</kbd>) ([บทที่ 34](34-performance.html))
 
 > [!TRY]
 > ลองใช้หลายเรื่องรวมกันในคิวรีเดียว:

@@ -55,7 +55,7 @@ SELECT order_id, qty * price AS line_total FROM order_item WHERE order_id <= 3 O
 SELECT name AS product, price * 1.07 AS "price with VAT" FROM product WHERE category_id = 1;
 ```
 
-The alias names the column of the result; it doesn't rename anything in the table. You can sort by it (`ORDER BY line_total`, as in chapter 6). SQLite and phai-sql let you use it in `WHERE` as well:
+The alias names the column of the result; it doesn't rename anything in the table. You can sort by it (`ORDER BY line_total`, as in chapter 6). SQLite and Phai SQL let you use it in `WHERE` as well:
 
 ```sql
 SELECT order_id, qty * price AS line_total FROM order_item WHERE line_total > 200;

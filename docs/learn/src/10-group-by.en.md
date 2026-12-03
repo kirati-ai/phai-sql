@@ -72,7 +72,7 @@ FROM orders
 GROUP BY month;
 ```
 
-4 in September, 6 in October, 5 in November. Note that `GROUP BY month` uses the name given with `AS`: SQLite and phai-sql allow it. For SQL that may move to another database, repeat the whole expression in `GROUP BY` instead.
+4 in September, 6 in October, 5 in November. Note that `GROUP BY month` uses the name given with `AS`: SQLite and Phai SQL allow it. For SQL that may move to another database, repeat the whole expression in `GROUP BY` instead.
 
 ## Sales per month and per category
 
@@ -155,7 +155,7 @@ LIMIT 3;
 
 ## A bare column in a grouped query
 
-Standard SQL's rule: in a statement with `GROUP BY`, every column in `SELECT` must be one of the grouping columns or sit inside an aggregate. SQLite and phai-sql don't enforce it:
+Standard SQL's rule: in a statement with `GROUP BY`, every column in `SELECT` must be one of the grouping columns or sit inside an aggregate. SQLite and Phai SQL don't enforce it:
 
 ```sql
 SELECT customer_id, ordered, count(*) AS orders

@@ -115,7 +115,7 @@
 <span class="k">ON</span> <span class="k">CONFLICT</span> (product_id) <span class="k">DO</span> <span class="k">UPDATE</span> <span class="k">SET</span> views = views + <span class="n">1</span>;
 <span class="k">SELECT</span> * <span class="k">FROM</span> product_view;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>product_id</th><th>views</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">3</td></tr><tr><td class="num">5</td><td class="num">1</td></tr></tbody></table></div><div class="count">2 rows</div></div></div>
 <p>Product 1 was viewed three times, product 5 once.</p>
-<div class="note"><p>The columns in <code>ON CONFLICT (...)</code> must be a primary key or have a <code>UNIQUE</code> rule (or a unique index, chapter 25); otherwise the statement is refused. Other databases spell upsert differently (MySQL has <code>ON DUPLICATE KEY UPDATE</code>); SQLite's and phai-sql's <code>ON CONFLICT</code> is the same as PostgreSQL's.</p>
+<div class="note"><p>The columns in <code>ON CONFLICT (...)</code> must be a primary key or have a <code>UNIQUE</code> rule (or a unique index, chapter 25); otherwise the statement is refused. Other databases spell upsert differently (MySQL has <code>ON DUPLICATE KEY UPDATE</code>); SQLite's and Phai SQL's <code>ON CONFLICT</code> is the same as PostgreSQL's.</p>
 </div>
 <h2 id="returning-see-what-a-change-did">RETURNING: see what a change did</h2>
 <p>Add <code>RETURNING</code> and a list of columns at the end of an <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>, and it gives back the rows it changed, like a <code>SELECT</code>. The new order's number comes back in the same statement, without a <code>last_insert_rowid()</code> afterwards:</p>
@@ -141,7 +141,7 @@
 <span class="k">RETURNING</span> id, name, stock;
 <span class="k">UPDATE</span> product <span class="k">SET</span> price = price + <span class="n">2</span> <span class="k">WHERE</span> price &lt; <span class="n">20</span> <span class="k">RETURNING</span> name, price;</code></pre></div><div class="result"><div class="scroll"><table><thead><tr><th>changes()</th></tr></thead><tbody><tr><td class="num">1</td></tr></tbody></table></div><div class="count">1 row</div></div><div class="result"><div class="scroll"><table><thead><tr><th>id</th><th>name</th><th>stock</th></tr></thead><tbody><tr><td class="num">10</td><td>Notebook</td><td class="num">95</td></tr><tr><td class="num">14</td><td>Eraser</td><td class="num">15</td></tr></tbody></table></div><div class="count">2 rows</div></div><div class="result"><div class="scroll"><table><thead><tr><th>name</th><th>price</th></tr></thead><tbody><tr><td>Pen</td><td class="num">20.0</td></tr><tr><td>Eraser</td><td class="num">12.0</td></tr></tbody></table></div><div class="count">2 rows</div></div></details>
 <div class="pager"><a href="17-update-delete.html">← 17. UPDATE and DELETE: changing and removing rows</a><a href="19-transactions.html">19. Transactions: all or nothing →</a></div>
-<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on phai-sql and checked against SQLite when the page was made</p>
+<p class="foot">Phai (bamboo), given as a gift of knowledge: free to use, learn from and pass on · every example on this page was run on Phai SQL and checked against SQLite when the page was made</p>
 </main>
 </div>
 </body>

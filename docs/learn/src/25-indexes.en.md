@@ -24,7 +24,7 @@ SELECT id, ordered, status FROM orders WHERE customer_id = 1;
 
 The name is yours to choose; a common habit is `idx_` + table + columns, so the name says what it is. The query is written exactly as before: you never name an index in a `SELECT`, the database chooses one by itself.
 
-You can't *see* the difference in the result, by design. To see which way the database finds the rows, SQLite has `EXPLAIN QUERY PLAN`. phai-sql doesn't have that statement; in **Phai Database Studio**, *Display Plan* shows a query's plan. Here is what SQLite says for this query, before and after the index:
+You can't *see* the difference in the result, by design. To see which way the database finds the rows, SQLite has `EXPLAIN QUERY PLAN`. Phai SQL doesn't have that statement; in **Phai Database Studio**, *Display Plan* shows a query's plan. Here is what SQLite says for this query, before and after the index:
 
 ```sql norun
 -- before CREATE INDEX: read every row

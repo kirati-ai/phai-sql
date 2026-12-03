@@ -46,7 +46,7 @@ At a login page it is worse. If the program joins text the same way and someone 
 SELECT id FROM users WHERE name = 'admin' --' AND password = 'anything';
 ```
 
-The whole password check is now a comment: they are in as admin without knowing the password. And if the program runs several statements in one call (phai-sql's `execute` runs every statement separated by `;`), a text like `x'; DELETE FROM orders; --` deletes every order.
+The whole password check is now a comment: they are in as admin without knowing the password. And if the program runs several statements in one call (Phai SQL's `execute` runs every statement separated by `;`), a text like `x'; DELETE FROM orders; --` deletes every order.
 
 > [!WARN]
 > "Filtering out the `'`" or replacing it yourself is not a good fix: forget it in one place and you leak, and there are other ways around it. The right way is **never to join a user's text into an SQL statement at all**. Use parameters, as the next section shows.
@@ -75,7 +75,7 @@ SELECT name, price FROM product WHERE name = 'x'' OR ''1''=''1';
 
 There is no product of that name, so 0 rows: exactly right.
 
-In a Rust program with phai-sql, the parameters' values are a list of `Value`s, in order (`?`, `?N` and `:name` all work; names are numbered in the order they first appear in the statement):
+In a Rust program with Phai SQL, the parameters' values are a list of `Value`s, in order (`?`, `?N` and `:name` all work; names are numbered in the order they first appear in the statement):
 
 ```text
 use phai_sql::{Database, Value};
@@ -113,8 +113,8 @@ PHP PDO: $st = $pdo->prepare("SELECT name FROM product WHERE name = :name");
 
 However well a program is written, it may slip somewhere. **Least privilege** means each program and each person can do only what their work needs, so that a slip can do only that much harm.
 
-- **A program that only reads opens the file read only.** In phai-sql, `Database::open` opens a file for reading: no statement that changes data can run. Keep `Database::open_writable` for programs that must write. A sales report page needs only the first.
-- **The server's users.** When phai-sql runs as a server (for programs that speak to MySQL), each user has one of three roles: `owner` can do everything; `ai` (for AI agents) and `guest` **can only read**, and the columns the owner marks as private (in the table `_phai_columns`) come back masked and can't be used in `WHERE`, `ORDER BY` or a join, so their real values can't be guessed one try at a time. Give an AI or an outsider one of these roles, never `owner`.
+- **A program that only reads opens the file read only.** In Phai SQL, `Database::open` opens a file for reading: no statement that changes data can run. Keep `Database::open_writable` for programs that must write. A sales report page needs only the first.
+- **The server's users.** When Phai SQL runs as a server (for programs that speak to MySQL), each user has one of three roles: `owner` can do everything; `ai` (for AI agents) and `guest` **can only read**, and the columns the owner marks as private (in the table `_phai_columns`) come back masked and can't be used in `WHERE`, `ORDER BY` or a join, so their real values can't be guessed one try at a time. Give an AI or an outsider one of these roles, never `owner`.
 - **Never keep passwords as plain text** in a table. Keep a hash made with a method meant for passwords: if the file leaks, the passwords still don't.
 
 ## Backups

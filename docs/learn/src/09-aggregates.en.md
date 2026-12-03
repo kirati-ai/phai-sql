@@ -122,7 +122,7 @@ SELECT count(*), sum(price), total(price), avg(price), max(price) FROM product W
 To get 0 instead of NULL with the standard `sum`, write `coalesce(sum(price), 0)` (chapter 15 tells you about `coalesce`).
 
 > [!NOTE]
-> `total()` is only in SQLite and phai-sql; other databases haven't got it. For SQL that may move to another database one day, `coalesce(sum(...), 0)` is the safer choice.
+> `total()` is only in SQLite and Phai SQL; other databases haven't got it. For SQL that may move to another database one day, `coalesce(sum(...), 0)` is the safer choice.
 
 ## Joining text with group_concat and string_agg
 
@@ -140,7 +140,7 @@ SELECT string_agg(name, ' / ') AS drinks FROM product WHERE category_id = 1;
 
 `DISTINCT` works in `group_concat` as in `count`, but then the brackets may hold only the one value (no separator of your own: you always get commas).
 
-`ORDER BY` inside the brackets (SQLite since version 3.44, and phai-sql) sets the order of the values in the text. From cheapest to dearest:
+`ORDER BY` inside the brackets (SQLite since version 3.44, and Phai SQL) sets the order of the values in the text. From cheapest to dearest:
 
 ```sql
 SELECT string_agg(name, ', ' ORDER BY price) FROM product WHERE category_id = 1;
@@ -157,7 +157,7 @@ An aggregate folds many rows into one. Ask for a plain column beside it, such as
 SELECT city, count(*) FROM customer;
 ```
 
-Most databases refuse this statement. SQLite and phai-sql run it, but the city is that of some row or other and *means nothing*: it reads as if all 10 customers lived in `Bangkok`.
+Most databases refuse this statement. SQLite and Phai SQL run it, but the city is that of some row or other and *means nothing*: it reads as if all 10 customers lived in `Bangkok`.
 
 SQLite's one useful exception: with a single `min()` or `max()`, a plain column comes from the row that has that value:
 
@@ -165,7 +165,7 @@ SQLite's one useful exception: with a single `min()` or `max()`, a plain column 
 SELECT name, max(price) FROM product;
 ```
 
-The dearest product is `Cashew Nuts` at 150 baht. This only works in SQLite and phai-sql, though.
+The dearest product is `Cashew Nuts` at 150 baht. This only works in SQLite and Phai SQL, though.
 
 Another place an aggregate can't go is `WHERE`: `WHERE` decides one row at a time, before any total exists. Ask "how many products cost more than the average?" head on:
 

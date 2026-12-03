@@ -231,7 +231,7 @@ Text is joined with `||`:
 SELECT name || ' (' || city || ')' AS who FROM customer WHERE city = 'Phuket';
 ```
 
-Thai dictionary order is `COLLATE THAI`, phai-sql's own (SQLite hasn't got it). See how ไก่ (chicken) comes before ขนม (sweets): Thai words are ordered by their consonants, and ก comes before ข, whatever vowel is written first:
+Thai dictionary order is `COLLATE THAI`, Phai SQL's own (SQLite hasn't got it). See how ไก่ (chicken) comes before ขนม (sweets): Thai words are ordered by their consonants, and ก comes before ข, whatever vowel is written first:
 
 ```sql phai
 SELECT column1 AS word FROM (VALUES ('ขนม'), ('ไก่'), ('กาแฟ')) ORDER BY word COLLATE THAI;
@@ -249,7 +249,7 @@ SELECT column1 AS word FROM (VALUES ('ขนม'), ('ไก่'), ('กาแฟ
 | check the file | `PRAGMA integrity_check;` | [35](35-safety.html) |
 
 > [!TIP]
-> phai-sql has no `EXPLAIN QUERY PLAN` yet. Phai Database Studio shows a query's plan: the *Plan* button on the SQL tab (or <kbd>Ctrl</kbd>+<kbd>L</kbd>) ([chapter 34](34-performance.html)).
+> Phai SQL has no `EXPLAIN QUERY PLAN` yet. Phai Database Studio shows a query's plan: the *Plan* button on the SQL tab (or <kbd>Ctrl</kbd>+<kbd>L</kbd>) ([chapter 34](34-performance.html)).
 
 > [!TRY]
 > Put several things together in one query:

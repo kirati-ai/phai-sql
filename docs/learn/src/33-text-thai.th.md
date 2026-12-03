@@ -122,7 +122,7 @@ ORDER BY word;
 
 เกาะ แกง โต๊ะ ใจ และไก่ ไปอยู่ล่างสุดทั้งหมด หลังจาน
 
-**phai-sql** มีการเรียงของตัวเองสำหรับเรื่องนี้ คือ `COLLATE THAI` เรียง **ตามพจนานุกรมไทย** สระหน้าถูกเรียงหลังพยัญชนะที่มันเขียนนำหน้า (ตามที่ออกเสียง) และวรรณยุกต์ใช้ตัดสินเฉพาะคำที่เหมือนกันทุกอย่างนอกจากนั้น (กา ก่อน ก่า ก่อน ก้า):
+**Phai SQL** มีการเรียงของตัวเองสำหรับเรื่องนี้ คือ `COLLATE THAI` เรียง **ตามพจนานุกรมไทย** สระหน้าถูกเรียงหลังพยัญชนะที่มันเขียนนำหน้า (ตามที่ออกเสียง) และวรรณยุกต์ใช้ตัดสินเฉพาะคำที่เหมือนกันทุกอย่างนอกจากนั้น (กา ก่อน ก่า ก่อน ก้า):
 
 ```sql phai
 SELECT column1 AS word FROM (VALUES ('ไก่'), ('กา'), ('เกาะ'), ('ขนม'), ('แกง'), ('โต๊ะ'), ('ข้าว'), ('ใจ'), ('จาน'), ('ก้าว'))
@@ -138,9 +138,9 @@ SELECT name FROM product_th ORDER BY name COLLATE THAI;
 `เม็ดมะม่วงหิมพานต์` มาอยู่ในกลุ่มคำ ม แล้ว หลังมันฝรั่งทอด ก่อนสมุด
 
 > [!NOTE]
-> `COLLATE THAI` เป็นของ phai-sql เอง SQLite ไม่มี คำสั่งเดียวกันใน SQLite จะหยุดพร้อม error ว่า "no such collation sequence: THAI" ตัวอย่างที่ติดป้าย phai-sql ในบทนี้รันบน phai-sql เท่านั้น
+> `COLLATE THAI` เป็นของ Phai SQL เอง SQLite ไม่มี คำสั่งเดียวกันใน SQLite จะหยุดพร้อม error ว่า "no such collation sequence: THAI" ตัวอย่างที่ติดป้าย Phai SQL ในบทนี้รันบน Phai SQL เท่านั้น
 
-ไฟล์ของ phai-sql ต้องเป็นไฟล์ SQLite ที่ SQLite อ่านและตรวจได้เสมอ `COLLATE THAI` จึงใช้ได้แค่ในคำสั่งค้นหา (`ORDER BY`, `WHERE`, `GROUP BY`) ใส่เป็นส่วนหนึ่งของตารางหรือ index ไม่ได้ phai-sql จะปฏิเสธพร้อมบอกเหตุผลชัดๆ:
+ไฟล์ของ Phai SQL ต้องเป็นไฟล์ SQLite ที่ SQLite อ่านและตรวจได้เสมอ `COLLATE THAI` จึงใช้ได้แค่ในคำสั่งค้นหา (`ORDER BY`, `WHERE`, `GROUP BY`) ใส่เป็นส่วนหนึ่งของตารางหรือ index ไม่ได้ Phai SQL จะปฏิเสธพร้อมบอกเหตุผลชัดๆ:
 
 ```sql phai error
 CREATE TABLE word (w TEXT COLLATE THAI);
@@ -207,7 +207,7 @@ SELECT name, city FROM customer_th ORDER BY city COLLATE THAI, name COLLATE THAI
 > [!TRY]
 > 1. แสดงชื่อไทยของสินค้าที่มีคำว่า กา อยู่ในชื่อ พร้อมความยาวเป็นจำนวนตัวอักษร
 > 2. จากตาราง `customer` แสดงลูกค้าที่เมืองคือ `BANGKOK` โดยไม่สนตัวพิมพ์ใหญ่เล็ก เรียงตามชื่อ
-> 3. (phai-sql) แสดงชื่อไทยของลูกค้าทุกคน เรียงตามพจนานุกรมไทย
+> 3. (Phai SQL) แสดงชื่อไทยของลูกค้าทุกคน เรียงตามพจนานุกรมไทย
 
 ```sql answer
 SELECT name, length(name) FROM product_th WHERE name LIKE '%กา%' ORDER BY product_id;

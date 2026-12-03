@@ -25,7 +25,7 @@ SELECT name, price FROM product WHERE id = 5;
 
 ## ดูแผนการรัน
 
-ใน SQLite คำสั่ง `EXPLAIN QUERY PLAN` บอกแผนการรันของคิวรี phai-sql ยังไม่มีคำสั่งนี้ (เป็น error) ตัวอย่างนี้จึงแสดงไว้เฉยๆ ไม่ได้รัน:
+ใน SQLite คำสั่ง `EXPLAIN QUERY PLAN` บอกแผนการรันของคิวรี Phai SQL ยังไม่มีคำสั่งนี้ (เป็น error) ตัวอย่างนี้จึงแสดงไว้เฉยๆ ไม่ได้รัน:
 
 ```sql norun
 EXPLAIN QUERY PLAN SELECT id, name FROM customer WHERE city = 'Phuket';
@@ -37,7 +37,7 @@ EXPLAIN QUERY PLAN SELECT id, name FROM customer WHERE city = 'Phuket';
 SCAN customer
 ```
 
-ใน **Phai Database Studio** ดูแผนของไฟล์ phai-sql ได้: พิมพ์คิวรีในแท็บ SQL แล้วกดปุ่ม *แผนการรัน* (หรือ *ตาราง > แสดงแผนการรัน*, <kbd>Ctrl</kbd>+<kbd>L</kbd>) โปรแกรมจะแสดงแผนโดยไม่รันคิวรี ใช้คำเดียวกับ SQLite:
+ใน **Phai Database Studio** ดูแผนของไฟล์ Phai SQL ได้: พิมพ์คิวรีในแท็บ SQL แล้วกดปุ่ม *แผนการรัน* (หรือ *ตาราง > แสดงแผนการรัน*, <kbd>Ctrl</kbd>+<kbd>L</kbd>) โปรแกรมจะแสดงแผนโดยไม่รันคิวรี ใช้คำเดียวกับ SQLite:
 
 | คำในแผน | แปลว่า |
 |---|---|
@@ -47,7 +47,7 @@ SCAN customer
 | `USING COVERING INDEX` | ทุกคอลัมน์ที่ขออยู่ใน index แล้ว ไม่ต้องเปิดตารางเลย |
 | `USE TEMP B-TREE FOR ORDER BY` | ต้องเรียงผลเองหลังอ่าน (ไม่มี index ที่เรียงไว้ให้) |
 
-แผนที่แสดงในบทนี้เป็นแผนที่ SQLite วาง phai-sql วางแผนของตัวเอง ส่วนใหญ่ได้แบบเดียวกัน แต่บางคิวรีอาจเลือกต่างไปบ้าง อยากรู้แผนจริงของไฟล์ไหน ใช้ *แสดงแผนการรัน* ดูได้เลย
+แผนที่แสดงในบทนี้เป็นแผนที่ SQLite วาง Phai SQL วางแผนของตัวเอง ส่วนใหญ่ได้แบบเดียวกัน แต่บางคิวรีอาจเลือกต่างไปบ้าง อยากรู้แผนจริงของไฟล์ไหน ใช้ *แสดงแผนการรัน* ดูได้เลย
 
 ## index สำหรับ WHERE, JOIN และ ORDER BY
 
@@ -143,7 +143,7 @@ SELECT name, city FROM customer WHERE city LIKE '%et';
 สองคำสั่งนี้ได้ลูกค้าภูเก็ต 2 คนเหมือนกัน แต่ถ้าข้อมูลเยอะ แบบขึ้นต้นด้วยเท่านั้นที่มีทางเร็ว
 
 > [!NOTE]
-> `LIKE` ไม่สนตัวพิมพ์เล็กใหญ่ของภาษาอังกฤษ SQLite จึงใช้ index ช่วย `LIKE 'Ph%'` เฉพาะเมื่อ index นั้นสร้างด้วย `COLLATE NOCASE` ส่วน phai-sql ตอนนี้ยังอ่านทุกแถวเมื่อเจอ `LIKE` ถ้าอยากให้การค้นแบบขึ้นต้นด้วยเร็วบนทั้งสองตัว เขียนเป็นช่วงแทน: `city >= 'Ph' AND city < 'Pi'` ซึ่งใช้ index ธรรมดาได้ (แต่ต่างจาก `LIKE` ตรงที่แยกตัวพิมพ์เล็กใหญ่)
+> `LIKE` ไม่สนตัวพิมพ์เล็กใหญ่ของภาษาอังกฤษ SQLite จึงใช้ index ช่วย `LIKE 'Ph%'` เฉพาะเมื่อ index นั้นสร้างด้วย `COLLATE NOCASE` ส่วน Phai SQL ตอนนี้ยังอ่านทุกแถวเมื่อเจอ `LIKE` ถ้าอยากให้การค้นแบบขึ้นต้นด้วยเร็วบนทั้งสองตัว เขียนเป็นช่วงแทน: `city >= 'Ph' AND city < 'Pi'` ซึ่งใช้ index ธรรมดาได้ (แต่ต่างจาก `LIKE` ตรงที่แยกตัวพิมพ์เล็กใหญ่)
 
 ```sql
 SELECT name, city FROM customer WHERE city >= 'Ph' AND city < 'Pi';

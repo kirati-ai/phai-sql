@@ -86,7 +86,7 @@ SELECT * FROM product_view;
 Product 1 was viewed three times, product 5 once.
 
 > [!NOTE]
-> The columns in `ON CONFLICT (...)` must be a primary key or have a `UNIQUE` rule (or a unique index, chapter 25); otherwise the statement is refused. Other databases spell upsert differently (MySQL has `ON DUPLICATE KEY UPDATE`); SQLite's and phai-sql's `ON CONFLICT` is the same as PostgreSQL's.
+> The columns in `ON CONFLICT (...)` must be a primary key or have a `UNIQUE` rule (or a unique index, chapter 25); otherwise the statement is refused. Other databases spell upsert differently (MySQL has `ON DUPLICATE KEY UPDATE`); SQLite's and Phai SQL's `ON CONFLICT` is the same as PostgreSQL's.
 
 ## RETURNING: see what a change did
 

@@ -5527,6 +5527,12 @@ takes site.css's red (#e11d2e), cool greys, font stacks (IBM Plex Sans Thai / Je
 first), inline code in the site's soft red and 10px corners; the layout stays Phai Studio's help.
 Dark mode in the same red on cool dark greys. Rebuilt with `--example learn` (75 pages).
 
+**The name on the web is "Phai SQL"** (the owner: "เปลี่ยน phai-sql เป็น Phai SQL ทั้งหมดเลย ... หมายถึงในเว็บ"):
+site/index.php, the guide's chapters (docs/learn/src), its badge and footer (examples/learn.rs),
+WRITING.md; "PhaiSQL Server" on the site became "Phai SQL Server". Left as they are: the domain
+phai-sql.monrak.net, file names (phai-sql-0.1.0-windows-x64.zip), commands (phai-sql-server.exe),
+inline code and code blocks, the crate and the repository.
+
 ### Next, in this order
 1. The soak, `file` fuzzing, the suite; commit the overflow-0 fix (src/file/write.rs,
    tests/integrity.rs, still uncommitted).

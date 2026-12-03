@@ -69,7 +69,7 @@ ORDER BY day.d;
 10 days, and every one is there: 1 order on the 2nd, 1 on the 5th, and 0 on the other eight. `date(d, '+1 day')` (chapter 8) does the counting; with `'+7 days'` or `'+1 month'` you get weeks or months the same way.
 
 > [!TIP]
-> SQLite has no `generate_series()`, and neither has phai-sql. A recursive CTE like the ones above is the way to make a run of numbers or dates.
+> SQLite has no `generate_series()`, and neither has Phai SQL. A recursive CTE like the ones above is the way to make a run of numbers or dates.
 
 ## A tree: the shop's staff
 
