@@ -5677,6 +5677,17 @@ single-row commits through the server and RAM while writing. Checked at http://l
 curl: / and ?lang=en 200 with the new numbers, the old ones gone, /learn/ 200. The download
 zip is the same as before (SHA-256 a505806...): the server in it is not rebuilt.
 
+**The server download rebuilt, 2026-12-04 (the owner: "build ใหม่ เสร็จแล้ว deploy ให้ฉันเลย",
+"ทั้ง github และ monrak"):** dist/phai-sql-preview-windows/phai-sql-server.exe is now the release build of
+f47b2d7 and after (SHA-256 cad8154...; SHA256SUMS.txt and the date in อ่านก่อน.txt updated). Tried
+before shipping: --set-password, --listen, MySQL 8.0's mysql client (--get-server-public-key, as
+caching_sha2 over plain TCP needs) made a database, a table, Thai rows (utf8mb4 client: the
+bytes come back e0b984e0b89ce0b988; a client left on the console's code page sends '???', as it
+would to MySQL), count(*), VERSION() 8.0.27-PhaiSQL-0.1.0; SQLite's integrity_check ok on the
+file. Deployed: the zip on phai-sql.monrak.net is 2,204,869 bytes, SHA-256 04af28d..., the same
+through /download/server and on the page. On GitHub: main pushed, and a pre-release
+v0.1.0-preview with the same zip.
+
 ### Next, in this order
 1. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
