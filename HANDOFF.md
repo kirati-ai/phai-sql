@@ -5522,6 +5522,11 @@ cells from the page headers (`exec.rs`, `count_only`) takes only `Access::Scan`,
 runs, and every index entry is read. The fix is to let `count_only` take an unbounded
 `Access::Index` too (tried and reverted at the owner's word; not measured).
 
+**The SQL guide in the site's look** (the owner: "ใช้ css เดียวกัน กับ phai-sql"): examples/learn/learn.css
+takes site.css's red (#e11d2e), cool greys, font stacks (IBM Plex Sans Thai / JetBrains Mono
+first), inline code in the site's soft red and 10px corners; the layout stays Phai Studio's help.
+Dark mode in the same red on cool dark greys. Rebuilt with `--example learn` (75 pages).
+
 ### Next, in this order
 1. The soak, `file` fuzzing, the suite; commit the overflow-0 fix (src/file/write.rs,
    tests/integrity.rs, still uncommitted).

@@ -1,26 +1,36 @@
-/* เรียน SQL กับ Phai - the look of Phai Studio's help (phai-studio/docs/help/help.css), kept the same,
-   and after it what an SQL guide adds: SQL in colour, results, answers. No internet needed. */
+/* เรียน SQL กับ Phai - the layout of Phai Studio's help (phai-studio/docs/help/help.css), in the
+   colours and fonts of phai-sql's site (site/assets/site.css: its red, cool greys, the same font
+   stacks; the owner, 2026-12-03), and after it what an SQL guide adds: SQL in colour, results,
+   answers. No internet needed. */
 :root {
   --bg: #ffffff;
-  --text: #1f1f1f;
-  --muted: #5f6368;
-  --line: #e1e4e8;
-  --panel: #f6f8fa;
-  --accent: #12855f;
+  --text: #1f2937;
+  --ink: #111827;
+  --muted: #5b6472;
+  --line: #e7e9ee;
+  --panel: #f7f8fa;
+  --accent: #e11d2e;
   --code-bg: #f3f4f6;
-  --note: #e8f4ee;
+  --code-soft: #ffe8ea;     /* inline code, as on the site */
+  --code-ink: #b3121f;
+  --note: #ffe8ea;
   --warn: #fff6e0;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --sans: "IBM Plex Sans Thai", "Leelawadee UI", "Segoe UI", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1e1e1e;
-    --text: #e6e6e6;
-    --muted: #a0a0a0;
-    --line: #3a3a3a;
-    --panel: #252526;
-    --accent: #3fbf8f;
-    --code-bg: #2a2a2b;
-    --note: #1f3a2f;
+    --bg: #111827;
+    --text: #e5e7eb;
+    --ink: #f3f4f6;
+    --muted: #9aa3b2;
+    --line: #2c3442;
+    --panel: #1a2130;
+    --accent: #ff4d5c;
+    --code-bg: #1e2635;
+    --code-soft: #3a1d24;
+    --code-ink: #ff9aa3;
+    --note: #3a1d24;
     --warn: #3a3220;
   }
 }
@@ -30,7 +40,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Leelawadee UI", "Segoe UI", Tahoma, sans-serif;
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
   line-height: 1.7;
 }
 .layout { display: flex; min-height: 100vh; }
@@ -114,15 +125,16 @@ html.nav-hidden .nav-open { display: grid; }
   main { padding: 64px 18px 60px !important; }
 }
 main { flex: 1; min-width: 0; padding: 32px 48px 80px; max-width: 920px; }
+h1, h2, h3 { color: var(--ink); }
 h1 { font-size: 1.75rem; line-height: 1.3; margin: 0 0 8px; }
 h2 { font-size: 1.35rem; margin: 40px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 h3 { font-size: 1.1rem; margin: 28px 0 6px; }
 .lead { color: var(--muted); font-size: 1.05rem; margin-top: 0; }
 a { color: var(--accent); }
-code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.9em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
-pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
-pre code { background: none; padding: 0; font-size: 0.88rem; }
-.note, .warn, .try { border-radius: 6px; padding: 10px 16px; margin: 16px 0; }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--code-soft); color: var(--code-ink); padding: 1px 6px; border-radius: 6px; }
+pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; color: inherit; padding: 0; font-size: 0.88rem; }
+.note, .warn, .try { border-radius: 10px; padding: 10px 16px; margin: 16px 0; }
 .note { background: var(--note); border-left: 4px solid var(--accent); }
 .warn { background: var(--warn); border-left: 4px solid #d29922; }
 .try { background: var(--panel); border: 1px dashed var(--line); }
@@ -189,7 +201,7 @@ html[lang="en"] .result::before { content: "RESULT"; }
 .result th { font-weight: 600; }
 .result td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .result td.null { color: var(--null); font-style: italic; }
-.result td.blob { font-family: "Cascadia Mono", Consolas, monospace; font-size: .85em; }
+.result td.blob { font-family: var(--mono); font-size: .85em; }
 .result .count { color: var(--muted); font-size: .8rem; margin-top: 4px; }
 .result.ok { color: var(--ok); font-weight: 600; font-size: .92rem; }
 .result.err { color: var(--err); font-size: .92rem; }
@@ -198,7 +210,7 @@ html[lang="en"] .result::before { content: "RESULT"; }
 table.doc { margin: 12px 0; }
 
 /* An exercise's answer: folded until asked for. */
-details.answer { border: 1px solid var(--line); border-radius: 6px; padding: 0; }
+details.answer { border: 1px solid var(--line); border-radius: 10px; padding: 0; }
 details.answer > summary {
   cursor: pointer; padding: 7px 14px; font-weight: 600; color: var(--accent); list-style: none; user-select: none;
 }
