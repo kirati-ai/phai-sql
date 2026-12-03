@@ -1,0 +1,4 @@
+peak memory after the insert: 19 MB (Rust heap at most 9.4 MB during it, 8.1 MB held after)
+peak memory after the update: 25 MB (Rust heap at most 16.6 MB during it, 8.3 MB held after)
+peak memory after the delete: 26 MB (Rust heap at most 16.3 MB during it, 8.3 MB held after)
+10000000 rows, DELETE mode, ours alone (8,000 KiB cache, temp_memory 64 MB), SQLite 3.54.1: insert 209754 ms, update a tenth 19007 ms, delete a tenth 8628 ms, peak memory 26 MB

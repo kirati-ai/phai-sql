@@ -1,0 +1,11 @@
+== phai-sql, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.157 s
+500 single-row commits          0.647 s
+20,000 lookups by id            0.635 s
+5,000 lookups by index          0.139 s
+count, sum, avg x5              0.016 s
+GROUP BY x5                     0.069 s
+read every row                  0.027 s
+UPDATE every row                0.038 s
+DELETE half                     0.065 s
+peak memory: 39.2 MB

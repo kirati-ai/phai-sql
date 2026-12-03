@@ -5650,3 +5650,31 @@ it should be, when the owner says).
 3. sqllogictest, when the owner says.
 4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.
+
+## 2026-12-03, night: measured again on an idle machine (after Gemini's merge)
+
+The owner closed everything else ("ตอนนี้ ฉันปิดหมดทุกอย่างแล้ว วัดใหม่ได้"). main f47b2d7, one run
+21:45-22:13, CPU 4% at the start and 4-8% through the writes. Raw logs:
+docs/bench-logs/2026-12-03-night/. Written into docs/facts.md (a new "รอบ 2026-12-03 คืน" section;
+the morning one stays, marked as what the site still shows) and on top of
+docs/compare-3-databases.md.
+
+- 10 million rows, reads: phai-sql faster than SQLite in every query; count(*) 0.3x (was 3.7x
+  slower in the morning), names in a range 0.06x (was 1.0-1.1x).
+- 10 million rows, writes (8 MB cache both, 2 pairs): insert 1.2-1.4x faster, UPDATE a tenth
+  2.3-2.4x, DELETE a tenth 3.5-4.3x; peak memory 26 MB against SQLite's 16-20 MB. So the slower
+  writes in Gemini's busy-machine logs were the machine: with Gemini's write tweaks left out,
+  writes are where they were.
+- 100,000 rows, same work: embedded phai-sql beats SQLite in 8 of 9 (loses 500 single-row
+  commits, 1.3x, in WAL); lookups by id in WAL now 1.2x faster (were 2.9x slower on 2026-11-30).
+  PhaiSQL Server beats MySQL 8.0 in 8 of 9 (single-row commits 4-16% slower); "read every row" now
+  1.3-1.7x faster (was 5-13% slower).
+
+### Next, in this order
+1. The site (phai-sql.monrak.net): the new numbers, when the owner says.
+2. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
+   worth it: bench_write 10 million both ways on an idle machine.
+3. Single-row commits, where both SQLite and MySQL are a little ahead.
+4. sqllogictest, when the owner says (exec.rs changed in f47b2d7).
+5. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
+   DBeaver, the Windows service and the shell, release builds. Then stage 7.

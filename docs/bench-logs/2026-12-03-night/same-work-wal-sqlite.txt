@@ -1,0 +1,11 @@
+== SQLite 3.54.1, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.198 s
+500 single-row commits          0.049 s
+20,000 lookups by id            0.069 s
+5,000 lookups by index          0.044 s
+count, sum, avg x5              0.037 s
+GROUP BY x5                     0.218 s
+read every row                  0.040 s
+UPDATE every row                0.041 s
+DELETE half                     0.215 s
+peak memory: 31.6 MB

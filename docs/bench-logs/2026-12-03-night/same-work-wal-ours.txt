@@ -1,0 +1,11 @@
+== phai-sql, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.161 s
+500 single-row commits          0.064 s
+20,000 lookups by id            0.059 s
+5,000 lookups by index          0.022 s
+count, sum, avg x5              0.017 s
+GROUP BY x5                     0.074 s
+read every row                  0.027 s
+UPDATE every row                0.035 s
+DELETE half                     0.064 s
+peak memory: 39.5 MB

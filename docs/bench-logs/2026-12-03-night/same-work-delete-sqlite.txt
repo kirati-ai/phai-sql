@@ -1,0 +1,11 @@
+== SQLite 3.54.1, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.184 s
+500 single-row commits          0.616 s
+20,000 lookups by id            1.109 s
+5,000 lookups by index          0.316 s
+count, sum, avg x5              0.038 s
+GROUP BY x5                     0.223 s
+read every row                  0.041 s
+UPDATE every row                0.042 s
+DELETE half                     0.354 s
+peak memory: 31.8 MB

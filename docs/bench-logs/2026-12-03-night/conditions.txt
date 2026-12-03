@@ -1,0 +1,14 @@
+main f47b2d7
+start 2026-12-03T21:45:17 CPU=4%
+after same-work 2026-12-03T21:45:40 CPU=17%
+after server 1 2026-12-03T21:47:02 CPU=5%
+after server 2 2026-12-03T21:48:27 CPU=26%
+after server 3 2026-12-03T21:50:26 CPU=12%
+after read 1 2026-12-03T21:51:35 CPU=23%
+after read 2 2026-12-03T21:52:45 CPU=27%
+after write sqlite 1 2026-12-03T21:59:10 CPU=5%
+after write ours 1 2026-12-03T22:03:18 CPU=4%
+after write sqlite 2 2026-12-03T22:08:45 CPU=8%
+after write ours 2 2026-12-03T22:12:45 CPU=7%
+end 2026-12-03T22:12:47 CPU=35%
+ALLDONE

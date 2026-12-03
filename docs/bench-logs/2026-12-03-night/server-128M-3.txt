@@ -1,0 +1,25 @@
+== phai-sql-server (/d/Project.Rust/phai-sql/target/release/phai-sql-server.exe @ f47b2d7)
+admin: password set
+insert in one transaction      10.993 s
+500 single-row commits          0.212 s
+20,000 lookups by id            1.823 s
+5,000 lookups by index          0.454 s
+count, sum, avg x5              0.030 s
+GROUP BY x5                     0.089 s
+read every row                  0.094 s
+UPDATE every row                0.042 s
+DELETE half                     0.153 s
+peak memory: 26.984375 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      12.861 s
+500 single-row commits          0.191 s
+20,000 lookups by id            2.918 s
+5,000 lookups by index          0.743 s
+count, sum, avg x5              0.099 s
+GROUP BY x5                     0.366 s
+read every row                  0.161 s
+UPDATE every row                0.451 s
+DELETE half                     0.469 s
+peak memory: 38.59375 MB
+DONE
