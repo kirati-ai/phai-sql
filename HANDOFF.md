@@ -5719,8 +5719,8 @@ says it. The menu no longer wraps in English: links keep to one line, lose their
 both languages). Deployed and checked with curl.
 
 ### Next, in this order
-1. phai-sql-server opening encrypted files (a key per database, given how?): the site says it
-   can't yet. The owner to decide how a server gets a file's key.
+1. phai-sql-server opening encrypted files: the proposal is docs/server-encryption.md (2026-12-04,
+   for the owner to correct; nothing built yet). Start once the owner has answered it.
 2. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
 3. Single-row commits, where both SQLite and MySQL are a little ahead.
