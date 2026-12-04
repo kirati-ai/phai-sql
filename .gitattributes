@@ -1,0 +1,2 @@
+# Shell scripts and service files for Linux keep unix line ends on every checkout.
+packaging/linux/* text eol=lf
