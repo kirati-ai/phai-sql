@@ -5820,3 +5820,58 @@ the Windows SChannel path unchanged, tested against PHP and MySQL 8's client.
 **Note:** another session commits to this same checkout (this morning: server encryption,
 CHANGELOG, the site's What's new and security sections, the Windows zip 041f52f). Commit only your
 own files; the site build includes theirs.
+
+## 2026-12-04, late morning: TLS from PEM files on every system (rustls with RustCrypto)
+
+The owner chose option 1 ("Go with option 1 ... ทำไมเราต้องไปใช้ open ด้วยล่ะ ในเมื่อเรามีของดีที่เป็น
+rust อยู่แล้ว"): rustls for the protocol, RustCrypto for the cryptography; all Rust, so the static
+Linux build still links with rust-lld alone, with no C compiler.
+
+**What was done**
+- `src/server/pem_tls.rs`: `Identity::from_pem_files(cert, key)` (a chain, then a PKCS #8, SEC1
+  or PKCS #1 key), `accept()` finishing the handshake before anything is read, `TlsStream`
+  (close_notify on drop, written only), `cipher()` giving MySQL's Ssl_version / Ssl_cipher with
+  IANA names. `Config.pem_tls`, `Stream::Pem`; taken before SChannel when both are given.
+- `phai-sql-server --tls-cert <pem> --tls-key <pem>` on every system; `--tls-pfx` (SChannel)
+  unchanged on Windows; `--require-tls` takes either.
+- **The provider, reviewed** (a separate agent read all 1,699 lines of rustls-rustcrypto
+  0.1.0-pre.0, 2026-12-04): suites AEAD only, nonces and PRF/HKDF right. Two gaps closed in our
+  `provider()`: the TLS 1.2 ChaCha20 suites are left out (its decrypt subtracts the tag length
+  before checking the record is that long, chacha20.rs:186: a panic with overflow checks on),
+  and AES-GCM keys are limited to 2^24 records (RFC 8446 5.5; the crate leaves u64::MAX, so
+  rustls would never renew a long connection's key). Left as they are (low): no all-zero check of
+  the X25519 secret, compressed P-256/P-384 points accepted, client certificates never verified
+  (we don't ask for them). The crate's README says "do not use in production": the feature is
+  opt-in and the release is a preview.
+- **A bug found in the VM and fixed**: under `--require-tls` a login over the unix socket was
+  refused with 3159; MySQL's require_secure_transport takes a socket (session.rs, test
+  `the_socket_under_require_tls` in tests/server_socket.rs, unix only).
+- packaging/linux: phai-sql.conf shows the TLS arguments; the readme has a TLS section; the
+  site's Linux card says TLS from PEM files. README, blueprint, facts.md updated.
+
+**Downloads (approved 2026-12-02, "a TLS crate for Linux")**: rustls 0.23.48 (Apache-2.0 / ISC /
+MIT), rustls-rustcrypto 0.1.0-pre.0 (MIT / Apache-2.0, pinned with `=`), and what they bring,
+all final releases: aead 0.6, aes-gcm 0.11, chacha20poly1305 0.11, digest 0.11, hmac 0.13, sha2
+0.11, ecdsa 0.17, p256 / p384 0.14, rsa 0.10, ed25519-dalek 3, x25519-dalek 3 (BSD-3-Clause),
+der 0.8, pkcs8 0.11, sec1 0.8, getrandom 0.4, rustls-pki-types 1.16 (MIT / Apache-2.0). No ring,
+no aws-lc, no C. (Cargo also fetched the windows_* platform crates the lock lists.)
+
+**Tests**
+- tests/server.rs `tls_from_pem_files` (Windows here; skipped without the tools): an RSA key and
+  an ECDSA P-256 key in SEC1; `mysql --ssl-mode=VERIFY_IDENTITY` TLS 1.3, `--tls-version=TLSv1.2`
+  an ECDHE suite and no ChaCha20, a plain login refused (3159); PHP mysqli verifying the
+  certificate and PDO, a 2.85 MB value back the same; integrity_check. Not skipped (checked).
+  The SChannel test `tls` still passes.
+- In the VM Phai-Server-Test (Alpine 3.24, from a snapshot, restored after): the package
+  upgraded over the old install (settings kept), PHP mysqli verifying an ECDSA certificate:
+  TLSv1.3 TLS_AES_256_GCM_SHA384, 2.85 MB back the same; plain TCP refused (3159); the socket
+  logs in.
+- The whole suite: 67 test programs ok (`cargo test --offline --release`). sqllogictest not run
+  (nothing that decides a query's result changed). No soak (wal, pager, write, autovac untouched).
+
+### Next, in this order
+1. Push (the owner says when): the Linux commits and this one are local.
+2. Phai Studio's Wayland backend for phai-ui (item 3 of the owner's order): a request in
+   phai-studio/docs/requests.md exists (item 5); that work belongs to Studio's repository.
+3. The rest: systemd tested on a systemd distribution, the unix lock tests run on Linux (Rust
+   in a VM: a download to ask for), aarch64.

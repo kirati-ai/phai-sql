@@ -658,6 +658,11 @@ compound SELECT, VACUUM ของไฟล์ auto-vacuum/UTF-16/เข้าร
 - TLS 1.2 / 1.3 ของ Windows เอง (SChannel) ไม่ใช่โค้ด TLS ของเรา: ทดสอบกับ `mysql
   --ssl-mode=VERIFY_IDENTITY` และ mysqli / PDO ที่ตรวจใบรับรอง (Windows เท่านั้น;
   ใบรับรองเป็นไฟล์ PFX ที่ผู้ใช้ให้มา)
+- TLS 1.2 / 1.3 จากไฟล์ PEM ได้ทุกระบบ (2026-12-04): rustls กับ RustCrypto (rustls-rustcrypto
+  รุ่นก่อนออกจริง 0.1.0-pre.0, ไม่ใช่โค้ด TLS ของเรา) ทดสอบบน Windows กับ `mysql
+  --ssl-mode=VERIFY_IDENTITY` (TLS 1.3 และ 1.2) และ mysqli / PDO ที่ตรวจใบรับรอง ทั้งกุญแจ RSA
+  และ ECDSA P-256; บน Linux (Alpine 3.24 ใน VM) PHP mysqli ตรวจใบรับรองแล้วได้ TLSv1.3
+  TLS_AES_256_GCM_SHA384 ส่งค่า 2.85 MB ไปกลับตรงกัน
 
 ## วิธีวัดซ้ำ
 

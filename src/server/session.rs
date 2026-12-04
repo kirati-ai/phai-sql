@@ -37,6 +37,8 @@ pub(crate) enum Stream {
     Unix(std::os::unix::net::UnixStream),
     #[cfg(windows)]
     Tls(Box<super::tls::TlsStream<TcpStream>>),
+    /// Inside TLS from PEM files (rustls).
+    Pem(Box<super::pem_tls::TlsStream>),
     /// Only while the one becomes the other.
     Gone,
 }
@@ -49,6 +51,7 @@ impl Stream {
             Stream::Unix(s) => s.set_read_timeout(Some(d)),
             #[cfg(windows)]
             Stream::Tls(t) => t.get_ref().set_read_timeout(Some(d)),
+            Stream::Pem(t) => t.get_ref().set_read_timeout(Some(d)),
             Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
         }
     }
@@ -85,6 +88,7 @@ impl io::Read for Stream {
             Stream::Unix(s) => s.read(b),
             #[cfg(windows)]
             Stream::Tls(t) => t.read(b),
+            Stream::Pem(t) => t.read(b),
             Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
         }
     }
@@ -98,6 +102,7 @@ impl io::Write for Stream {
             Stream::Unix(s) => s.write(b),
             #[cfg(windows)]
             Stream::Tls(t) => t.write(b),
+            Stream::Pem(t) => t.write(b),
             Stream::Gone => Err(io::Error::from(io::ErrorKind::NotConnected)),
         }
     }
@@ -109,6 +114,7 @@ impl io::Write for Stream {
             Stream::Unix(s) => s.flush(),
             #[cfg(windows)]
             Stream::Tls(t) => t.flush(),
+            Stream::Pem(t) => t.flush(),
             Stream::Gone => Ok(()),
         }
     }
@@ -117,12 +123,9 @@ impl io::Write for Stream {
 /// Whether a certificate is there to offer.
 fn tls_offered(cfg: &Config) -> bool {
     #[cfg(windows)]
-    return cfg.tls.is_some();
+    return cfg.pem_tls.is_some() || cfg.tls.is_some();
     #[cfg(not(windows))]
-    return {
-        let _ = cfg;
-        false
-    };
+    return cfg.pem_tls.is_some();
 }
 
 /// What a statement failed with, as MySQL reports it.
@@ -336,8 +339,15 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
     let mut tls: Option<(String, String)> = None;
     if resp.len() >= 4 && u32::from_le_bytes([resp[0], resp[1], resp[2], resp[3]]) & CLIENT_SSL != 0 {
         // The SSLRequest: TLS from here on, then the handshake response again inside it.
+        if let Some(id) = &cfg.pem_tls {
+            let Stream::Plain(tcp) = std::mem::replace(&mut c.io, Stream::Gone) else { unreachable!("plain until now") };
+            let t = super::pem_tls::accept(id, tcp)?;
+            tls = Some(t.cipher());
+            c.io = Stream::Pem(Box::new(t));
+            resp = c.read()?;
+        }
         #[cfg(windows)]
-        if let Some(id) = &cfg.tls {
+        if let (None, Some(id)) = (&tls, &cfg.tls) {
             let Stream::Plain(tcp) = std::mem::replace(&mut c.io, Stream::Gone) else { unreachable!("plain until now") };
             let t = super::tls::accept(id, tcp)?;
             tls = Some(t.cipher());
@@ -348,7 +358,8 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
             c.write(&err_packet(1105, "HY000", "TLS was asked for, but this server has no certificate"))?;
             return c.flush();
         }
-    } else if cfg.require_tls {
+    } else if cfg.require_tls && !socket {
+        // MySQL's require_secure_transport takes TLS, or a unix socket (only this computer).
         c.write(&err_packet(3159, "HY000", "Connections using insecure transport are prohibited while --require_secure_transport=ON."))?;
         return c.flush();
     }

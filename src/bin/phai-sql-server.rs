@@ -4,8 +4,9 @@
 //! phai-sql-server --version
 //! phai-sql-server <folder> [--listen 127.0.0.1:3306] [--socket <path>] [--max-connections 64] [--log]
 //!     (--socket: a unix socket as well, for clients on this computer, as PHP's "localhost"; not on Windows)
-//!     [--tls-pfx <file.pfx>] [--require-tls]
-//!     (TLS through Windows' SChannel; the PFX's password from PHAI_TLS_PASSWORD)
+//!     [--tls-cert <cert.pem> --tls-key <key.pem>] [--tls-pfx <file.pfx>] [--require-tls]
+//!     (--tls-cert/--tls-key: TLS from PEM files on every system, rustls with RustCrypto;
+//!      --tls-pfx: Windows' SChannel, the PFX's password from PHAI_TLS_PASSWORD)
 //! phai-sql-server <folder> --grant <user> <database> <table>   (an ai / guest user may read it)
 //! phai-sql-server <folder> --set-password <user> [--role owner|ai|guest]
 //!     (the password from PHAI_PASSWORD, or the first line of stdin)
@@ -80,6 +81,20 @@ fn main() {
         cfg.socket = Some(std::path::PathBuf::from(p));
     }
     let socket = cfg.socket.clone();
+    match (flag("--tls-cert"), flag("--tls-key")) {
+        (Some(cert), Some(key)) => match phai_sql::server::pem_tls::Identity::from_pem_files(std::path::Path::new(&cert), std::path::Path::new(&key)) {
+            Ok(id) => cfg.pem_tls = Some(std::sync::Arc::new(id)),
+            Err(e) => {
+                eprintln!("--tls-cert {cert} --tls-key {key}: {e}");
+                std::process::exit(2);
+            }
+        },
+        (None, None) => {}
+        _ => {
+            eprintln!("--tls-cert and --tls-key go together");
+            std::process::exit(2);
+        }
+    }
     if let Some(pfx) = flag("--tls-pfx") {
         #[cfg(windows)]
         {
@@ -94,17 +109,17 @@ fn main() {
         }
         #[cfg(not(windows))]
         {
-            eprintln!("--tls-pfx {pfx}: TLS is only written for Windows (SChannel) so far");
+            eprintln!("--tls-pfx {pfx}: a PFX is for Windows (SChannel); here use --tls-cert and --tls-key (PEM)");
             std::process::exit(2);
         }
     }
     cfg.require_tls = args.iter().any(|a| a == "--require-tls");
     #[cfg(windows)]
-    let has_tls = cfg.tls.is_some();
+    let has_tls = cfg.pem_tls.is_some() || cfg.tls.is_some();
     #[cfg(not(windows))]
-    let has_tls = false;
+    let has_tls = cfg.pem_tls.is_some();
     if cfg.require_tls && !has_tls {
-        eprintln!("--require-tls needs --tls-pfx");
+        eprintln!("--require-tls needs --tls-cert and --tls-key (or --tls-pfx on Windows)");
         std::process::exit(2);
     }
     if !cfg.addr.ip().is_loopback() && !cfg.require_tls {

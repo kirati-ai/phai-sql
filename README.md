@@ -128,7 +128,8 @@ cargo build --release --bin phai-sql-server
 ```
 
 แต่ละไฟล์ `.phdb` ในโฟลเดอร์คือหนึ่งฐานข้อมูล ต่อด้วยโปรแกรมของ MySQL ได้เลย
-ฟังเฉพาะเครื่องตัวเองถ้าไม่ได้บอก ถ้าจะเปิดให้เครื่องอื่นใช้ ให้ใส่ TLS (`--tls-pfx`) หรือใช้ผ่าน VPN
+ฟังเฉพาะเครื่องตัวเองถ้าไม่ได้บอก ถ้าจะเปิดให้เครื่องอื่นใช้ ให้ใส่ TLS (`--tls-cert` กับ `--tls-key` จากไฟล์ PEM ได้ทุกระบบ,
+หรือ `--tls-pfx` บน Windows) หรือใช้ผ่าน VPN
 
 ฐานข้อมูลเข้ารหัสผ่านเซิร์ฟเวอร์ (Windows): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
 `PHAI UNLOCK DATABASE x PASSWORD '...'` หลังเริ่มเซิร์ฟเวอร์ทุกครั้ง หรือ `PHAI ALTER DATABASE x REMEMBER KEY`
@@ -277,7 +278,8 @@ cargo build --release --bin phai-sql-server
 
 Each `.phdb` file in the folder is a database; MySQL's own programs connect to it as they are.
 It listens on this computer only unless told otherwise: to open it to others, give it TLS
-(`--tls-pfx`) or reach it over a VPN.
+(`--tls-cert` and `--tls-key`, PEM files, on every system; or `--tls-pfx` on Windows) or reach it
+over a VPN.
 
 Encrypted databases through the server (Windows): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
 `PHAI UNLOCK DATABASE x PASSWORD '...'` after each start, or `PHAI ALTER DATABASE x REMEMBER KEY` to

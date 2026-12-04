@@ -21,6 +21,7 @@ mod auth;
 mod users;
 #[cfg(windows)]
 pub mod tls;
+pub mod pem_tls;
 mod groupby;
 mod infoschema;
 mod keys;
@@ -126,6 +127,9 @@ pub struct Config {
     /// The certificate offered for TLS (Windows' SChannel); without one, no TLS is offered.
     #[cfg(windows)]
     pub tls: Option<Arc<tls::Identity>>,
+    /// The certificate offered for TLS from PEM files (rustls with RustCrypto, every system;
+    /// `--tls-cert` / `--tls-key`). Taken before `tls` when both are given.
+    pub pem_tls: Option<Arc<pem_tls::Identity>>,
     /// A login not inside TLS is refused (MySQL's require_secure_transport).
     pub require_tls: bool,
 }
@@ -142,6 +146,7 @@ impl Config {
             log: false,
             #[cfg(windows)]
             tls: None,
+            pem_tls: None,
             require_tls: false,
         }
     }

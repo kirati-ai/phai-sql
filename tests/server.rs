@@ -470,6 +470,110 @@ echo "pdo ", $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_version'")->fetch(PDO::F
     common::integrity(&dir.join("big.phdb"));
 }
 
+/// TLS from PEM files (`--tls-cert` / `--tls-key`: rustls with RustCrypto, the path Linux takes),
+/// checked as the SChannel path is: the `mysql` command verifying the certificate and the name,
+/// TLS 1.2 and 1.3, a login outside TLS refused, and PHP's mysqli and PDO sending and reading back
+/// a value of many TLS records; once with an RSA key, once with an ECDSA (P-256) key in SEC1.
+#[test]
+fn tls_from_pem_files() {
+    let (Some(openssl), Some(bin), Some(php)) = (
+        tool("PHAI_OPENSSL", r"D:\DesktopServer\apache24\bin\openssl.exe"),
+        tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe"),
+        tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe"),
+    ) else {
+        eprintln!("no openssl / mysql / php here: skipped");
+        return;
+    };
+    for kind in ["rsa", "ecdsa"] {
+        let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-server-pem-{kind}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let certs = dir.join("certs");
+        std::fs::create_dir_all(&certs).unwrap();
+        std::fs::write(certs.join("min.cnf"), "[req]\ndistinguished_name=dn\n[dn]\n").unwrap();
+        let ossl = |args: &[&str]| {
+            let out = Command::new(&openssl).args(args).current_dir(&certs).env("OPENSSL_CONF", certs.join("min.cnf")).output().unwrap();
+            assert!(out.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        let newkey = if kind == "rsa" { "rsa:2048" } else { "ec" };
+        let mut req = vec!["req", "-x509", "-newkey", newkey];
+        if kind == "ecdsa" {
+            req.extend(["-pkeyopt", "ec_paramgen_curve:P-256"]);
+        }
+        req.extend(["-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"]);
+        ossl(&req);
+        if kind == "ecdsa" {
+            // SEC1 ("BEGIN EC PRIVATE KEY"), as many servers keep an EC key.
+            ossl(&["ec", "-in", "key.pem", "-out", "key-sec1.pem"]);
+            std::fs::rename(certs.join("key-sec1.pem"), certs.join("key.pem")).unwrap();
+        }
+        let ca = certs.join("cert.pem");
+        // A key that is not the certificate's is refused when the server starts.
+        assert!(phai_sql::server::pem_tls::Identity::from_pem(&std::fs::read(&ca).unwrap(), b"not a key").is_err());
+
+        set_password(&dir, "phai", "ลับ-123").unwrap();
+        let mut cfg = Config::new(&dir);
+        cfg.addr = "127.0.0.1:0".parse().unwrap();
+        cfg.pem_tls = Some(std::sync::Arc::new(phai_sql::server::pem_tls::Identity::from_pem_files(&ca, &certs.join("key.pem")).unwrap()));
+        cfg.require_tls = true;
+        let server = Server::bind(cfg).unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || server.run());
+
+        let run = |extra: &[String], sql: &str| -> Result<String, String> {
+            let out = Command::new(&bin)
+                .args(["--protocol=TCP", "-h", "127.0.0.1", "-P", &port.to_string(), "-u", "phai", "--password=ลับ-123", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"])
+                .args(extra)
+                .args(["-e", sql])
+                .output()
+                .unwrap();
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"))
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).into_owned())
+            }
+        };
+        let verify = vec!["--ssl-mode=VERIFY_IDENTITY".to_string(), format!("--ssl-ca={}", ca.display())];
+        assert_eq!(run(&verify, "SHOW SESSION STATUS LIKE 'Ssl_version'").unwrap(), "Ssl_version\tTLSv1.3\n", "{kind}");
+        let cipher = run(&verify, "SHOW SESSION STATUS LIKE 'Ssl_cipher'").unwrap();
+        assert!(cipher.starts_with("Ssl_cipher\tTLS_"), "{kind}: {cipher}");
+        let v12 = run(&["--tls-version=TLSv1.2".to_string()], "SHOW SESSION STATUS LIKE 'Ssl_version'; SHOW SESSION STATUS LIKE 'Ssl_cipher'; SELECT @@have_ssl").unwrap();
+        assert!(v12.starts_with("Ssl_version\tTLSv1.2\nSsl_cipher\tTLS_ECDHE_"), "{kind}: {v12}");
+        assert!(!v12.contains("CHACHA20"), "{kind}: TLS 1.2 ChaCha20 is left out: {v12}");
+        let e = run(&["--ssl-mode=DISABLED".to_string()], "SELECT 1").unwrap_err();
+        assert!(e.contains("ERROR 3159"), "{kind}: {e}");
+
+        let script = dir.join("t.php");
+        std::fs::write(
+            &script,
+            r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+[$_, $port, $ca] = $argv;
+$m = mysqli_init();
+$m->ssl_set(null, null, $ca, null, null);
+$m->options(MYSQLI_OPT_SSL_VERIFY_SERVER_CERT, true);
+if (!$m->real_connect('127.0.0.1', 'phai', 'ลับ-123', '', (int)$port, null, MYSQLI_CLIENT_SSL)) { echo "connect ", $m->connect_errno, "\n"; exit(1); }
+$m->query("CREATE DATABASE big");
+$m->select_db('big');
+$m->query("CREATE TABLE b(id INT AUTO_INCREMENT PRIMARY KEY, v LONGTEXT)");
+$v = str_repeat("ข้อมูล-", 150000);
+$st = $m->prepare("INSERT INTO b(v) VALUES (?)");
+$st->bind_param('s', $v);
+$st->execute();
+$back = $m->query("SELECT v FROM b WHERE id = " . $m->insert_id)->fetch_row()[0];
+echo "big ", strlen($v), " ", $back === $v ? "same" : "different", "\n";
+$pdo = new PDO("mysql:host=127.0.0.1;port=$port;dbname=big", 'phai', 'ลับ-123', [PDO::MYSQL_ATTR_SSL_CA => $ca, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+echo "pdo ", $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_version'")->fetch(PDO::FETCH_NUM)[1], " ", $pdo->query("SELECT count(*) FROM b")->fetchColumn(), "\n";
+"#,
+        )
+        .unwrap();
+        let out = Command::new(&php).arg(&script).arg(port.to_string()).arg(&ca).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert!(out.status.success(), "{kind}: php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(stdout, "big 2850000 same\npdo TLSv1.3 1\n", "{kind}");
+        common::integrity(&dir.join("big.phdb"));
+    }
+}
+
 /// Stage 6's user accounts through SQL (phpMyAdmin's "User accounts" page): users made, granted,
 /// shown and dropped on phai-sql's roles; the `mysql` schema readable by an owner only; what has no
 /// counterpart refused; SHOW STATUS counting for real.

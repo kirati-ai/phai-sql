@@ -101,3 +101,24 @@ fn login_and_query_over_the_socket() {
     write_packet(&mut s, 0, b"\x01");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Under --require-tls a unix socket still logs in, as MySQL's require_secure_transport takes one:
+/// only this computer reaches it (found in the VM, 2026-12-04: it was refused with 3159).
+#[test]
+fn the_socket_under_require_tls() {
+    let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-server-socket-tls", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_password(&dir, "phai", "ลับ-123").unwrap();
+    let path = dir.join("phai.sock");
+    let mut cfg = Config::new(&dir);
+    cfg.addr = "127.0.0.1:0".parse().unwrap();
+    cfg.socket = Some(path.clone());
+    cfg.require_tls = true;
+    let server = Server::bind(cfg).unwrap();
+    std::thread::spawn(move || server.run());
+    let (mut s, p) = login(&path, "ลับ-123");
+    assert_eq!(p[0], 0x00, "{}", String::from_utf8_lossy(&p));
+    write_packet(&mut s, 0, b"\x01");
+    let _ = std::fs::remove_dir_all(&dir);
+}

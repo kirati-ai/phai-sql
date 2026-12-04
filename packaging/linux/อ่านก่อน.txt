@@ -46,11 +46,18 @@ install.sh จะ:
     PHAI UNLOCK DATABASE salary PASSWORD 'รหัสของคุณ';   (ทุกครั้งที่เซิร์ฟเวอร์เริ่มใหม่)
 ยังไม่มีบน Linux: ให้เซิร์ฟเวอร์จำกุญแจเอง (REMEMBER KEY) ซึ่งบน Windows ใช้ระบบล็อกกุญแจของ Windows
 
+TLS (ให้เครื่องอื่นในเครือข่ายต่อแบบเข้ารหัส)
+-------------------------------------------
+ใช้ไฟล์ใบรับรองแบบ PEM เช่น fullchain.pem กับ privkey.pem ของ Let's Encrypt
+วางไว้ที่ผู้ใช้ phai-sql อ่านได้ แล้วเพิ่มใน PHAI_ARGS ของไฟล์ค่าตั้ง:
+    --tls-cert /etc/phai-sql/fullchain.pem --tls-key /etc/phai-sql/privkey.pem --require-tls
+แล้วสั่ง restart  (--require-tls: ไม่รับการ login ทาง TCP ที่ไม่ได้เข้ารหัส)
+TLS 1.3 และ 1.2 เขียนด้วย Rust ทั้งหมด (rustls กับ RustCrypto) ไม่ใช้ OpenSSL
+
 ข้อควรรู้
 ---------
 - เป็นรุ่นทดลอง: ใช้กับข้อมูลทดสอบ หรือข้อมูลที่มีสำรองไว้แล้ว
 - ฟังอยู่ที่ 127.0.0.1 (เครื่องนี้เครื่องเดียว) เป็นค่าเริ่มต้น อย่าเปิดออกอินเทอร์เน็ต ถ้าต้องให้เครื่องอื่นต่อ ให้ใช้ผ่าน VPN
-- TLS บน Linux ยังไม่มีในรุ่นนี้ (บน Windows มีแล้ว)
 - ตรวจไฟล์ว่าไม่ถูกแก้ระหว่างทาง: sha256sum -c SHA256SUMS.txt
 
 Monrak Net · https://phai-sql.monrak.net
