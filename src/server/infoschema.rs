@@ -66,13 +66,13 @@ fn text(s: &str) -> Value {
 /// Fills the tables for one served database.
 /// `only`: an AI's or a guest's view, the tables granted to it (its other tables, views and their
 /// columns, keys and definitions left out, as MySQL shows only what a user has a privilege on).
-fn add_schema(info: &Database, name: &str, db: &Database, only: Option<&[String]>) -> Result<()> {
+fn add_schema(info: &Database, name: &str, db: &Database, only: Option<&[String]>, encrypted: bool) -> Result<()> {
     let shown = |t: &str| only.is_none_or(|g| g.iter().any(|x| x.eq_ignore_ascii_case(t)));
     let ins = |table: &str, vals: Vec<Value>| -> Result<()> {
         let marks = vec!["?"; vals.len()].join(", ");
         info.execute(&format!("INSERT INTO {table} VALUES ({marks})"), &vals).map(|_| ())
     };
-    ins("SCHEMATA", vec![text("def"), text(name), text("utf8mb4"), text("utf8mb4_bin"), Value::Null, text("NO")])?;
+    ins("SCHEMATA", vec![text("def"), text(name), text("utf8mb4"), text("utf8mb4_bin"), Value::Null, text(if encrypted { "YES" } else { "NO" })])?;
     let indexes = db.indexes();
     for t in db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_") && shown(&t.name)) {
         let auto = t.sql.to_ascii_uppercase().contains("AUTOINCREMENT");
@@ -241,9 +241,24 @@ pub(crate) fn build(dir: &Path, user: &str, owner: bool) -> Result<Database> {
         if only.as_ref().is_some_and(Vec::is_empty) {
             continue;
         }
-        // A file that can't be read (encrypted, damaged) is left out rather than failing the query.
-        if let Ok(db) = Database::open(dir.join(format!("{n}.phdb"))) {
-            add_schema(&info, &n, &db, only.as_deref())?;
+        // An encrypted database the server holds no key for (locked) is listed, with nothing in
+        // it; a damaged file is left out rather than failing the query.
+        let path = dir.join(format!("{n}.phdb"));
+        match super::keys::key_for(&path) {
+            Ok(None) => {
+                if let Ok(db) = Database::open(&path) {
+                    add_schema(&info, &n, &db, only.as_deref(), false)?;
+                }
+            }
+            Ok(Some(k)) => {
+                if let Ok(db) = Database::open_encrypted(&path, &k) {
+                    add_schema(&info, &n, &db, only.as_deref(), true)?;
+                }
+            }
+            Err(super::keys::OpenError::Locked) => {
+                info.execute("INSERT INTO SCHEMATA VALUES ('def', ?1, 'utf8mb4', 'utf8mb4_bin', NULL, 'YES')", &[Value::Text(n.clone())])?;
+            }
+            Err(super::keys::OpenError::Db(_)) => {}
         }
     }
     if owner {

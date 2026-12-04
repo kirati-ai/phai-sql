@@ -60,6 +60,25 @@ INT ฯลฯ) จะบังคับเฉพาะการเขียน�
 | 35 | `(SELECT ...) UNION (SELECT ...)`, charset introducer (`_utf8mb4'x'`, `_latin1 ''`, `_binary 'x'`) | ได้ | SQLite ไม่รับวงเล็บรอบส่วนของ compound | วงเล็บแต่ละส่วนกลายเป็น `SELECT * FROM (SELECT ...)` ได้แถวเดียวกัน; `_utf8*` ตัดทิ้ง, `_latin1` / `_ascii` ตัดทิ้งเมื่อเป็น ASCII ล้วน (ไม่งั้น **ปฏิเสธ**), `_binary` เป็น BLOB | แล้ว |
 | 24 | ชนิดคอลัมน์ใน result set | ตามชนิดที่ประกาศ | ตามค่า | ใช้ชนิดที่ประกาศของคอลัมน์ตาราง (INT→LONGLONG, REAL→DOUBLE, TEXT→VAR_STRING, BLOB→BLOB); นิพจน์ใช้ชนิดของค่าในแถวแรก | แล้ว (แบบง่าย); SELECT จากตารางเดียวส่ง `table` / `org_table` / `org_name` และ flag ของ key (PRI / UNIQUE / MULTIPLE / AUTO_INCREMENT / NOT NULL) อย่าง MySQL ที่ phpMyAdmin ใช้หาแถวที่จะแก้ |
 
+## คำสั่งของ PhaiSQL Server เอง: ฐานข้อมูลเข้ารหัส (2026-12-04)
+
+MySQL ไม่มีคำสั่งเหล่านี้ จึงขึ้นต้นด้วย `PHAI` ไม่ให้ชนกัน (docs/server-encryption.md) ใช้ได้เฉพาะผู้ใช้บทบาท
+owner (ไม่ใช่ owner: error 1227) และ prepare ไม่ได้ คำสั่งที่มีรหัสผ่านหรือกุญแจกู้คืนรับเฉพาะใน TLS หรือจากเครื่องเดียวกัน
+(ไม่งั้น error 3159) และไม่ถูกเขียนลง `--log`
+
+| คำสั่ง | ทำอะไร |
+|---|---|
+| `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'` | ฐานข้อมูลใหม่ที่เข้ารหัส: file key สุ่ม, slot รหัสผ่านของผู้ใช้ที่สั่ง, slot กุญแจกู้คืน ได้แถวเดียว `Recovery_key` กลับมาครั้งเดียว |
+| `PHAI UNLOCK DATABASE x PASSWORD '...'` | ปลดล็อก: slot รหัสผ่าน หรือไฟล์ที่ใช้รหัสผ่านเดียวแบบ SQLCipher (ไม่มี slot) เซิร์ฟเวอร์เก็บ file key ไว้ในหน่วยความจำ ทุก connection ใช้ร่วมกัน |
+| `PHAI UNLOCK DATABASE x RECOVERY KEY '...'` | ปลดล็อกด้วยกุญแจกู้คืน |
+| `PHAI LOCK DATABASE x` | ลบกุญแจออกจากหน่วยความจำ connection ใหม่เปิดไม่ได้ (connection ที่เปิดไว้แล้วใช้ต่อจนกว่าจะ USE ที่อื่นหรือออก) ฐานที่มี slot ของเซิร์ฟเวอร์ตอบว่าต้อง FORGET KEY ก่อน |
+| `PHAI ALTER DATABASE x REMEMBER KEY` | เพิ่ม slot ของเซิร์ฟเวอร์ (บัญชี Windows ที่เซิร์ฟเวอร์รันอยู่, DPAPI) เปิดเองทุกครั้งที่เริ่ม ต้องปลดล็อกก่อน และไฟล์ต้องมี key slot |
+| `PHAI ALTER DATABASE x FORGET KEY` | ลบ slot ของเซิร์ฟเวอร์ เริ่มใหม่ครั้งหน้าต้องปลดล็อก |
+| `PHAI SHOW ENCRYPTION` | ทุกฐาน: `Database`, `Encrypted`, `Key_slots`, `Server_key`, `Open` (YES / NO) |
+
+ฐานที่ล็อกอยู่: `USE` ได้ error 3185 พร้อมคำบอกว่าใครปลดล็อกได้ `SHOW DATABASES` และ
+`information_schema.SCHEMATA` ยังมีชื่อ (`DEFAULT_ENCRYPTION` = `YES`) แต่ไม่เห็นตารางข้างใน
+
 ## ช่องว่างที่ยังมีอยู่ในเซิร์ฟเวอร์ตอนนี้ (ต่างไปโดยยังไม่ได้บอกตอนรัน)
 
 เซิร์ฟเวอร์ยังเป็น **preview**: แถวที่ยัง "ยัง" ข้างบนคือที่ผลยังต่างจาก MySQL ได้ ที่สำคัญคือ

@@ -70,7 +70,7 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
 - cryptography ทั้งหมดจาก RustCrypto ไม่ได้เขียนเอง
 
 ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ต่อไฟล์ (`Database::create_encrypted`) ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา
-ใช้ได้ในโปรแกรม Rust และใน Phai Database Studio ส่วน `phai-sql-server` รุ่นทดลองยังเปิดไฟล์เข้ารหัสไม่ได้ ·
+ใช้ได้ในโปรแกรม Rust, ใน Phai Database Studio และผ่าน `phai-sql-server` บน Windows (คำสั่ง `PHAI`, ข้างล่าง) ·
 ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน ·
 การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่
 
@@ -128,6 +128,10 @@ cargo build --release --bin phai-sql-server
 
 แต่ละไฟล์ `.phdb` ในโฟลเดอร์คือหนึ่งฐานข้อมูล ต่อด้วยโปรแกรมของ MySQL ได้เลย
 ฟังเฉพาะเครื่องตัวเองถ้าไม่ได้บอก ถ้าจะเปิดให้เครื่องอื่นใช้ ให้ใส่ TLS (`--tls-pfx`) หรือใช้ผ่าน VPN
+
+ฐานข้อมูลเข้ารหัสผ่านเซิร์ฟเวอร์ (Windows): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
+`PHAI UNLOCK DATABASE x PASSWORD '...'` หลังเริ่มเซิร์ฟเวอร์ทุกครั้ง หรือ `PHAI ALTER DATABASE x REMEMBER KEY`
+ให้เปิดเองด้วยบัญชี Windows ของเซิร์ฟเวอร์ คำสั่งทั้งหมดใน [docs/dialect.md](docs/dialect.md)
 
 ### เรียน SQL
 
@@ -212,8 +216,8 @@ nothing about the data).
 - All cryptography is RustCrypto's, none of it our own.
 
 Good to know: encryption is turned on per file (`Database::create_encrypted`); a file without a
-password is a plain SQLite file. It works in Rust programs and in Phai Database Studio; the preview
-`phai-sql-server` cannot open encrypted files yet. · Forget the password without a recovery key and
+password is a plain SQLite file. It works in Rust programs, in Phai Database Studio, and through
+`phai-sql-server` on Windows (the `PHAI` statements, below). · Forget the password without a recovery key and
 nobody can open the file. · The file's size still shows roughly how much it holds. · Encryption
 protects a file that is taken away, not a computer while the database is open on it.
 
@@ -273,6 +277,11 @@ cargo build --release --bin phai-sql-server
 Each `.phdb` file in the folder is a database; MySQL's own programs connect to it as they are.
 It listens on this computer only unless told otherwise: to open it to others, give it TLS
 (`--tls-pfx`) or reach it over a VPN.
+
+Encrypted databases through the server (Windows): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
+`PHAI UNLOCK DATABASE x PASSWORD '...'` after each start, or `PHAI ALTER DATABASE x REMEMBER KEY` to
+have it open on its own under the server's Windows account; every statement in
+[docs/dialect.md](docs/dialect.md).
 
 ### Learn SQL
 

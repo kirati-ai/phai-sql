@@ -318,6 +318,22 @@ impl KeySlots {
         self.unlock_with(SlotKind::WindowsUser, &[])
     }
 
+    /// Unlocks with the Windows user signed in now through the Windows-user slot named `name`
+    /// only: a server opens a database with its own slot, never with a person's.
+    pub fn unlock_windows_user_named(&self, name: &str) -> Result<Key> {
+        for s in self.slots.iter().filter(|s| s.kind == SlotKind::WindowsUser && s.name == name) {
+            if let Some(k) = self.open(s, &[]) {
+                return self.checked(k);
+            }
+        }
+        Err(Error::Sql(format!("no slot named {name} opens for this Windows user")))
+    }
+
+    /// Whether a slot is named `name`.
+    pub fn has_slot(&self, name: &str) -> bool {
+        self.slots.iter().any(|s| s.name == name)
+    }
+
     fn file_key_of(&self, unlocked: &Key) -> Result<[u8; 32]> {
         let Key::Raw(k) = unlocked else { return Err(Error::Sql("adding or removing a slot needs the file key an unlocked slot gives".into())) };
         self.checked(*k)?;
@@ -334,9 +350,11 @@ impl KeySlots {
         self.save(&fk)
     }
 
-    /// Adds the Windows user signed in now, so they open the file without typing.
+    /// Adds the Windows user signed in now, so they open the file without typing. A Windows-user
+    /// slot of the same name is replaced.
     pub fn add_windows_user(&mut self, unlocked: &Key, name: &str) -> Result<()> {
         let fk = self.file_key_of(unlocked)?;
+        self.slots.retain(|s| !(s.kind == SlotKind::WindowsUser && s.name == name));
         self.slots.push(Self::lock(SlotKind::WindowsUser, name, &[], (0, 0, 0), &fk)?);
         self.save(&fk)
     }

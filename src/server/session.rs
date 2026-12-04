@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 
 use super::proto::*;
-use super::{auth, groupby, infoschema, mysql, origin, showcreate, Config, VERSION};
+use super::{auth, groupby, infoschema, keys, mysql, origin, showcreate, Config, VERSION};
 use crate::database::Database;
 use crate::error::Error;
 use crate::schema::Affinity;
@@ -246,6 +246,9 @@ struct Session<'a> {
     uvars: HashMap<String, Value>,
     /// Inside TLS: its version and cipher suite (Ssl_version, Ssl_cipher).
     tls: Option<(String, String)>,
+    /// The client is on this computer (127.0.0.1, ::1 or the unix socket): a password for an
+    /// encrypted database is taken from it outside TLS.
+    local: bool,
     /// Counts the database file `db` holds open (Open_files).
     open: Option<super::stats::OpenFile>,
     /// How deep `one` is (it calls itself for `db`.`table` with no database selected).
@@ -275,7 +278,7 @@ fn open_files_limit() -> i64 {
 fn loggable(sql: &str) -> String {
     let u = sql.to_ascii_uppercase();
     let first = u.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-    if u.contains("IDENTIFIED") || first == "SET PASSWORD" || first == "ALTER USER" || first == "CREATE USER" {
+    if u.contains("IDENTIFIED") || first == "SET PASSWORD" || first == "ALTER USER" || first == "CREATE USER" || (u.trim_start().starts_with("PHAI") && (u.contains("PASSWORD") || u.contains("RECOVERY"))) {
         return "(a statement with a password: not logged)".into();
     }
     sql.replace('\n', " ")
@@ -408,7 +411,7 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
-    let mut s = Session { tls, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
+    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -576,6 +579,15 @@ fn db_file(dir: &std::path::Path, name: &str) -> R<PathBuf> {
         return Err(MyErr::new(1102, "42000", format!("Incorrect database name '{name}'")));
     }
     Ok(dir.join(format!("{name}.phdb")))
+}
+
+/// Opens database `name` at `path`, with the key the server holds when it is encrypted; locked,
+/// a clear error saying who can open it.
+fn open_db(path: &std::path::Path, name: &str) -> R<Database> {
+    keys::open(path).map_err(|e| match e {
+        keys::OpenError::Locked => MyErr::new(3185, "HY000", format!("Database '{name}' is encrypted and locked: an owner unlocks it (PHAI UNLOCK DATABASE {name} PASSWORD '...')")),
+        keys::OpenError::Db(e) => mysql_error(&e, Some(name)),
+    })
 }
 
 /// MySQL's LIKE for SHOW ... LIKE: % and _, `\` before a character taking it as it is, ignoring
@@ -801,7 +813,7 @@ impl Session<'_> {
         if !path.exists() {
             return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
         }
-        let db = Database::open_writable(&path).map_err(|e| mysql_error(&e, Some(name)))?;
+        let db = open_db(&path, name)?;
         // Foreign keys are enforced, as MySQL's foreign_key_checks = 1 by default (SQLite's
         // default is off); SET FOREIGN_KEY_CHECKS = 0 turns them off, as mysqldump's files do.
         let fk = match self.vars.get("foreign_key_checks") {
@@ -996,6 +1008,7 @@ impl Session<'_> {
                 "DESCRIBE" | "DESC" => return self.columns(c, &unquote(w1), false, more),
                 "EXPLAIN" if w.len() == 2 => return self.columns(c, &unquote(w1), false, more),
                 "CREATE" | "DROP" if w1 == "DATABASE" || w1 == "SCHEMA" => return self.database(c, &w, &st, more),
+                "PHAI" => return self.phai(c, &w, &st, more),
                 "FLUSH" | "KILL" if w1 != "QUERY" => return self.ok(c, 0, 0, more),
                 "LOCK" | "UNLOCK" if w1 == "TABLES" || w1 == "TABLE" => return self.ok(c, 0, 0, more),
                 // mysqldump's ALTER TABLE t DISABLE KEYS / ENABLE KEYS: the indexes are kept up to
@@ -1357,6 +1370,97 @@ impl Session<'_> {
         Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: DROP DATABASE (delete the .phdb file while the server is stopped)"))
     }
 
+    /// The server's statements about encrypted databases (docs/server-encryption.md), an owner's
+    /// only. One that carries a password or a recovery key is taken only inside TLS or from this
+    /// computer, is never logged (`loggable`) and can't be prepared.
+    fn phai(&mut self, c: &mut C, w: &[String], st: &[mysql::Tok], more: bool) -> R<()> {
+        let at = |i: usize| w.get(i).map(String::as_str).unwrap_or("");
+        let syntax = || {
+            MyErr::new(
+                1064,
+                "42000",
+                "You have an error in your SQL syntax: PHAI UNLOCK DATABASE x PASSWORD '...' | PHAI UNLOCK DATABASE x RECOVERY KEY '...' | PHAI LOCK DATABASE x | PHAI ALTER DATABASE x REMEMBER KEY | PHAI ALTER DATABASE x FORGET KEY | PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...' | PHAI SHOW ENCRYPTION",
+            )
+        };
+        if self.role != auth::UserRole::Owner {
+            return Err(MyErr::new(1227, "42000", "Access denied; you need to be an owner for PHAI statements"));
+        }
+        let secure = || if self.tls.is_some() || self.local { Ok(()) } else { Err(MyErr::new(3159, "HY000", "A password or a recovery key is taken only inside TLS or from this computer")) };
+        let string = |i: usize| -> R<String> {
+            let t = at(i);
+            if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+                Ok(unquote(t))
+            } else {
+                Err(syntax())
+            }
+        };
+        if at(1) == "SHOW" && at(2) == "ENCRYPTION" && w.len() == 3 {
+            let mut names: Vec<String> = std::fs::read_dir(&self.cfg.dir)
+                .map_err(|e| MyErr::new(1105, "HY000", e.to_string()))?
+                .filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".phdb")).map(str::to_string))
+                .filter(|n| !n.starts_with('_'))
+                .collect();
+            names.sort();
+            let yes = |b: bool| Value::Text(if b { "YES" } else { "NO" }.into());
+            let rows = names
+                .into_iter()
+                .map(|n| {
+                    let (enc, slots, server, held) = keys::status(&self.cfg.dir.join(format!("{n}.phdb")));
+                    vec![Value::Text(n), yes(enc), yes(slots), yes(server), yes(!enc || held)]
+                })
+                .collect();
+            return self.send_rows(c, &["Database", "Encrypted", "Key_slots", "Server_key", "Open"], rows, more);
+        }
+        if at(2) != "DATABASE" {
+            return Err(syntax());
+        }
+        // The name as written (the words above are upper-cased).
+        let name = unquote(st.iter().filter(|t| t.k != mysql::K::Space).nth(3).map(|t| t.t.as_str()).unwrap_or(""));
+        let path = db_file(&self.cfg.dir, &name)?;
+        let err = |e: Error| mysql_error(&e, Some(&name));
+        let exists = || if path.exists() { Ok(()) } else { Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'"))) };
+        match (at(1), w.len()) {
+            ("UNLOCK", 6) if at(4) == "PASSWORD" => {
+                secure()?;
+                exists()?;
+                keys::unlock(&path, keys::Secret::Password(&string(5)?)).map_err(err)?;
+            }
+            ("UNLOCK", 7) if at(4) == "RECOVERY" && at(5) == "KEY" => {
+                secure()?;
+                exists()?;
+                keys::unlock(&path, keys::Secret::Recovery(&string(6)?)).map_err(err)?;
+            }
+            ("LOCK", 4) => {
+                exists()?;
+                // With the server's own slot it would open again at the next USE: say so, rather
+                // than seem locked.
+                if keys::status(&path).2 {
+                    return Err(MyErr::new(1105, "HY000", format!("Database '{name}' opens on its own on this server (REMEMBER KEY): PHAI ALTER DATABASE {name} FORGET KEY first, then LOCK")));
+                }
+                keys::lock(&path);
+            }
+            ("ALTER", 6) if at(4) == "REMEMBER" && at(5) == "KEY" => {
+                exists()?;
+                keys::remember(&path).map_err(err)?;
+            }
+            ("ALTER", 6) if at(4) == "FORGET" && at(5) == "KEY" => {
+                exists()?;
+                keys::forget(&path).map_err(err)?;
+            }
+            ("CREATE", 7) if at(4) == "ENCRYPTED" && at(5) == "PASSWORD" => {
+                secure()?;
+                if path.exists() {
+                    return Err(MyErr::new(1007, "HY000", format!("Can't create database '{name}'; database exists")));
+                }
+                let recovery = keys::create(&path, &self.user, &string(6)?).map_err(err)?;
+                return self.send_rows(c, &["Recovery_key"], vec![vec![Value::Text(recovery)]], more);
+            }
+            _ => return Err(syntax()),
+        }
+        self.ok(c, 0, 0, more)
+    }
+
     fn show(&mut self, c: &mut C, w: &[String], st: &[mysql::Tok], more: bool) -> R<()> {
         let at = |i: usize| w.get(i).map(String::as_str).unwrap_or("");
         let pattern = w.iter().position(|x| x == "LIKE").and_then(|i| w.get(i + 1)).map(|p| unquote(p));
@@ -1421,7 +1525,7 @@ impl Session<'_> {
                 if !path.exists() {
                     return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
                 }
-                let other = Database::open(&path).map_err(|e| mysql_error(&e, Some(&name)))?;
+                let other = open_db(&path, &name)?;
                 let g = self.grants(&name);
                 let mut rows = Vec::new();
                 for tb in other.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name) && Self::sees(&g, &x.name)) {
@@ -1848,7 +1952,7 @@ impl Session<'_> {
         }
         let st = stmts.remove(0);
         let w0 = mysql::words(&st).first().cloned().unwrap_or_default();
-        if matches!(w0.as_str(), "SET" | "USE" | "SHOW" | "DESCRIBE" | "DESC") || st.iter().any(|t| t.k == mysql::K::Word && t.t.starts_with("@@")) {
+        if matches!(w0.as_str(), "SET" | "USE" | "SHOW" | "DESCRIBE" | "DESC" | "PHAI") || st.iter().any(|t| t.k == mysql::K::Word && t.t.starts_with("@@")) {
             return Err(MyErr::new(1295, "HY000", "This command is not supported in the prepared statement protocol yet"));
         }
         let nparams = mysql::params(&st);
@@ -2167,6 +2271,14 @@ mod tests {
         assert!(like("%_timeout", "wait_timeout"));
         assert!(!like("x%", "wait_timeout"));
         assert!(like("Tab_e", "TABLE"));
+    }
+
+    #[test]
+    fn a_password_for_an_encrypted_database_is_never_logged() {
+        for q in ["PHAI UNLOCK DATABASE hr PASSWORD 'x'", "phai unlock database hr recovery key 'AB'", "  PHAI CREATE DATABASE hr ENCRYPTED PASSWORD 'x'"] {
+            assert_eq!(loggable(q), "(a statement with a password: not logged)", "{q}");
+        }
+        assert_eq!(loggable("PHAI LOCK DATABASE hr"), "PHAI LOCK DATABASE hr");
     }
 
     #[test]

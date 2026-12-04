@@ -23,6 +23,7 @@ mod users;
 pub mod tls;
 mod groupby;
 mod infoschema;
+mod keys;
 mod showcreate;
 mod mysql;
 mod origin;

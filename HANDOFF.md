@@ -5718,9 +5718,40 @@ says it. The menu no longer wraps in English: links keep to one line, lose their
 1240px and Learn/Install (repeated by the hero's buttons) go below 1060px (checked at 800-1440px,
 both languages). Deployed and checked with curl.
 
+**Encrypted databases through the server, steps 1-3 (the owner: "ใช้ได้ ทำเลย" to docs/server-encryption.md),
+2026-12-04:** `src/server/keys.rs` holds the file keys of unlocked databases in memory, by file
+(lower-cased on Windows, whose names ignore case), shared by every connection, wiped on LOCK; `USE`
+and `SHOW TABLES FROM` open through it (`open_db` in session.rs: a locked one is error 3185 saying who
+unlocks it). A file under one password (no slots) is unlocked once: its PBKDF2 worked out here
+(`Codec::raw_key`, new) and the raw key kept, so a USE pays no PBKDF2. The server's own slot is a
+Windows-user slot (DPAPI) named `PhaiSQL Server: COMPUTERccount` (`server_slot_name`, from
+COMPUTERNAME/USERNAME), and it opens with that slot only (`KeySlots::unlock_windows_user_named`,
+new; `add_windows_user` now replaces a slot of the same name): never with a person's Windows slot,
+so a server run under a person's account still waits to be unlocked. Not a new slot kind, because
+Phai Database Studio matches SlotKind exhaustively (key_slots_window.rs `kind_word`): a new kind
+breaks its build. The statements (owner only; with a password or recovery key only inside TLS or
+from this computer, never logged, never prepared): PHAI CREATE DATABASE x ENCRYPTED PASSWORD,
+UNLOCK ... PASSWORD / RECOVERY KEY, LOCK (refused while the server's slot is there: it would open
+again at the next USE), ALTER ... REMEMBER KEY / FORGET KEY, SHOW ENCRYPTION; docs/dialect.md has
+them. information_schema lists a locked database with DEFAULT_ENCRYPTION YES and nothing inside.
+Known limit: LOCK stops new opens; a connection that has the database open keeps it until it
+switches or leaves.
+Tests: tests/server_encryption.rs with MySQL 8.0's mysql client: create, the recovery key's form,
+owner-only, syntax, locked (3185, information_schema, SHOW ENCRYPTION), a wrong password, the
+password, the recovery key, `USE SALARY` for salary, REMEMBER/LOCK refused/FORGET/LOCK, the
+server's slot opens the file and a slot of another name doesn't, nothing in the clear in the file
+and its -wal, plain SQLite can't read it, a decrypted copy passes SQLite's integrity_check with
+the rows; a file under one password (wrong password, no recovery key, REMEMBER asks for slots, a
+plain database refused); from this computer's network address (not 127.0.0.1) outside TLS a
+password is refused (3159) and LOCK is taken. Unit test: loggable hides PHAI statements with a
+password.
+Step 4 (Linux) waits: it needs a new slot kind (a key file), so Phai Database Studio's `kind_word`
+must learn it first (the owner or Studio's session).
+
 ### Next, in this order
-1. phai-sql-server opening encrypted files: the proposal is docs/server-encryption.md (2026-12-04,
-   for the owner to correct; nothing built yet). Start once the owner has answered it.
+1. Release the server with encrypted databases (build, the zip, the site's note that the server
+   can't open them yet, GitHub) when the owner says. Then step 4 (Linux) once Studio knows a
+   key-file slot kind.
 2. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
 3. Single-row commits, where both SQLite and MySQL are a little ahead.

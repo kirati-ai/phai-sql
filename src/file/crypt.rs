@@ -160,6 +160,18 @@ impl Codec {
         Ok(())
     }
 
+    /// The 256-bit key `key` stands for on a file whose salt is `salt`: a password's PBKDF2 (slow
+    /// on purpose), a raw key as it is. Opening the file with `Key::Raw` of it is opening it with
+    /// `key`, without the PBKDF2 each time.
+    pub(crate) fn raw_key(key: &Key, salt: &[u8; SALT]) -> [u8; 32] {
+        let mut k = [0u8; 32];
+        match key {
+            Key::Password(p) => pbkdf2::pbkdf2_hmac::<Sha512>(p.as_bytes(), salt, KDF_ITERATIONS, &mut k),
+            Key::Raw(raw) => k = *raw,
+        }
+        k
+    }
+
     pub(crate) fn encrypted(&self, pgno: u32, plain: &[u8]) -> Result<Vec<u8>> {
         let mut out = vec![0u8; self.page_size];
         self.encrypt(pgno, plain, &mut out)?;
