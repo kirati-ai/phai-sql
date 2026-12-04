@@ -8,6 +8,14 @@
 
 ### 4 ธันวาคม 2569
 
+- **Phai SQL บน Linux:** ไฟล์เดียว (static) สำหรับ Linux 64-bit ไม่ต้องลงอะไรเพิ่ม `sudo sh install.sh`
+  สร้างผู้ใช้ระบบ เก็บข้อมูลที่ `/var/lib/phai-sql` ถามรหัส admin และลง service ของ OpenRC (Alpine)
+  หรือ systemd ทดสอบบน Alpine 3.24: PHP ทาง TCP และ socket, restart, reboot, ถอนแล้วติดตั้งใหม่,
+  ฐานข้อมูลเข้ารหัส (ยกเว้น REMEMBER KEY ที่ยังเป็นของ Windows) ส่วน systemd ยังไม่ได้ทดสอบ
+- **TLS ด้วย Rust ล้วน ทุกระบบ:** `--tls-cert` กับ `--tls-key` ใช้ไฟล์ PEM เช่นของ Let's Encrypt ได้ตรงๆ
+  ด้วย rustls กับ RustCrypto ไม่ใช้ OpenSSL ทดสอบกับ `mysql --ssl-mode=VERIFY_IDENTITY` (TLS 1.3 และ 1.2)
+  และ PHP mysqli / PDO ทั้งกุญแจ RSA และ ECDSA บน Windows และ Linux (`--tls-pfx` ของ Windows ใช้ได้เหมือนเดิม)
+- `--require-tls` ยังให้ต่อทาง unix socket ได้ แบบ MySQL
 - **เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้ (Windows)** สั่งจากโปรแกรม MySQL ตัวไหนก็ได้:
   `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'` (ได้กุญแจกู้คืนกลับมาครั้งเดียว),
   `PHAI UNLOCK DATABASE x PASSWORD '...'`, `PHAI LOCK DATABASE x`,
@@ -47,6 +55,16 @@
 
 ### 4 December 2026
 
+- **Phai SQL on Linux:** one static file for 64-bit Linux, nothing else to install. `sudo sh install.sh`
+  makes a system user, keeps the data in `/var/lib/phai-sql`, asks for admin's password and installs an
+  OpenRC (Alpine) or systemd service. Tested on Alpine 3.24: PHP over TCP and the socket, restart,
+  reboot, remove and reinstall, encrypted databases (except REMEMBER KEY, still Windows only); systemd
+  not tested yet.
+- **TLS in Rust all through, on every system:** `--tls-cert` and `--tls-key` take PEM files such as
+  Let's Encrypt's, with rustls and RustCrypto, no OpenSSL. Tested with `mysql --ssl-mode=VERIFY_IDENTITY`
+  (TLS 1.3 and 1.2) and PHP's mysqli / PDO, RSA and ECDSA keys, on Windows and Linux (Windows'
+  `--tls-pfx` works as before).
+- `--require-tls` still lets the unix socket in, as MySQL does.
 - **The server opens encrypted databases (Windows)**, from any MySQL program:
   `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'` (a recovery key comes back once),
   `PHAI UNLOCK DATABASE x PASSWORD '...'`, `PHAI LOCK DATABASE x`,

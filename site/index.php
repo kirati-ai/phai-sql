@@ -126,6 +126,8 @@ $T = $th ? [
     'newsH' => 'มีอะไรใหม่', 'newsSub' => 'งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง',
     'newsMore' => 'ทั้งหมดใน CHANGELOG บน GitHub',
     'news' => [
+        ['ti-brand-ubuntu', '4 ธ.ค. 2569', 'Phai SQL บน Linux', 'ไฟล์เดียวสำหรับ Linux 64-bit พร้อมตัวติดตั้งเป็น service (OpenRC, systemd) ทดสอบบน Alpine ทั้ง PHP, การเข้ารหัสฐานข้อมูล และ reboot'],
+        ['ti-certificate', '4 ธ.ค. 2569', 'TLS ด้วย Rust ล้วน', 'ใช้ไฟล์ใบรับรอง PEM (เช่นของ Let\'s Encrypt) ได้ทุกระบบ ด้วย rustls กับ RustCrypto ไม่พึ่ง OpenSSL ทดสอบกับ mysql และ PHP ทั้ง TLS 1.3 และ 1.2'],
         ['ti-lock', '4 ธ.ค. 2569', 'เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK และ REMEMBER KEY สั่งจากโปรแกรม MySQL ตัวไหนก็ได้ เฉพาะเจ้าของ รหัสผ่านไม่ลง log (Windows)'],
         ['ti-shield-check', '4 ธ.ค. 2569', 'พิสูจน์ว่าไม่มีอะไรหลุดลงดิสก์', 'เทสต์ค้นข้อความลับในไฟล์ ใน journal และในไฟล์ชั่วคราว ระหว่างที่งานยังทำอยู่ ไม่พบ'],
         ['ti-gauge', '3 ธ.ค. 2569', 'count(*) และช่วงของ index เร็วขึ้นมาก', 'count(*) 10 ล้านแถวเร็วกว่า SQLite 3.1–3.4 เท่า (เดิมช้ากว่า 3.7 เท่า) ช่วงของ index เร็วกว่า 17 เท่า'],
@@ -211,6 +213,8 @@ $T = $th ? [
     'newsH' => 'What\'s new', 'newsSub' => 'Phai SQL\'s latest work, each piece tested, each number measured',
     'newsMore' => 'Everything in the CHANGELOG on GitHub',
     'news' => [
+        ['ti-brand-ubuntu', '4 Dec 2026', 'Phai SQL on Linux', 'One file for 64-bit Linux with an installer as a service (OpenRC, systemd); tested on Alpine with PHP, encrypted databases and a reboot'],
+        ['ti-certificate', '4 Dec 2026', 'TLS in Rust all through', 'PEM certificate files (Let\'s Encrypt\'s, say) on every system, with rustls and RustCrypto, no OpenSSL; tested with mysql and PHP, TLS 1.3 and 1.2'],
         ['ti-lock', '4 Dec 2026', 'The server opens encrypted databases', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK and REMEMBER KEY from any MySQL program; an owner\'s only; no password in the log (Windows)'],
         ['ti-shield-check', '4 Dec 2026', 'Proved: nothing leaks to the disk', 'Tests look for the secret text in the file, the journal and the temporary files while the work runs, and find none'],
         ['ti-gauge', '3 Dec 2026', 'count(*) and index ranges, much faster', 'count(*) of 10 million rows 3.1-3.4× faster than SQLite (it was 3.7× slower); index ranges 17× faster'],

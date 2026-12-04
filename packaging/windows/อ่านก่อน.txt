@@ -36,6 +36,15 @@ phai-sql-server.exe คือฐานข้อมูลของ Phai ที่
 - สำรองแบบยังเข้ารหัสอยู่: ก๊อปไฟล์ salary.phdb กับ salary.phdb-keys ไปด้วยกัน
   (mysqldump ได้ SQL ที่อ่านออก)
 
+TLS (ให้เครื่องอื่นในเครือข่ายต่อแบบเข้ารหัส)
+-------------------------------------------
+ใช้ไฟล์ใบรับรองแบบ PEM (เช่น fullchain.pem กับ privkey.pem ของ Let's Encrypt):
+
+   .\phai-sql-server.exe D:\data --listen 0.0.0.0:3306 --tls-cert fullchain.pem --tls-key privkey.pem --require-tls
+
+หรือไฟล์ PFX ผ่านระบบของ Windows เอง: --tls-pfx server.pfx (รหัสของไฟล์ใน PHAI_TLS_PASSWORD)
+--require-tls: ไม่รับการ login ที่ไม่ได้เข้ารหัส
+
 ข้อควรรู้
 ---------
 - เป็นรุ่นทดลอง: ใช้กับข้อมูลทดสอบ หรือข้อมูลที่มีสำรองไว้แล้ว
