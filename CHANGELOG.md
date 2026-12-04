@@ -8,6 +8,12 @@
 
 ### 4 ธันวาคม 2569
 
+- **Phai Studio ใช้ Phai SQL เป็นหลัก:** โปรแกรมทุกตัวที่สร้างด้วย Phai Studio (ผ่าน phai-data) เปิดไฟล์ฐานข้อมูล
+  ด้วย Phai SQL เป็นค่าเริ่มต้น ไม่มีไลบรารี SQLite ภาษา C อยู่ข้างในแล้ว (เหลือไว้แค่เป็นกรรมการในเทสต์)
+  ไฟล์ที่ใส่รหัสผ่านเข้ารหัสแบบ SQLCipher 4 และเปิดด้วย key slots ได้ เทสต์ยืนยันว่า SQLite อ่านไฟล์ที่ Phai SQL
+  เขียนได้ (integrity_check ผ่าน) และ Phai SQL อ่านไฟล์ที่ SQLite เขียนได้
+- `phai_sql::gives_rows(sql)` บอกว่าคำสั่งให้แถวหรือเปลี่ยนข้อมูล ตัดสินด้วย parser แบบที่ SQLite ทำ
+  (`WITH ... INSERT` เป็นการเปลี่ยนข้อมูล) สำหรับโปรแกรมที่รันคำสั่งที่คนพิมพ์มา
 - **Phai SQL บน Linux:** ไฟล์เดียว (static) สำหรับ Linux 64-bit ไม่ต้องลงอะไรเพิ่ม `sudo sh install.sh`
   สร้างผู้ใช้ระบบ เก็บข้อมูลที่ `/var/lib/phai-sql` ถามรหัส admin และลง service ของ OpenRC (Alpine)
   หรือ systemd ทดสอบบน Alpine 3.24: PHP ทาง TCP และ socket, restart, reboot, ถอนแล้วติดตั้งใหม่,
@@ -55,6 +61,12 @@
 
 ### 4 December 2026
 
+- **Phai Studio runs on Phai SQL:** every program made with Phai Studio (through phai-data) opens its
+  database files with Phai SQL by default; the C SQLite library is no longer inside (only the tests'
+  referee). A file with a password is encrypted as SQLCipher 4 does, and opens with key slots. Tests check
+  that SQLite reads what Phai SQL wrote (integrity_check ok) and Phai SQL reads what SQLite wrote.
+- `phai_sql::gives_rows(sql)` says whether a statement gives rows or changes the database, decided by
+  the parser as SQLite does (`WITH ... INSERT` is a change), for programs that run what a person typed.
 - **Phai SQL on Linux:** one static file for 64-bit Linux, nothing else to install. `sudo sh install.sh`
   makes a system user, keeps the data in `/var/lib/phai-sql`, asks for admin's password and installs an
   OpenRC (Alpine) or systemd service. Tested on Alpine 3.24: PHP over TCP and the socket, restart,

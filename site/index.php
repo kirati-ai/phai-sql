@@ -126,6 +126,7 @@ $T = $th ? [
     'newsH' => 'มีอะไรใหม่', 'newsSub' => 'งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง',
     'newsMore' => 'ทั้งหมดใน CHANGELOG บน GitHub',
     'news' => [
+        ['ti-app-window', '4 ธ.ค. 2569', 'ทุกโปรแกรมของ Phai Studio ใช้ Phai SQL', 'โปรแกรมที่สร้างด้วย Phai Studio เปิดไฟล์ฐานข้อมูลด้วย Phai SQL เป็นค่าเริ่มต้น ไม่มี SQLite ภาษา C ข้างใน ใส่รหัสผ่านเมื่อไรไฟล์ก็เข้ารหัสทันที'],
         ['ti-brand-ubuntu', '4 ธ.ค. 2569', 'Phai SQL บน Linux', 'ไฟล์เดียวสำหรับ Linux 64-bit พร้อมตัวติดตั้งเป็น service (OpenRC, systemd) ทดสอบบน Alpine ทั้ง PHP, การเข้ารหัสฐานข้อมูล และ reboot'],
         ['ti-certificate', '4 ธ.ค. 2569', 'TLS ด้วย Rust ล้วน', 'ใช้ไฟล์ใบรับรอง PEM (เช่นของ Let\'s Encrypt) ได้ทุกระบบ ด้วย rustls กับ RustCrypto ไม่พึ่ง OpenSSL ทดสอบกับ mysql และ PHP ทั้ง TLS 1.3 และ 1.2'],
         ['ti-lock', '4 ธ.ค. 2569', 'เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK และ REMEMBER KEY สั่งจากโปรแกรม MySQL ตัวไหนก็ได้ เฉพาะเจ้าของ รหัสผ่านไม่ลง log (Windows)'],
@@ -213,6 +214,7 @@ $T = $th ? [
     'newsH' => 'What\'s new', 'newsSub' => 'Phai SQL\'s latest work, each piece tested, each number measured',
     'newsMore' => 'Everything in the CHANGELOG on GitHub',
     'news' => [
+        ['ti-app-window', '4 Dec 2026', 'Every Phai Studio program runs on Phai SQL', 'Programs made with Phai Studio open their database files with Phai SQL by default: no C SQLite inside, and a password encrypts the file'],
         ['ti-brand-ubuntu', '4 Dec 2026', 'Phai SQL on Linux', 'One file for 64-bit Linux with an installer as a service (OpenRC, systemd); tested on Alpine with PHP, encrypted databases and a reboot'],
         ['ti-certificate', '4 Dec 2026', 'TLS in Rust all through', 'PEM certificate files (Let\'s Encrypt\'s, say) on every system, with rustls and RustCrypto, no OpenSSL; tested with mysql and PHP, TLS 1.3 and 1.2'],
         ['ti-lock', '4 Dec 2026', 'The server opens encrypted databases', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK and REMEMBER KEY from any MySQL program; an owner\'s only; no password in the log (Windows)'],
