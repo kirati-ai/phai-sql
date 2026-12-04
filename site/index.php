@@ -115,6 +115,16 @@ $T = $th ? [
         ['ti-git-merge', 'ใช้ไฟล์เดียวกันพร้อมกัน', 'transaction, savepoint, โหมด rollback journal และ WAL อ่านหลายคนพร้อมกัน ใช้ไฟล์ร่วมกับโปรแกรมอื่นได้ด้วย lock แบบเดียวกัน'],
         ['ti-brand-rust', 'Rust ทั้งหมด', 'เขียนจากข้อกำหนด ไม่ได้ห่อโค้ดของใคร cryptography จาก RustCrypto ใช้เป็น library ในโปรแกรม Rust หรือเปิดเป็นเซิร์ฟเวอร์'],
     ],
+    'newsH' => 'มีอะไรใหม่', 'newsSub' => 'งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง',
+    'newsMore' => 'ทั้งหมดใน CHANGELOG บน GitHub',
+    'news' => [
+        ['ti-lock', '4 ธ.ค. 2569', 'เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK และ REMEMBER KEY สั่งจากโปรแกรม MySQL ตัวไหนก็ได้ เฉพาะเจ้าของ รหัสผ่านไม่ลง log (Windows)'],
+        ['ti-shield-check', '4 ธ.ค. 2569', 'พิสูจน์ว่าไม่มีอะไรหลุดลงดิสก์', 'เทสต์ค้นข้อความลับในไฟล์ ใน journal และในไฟล์ชั่วคราว ระหว่างที่งานยังทำอยู่ ไม่พบ'],
+        ['ti-gauge', '3 ธ.ค. 2569', 'count(*) และช่วงของ index เร็วขึ้นมาก', 'count(*) 10 ล้านแถวเร็วกว่า SQLite 3.1–3.4 เท่า (เดิมช้ากว่า 3.7 เท่า) ช่วงของ index เร็วกว่า 17 เท่า'],
+        ['ti-server', '3 ธ.ค. 2569', 'เซิร์ฟเวอร์ส่งผลเร็วขึ้น', 'อ่านทุกแถวผ่านเซิร์ฟเวอร์เร็วกว่า MySQL 8.0 1.3–1.7 เท่า (เดิมช้ากว่า 5–13%)'],
+        ['ti-bug-off', '3 ธ.ค. 2569', 'ไฟล์เสียไม่ทำให้ล่ม', 'ไฟล์เสียสองแบบที่ fuzzing เจอ ตอบว่าไฟล์เสียแทนการล่ม'],
+        ['ti-school', '2 ธ.ค. 2569', 'เรียน SQL กับ Phai', 'คู่มือภาษาไทยและอังกฤษ 36 บท ทุกตัวอย่างรันบน Phai SQL และ SQLite'],
+    ],
     'secH' => 'ขโมยไฟล์ไป ก็อ่านไม่ได้', 'secNav' => 'ปลอดภัย',
     'secSub' => 'ไฟล์ที่ Phai SQL เข้ารหัส ถ้าไม่มีรหัสผ่าน จะไม่เห็นอะไรเลย ไม่ใช่แค่ไม่เห็นข้อมูล แต่ไม่เห็นแม้แต่ชื่อตาราง ทั้งไฟล์เป็นไบต์สุ่ม',
     'sec' => [
@@ -125,7 +135,7 @@ $T = $th ? [
         ['ti-users', 'รหัสผ่านแยกรายคน', 'แต่ละคนมีรหัสของตัวเอง เพิ่มหรือถอดคนออกได้ มีกุญแจกู้คืนไว้พิมพ์เก็บ และใช้บัญชี Windows แทนการพิมพ์รหัสได้'],
         ['ti-test-pipe', 'พิสูจน์ด้วยเทสต์', 'เทสต์ค้นหาข้อความลับในทุกไฟล์ที่ลงดิสก์จริง ระหว่างที่งานยังทำอยู่ และเปิดสลับกับ SQLCipher 4 ได้ทั้งสองทาง'],
     ],
-    'secNote' => 'ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust และใน Phai Database Studio ส่วนเซิร์ฟเวอร์รุ่นทดลองยังเปิดไฟล์เข้ารหัสไม่ได้ · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่',
+    'secNote' => 'ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust, ใน Phai Database Studio และผ่านเซิร์ฟเวอร์บน Windows (คำสั่ง PHAI) ส่วนเซิร์ฟเวอร์บน Linux ยังไม่ได้ · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่',
     'proofH' => 'ถูกต้องแค่ไหน', 'proofSub' => 'ตัวเลขทุกตัววัดจริง พร้อมที่มาและข้อจำกัดในเอกสารของโปรเจกต์',
     'proof' => [
         ['622 / 622', 'ไฟล์ของชุดทดสอบ SQL มาตรฐาน ผ่านทั้งหมด: 5,729,093 query และ 210,786 statement ผิด 0'],
@@ -187,6 +197,16 @@ $T = $th ? [
         ['ti-git-merge', 'One file, many users', 'Transactions, savepoints, rollback-journal and WAL modes, many readers at once, the file shared with other programs through the same locks'],
         ['ti-brand-rust', 'All Rust', 'Written from the specifications, wrapping nobody\'s code; cryptography from RustCrypto; a library in Rust programs or a server'],
     ],
+    'newsH' => 'What\'s new', 'newsSub' => 'Phai SQL\'s latest work, each piece tested, each number measured',
+    'newsMore' => 'Everything in the CHANGELOG on GitHub',
+    'news' => [
+        ['ti-lock', '4 Dec 2026', 'The server opens encrypted databases', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK and REMEMBER KEY from any MySQL program; an owner\'s only; no password in the log (Windows)'],
+        ['ti-shield-check', '4 Dec 2026', 'Proved: nothing leaks to the disk', 'Tests look for the secret text in the file, the journal and the temporary files while the work runs, and find none'],
+        ['ti-gauge', '3 Dec 2026', 'count(*) and index ranges, much faster', 'count(*) of 10 million rows 3.1-3.4× faster than SQLite (it was 3.7× slower); index ranges 17× faster'],
+        ['ti-server', '3 Dec 2026', 'A faster server', 'Reading every row through the server is 1.3-1.7× faster than MySQL 8.0 (it was 5-13% slower)'],
+        ['ti-bug-off', '3 Dec 2026', 'A damaged file doesn\'t crash it', 'Two kinds of damaged file that fuzzing found are refused as damaged instead of crashing'],
+        ['ti-school', '2 Dec 2026', 'Learn SQL with Phai', 'A 36-chapter guide in Thai and English, every example run on Phai SQL and SQLite'],
+    ],
     'secH' => 'Stolen, and still unreadable', 'secNav' => 'Security',
     'secSub' => 'A file Phai SQL encrypts shows nothing without its password: not the data, not even the names of its tables. The whole file is random bytes.',
     'sec' => [
@@ -197,7 +217,7 @@ $T = $th ? [
         ['ti-users', 'A password for each person', 'Each person has their own password, added or removed on their own; a recovery key to print and keep; or the Windows account instead of typing one.'],
         ['ti-test-pipe', 'Proved by tests', 'Tests search every file that reaches the disk for the secret text, while the work is still running, and files open in SQLCipher 4 both ways.'],
     ],
-    'secNote' => 'Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs and in Phai Database Studio; the preview server cannot open encrypted files yet. · Forget the password without a recovery key and nobody can open the file, not even us. · The file\'s size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.',
+    'secNote' => 'Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs, in Phai Database Studio, and through the server on Windows (the PHAI statements); the server on Linux not yet. · Forget the password without a recovery key and nobody can open the file, not even us. · The file\'s size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.',
     'proofH' => 'How correct it is', 'proofSub' => 'Every number measured, with its source and limits in the project\'s documents',
     'proof' => [
         ['622 / 622', 'files of the standard SQL test suite pass: 5,729,093 queries and 210,786 statements, 0 wrong'],
@@ -365,7 +385,21 @@ $base = 'https://phai-sql.monrak.net/';
     </div>
 </section>
 
-<section id="secure" class="section">
+<section id="news" class="section">
+    <div class="wrap">
+        <span class="label">What's new</span>
+        <h2><?= e($T['newsH']) ?></h2>
+        <p class="sub"><?= e($T['newsSub']) ?></p>
+        <div class="grid g3">
+            <?php foreach ($T['news'] as [$icon, $date, $h, $p]): ?>
+                <article class="card"><div class="icon"><i class="ti <?= $icon ?>"></i></div><span class="label"><?= e($date) ?></span><h3><?= e($h) ?></h3><p><?= e($p) ?></p></article>
+            <?php endforeach ?>
+        </div>
+        <p class="note mt"><i class="ti ti-list-details"></i> <a href="https://github.com/kirati-ai/phai-sql/blob/main/CHANGELOG.md" rel="noopener"><?= e($T['newsMore']) ?></a></p>
+    </div>
+</section>
+
+<section id="secure" class="section tint">
     <div class="wrap">
         <span class="label">Security</span>
         <h2><?= e($T['secH']) ?></h2>

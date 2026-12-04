@@ -1,0 +1,90 @@
+# มีอะไรใหม่ใน Phai SQL · What's new
+
+[ภาษาไทย](#ภาษาไทย) · [English](#english)
+
+รุ่นยังเป็น 0.1.0 ทดลอง (ก่อนเกณฑ์ 1.0) ทุกข้อมีเทสต์ และตัวเลขทุกตัวมีที่มาใน [docs/facts.md](docs/facts.md)
+
+## ภาษาไทย
+
+### 4 ธันวาคม 2569
+
+- **เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้ (Windows)** สั่งจากโปรแกรม MySQL ตัวไหนก็ได้:
+  `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'` (ได้กุญแจกู้คืนกลับมาครั้งเดียว),
+  `PHAI UNLOCK DATABASE x PASSWORD '...'`, `PHAI LOCK DATABASE x`,
+  `PHAI ALTER DATABASE x REMEMBER KEY` ให้เซิร์ฟเวอร์เปิดเองด้วยบัญชี Windows ของมัน, `PHAI SHOW ENCRYPTION`
+  ใช้ได้เฉพาะเจ้าของ รับรหัสผ่านเฉพาะใน TLS หรือจากเครื่องเดียวกัน และไม่เขียนลง log
+  ([docs/dialect.md](docs/dialect.md), [docs/server-encryption.md](docs/server-encryption.md))
+- **พิสูจน์ว่าไม่มีอะไรหลุดลงดิสก์:** เทสต์ใหม่ค้นข้อความลับ ชื่อตาราง และชื่อคอลัมน์ ในไฟล์,
+  ใน journal ระหว่าง transaction ที่ยังไม่ commit และในไฟล์ชั่วคราวระหว่างเรียงข้อมูล ไม่พบ
+- **ขโมยไฟล์ไปก็อ่านไม่ได้** อธิบายชัดๆ บนเว็บและใน README พร้อมข้อจำกัดตามจริง
+- **sqllogictest** หลังงานความเร็ว: ผ่าน 622 จาก 622 ไฟล์ ผิด 0
+
+### 3 ธันวาคม 2569
+
+- **`count(*)` ทั้งตาราง** นับจากหัวหน้าของ index: 10 ล้านแถว เร็วกว่า SQLite 3.1–3.4 เท่า (เดิมช้ากว่า 3.7 เท่า)
+- **ช่วงของ index** นับทีละ leaf ทั้งหน้า: เร็วกว่า SQLite 17 เท่า (เดิมพอๆ กัน)
+- **ค้นแถวด้วย rowid** อ่านจากหน้าใน cache โดยตรง: แบบฝังเร็วกว่า SQLite ในโหมด WAL 1.2 เท่า (เดิมช้ากว่า 2.9 เท่า)
+- **เซิร์ฟเวอร์** เขียน packet ลง buffer ตรงๆ และ prepared statement มีทางลัด: อ่านทุกแถวเร็วกว่า MySQL 8.0
+  1.3–1.7 เท่า (เดิมช้ากว่า 5–13%)
+- ไฟล์เสียสองแบบที่ fuzzing เจอ (overflow chain ที่ขึ้นต้นด้วยหน้า 0, cell ที่ซ้อนกันใน leaf) ตอบว่าไฟล์เสีย แทนการล่ม
+- เว็บ [phai-sql.monrak.net](https://phai-sql.monrak.net/) ขึ้นแล้ว ชื่อบนเว็บคือ Phai SQL
+
+### 2 ธันวาคม 2569
+
+- **[เรียน SQL กับ Phai](https://phai-sql.monrak.net/learn/th/index.html):** คู่มือภาษาไทยและอังกฤษ 36 บท ทุกตัวอย่างรันบน Phai SQL และ SQLite
+- `WITH` หน้า INSERT, REPLACE, UPDATE, DELETE; recursive CTE แบบส่งทีละแถว; `ANALYZE` แบบ SQLite (STAT4)
+- อ่าน covering index ทั้งก้อนแทนตาราง แบบ SQLite; `NOT INDEXED` และ `INDEXED BY`
+- คำสงวนเป็นชื่อได้, `timediff()`, JSON5, ฟังก์ชัน vector (`vec_*`)
+
+### 30 พฤศจิกายน - 1 ธันวาคม 2569
+
+- รีวิวรอบ 4 ทั้งชั้น SQL: ค่าและฟังก์ชัน, วันที่และเวลา (ทำตาม date.c ของ SQLite ทีละบรรทัด), parser, schema,
+  query engine, การแก้ข้อมูล, trigger, foreign key และการบังข้อมูลให้ AI
+- หน่วยความจำ: WAL เขียนทีละ 256 KB, journal เขียนทีละก้อน, หน้าที่แก้นับรวมใน cache แบบ SQLite
+- เซิร์ฟเวอร์รันบน Linux ได้, prepared INSERT เร็วขึ้น
+
+## English
+
+### 4 December 2026
+
+- **The server opens encrypted databases (Windows)**, from any MySQL program:
+  `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'` (a recovery key comes back once),
+  `PHAI UNLOCK DATABASE x PASSWORD '...'`, `PHAI LOCK DATABASE x`,
+  `PHAI ALTER DATABASE x REMEMBER KEY` to have the server open it on its own under its Windows
+  account, `PHAI SHOW ENCRYPTION`. An owner's only; a password only inside TLS or from this
+  computer, never logged ([docs/dialect.md](docs/dialect.md), [docs/server-encryption.md](docs/server-encryption.md)).
+- **Proved that nothing leaks to the disk:** a new test looks for the secret text, the table and
+  the column names in the file, in the journal of a transaction not yet committed and in a sort's
+  temporary files while it runs, and finds none.
+- **Stolen, and still unreadable**, spelled out on the site and in the README, with its limits.
+- **sqllogictest** after the speed work: 622 of 622 files, none wrong.
+
+### 3 December 2026
+
+- **`count(*)` of a whole table** counted from the index's page headers: 10 million rows, 3.1-3.4×
+  faster than SQLite (it was 3.7× slower).
+- **Index ranges** counted a whole leaf at a time: 17× faster than SQLite (it was about even).
+- **Lookups by rowid** read cached pages in place: embedded, 1.2× faster than SQLite in WAL mode
+  (it was 2.9× slower).
+- **The server** writes packets straight into its buffer, and prepared statements take a short
+  path: reading every row is 1.3-1.7× faster than MySQL 8.0 (it was 5-13% slower).
+- Two kinds of damaged file fuzzing found (an overflow chain starting at page 0, overlapping cells
+  on a leaf) are refused as damaged instead of crashing.
+- The site [phai-sql.monrak.net](https://phai-sql.monrak.net/) is up; the name on the web is Phai SQL.
+
+### 2 December 2026
+
+- **[Learn SQL with Phai](https://phai-sql.monrak.net/learn/en/index.html):** a 36-chapter guide in
+  Thai and English, every example run on Phai SQL and SQLite.
+- `WITH` before INSERT, REPLACE, UPDATE, DELETE; recursive CTEs streamed; `ANALYZE` as SQLite's (STAT4).
+- A covering index read whole in place of the table, as SQLite does; `NOT INDEXED` and `INDEXED BY`.
+- Keywords as names, `timediff()`, JSON5, vector functions (`vec_*`).
+
+### 30 November - 1 December 2026
+
+- Review round 4 over the whole SQL layer: values and functions, dates and times (SQLite's date.c
+  followed line by line), the parser, the schema, the query engine, data changes, triggers,
+  foreign keys and the AI masking guard.
+- Memory: the WAL written 256 KB at a time, the journal a chunk at a time, changed pages counted in
+  the cache as SQLite counts them.
+- The server runs on Linux; prepared INSERTs are faster.

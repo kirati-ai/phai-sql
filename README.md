@@ -13,6 +13,7 @@
   <a href="https://phai-sql.monrak.net/"><b>phai-sql.monrak.net</b></a> ·
   <a href="#ภาษาไทย">ภาษาไทย</a> ·
   <a href="#english">English</a> ·
+  <a href="CHANGELOG.md"><b>มีอะไรใหม่ · What's new</b></a> ·
   <a href="https://phai-sql.monrak.net/learn/th/index.html">เรียน SQL (คู่มือภาษาไทย)</a> ·
   <a href="https://phai-sql.monrak.net/learn/en/index.html">Learn SQL (guide)</a>
 </p>

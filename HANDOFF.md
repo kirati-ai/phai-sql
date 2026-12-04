@@ -5748,10 +5748,20 @@ password.
 Step 4 (Linux) waits: it needs a new slot kind (a key file), so Phai Database Studio's `kind_word`
 must learn it first (the owner or Studio's session).
 
+**Released, 2026-12-04 (the owner: "ปล่อยเลย", "และเขียนมีอะไรใหม่ ใน phai sql ด้วยนะ"):** the server rebuilt
+into dist (exe SHA-256 cf1b452...), อ่านก่อน.txt with a section on encrypted databases; tried
+before shipping (PHAI CREATE ... ENCRYPTED, a Thai row, LOCK, 3185, UNLOCK, SHOW ENCRYPTION, no
+Thai in the file). CHANGELOG.md (new, Thai and English, 30 Nov - 4 Dec), linked from README's top;
+the site has a "มีอะไรใหม่ / What's new" section under the hero (six dated cards, a link to the
+CHANGELOG; not in the menu, which then no longer fits in English at 1280-1440px) and its
+security note now says the server opens encrypted databases on Windows, not yet on Linux.
+Deployed (zip 2,245,985 bytes, SHA-256 041f52f...; checked through /download/server and on both
+pages), pushed, GitHub pre-release v0.1.0-preview.2 with the zip.
+
 ### Next, in this order
-1. Release the server with encrypted databases (build, the zip, the site's note that the server
-   can't open them yet, GitHub) when the owner says. Then step 4 (Linux) once Studio knows a
-   key-file slot kind.
+1. Step 4 of docs/server-encryption.md (Linux) once Phai Database Studio knows a key-file slot
+   kind (its key_slots_window.rs `kind_word`). Keep CHANGELOG.md and the site's news up to date
+   with each release.
 2. Whether Gemini's smaller index-change flush point (980,000 bytes) and fewer pager buffers are
    worth it: bench_write 10 million both ways on an idle machine.
 3. Single-row commits, where both SQLite and MySQL are a little ahead.
