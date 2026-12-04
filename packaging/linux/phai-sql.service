@@ -1,0 +1,26 @@
+[Unit]
+Description=Phai SQL Server
+Documentation=https://phai-sql.monrak.net/
+After=network.target
+
+[Service]
+Type=simple
+User=phai-sql
+Group=phai-sql
+Environment=PHAI_DIR=/var/lib/phai-sql
+Environment="PHAI_ARGS=--listen 127.0.0.1:3306 --socket /run/phai-sql/phai-sql.sock"
+EnvironmentFile=-/etc/default/phai-sql
+ExecStart=/usr/local/bin/phai-sql-server ${PHAI_DIR} $PHAI_ARGS
+RuntimeDirectory=phai-sql
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=2
+# Only its data folder is writable; the rest of the system is read-only to it.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/phai-sql
+
+[Install]
+WantedBy=multi-user.target

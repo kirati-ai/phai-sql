@@ -5767,3 +5767,56 @@ pages), pushed, GitHub pre-release v0.1.0-preview.2 with the zip.
 3. Single-row commits, where both SQLite and MySQL are a little ahead.
 4. The rest of the 1.0 criteria: Linux -shm locks and the VM tests, TLS on Linux, HeidiSQL and
    DBeaver, the Windows service and the shell, release builds. Then stage 7.
+
+## 2026-12-04, morning: Phai SQL Server for Linux (x86_64), installed as a service; the macOS plan
+
+The owner: "เริ่มตามลำดับที่เสนอ" (1. Phai SQL on Linux, 2. macOS, written as a plan only: "เขียนเป็น
+แผนไว้ ยังไม่ทำนะ", 3. phai-ui's Wayland backend in Phai Studio, 4. Phai Desk's agent, 5. macOS UI).
+
+**macOS: docs/macos.md** (commit 2d1a0d7), a plan, nothing built: what the unix code needs there
+(POSIX locks and SQLite's inode table, F_FULLFSYNC under PRAGMA fullfsync, the stack check, key
+slots), building on GitHub Actions or a Mac, giving it out unsigned, done when.
+
+**Linux: packaging/linux/** (new, tracked; dist/ is not):
+- `make.sh` builds `phai-sql-server` for x86_64-unknown-linux-musl (one static file; linked by
+  rust-lld, which comes with Rust: `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`) and
+  packs dist/phai-sql-<v>-linux-x86_64.tar.gz with root-owned entries and unix modes (Python's
+  tarfile: Windows carries no modes).
+- `install.sh` (as root): the program to /usr/local/bin, a system user phai-sql (useradd, or
+  Alpine's adduser), /var/lib/phai-sql mode 700, the first admin password asked on the terminal
+  (not echoed), and the service: systemd (`phai-sql.service`, hardened: ProtectSystem=strict,
+  only the data folder writable, RuntimeDirectory for the socket) or OpenRC (`phai-sql.initd`,
+  supervise-daemon, log /var/log/phai-sql.log). Settings in /etc/default or /etc/conf.d
+  (`phai-sql.conf`: 127.0.0.1:3306 and /run/phai-sql/phai-sql.sock). `--remove` keeps the data.
+- `อ่านก่อน.txt`, the Thai readme. packaging/windows/อ่านก่อน.txt keeps the Windows one in git.
+
+**Tested in the VM Phai-Server-Test (Phai Suite's, Alpine 3.24, OpenRC)**, from a snapshot taken
+first and restored after (the VM is as it was; its MariaDB was stopped, so 3306 was free):
+install with the password typed (hidden), the service started as user phai-sql; PHP mysqli over
+TCP and the socket, PDO over the socket, Thai text, a wrong password refused; restart and reboot
+(the data back, integrity_check ok); `--remove`, then a reinstall keeping the data; encrypted
+databases (PHAI CREATE DATABASE ... ENCRYPTED PASSWORD; no plain text in the file; locked after a
+restart until UNLOCK ... PASSWORD; REMEMBER KEY refused: Windows only).
+**Not tested:** the systemd path (no systemd VM here: the site and readme say so); the unix
+locks under tests/concurrency.rs and tests/wal.rs (cargo can't build rusqlite's C for Linux here;
+running the suite in a VM needs Rust installed in it, a download to ask for); aarch64.
+- Alpine's `mysql` / `mariadb` client cannot log in: it lacks the caching_sha2_password plugin
+  (the readme says so). PHP works.
+- The VM's SSH host key on 2223 differs from the one in ~/.ssh/known_hosts (the VM was rebuilt?):
+  a separate known_hosts in the scratchpad was used; the user's file was not changed.
+- Four compiler warnings on musl (libc::time_t deprecated, two unneeded `mut`, an unused variant
+  in session.rs): harmless, not changed (another session works in src/server).
+
+**The site:** a Linux card in Download (/download/linux, counted with the others), "On Linux" in
+Install, "Windows · Linux" in the hero; the Windows card no longer promises Linux. build.py adds
+the tar.gz and `release.linux` when dist has it.
+
+**TLS on Linux: a choice for the owner** (written as a proposal, nothing downloaded): rustls with
+(a) `rustls-rustcrypto` keeps the rule "cryptography from RustCrypto only" and all-Rust, but is a
+pre-release (0.1.0-pre.0); (b) ring or aws-lc-rs, mature, but not RustCrypto (C and assembly);
+(c) the system's OpenSSL, not Rust. Recommended: (a), behind `--tls-cert/--tls-key` (PEM), with
+the Windows SChannel path unchanged, tested against PHP and MySQL 8's client.
+
+**Note:** another session commits to this same checkout (this morning: server encryption,
+CHANGELOG, the site's What's new and security sections, the Windows zip 041f52f). Commit only your
+own files; the site build includes theirs.

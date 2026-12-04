@@ -53,6 +53,14 @@ function is_bot(): bool
     return $ua === '' || (bool) preg_match('/bot|crawl|spider|slurp|curl|wget|python|httpclient|java\/|go-http|headless|preview|scan|monitor|fetch|gptbot|claude|perplexity|bytespider|facebookexternal|whatsapp|telegram|discord|slack/', $ua);
 }
 
+$linux = $release['linux'] ?? null;
+if ($path === '/download/linux' && $linux) {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+        counts($countsFile, fn ($c) => ['downloads' => $c['downloads'] + 1] + $c);
+    }
+    header('Location: ' . $B . 'files/' . rawurlencode($linux['file']), true, 302);
+    exit;
+}
 if ($path === '/download/server') {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         counts($countsFile, fn ($c) => ['downloads' => $c['downloads'] + 1] + $c);
@@ -155,8 +163,11 @@ $T = $th ? [
         'เปิดเซิร์ฟเวอร์: <code>phai-sql-server.exe D:\\data --listen 127.0.0.1:3306</code> แล้วต่อด้วย Phai Database Studio, phpMyAdmin หรือ PHP ได้เลย',
     ],
     'insNote' => 'แต่ละไฟล์ .phdb ในโฟลเดอร์คือหนึ่งฐานข้อมูล ค่าเริ่มต้นฟังเฉพาะเครื่องนี้ อย่าเปิดออกอินเทอร์เน็ต ถ้าให้เครื่องอื่นต่อให้ใช้ผ่าน VPN',
+    'insLinuxH' => 'บน Linux', 'insLinux' => 'แตกไฟล์ <code>phai-sql-…-linux-x86_64.tar.gz</code> แล้วสั่ง <code>sudo sh install.sh</code> ในโฟลเดอร์นั้น: วางโปรแกรม สร้างผู้ใช้ระบบ phai-sql ถามรหัสผ่านของ admin และลง service ของ systemd หรือ OpenRC (Alpine) ให้เริ่มเองตอนเปิดเครื่อง ข้อมูลอยู่ที่ <code>/var/lib/phai-sql</code> PHP บนเครื่องเดียวกันต่อทาง socket <code>/run/phai-sql/phai-sql.sock</code> ได้',
     'dlH' => 'ดาวน์โหลด', 'dlName' => 'Phai SQL เซิร์ฟเวอร์ สำหรับ Windows 64-bit',
-    'dlDesc' => $preview ? 'รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service, โปรแกรม shell และตัวสำหรับ Linux' : 'พร้อมใช้งาน',
+    'dlNameLinux' => 'Phai SQL เซิร์ฟเวอร์ สำหรับ Linux 64-bit (x86_64)',
+    'dlDescLinux' => 'รุ่นทดลอง: ไฟล์เดียว (static) สำหรับ Linux 64-bit มีตัวติดตั้งเป็น service ทดสอบแล้วบน Alpine (OpenRC) ส่วน systemd (Debian, Ubuntu, Fedora) ยังไม่ได้ทดสอบ ยังไม่มี TLS บน Linux',
+    'dlDesc' => $preview ? 'รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service และโปรแกรม shell' : 'พร้อมใช้งาน',
     'dlMeta' => fn ($c) => 'ดาวน์โหลดแล้ว ' . number_format($c['downloads']) . ' ครั้ง · ' . $release['date'],
     'license' => 'ใช้ฟรีทุกงาน (MIT) · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net',
     'quote' => 'เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็เรียน ใช้ และต่อยอดได้ ฟรี',
@@ -237,8 +248,11 @@ $T = $th ? [
         'Start it: <code>phai-sql-server.exe D:\\data --listen 127.0.0.1:3306</code>, then connect with Phai Database Studio, phpMyAdmin or PHP',
     ],
     'insNote' => 'Each .phdb file in the folder is one database. By default it listens on this machine only; never open it to the internet, use a VPN for other machines.',
+    'insLinuxH' => 'On Linux', 'insLinux' => 'Unpack <code>phai-sql-…-linux-x86_64.tar.gz</code> and run <code>sudo sh install.sh</code> in its folder: it puts the program in place, makes a system user phai-sql, asks for admin\'s password and installs a systemd or OpenRC (Alpine) service that starts with the computer. The data is in <code>/var/lib/phai-sql</code>; PHP on the same computer connects through the socket <code>/run/phai-sql/phai-sql.sock</code>.',
     'dlH' => 'Download', 'dlName' => 'Phai SQL server for 64-bit Windows',
-    'dlDesc' => $preview ? 'A preview: for test data, or data you have backed up. 1.0 brings a Windows service, a shell program and a Linux build.' : 'Ready for use',
+    'dlNameLinux' => 'Phai SQL server for 64-bit Linux (x86_64)',
+    'dlDescLinux' => 'A preview: one static file for 64-bit Linux, with an installer as a service. Tested on Alpine (OpenRC); systemd (Debian, Ubuntu, Fedora) not tested yet. No TLS on Linux yet.',
+    'dlDesc' => $preview ? 'A preview: for test data, or data you have backed up. 1.0 brings a Windows service and a shell program.' : 'Ready for use',
     'dlMeta' => fn ($c) => number_format($c['downloads']) . ' downloads · ' . $release['date'],
     'license' => 'Free for any work (MIT) · The Phai SQL name and logo are Monrak Net\'s',
     'quote' => 'We have learned a great deal from other people\'s software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
@@ -377,7 +391,7 @@ $base = 'https://phai-sql.monrak.net/';
             </div>
             <div class="stats">
                 <div><small><?= e($T['statTests']) ?></small><b>622 / 622</b></div>
-                <div><small><?= e($T['statOs']) ?></small><b>Windows</b></div>
+                <div><small><?= e($T['statOs']) ?></small><b><?= $linux ? 'Windows · Linux' : 'Windows' ?></b></div>
                 <div><small><?= e($T['statVersion']) ?></small><b><?= e($release['version']) ?><?= $preview ? ($th ? ' ทดลอง' : ' preview') : '' ?></b></div>
             </div>
         </div>
@@ -493,6 +507,10 @@ $base = 'https://phai-sql.monrak.net/';
             <?php endforeach ?>
         </div>
         <p class="note mt"><i class="ti ti-shield-exclamation"></i> <?= e($T['insNote']) ?></p>
+        <?php if ($linux): ?>
+        <h3 class="mt"><i class="ti ti-brand-ubuntu"></i> <?= e($T['insLinuxH']) ?></h3>
+        <p><?= $T['insLinux'] ?></p>
+        <?php endif ?>
     </div>
 </section>
 
@@ -508,6 +526,16 @@ $base = 'https://phai-sql.monrak.net/';
             </div>
             <a class="btn btn-primary" href="<?= $B ?>download/server" rel="nofollow"><i class="ti ti-download"></i> <?= $mb ?> MB</a>
         </div>
+        <?php if ($linux): ?>
+        <div class="card main file mt">
+            <div>
+                <h3><?= e($T['dlNameLinux']) ?></h3>
+                <p><?= e($T['dlDescLinux']) ?></p>
+                <details><summary><code><?= e($linux['file']) ?></code></summary><small>SHA-256 <code class="sha"><?= e($linux['sha256']) ?></code></small></details>
+            </div>
+            <a class="btn btn-primary" href="<?= $B ?>download/linux" rel="nofollow"><i class="ti ti-download"></i> <?= number_format($linux['size'] / 1048576, 1) ?> MB</a>
+        </div>
+        <?php endif ?>
         <p class="note mt"><?= e($T['dlMeta']($c)) ?></p>
     </div>
 </section>

@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# Phai SQL Server for OpenRC (Alpine). Settings: /etc/conf.d/phai-sql.
+
+name="Phai SQL Server"
+description="Phai's database server, for MySQL's clients"
+: ${PHAI_DIR:=/var/lib/phai-sql}
+: ${PHAI_ARGS:=--listen 127.0.0.1:3306 --socket /run/phai-sql/phai-sql.sock}
+
+command=/usr/local/bin/phai-sql-server
+command_args="$PHAI_DIR $PHAI_ARGS"
+command_user="phai-sql:phai-sql"
+supervisor=supervise-daemon
+respawn_delay=2
+output_log=/var/log/phai-sql.log
+error_log=/var/log/phai-sql.log
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    checkpath --directory --owner phai-sql:phai-sql --mode 0700 "$PHAI_DIR"
+    checkpath --directory --owner phai-sql:phai-sql --mode 0755 /run/phai-sql
+    checkpath --file --owner phai-sql:phai-sql --mode 0640 /var/log/phai-sql.log
+}

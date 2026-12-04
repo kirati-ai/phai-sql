@@ -1,0 +1,56 @@
+Phai SQL เซิร์ฟเวอร์ รุ่นทดลอง (ก่อนเกณฑ์ 1.0) สำหรับ Linux 64-bit (x86_64)
+===========================================================================
+
+phai-sql-server คือฐานข้อมูลของ Phai ที่พูดภาษาเดียวกับ MySQL
+ใช้กับ Phai Database Studio, phpMyAdmin, PHP (mysqli, PDO) และโปรแกรม mysql ได้
+แต่ละไฟล์ .phdb ในโฟลเดอร์ข้อมูลคือหนึ่งฐานข้อมูล (เป็นไฟล์ SQLite ที่โปรแกรมอื่นเปิดได้)
+เป็นไฟล์เดียว (static, musl) สำหรับ Linux 64-bit ไม่ต้องลงอะไรเพิ่ม
+ทดสอบแล้วบน Alpine 3.24 (OpenRC) ส่วนการติดตั้งแบบ systemd (Debian, Ubuntu, Fedora) ยังไม่ได้ทดสอบ
+
+ติดตั้ง (เป็น service เริ่มเองตอนเปิดเครื่อง)
+--------------------------------------
+    tar -xzf phai-sql-*-linux-x86_64.tar.gz
+    cd phai-sql-*
+    sudo sh install.sh            (Alpine ที่ไม่มี sudo: เข้าเป็น root แล้ว sh install.sh)
+
+install.sh จะ:
+- วางโปรแกรมที่ /usr/local/bin/phai-sql-server
+- สร้างผู้ใช้ระบบชื่อ phai-sql (ไม่มีรหัส เข้าเครื่องไม่ได้) ให้เซิร์ฟเวอร์รันในนามนี้
+- เก็บข้อมูลที่ /var/lib/phai-sql (เฉพาะผู้ใช้ phai-sql อ่านได้)
+- ถามรหัสผ่านของผู้ใช้ admin (ครั้งแรกครั้งเดียว)
+- ลง service ของ systemd (Debian, Ubuntu, Fedora) หรือ OpenRC (Alpine) แล้วเปิดให้เลย
+
+ต่อเข้าใช้
+---------
+- host 127.0.0.1 port 3306 ผู้ใช้ admin กับรหัสที่ตั้งไว้
+- PHP บนเครื่องเดียวกันใช้ socket ได้: /run/phai-sql/phai-sql.sock
+    new mysqli("localhost", "admin", "รหัส", "shop", 0, "/run/phai-sql/phai-sql.sock");
+- โปรแกรม mysql ของ MySQL 8 ใช้ได้ ส่วนโปรแกรม mysql / mariadb ที่มากับ Alpine (ของ MariaDB)
+  ต่อไม่ได้ เพราะไม่มีปลั๊กอิน caching_sha2_password ที่เซิร์ฟเวอร์ใช้ตรวจรหัสผ่าน
+- ฐานข้อมูลชื่อ shop คือไฟล์ /var/lib/phai-sql/shop.phdb
+
+สั่ง service
+----------
+    systemd:  systemctl status|restart|stop phai-sql      log: journalctl -u phai-sql
+    OpenRC:   rc-service phai-sql status|restart|stop     log: /var/log/phai-sql.log
+ค่าตั้ง (port, socket): /etc/default/phai-sql (systemd) หรือ /etc/conf.d/phai-sql (OpenRC)
+เพิ่มผู้ใช้หรือเปลี่ยนรหัส:
+    sudo /usr/local/bin/phai-sql-server /var/lib/phai-sql --set-password somchai
+    sudo chown -R phai-sql:phai-sql /var/lib/phai-sql
+ถอนออก: sudo sh install.sh --remove (ข้อมูลใน /var/lib/phai-sql ยังอยู่)
+
+ฐานข้อมูลเข้ารหัส
+---------------
+สร้างและปลดล็อกด้วยรหัสผ่านได้เหมือนบน Windows:
+    PHAI CREATE DATABASE salary ENCRYPTED PASSWORD 'รหัสของคุณ';
+    PHAI UNLOCK DATABASE salary PASSWORD 'รหัสของคุณ';   (ทุกครั้งที่เซิร์ฟเวอร์เริ่มใหม่)
+ยังไม่มีบน Linux: ให้เซิร์ฟเวอร์จำกุญแจเอง (REMEMBER KEY) ซึ่งบน Windows ใช้ระบบล็อกกุญแจของ Windows
+
+ข้อควรรู้
+---------
+- เป็นรุ่นทดลอง: ใช้กับข้อมูลทดสอบ หรือข้อมูลที่มีสำรองไว้แล้ว
+- ฟังอยู่ที่ 127.0.0.1 (เครื่องนี้เครื่องเดียว) เป็นค่าเริ่มต้น อย่าเปิดออกอินเทอร์เน็ต ถ้าต้องให้เครื่องอื่นต่อ ให้ใช้ผ่าน VPN
+- TLS บน Linux ยังไม่มีในรุ่นนี้ (บน Windows มีแล้ว)
+- ตรวจไฟล์ว่าไม่ถูกแก้ระหว่างทาง: sha256sum -c SHA256SUMS.txt
+
+Monrak Net · https://phai-sql.monrak.net
