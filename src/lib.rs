@@ -54,6 +54,31 @@ pub fn split_statements(sql: &str) -> Result<Vec<&str>> {
     sql::parser::statement_texts(sql)
 }
 
+/// Whether one statement gives rows, decided by the parser as SQLite's `sqlite3_column_count`
+/// is: a SELECT (with or without WITH), VALUES, SHOW, a PRAGMA, and an INSERT, UPDATE or DELETE
+/// with RETURNING give rows ([`Database::query`]); every other statement, `WITH ... INSERT`
+/// without RETURNING among them, changes the database ([`Database::execute`]). For a program
+/// that runs what a person typed and must choose between the two. A syntax error is the error.
+///
+/// ```
+/// assert!(phai_sql::gives_rows("WITH r(x) AS (SELECT 1) SELECT x FROM r").unwrap());
+/// assert!(!phai_sql::gives_rows("WITH r(x) AS (SELECT 1) INSERT INTO t SELECT x FROM r").unwrap());
+/// assert!(phai_sql::gives_rows("DELETE FROM t RETURNING id").unwrap());
+/// assert!(!phai_sql::gives_rows("CREATE TABLE t (a)").unwrap());
+/// assert!(phai_sql::gives_rows("VALUES (1), (2)").unwrap());
+/// assert!(phai_sql::gives_rows("PRAGMA table_info(t)").unwrap());
+/// assert!(phai_sql::gives_rows("SHOW TABLES").unwrap());
+/// assert!(!phai_sql::gives_rows("BEGIN").unwrap());
+/// ```
+pub fn gives_rows(sql: &str) -> Result<bool> {
+    use sql::ast::Stmt;
+    Ok(match sql::parser::parse(sql)? {
+        Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) | Stmt::Pragma { .. } => true,
+        Stmt::Insert { returning, .. } | Stmt::Update { returning, .. } | Stmt::Delete { returning, .. } => returning.is_some(),
+        _ => false,
+    })
+}
+
 /// A REAL as SQLite writes it as text (`CAST(x AS TEXT)`, the sqlite3 shell): always with a
 /// decimal point, the exponent form below 1e-4 and from 1e17 - `25.0`, `0.1`, `1.0e+20`. For a
 /// program that shows values as SQLite's tools do.

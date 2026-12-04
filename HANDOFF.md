@@ -5875,3 +5875,20 @@ no aws-lc, no C. (Cargo also fetched the windows_* platform crates the lock list
    phai-studio/docs/requests.md exists (item 5); that work belongs to Studio's repository.
 3. The rest: systemd tested on a systemd distribution, the unix lock tests run on Linux (Rust
    in a VM: a download to ask for), aarch64.
+
+## 2026-12-04, afternoon: Phai Studio's phai-data opens files with phai-sql; `gives_rows`
+
+The owner asked which Phai projects still use a database from outside, then: "เข้าไปแก้ที่ repo ของ
+phai studio เลย ให้ใช้ phai sql เป็นหลัก".
+- **Where each stands (2026-12-04):** Phai Database Studio and Phai Studio opened files with
+  phai-sql already, but only by setting it themselves; phai-data's default was the SQLite library
+  (rusqlite). Phai Suite's image still installs MariaDB for Phai ERP (phai-os blueprint ก8: to be
+  phai-sql later), and Phai Desk's PHP_Server talks to MySQL. GitHub release downloads so far: 3.
+- **phai-studio (its own commit and HANDOFF):** phai-data's default file engine is phai-sql; the
+  SQLite library is only its tests' referee; Studio's own adapter removed.
+- **Here: `phai_sql::gives_rows(sql)`** (src/lib.rs), whether one statement gives rows, decided
+  by the parser as `sqlite3_column_count` is: SELECT (with WITH), VALUES, SHOW, PRAGMA, and
+  INSERT / UPDATE / DELETE with RETURNING; everything else, `WITH ... INSERT` among them, is a
+  change. phai-data's adapter guessed by the first word and ran `WITH RECURSIVE ... INSERT` as a
+  query. Doc test with 9 cases. Phai Database Studio's engine.rs still guesses (its session's).
+- Nothing that decides a query's result changed: sqllogictest not run; no soak (no file code).
