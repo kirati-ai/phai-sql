@@ -6035,3 +6035,28 @@ keep it open); on Error::Unsupported it replaces the file as before. ENGINE-NEED
 2. From before: count/sum/avg's 3 ms (branch fix/each-raw in D:\Project.Rust\phai-sql-fast,
    each_raw back to the old loop, Fable's first guess) measured on a quiet machine; Phai ERP on
    phai-sql in the VM Phai-Server-Test (ก8) when the VM is free.
+
+## 2026-12-05, night: the site and README say "Rust faster than C", every outdated line fixed
+
+The owner: "บอกไปเลย ใน github และ เว็บ บอกว่า rust เร็วกว่า c ... เอา fact ขึ้นไปด้วย" and "ตรวจดูทุกคำที่เขียนเลย
+มันล้าสมัยจริงๆ". Written as the measurements say it: Phai SQL, in Rust, against SQLite, in C, and
+MySQL, in C++, with the 5 December numbers beside the claim.
+- **site/index.php:** the speed section headed "Rust เร็วกว่า C" / "Rust faster than C"; a new table
+  (the same 100,000-row work against SQLite, WAL, 5 December), the server table replaced by 5
+  December's (MySQL's RAM now below ours: shown as "6% more"), the 10-million-row tables dated 3
+  December; the promise names RAM and a big insert through the server. The lead says it in one
+  sentence. News: the 3 December count(*) and server cards gone; two 5 December cards (the speed,
+  restore_from). Outdated lines fixed: encryption through the server works on Linux too (REMEMBER
+  KEY Windows only), sqllogictest's last run dated (4 December).
+- **README.md:** a "Rust เร็วกว่า C" / "Rust faster than C" section with the 5 December table, a
+  badge; TLS on every system; encryption through the server on Linux; ANALYZE taken out of "not
+  there yet" (it is supported), EXPLAIN named there with `Database::query_plan` as the way;
+  backup_to / restore_from listed; sqllogictest dated.
+- **CHANGELOG.md** (5 December), **docs/positioning.md** (the speed point brought up to date).
+- Checked at http://localhost:8792 (both languages), deployed (`bash site/deploy.sh`), curl: / and
+  ?lang=en 200 with the new text, the old count(*) news gone, /learn/ 200.
+- Not changed: the downloads (the Windows zip and Linux tar.gz are 4 December's builds; the
+  numbers were measured on main of 5 December); the family's product cards (other repositories').
+- Found while looking (the owner asked): Anthropic moved the Claude Messages API from Python to
+  Rust, about 70% less CPU per request (https://www.anthropic.com/research/migrating-api-to-rust).
+  Not on the site.
