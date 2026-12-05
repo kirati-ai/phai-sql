@@ -752,91 +752,13 @@ impl<'a> Iterator for RawIter<'a> {
 }
 
 /// Reads a record's values in place, handing each to `f` (which returns false to stop).
-#[inline]
 pub(crate) fn each_raw<'a>(p: &'a [u8], mut f: impl FnMut(usize, Raw<'a>) -> bool) -> Result<usize> {
-    let b0_hdr = *p.first().ok_or_else(|| corrupt("a record's header is cut short"))?;
-    let (size, mut at) = if b0_hdr < 0x80 {
-        let s = usize::from(b0_hdr);
-        if s < 1 || s > p.len() {
-            return Err(corrupt("a record's header size is out of range"));
-        }
-        (s, 1usize)
-    } else {
-        let (sz, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
-        let s = usize::try_from(sz).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
-        (s, n)
-    };
+    let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
+    let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
+    let mut at = n;
     let mut body = size;
     let mut k = 0;
     while at < size {
-        let b0 = p[at];
-        if b0 < 0x80 {
-            at += 1;
-            let (v, len) = match b0 {
-                0 => (Raw::Null, 0usize),
-                1 => {
-                    if body + 1 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    (Raw::Int(p[body] as i8 as i64), 1)
-                }
-                2 => {
-                    if body + 2 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    (Raw::Int(i64::from(i16::from_be_bytes([p[body], p[body + 1]]))), 2)
-                }
-                3 => {
-                    if body + 3 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    (Raw::Int(int(&p[body..body + 3])), 3)
-                }
-                4 => {
-                    if body + 4 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    (Raw::Int(i64::from(i32::from_be_bytes([p[body], p[body + 1], p[body + 2], p[body + 3]]))), 4)
-                }
-                5 => {
-                    if body + 6 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    (Raw::Int(int(&p[body..body + 6])), 6)
-                }
-                6 => {
-                    if body + 8 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    (Raw::Int(i64::from_be_bytes([p[body], p[body + 1], p[body + 2], p[body + 3], p[body + 4], p[body + 5], p[body + 6], p[body + 7]])), 8)
-                }
-                7 => {
-                    if body + 8 > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    let bits = u64::from_be_bytes([p[body], p[body + 1], p[body + 2], p[body + 3], p[body + 4], p[body + 5], p[body + 6], p[body + 7]]);
-                    (Raw::Real(f64::from_bits(bits)), 8)
-                }
-                8 => (Raw::Int(0), 0),
-                9 => (Raw::Int(1), 0),
-                10 | 11 => return Err(corrupt(format!("serial type {b0} is reserved"))),
-                t => {
-                    let len = usize::from(t - 12) >> 1;
-                    let end = body + len;
-                    if end > p.len() {
-                        return Err(corrupt("a record's values are cut short"));
-                    }
-                    let slice = &p[body..end];
-                    (if t & 1 == 0 { Raw::Blob(slice) } else { Raw::Text(slice) }, len)
-                }
-            };
-            if !f(k, v) {
-                return Ok(k + 1);
-            }
-            body += len;
-            k += 1;
-            continue;
-        }
         let (t, used) = varint::read(&p[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
         at += used;
         let end = body.checked_add(body_len(t)?).filter(|&e| e <= p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;

@@ -6080,3 +6080,32 @@ The owner: "build ใหม่เลย" (the downloads were 4 December's; the s
   Phai-Server-Test when it is free.
 - Deployed (`bash site/deploy.sh`); curl: /download/server and /download/linux 200, the files'
   SHA-256 the same as built; the page shows 2026-12-05. This HANDOFF commit is local (not pushed).
+
+## 2026-12-06: count/sum/avg's lost 1.4 ms found: `record::each_raw` back to one call site
+
+Since Gemini's speed work (merged 2026-12-05), `SELECT count(*), sum(price), avg(price)` over
+100,000 rows was slower than before it. Fable 5.2 was asked for advice only (the owner: "ฉันแค่อยาก
+ได้คำแนะนำ"); its first guess: Gemini's `each_raw` fast path calls the closure `f` from two places,
+so LLVM no longer inlines it into the scan's loop.
+
+**What was done**
+- src/file/record.rs: `each_raw` back to 785c4ba's loop (one call site for `f`); Gemini's
+  separate fast path removed (3 lines in, 81 out). Tried first on branch fix/each-raw in
+  D:\Project.Rust\phai-sql-fast (947f33d), brought onto main at the owner's word ("Bring it into
+  main").
+
+**Measured (a shared machine: the owner was working; not in facts.md)**
+- `examples/bench_agg.rs` (in phai-sql-fast, not committed): the query 5 times per batch, 30 batches;
+  the old code (785c4ba), main before this (badef44's code) and the fix, 8 rounds in rotating order.
+- The median of each round's best batch: old 24.1 ms, main 31.2 ms, fix 24.3 ms (per query about
+  4.8 / 6.2 / 4.9 ms). The fix beat main in 7 rounds of 8. Medians of all batches swung 48-73 ms
+  (the busy machine), so these numbers stay here until a quiet machine measures them for facts.md.
+
+**Tests:** the whole suite: 70 programs, 387 tests passed, 0 failed (`cargo test --offline --release`, 2026-12-06). No soak (wal.rs, pager.rs, write.rs, autovac.rs
+unchanged). sqllogictest not run (record decoding is under every query's result; the owner says
+when).
+
+### Next, in this order
+1. Push when the owner says.
+2. On a quiet machine: bench_same_work against SQLite again, and facts.md with the count/sum/avg row.
+3. From before: the Linux package and Phai ERP on phai-sql (ก8) in Phai-Server-Test when it is free.
