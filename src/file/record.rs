@@ -23,12 +23,34 @@ fn body_len(t: u64) -> Result<usize> {
 }
 
 /// A big-endian two's-complement integer of 1 to 8 bytes.
+#[inline(always)]
 fn int(b: &[u8]) -> i64 {
-    let mut v: i64 = if b.first().is_some_and(|&x| x & 0x80 != 0) { -1 } else { 0 };
-    for &x in b {
-        v = (v << 8) | i64::from(x);
+    match b.len() {
+        1 => b[0] as i8 as i64,
+        2 => i64::from(i16::from_be_bytes([b[0], b[1]])),
+        3 => {
+            let sign = if b[0] & 0x80 != 0 { -1i64 << 24 } else { 0 };
+            sign | (i64::from(b[0]) << 16) | (i64::from(b[1]) << 8) | i64::from(b[2])
+        }
+        4 => i64::from(i32::from_be_bytes([b[0], b[1], b[2], b[3]])),
+        6 => {
+            let sign = if b[0] & 0x80 != 0 { -1i64 << 48 } else { 0 };
+            sign | (i64::from(b[0]) << 40)
+                | (i64::from(b[1]) << 32)
+                | (i64::from(b[2]) << 24)
+                | (i64::from(b[3]) << 16)
+                | (i64::from(b[4]) << 8)
+                | i64::from(b[5])
+        }
+        8 => i64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]),
+        _ => {
+            let mut v: i64 = if b.first().is_some_and(|&x| x & 0x80 != 0) { -1 } else { 0 };
+            for &x in b {
+                v = (v << 8) | i64::from(x);
+            }
+            v
+        }
     }
-    v
 }
 
 pub(crate) fn text(b: &[u8], enc: TextEncoding) -> String {
@@ -115,6 +137,106 @@ fn encode_into<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding
 }
 
 fn encode_into_buf<'a>(n: usize, get: impl Fn(usize) -> &'a Value, enc: TextEncoding, small_ints: bool, cell: Option<Option<i64>>, real_col: &dyn Fn(usize) -> bool, out: &mut Vec<u8>) -> usize {
+    if n <= 16 && enc == TextEncoding::Utf8 {
+        let mut stypes = [0u64; 16];
+        let mut rints = [None::<i64>; 16];
+        let mut types = 0usize;
+        let mut body = 0usize;
+        for i in 0..n {
+            let v = get(i);
+            let (t, b) = match v {
+                Value::Null => (0, 0),
+                Value::Integer(0) if small_ints => (8, 0),
+                Value::Integer(1) if small_ints => (9, 0),
+                Value::Integer(x) => int_type(*x),
+                Value::Real(r) => {
+                    if real_col(i) {
+                        if let Some(x) = real_as_int(*r) {
+                            rints[i] = Some(x);
+                            if small_ints && (x == 0 || x == 1) {
+                                (8 + x as u64, 0)
+                            } else {
+                                int_type(x)
+                            }
+                        } else {
+                            (7, 8)
+                        }
+                    } else {
+                        (7, 8)
+                    }
+                }
+                Value::Text(s) => {
+                    let l = s.len();
+                    (13 + 2 * l as u64, l)
+                }
+                Value::Blob(b) => (12 + 2 * b.len() as u64, b.len()),
+            };
+            stypes[i] = t;
+            types += if t < 0x80 { 1 } else { varint::len(t) };
+            body += b;
+        }
+        let size = if types + 1 < 0x80 {
+            types + 1
+        } else {
+            let mut hs = types + 1;
+            while varint::len(hs as u64) + types != hs {
+                hs = varint::len(hs as u64) + types;
+            }
+            hs
+        };
+        let rec_len = size + body;
+        out.clear();
+        out.reserve(rec_len + 18);
+        if let Some(rowid) = cell {
+            if rec_len < 0x80 {
+                out.push(rec_len as u8);
+            } else {
+                varint::push(out, rec_len as u64);
+            }
+            if let Some(r) = rowid {
+                let ru = r as u64;
+                if ru < 0x80 {
+                    out.push(ru as u8);
+                } else {
+                    varint::push(out, ru);
+                }
+            }
+        }
+        let start = out.len();
+        if size < 0x80 {
+            out.push(size as u8);
+        } else {
+            varint::push(out, size as u64);
+        }
+        for &t in &stypes[..n] {
+            if t < 0x80 {
+                out.push(t as u8);
+            } else {
+                varint::push(out, t);
+            }
+        }
+        for i in 0..n {
+            if let Some(x) = rints[i] {
+                if !(small_ints && (x == 0 || x == 1)) {
+                    let (_, k) = int_type(x);
+                    out.extend_from_slice(&x.to_be_bytes()[8 - k..]);
+                }
+                continue;
+            }
+            match get(i) {
+                Value::Null => {}
+                Value::Integer(0 | 1) if small_ints => {}
+                Value::Integer(x) => {
+                    let (_, k) = int_type(*x);
+                    out.extend_from_slice(&x.to_be_bytes()[8 - k..]);
+                }
+                Value::Real(r) => out.extend_from_slice(&r.to_bits().to_be_bytes()),
+                Value::Text(s) => out.extend_from_slice(s.as_bytes()),
+                Value::Blob(b) => out.extend_from_slice(b),
+            }
+        }
+        return start;
+    }
     // A whole-number REAL in a column of REAL affinity is stored as the integer, as SQLite does
     // (it reads back as REAL): a smaller record.
     let get = |i: usize| -> std::borrow::Cow<'a, Value> {
@@ -630,13 +752,91 @@ impl<'a> Iterator for RawIter<'a> {
 }
 
 /// Reads a record's values in place, handing each to `f` (which returns false to stop).
+#[inline]
 pub(crate) fn each_raw<'a>(p: &'a [u8], mut f: impl FnMut(usize, Raw<'a>) -> bool) -> Result<usize> {
-    let (size, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
-    let size = usize::try_from(size).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
-    let mut at = n;
+    let b0_hdr = *p.first().ok_or_else(|| corrupt("a record's header is cut short"))?;
+    let (size, mut at) = if b0_hdr < 0x80 {
+        let s = usize::from(b0_hdr);
+        if s < 1 || s > p.len() {
+            return Err(corrupt("a record's header size is out of range"));
+        }
+        (s, 1usize)
+    } else {
+        let (sz, n) = varint::read(p).ok_or_else(|| corrupt("a record's header is cut short"))?;
+        let s = usize::try_from(sz).ok().filter(|&s| s >= n && s <= p.len()).ok_or_else(|| corrupt("a record's header size is out of range"))?;
+        (s, n)
+    };
     let mut body = size;
     let mut k = 0;
     while at < size {
+        let b0 = p[at];
+        if b0 < 0x80 {
+            at += 1;
+            let (v, len) = match b0 {
+                0 => (Raw::Null, 0usize),
+                1 => {
+                    if body + 1 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    (Raw::Int(p[body] as i8 as i64), 1)
+                }
+                2 => {
+                    if body + 2 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    (Raw::Int(i64::from(i16::from_be_bytes([p[body], p[body + 1]]))), 2)
+                }
+                3 => {
+                    if body + 3 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    (Raw::Int(int(&p[body..body + 3])), 3)
+                }
+                4 => {
+                    if body + 4 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    (Raw::Int(i64::from(i32::from_be_bytes([p[body], p[body + 1], p[body + 2], p[body + 3]]))), 4)
+                }
+                5 => {
+                    if body + 6 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    (Raw::Int(int(&p[body..body + 6])), 6)
+                }
+                6 => {
+                    if body + 8 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    (Raw::Int(i64::from_be_bytes([p[body], p[body + 1], p[body + 2], p[body + 3], p[body + 4], p[body + 5], p[body + 6], p[body + 7]])), 8)
+                }
+                7 => {
+                    if body + 8 > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    let bits = u64::from_be_bytes([p[body], p[body + 1], p[body + 2], p[body + 3], p[body + 4], p[body + 5], p[body + 6], p[body + 7]]);
+                    (Raw::Real(f64::from_bits(bits)), 8)
+                }
+                8 => (Raw::Int(0), 0),
+                9 => (Raw::Int(1), 0),
+                10 | 11 => return Err(corrupt(format!("serial type {b0} is reserved"))),
+                t => {
+                    let len = usize::from(t - 12) >> 1;
+                    let end = body + len;
+                    if end > p.len() {
+                        return Err(corrupt("a record's values are cut short"));
+                    }
+                    let slice = &p[body..end];
+                    (if t & 1 == 0 { Raw::Blob(slice) } else { Raw::Text(slice) }, len)
+                }
+            };
+            if !f(k, v) {
+                return Ok(k + 1);
+            }
+            body += len;
+            k += 1;
+            continue;
+        }
         let (t, used) = varint::read(&p[at..size]).ok_or_else(|| corrupt("a record's serial types are cut short"))?;
         at += used;
         let end = body.checked_add(body_len(t)?).filter(|&e| e <= p.len()).ok_or_else(|| corrupt("a record's values are cut short"))?;

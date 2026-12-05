@@ -5173,6 +5173,11 @@ impl SelPlan {
     pub(crate) fn result_columns(&self) -> (&[String], &[Option<Affinity>]) {
         (&self.names, &self.affs)
     }
+
+    #[inline]
+    pub(crate) fn names_cloned(&self) -> Vec<String> {
+        self.names.clone()
+    }
 }
 
 /// Runs a compiled SELECT; gives its columns' names.

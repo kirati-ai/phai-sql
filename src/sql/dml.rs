@@ -3450,7 +3450,7 @@ impl<'d> W<'d> {
                                     if leaf_used <= tree.leaf_room(leaf_pg) {
                                         tree.write_table_leaf_spans(leaf_pg, &leaf_arena, &leaf_spans)?;
                                     } else {
-                                        tree.balance_table_leaf_spans(&path, leaf_pg, &leaf_arena, &leaf_spans, &mut bal_spans, &mut bal_sizes)?;
+                                        let _ = tree.balance_table_leaf_spans(&mut path, leaf_pg, &leaf_arena, &leaf_spans, &mut bal_spans, &mut bal_sizes)?;
                                     }
                                     leaf_arena.clear();
                                     leaf_spans.clear();
@@ -3524,10 +3524,11 @@ impl<'d> W<'d> {
                             drop(page_opt);
                             if rebuilding {
                                 let overflowed = leaf_used > tree.leaf_room(leaf_pg);
+                                let mut next_cur = None;
                                 if !overflowed {
                                     tree.write_table_leaf_spans(leaf_pg, &leaf_arena, &leaf_spans)?;
                                 } else {
-                                    tree.balance_table_leaf_spans(&path, leaf_pg, &leaf_arena, &leaf_spans, &mut bal_spans, &mut bal_sizes)?;
+                                    next_cur = tree.balance_table_leaf_spans(&mut path, leaf_pg, &leaf_arena, &leaf_spans, &mut bal_spans, &mut bal_sizes)?;
                                 }
                                 leaf_arena.clear();
                                 leaf_spans.clear();
@@ -3535,6 +3536,14 @@ impl<'d> W<'d> {
                                     flush_ix_ops(&mut ix_ops, &mut ix_bytes)?;
                                 }
                                 if overflowed {
+                                    if let Some((nl, ni)) = next_cur {
+                                        if nl == 0 {
+                                            break;
+                                        }
+                                        leaf_pg = nl;
+                                        start_i = ni;
+                                        continue 'leaves;
+                                    }
                                     if last_rowid == i64::MAX {
                                         break;
                                     }
@@ -4710,6 +4719,130 @@ enum FastStrict {
     Blob,
 }
 
+#[derive(Clone, Copy)]
+enum FastColCheck {
+    /// `length(?col) <= max` (SQLite character length up to first NUL).
+    MaxCharLen { col: usize, max: i64 },
+    /// `length(CAST(?col AS BLOB)) <= max` (byte length).
+    MaxByteLen { col: usize, max: i64 },
+    /// `?col IS NULL OR (typeof(?col) = 'integer' [AND range])`.
+    IntRange { col: usize, lo: i64, hi: i64 },
+}
+
+impl FastColCheck {
+    #[inline]
+    fn check(&self, v: &Value) -> bool {
+        match *self {
+            FastColCheck::MaxCharLen { max, .. } => match v {
+                Value::Null => true,
+                Value::Text(s) => {
+                    if max >= 0 && (s.len() as i64) <= max {
+                        true
+                    } else {
+                        let pre = match s.as_bytes().iter().position(|&b| b == 0) {
+                            Some(p) => &s[..p],
+                            None => s.as_str(),
+                        };
+                        (pre.chars().count() as i64) <= max
+                    }
+                }
+                Value::Blob(b) => (b.len() as i64) <= max,
+                other => {
+                    let s = super::convert::to_text(other).unwrap_or_default();
+                    (s.chars().count() as i64) <= max
+                }
+            },
+            FastColCheck::MaxByteLen { max, .. } => match v {
+                Value::Null => true,
+                Value::Text(s) => (s.len() as i64) <= max,
+                Value::Blob(b) => (b.len() as i64) <= max,
+                other => {
+                    let s = super::convert::to_text(other).unwrap_or_default();
+                    (s.len() as i64) <= max
+                }
+            },
+            FastColCheck::IntRange { lo, hi, .. } => match v {
+                Value::Null => true,
+                Value::Integer(x) => *x >= lo && *x <= hi,
+                _ => false,
+            },
+        }
+    }
+
+    #[inline]
+    fn col(&self) -> usize {
+        match *self {
+            FastColCheck::MaxCharLen { col, .. }
+            | FastColCheck::MaxByteLen { col, .. }
+            | FastColCheck::IntRange { col, .. } => col,
+        }
+    }
+}
+
+fn compile_fast_col_check(e: &Expr) -> Option<FastColCheck> {
+    fn lit_i64(e: &Expr) -> Option<i64> {
+        match e {
+            Expr::Lit(Value::Integer(n)) => Some(*n),
+            Expr::Unary(UnOp::Neg, inner) => match &**inner {
+                Expr::Lit(Value::Integer(n)) => n.checked_neg(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn is_typeof_int(e: &Expr, want_col: usize) -> bool {
+        let Expr::Bin(BinOp::Eq, l, r) = e else { return false };
+        let Expr::Func { name, args, star: false, distinct: false, order, filter: None } = &**l else { return false };
+        if !name.eq_ignore_ascii_case("typeof") || !order.is_empty() || args.len() != 1 {
+            return false;
+        }
+        matches!(&args[0], Expr::Param(c) if *c == want_col) && matches!(&**r, Expr::Lit(Value::Text(s)) if s == "integer")
+    }
+    match e {
+        Expr::Bin(BinOp::Le, lhs, rhs) => {
+            let max = lit_i64(rhs)?;
+            let Expr::Func { name, args, star: false, distinct: false, order, filter: None } = &**lhs else { return None };
+            if !name.eq_ignore_ascii_case("length") || !order.is_empty() || args.len() != 1 {
+                return None;
+            }
+            match &args[0] {
+                Expr::Param(col) => Some(FastColCheck::MaxCharLen { col: *col, max }),
+                Expr::Cast(inner, ty) if ty.eq_ignore_ascii_case("BLOB") => match &**inner {
+                    Expr::Param(col) => Some(FastColCheck::MaxByteLen { col: *col, max }),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        Expr::Bin(BinOp::Or, is_null, rhs) => {
+            let Expr::Is { l, r, not: false } = &**is_null else { return None };
+            let Expr::Param(col) = &**l else { return None };
+            if !matches!(&**r, Expr::Lit(Value::Null)) {
+                return None;
+            }
+            let col = *col;
+            if is_typeof_int(rhs, col) {
+                return Some(FastColCheck::IntRange { col, lo: i64::MIN, hi: i64::MAX });
+            }
+            let Expr::Bin(BinOp::And, tf, rng) = &**rhs else { return None };
+            if !is_typeof_int(tf, col) {
+                return None;
+            }
+            match &**rng {
+                Expr::Lit(Value::Integer(1)) => Some(FastColCheck::IntRange { col, lo: i64::MIN, hi: i64::MAX }),
+                Expr::Bin(BinOp::Ge, p2, zero) if matches!(&**p2, Expr::Param(c2) if *c2 == col) && lit_i64(zero) == Some(0) => {
+                    Some(FastColCheck::IntRange { col, lo: 0, hi: i64::MAX })
+                }
+                Expr::Between { e: pe, lo, hi, not: false } if matches!(&**pe, Expr::Param(c2) if *c2 == col) => {
+                    Some(FastColCheck::IntRange { col, lo: lit_i64(lo)?, hi: lit_i64(hi)? })
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 struct FastInsertScratch {
     owned: Vec<Value>,
     cell_buf: Vec<u8>,
@@ -4729,8 +4862,10 @@ struct FastInsertPlan {
     real_storage: Vec<bool>,
     explicit_rowid: Option<FastColSrc>,
     has_unique_ix: bool,
+    fast_checks: Vec<(FastColCheck, usize)>,
     check_plan: Option<Rc<super::exec::SelPlan>>,
     append_hint: std::cell::Cell<AppendHint>,
+    ix_hints: Vec<std::cell::Cell<IxHint>>,
     scratch: RefCell<FastInsertScratch>,
 }
 
@@ -5478,23 +5613,55 @@ fn compile_fast_insert(
     let explicit_rowid = map.iter().position(|&m| m == ROWID_COL).map(|k| row_srcs[k].clone());
     let real_storage = t.storage.iter().map(|&ci| t.columns[ci].affinity == Affinity::Real).collect();
     let has_unique_ix = info.ixs.iter().any(|ix| ix.unique);
-    let check_plan = if info.checks.is_empty() {
-        None
+    let (fast_checks, check_plan) = if info.checks.is_empty() {
+        (Vec::new(), None)
     } else {
         let direct: Option<Vec<String>> = info.checks.iter().map(|(ck, _)| check_with_params(ck, t)).collect();
-        let q = match direct {
-            Some(list) => format!("SELECT {}", list.iter().map(|e| format!("({e})")).collect::<Vec<_>>().join(", ")),
-            None => {
-                let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
-                let list: Vec<String> = info.checks.iter().map(|(ck, _)| format!("({ck})")).collect();
-                format!("SELECT {} FROM (SELECT {})", list.join(", "), cols.join(", "))
+        let mut fc_all: Option<Vec<(FastColCheck, usize)>> = None;
+        if let Some(ref list) = direct {
+            let mut parsed_fc = Vec::with_capacity(list.len());
+            let mut ok = true;
+            for (idx, expr_sql) in list.iter().enumerate() {
+                let one_q = format!("SELECT ({expr_sql})");
+                if let Ok(stmts) = parsed(db, &one_q) {
+                    if let Some(Stmt::Select(sel)) = stmts.first() {
+                        if let Core::Select { cols, .. } = &sel.first {
+                            if let Some(ResultCol::Expr(e, ..)) = cols.first() {
+                                if let Some(fc) = compile_fast_col_check(e) {
+                                    if fc.col() < t.columns.len() {
+                                        parsed_fc.push((fc, idx));
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ok = false;
+                break;
             }
-        };
-        let stmts = parsed(db, &q)?;
-        let Some(Stmt::Select(sel)) = stmts.first() else { return Ok(None) };
-        Some(super::exec::compile_select(db, sel)?)
+            if ok {
+                fc_all = Some(parsed_fc);
+            }
+        }
+        if let Some(fc) = fc_all {
+            (fc, None)
+        } else {
+            let q = match direct {
+                Some(list) => format!("SELECT {}", list.iter().map(|e| format!("({e})")).collect::<Vec<_>>().join(", ")),
+                None => {
+                    let cols: Vec<String> = t.columns.iter().enumerate().map(|(i, c)| format!("?{} AS {}", i + 1, quote(&c.name))).collect();
+                    let list: Vec<String> = info.checks.iter().map(|(ck, _)| format!("({ck})")).collect();
+                    format!("SELECT {} FROM (SELECT {})", list.join(", "), cols.join(", "))
+                }
+            };
+            let stmts = parsed(db, &q)?;
+            let Some(Stmt::Select(sel)) = stmts.first() else { return Ok(None) };
+            (Vec::new(), Some(super::exec::compile_select(db, sel)?))
+        }
     };
     let ncols = t.columns.len();
+    let ix_hints = (0..info.ixs.len()).map(|_| std::cell::Cell::new(IxHint::default())).collect();
     Ok(Some(FastInsertPlan {
         info,
         conflict,
@@ -5508,8 +5675,10 @@ fn compile_fast_insert(
         real_storage,
         explicit_rowid,
         has_unique_ix,
+        fast_checks,
         check_plan,
         append_hint: std::cell::Cell::new(AppendHint::default()),
+        ix_hints,
         scratch: RefCell::new(FastInsertScratch {
             owned: vec![Value::Null; ncols],
             cell_buf: Vec::with_capacity(256),
@@ -5641,6 +5810,16 @@ impl FastInsertPlan {
                     }
                 }
             }
+            if !self.fast_checks.is_empty() {
+                for &(ref fc, ck_idx) in &self.fast_checks {
+                    if !fc.check(refs[fc.col()]) {
+                        return match self.conflict {
+                            Conflict::Ignore => Ok(0),
+                            _ => Err(sql_err(format!("CHECK constraint failed: {}", self.info.checks[ck_idx].1))),
+                        };
+                    }
+                }
+            }
             if !fresh && tree.locate_rowid(rowid)?.3 {
                 return match self.conflict {
                     Conflict::Ignore => Ok(0),
@@ -5735,6 +5914,16 @@ impl FastInsertPlan {
                     };
                     let want = t.columns[i].decl_type.to_ascii_uppercase();
                     return Err(sql_err(format!("cannot store {have} value in {want} column {}.{}", t.name, t.columns[i].name)));
+                }
+            }
+        }
+        if !self.fast_checks.is_empty() {
+            for &(ref fc, ck_idx) in &self.fast_checks {
+                if !fc.check(&owned[fc.col()]) {
+                    return match self.conflict {
+                        Conflict::Ignore => Ok(0),
+                        _ => Err(sql_err(format!("CHECK constraint failed: {}", self.info.checks[ck_idx].1))),
+                    };
                 }
             }
         }
@@ -5838,7 +6027,7 @@ impl FastInsertPlan {
         }
         let r_val = Value::Integer(rowid);
         let enc = self.enc;
-        for ix in &self.info.ixs {
+        for (ix_i, ix) in self.info.ixs.iter().enumerate() {
             let k = ix.cols.len();
             let at = record::encode_cell_buf(k + 1, |m| if m < k { col_val(ix.cols[m]) } else { &r_val }, enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), ix_buf);
             let ix_tree = Tree::new(pager, self.usable, ix.root, true);
@@ -5849,11 +6038,11 @@ impl FastInsertPlan {
                 }
                 pbuf[k] = record::Raw::Int(rowid);
                 let probe = &pbuf[..k + 1];
-                ix_tree.insert_entry_by(Some(ix_buf), &ix_buf[at..], |a: &[u8]| cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc))?;
+                ix_tree.insert_entry_hinted(Some(ix_buf), &ix_buf[at..], &|a: &[u8], _: &[u8]| cmp_unpacked(a, probe, &ix.colls, &ix.descs, enc), &self.ix_hints[ix_i])?;
             } else {
                 let e = &ix_buf[at..];
                 let probe: Vec<record::Raw> = record::RawIter::new(e)?.collect::<Result<_>>()?;
-                ix_tree.insert_entry_by(Some(ix_buf), e, |a: &[u8]| cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc))?;
+                ix_tree.insert_entry_hinted(Some(ix_buf), e, &|a: &[u8], _: &[u8]| cmp_unpacked(a, &probe, &ix.colls, &ix.descs, enc), &self.ix_hints[ix_i])?;
             }
         }
         Ok(())

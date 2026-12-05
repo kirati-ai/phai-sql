@@ -1272,6 +1272,33 @@ impl Database {
     /// Runs a SELECT (or MySQL's SHOW TABLES / SHOW COLUMNS / DESCRIBE) and gives all its rows.
     /// `params` fill `?`, `?N`, `:name`, `@name` and `$name` in order.
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<QueryResult> {
+        if self.api_depth.get() == 0 && !self.restricted() && self.max_rows.get().is_none() {
+            if let Some(plan) = {
+                let b = self.last_select.borrow();
+                b.as_ref().filter(|(s, _, _)| s == sql).map(|(_, _, p)| p.clone())
+            } {
+                let _read = self.begin_read()?;
+                let cookie = self.header.borrow().schema_cookie;
+                if self.last_select.borrow().as_ref().is_some_and(|(s, c, _)| s == sql && *c == cookie) {
+                    if let Some(d) = self.time_limit.get() {
+                        self.pager.set_deadline(Some(Instant::now() + d));
+                    }
+                    crate::sql::datetime::new_statement();
+                    self.api_depth.set(1);
+                    let mut rows = Vec::new();
+                    let r = crate::sql::exec::run_plan_ref(self, &plan, params, &mut |row| {
+                        rows.push(row.to_vec());
+                        Ok(true)
+                    });
+                    self.api_depth.set(0);
+                    if self.time_limit.get().is_some() {
+                        self.pager.set_deadline(None);
+                    }
+                    r?;
+                    return Ok(QueryResult { columns: plan.names_cloned(), rows });
+                }
+            }
+        }
         let mut rows = Vec::new();
         let columns = self.query_each(sql, params, &mut |r| {
             rows.push(r.to_vec());
@@ -1936,13 +1963,14 @@ impl Database {
             self.held.set(Lock::Exclusive);
         }
         // The header: the change counter, the size, and the version that wrote it.
-        let mut p1 = self.pager.page(1)?.to_vec();
-        let counter = u32::from_be_bytes(p1[24..28].try_into().expect("4 bytes")).wrapping_add(1);
-        p1[24..28].copy_from_slice(&counter.to_be_bytes());
-        p1[28..32].copy_from_slice(&self.pager.page_count().to_be_bytes());
-        p1[92..96].copy_from_slice(&counter.to_be_bytes());
-        p1[96..100].copy_from_slice(&WRITER_VERSION.to_be_bytes());
-        self.pager.put(1, p1);
+        let pc = self.pager.page_count();
+        self.pager.modify(1, |p1| {
+            let counter = u32::from_be_bytes(p1[24..28].try_into().expect("4 bytes")).wrapping_add(1);
+            p1[24..28].copy_from_slice(&counter.to_be_bytes());
+            p1[28..32].copy_from_slice(&pc.to_be_bytes());
+            p1[92..96].copy_from_slice(&counter.to_be_bytes());
+            p1[96..100].copy_from_slice(&WRITER_VERSION.to_be_bytes());
+        })?;
         let ps = self.pager.page_size();
         let orig = self.pager.orig_count();
         let dirty = self.pager.dirty_pages();

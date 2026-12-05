@@ -56,7 +56,8 @@ fn new_init() -> u32 {
 /// cut is never played back over a page the database still holds intact; and a part's header is
 /// never written again once pages it guards may be in the database.
 fn write_part(journal: &dyn Storage, at: u64, init: u32, page_size: usize, orig_pages: u32, pages: &[u32], original: &mut Original) -> Result<()> {
-    let mut out = Vec::with_capacity(SECTOR + CHUNK + page_size + 8);
+    let need = SECTOR + pages.len().saturating_mul(page_size + 8);
+    let mut out = Vec::with_capacity(need.min(SECTOR + CHUNK + page_size + 8));
     out.resize(SECTOR, 0);
     out[12..16].copy_from_slice(&init.to_be_bytes());
     out[16..20].copy_from_slice(&orig_pages.to_be_bytes());

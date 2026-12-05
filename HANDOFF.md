@@ -5892,3 +5892,65 @@ phai studio เลย ให้ใช้ phai sql เป็นหลัก".
   change. phai-data's adapter guessed by the first word and ran `WITH RECURSIVE ... INSERT` as a
   query. Doc test with 9 cases. Phai Database Studio's engine.rs still guesses (its session's).
 - Nothing that decides a query's result changed: sqllogictest not run; no soak (no file code).
+
+## 2026-12-05, midday: Gemini's speed work in phai-sql-fast, checked
+
+The owner had Gemini (Antigravity, "Gemini 4 Carbon") make phai-sql faster in a copy,
+`D:\Project.Rust\phai-sql-fast` (cloned from main 785c4ba). Its quota ran out after the code and
+its tests, before the suite, the soak or any record. Claude checked it and committed it here, on
+the branch `speed/fast-clone` of that copy; main in D:\Project.Rust\phai-sql is unchanged.
+
+**What changed (Gemini's)**
+- WAL (`src/file/wal.rs`): the wal-index block last written is kept, with the wal-index header it
+  matches (`idx_block`, `idx_hdr`), between transactions; a commit writes only the page-number and
+  hash-slot ranges it changed to the -shm, not the whole 32 KB block; the block is dropped when
+  the header differs at the start of a write (another writer, a checkpoint's restart), on a
+  rollback, an error or a discarded spill. Without a spill the transaction's page map is built
+  from the pages after the write, not kept on the way. Backfill reads the kept block when it
+  matches.
+- Pager (`src/file/pager.rs`): a commit, and a read whose WAL didn't change, no longer count as a
+  change of shape, so the append and index hints live on between transactions. Another program's
+  change still counts: in rollback mode through `reset` (the change counter), in WAL mode through
+  `changed()`.
+- UPDATE of every row (`src/file/write.rs` `balance_table_leaf_spans`, `src/sql/dml.rs`): when a
+  rebuilt leaf splits and the parent is spliced in place, the scan goes on at the right new leaf
+  instead of walking down from the root.
+- INSERT's CHECKs (`src/sql/dml.rs` `FastColCheck`): `length(c) <= N`, `length(CAST(c AS BLOB))
+  <= N`, `c IS NULL OR typeof(c) = 'integer'` (with `AND c >= 0` or `AND c BETWEEN a AND b`) are
+  tested in Rust; any other CHECK keeps the compiled SELECT. The fast INSERT keeps an index hint
+  per index (`ix_hints`, `insert_entry_hinted`).
+- Records (`src/file/record.rs`): encoding of up to 16 values in UTF-8 in one pass; `each_raw`
+  and `int` read one-byte serial types and fixed integer sizes directly.
+- `Database::query` runs a kept SELECT plan (`last_select`, as `query_each_rows` already did)
+  without the column-name round trip; the -shm head copied 8 bytes at a time; `file_len` without
+  a heap allocation for paths under 260 UTF-16 units; the database header changed in place
+  (`pager.modify`); the journal's buffer sized to the part.
+
+**Checked (Claude)**
+- tests/speed_fast_clone.rs (Gemini's, 4 tests): CHECK edges and errors against SQLite, 240
+  single-row WAL commits interleaved with SQLite's writes, rollbacks and checkpoints, UPDATE's
+  leaf splits, the server's errors over the MySQL protocol.
+- tests/review_fast_clone.rs (new, 4 tests): FastColCheck on odd values against SQLite (Thai,
+  NUL inside text, numbers and reals under length(), NUMERIC/REAL/ANY/TEXT affinity before the
+  check, an empty BETWEEN, a negative limit), every ON CONFLICT verb with a CHECK in single and
+  multi-row INSERTs and OR ROLLBACK in a transaction; two phai-sql handles and SQLite adding rows
+  to one indexed file by turns, in rollback mode (with DELETE and UPDATE between) and in WAL mode
+  (RESTART and TRUNCATE checkpoints between): the count by the table and by each index the same,
+  integrity_check ok.
+- The whole suite: 69 test programs, 382 tests, 0 failed (`cargo test --offline --release`).
+- The soak, 10 minutes: SOAK OK (rollback 10121 rows, WAL 19041 rows, integrity_check ok both).
+- sqllogictest not run (exec and dml changed: the owner says when).
+
+**Speed** (`bench_same_work ours 100000`, main and this branch by turns, 3 pairs each mode, best
+of each; the machine had other sessions open, so the spread between runs was 20-50%). Only one
+difference stood clear of the spread: WAL, 500 single-row commits, 0.197-0.221 s on main against
+0.123-0.174 s here (every run faster). The rest (bulk insert, lookups, GROUP BY, read, UPDATE,
+DELETE) moved both ways inside the noise. Not written into docs/facts.md: to be measured on an
+idle machine first.
+
+### Next, in this order
+1. The owner decides whether this branch goes into main (`git fetch D:\Project.Rust\phai-sql-fast
+   speed/fast-clone` in phai-sql, then merge); push when the owner says.
+2. Measure on an idle machine (bench_same_work and bench_write, both sides by turns) before any
+   number reaches facts.md or the site.
+3. sqllogictest when the owner asks.

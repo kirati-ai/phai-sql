@@ -1910,8 +1910,10 @@ impl<'a> Tree<'a> {
     }
 
     /// Balances an overflowing table leaf whose updated cells are already in `arena`/`spans`
-    /// directly from raw sibling slices (no `Node` or per-cell `Rc` clones).
-    pub(crate) fn balance_table_leaf_spans(&self, path: &Path, leaf_pg: u32, arena: &[u8], spans: &[(u32, u16)], all_spans: &mut Vec<(u8, u32, u16)>, sizes: &mut Vec<usize>) -> Result<()> {
+    /// directly from raw sibling slices (no `Node` or per-cell `Rc` clones). When the parent is
+    /// spliced in place, updates `path` and returns `Some((next_leaf_pg, next_start_i))` (`(0, 0)`
+    /// when the scan has reached the end of the table) so the caller need not walk from the root.
+    pub(crate) fn balance_table_leaf_spans(&self, path: &mut Path, leaf_pg: u32, arena: &[u8], spans: &[(u32, u16)], all_spans: &mut Vec<(u8, u32, u16)>, sizes: &mut Vec<usize>) -> Result<Option<(u32, usize)>> {
         fn push_varint_arr(v: u64, out: &mut [u8; 10]) -> usize {
             if v < 0x80 {
                 out[0] = v as u8;
@@ -1928,12 +1930,12 @@ impl<'a> Tree<'a> {
             tmp.len()
         }
 
-        let psli: &[(u32, usize)] = path;
-        if psli.is_empty() {
+        if path.is_empty() {
             let cells = spans.iter().map(|&(s, l)| Cell::Own(arena[s as usize..s as usize + l as usize].to_vec())).collect();
-            return self.settle(Node { pgno: leaf_pg, leaf: true, cells, right: 0, lazy: false }, Vec::new());
+            self.settle(Node { pgno: leaf_pg, leaf: true, cells, right: 0, lazy: false }, Vec::new())?;
+            return Ok(None);
         }
-        let &(parent_pg, idx) = psli.last().expect("non-empty");
+        let &(parent_pg, idx) = path.last().expect("non-empty");
         let pview = self.pager.page(parent_pg)?;
         let (phdr, pleaf, pn, phsize) = Self::head(&pview, parent_pg)?;
         if pleaf {
@@ -1950,6 +1952,7 @@ impl<'a> Tree<'a> {
         let mut sib_pages: [Option<Rc<[u8]>>; 3] = [None, None, None];
         all_spans.clear();
         sizes.clear();
+        let mut done_count = 0usize;
         for k in lo..=hi {
             let slot = k - lo;
             if k == idx {
@@ -1958,6 +1961,7 @@ impl<'a> Tree<'a> {
                     all_spans.push((3u8, s, len));
                     sizes.push(usize::from(len).max(4) + 2);
                 }
+                done_count = all_spans.len();
             } else {
                 let sib_pg = if k < pn {
                     be32(&pview, Self::cell_at(&pview, phdr, phsize, k)?)?
@@ -2078,9 +2082,24 @@ impl<'a> Tree<'a> {
                 refs[g] = &div_arrs[g][..div_lens[g]];
             }
             if self.try_splice_table_parent(parent_pg, lo, hi, &pages, &refs[..nd])? {
-                return Ok(());
+                if done_count < all_spans.len() {
+                    if let Some(g) = plan.iter().position(|&(a, b)| done_count >= a && done_count < b) {
+                        path.pop();
+                        path.push((parent_pg, lo + g))?;
+                        return Ok(Some((pages[g], done_count - plan[g].0)));
+                    }
+                } else {
+                    path.pop();
+                    path.push((parent_pg, lo + npages - 1))?;
+                    return match self.next_leaf(path)? {
+                        Some(next_pg) => Ok(Some((next_pg, 0))),
+                        None => Ok(Some((0, 0))),
+                    };
+                }
+                return Ok(None);
             }
         }
+        let psli: &[(u32, usize)] = path;
         let parent_path = self.nodes(&psli[..psli.len() - 1])?;
         let mut parent = self.read(parent_pg)?;
         let new_divs: Vec<Vec<u8>> = if npages <= 8 {
@@ -2109,9 +2128,9 @@ impl<'a> Tree<'a> {
             }
             cells.extend(rest);
             parent.cells = cells;
-            return self.settle(parent, parent_path);
+            self.settle(parent, parent_path)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     pub(crate) fn split_replace_row(&self, path: &Path, leaf_pg: u32, i: usize, cell: Vec<u8>) -> Result<()> {

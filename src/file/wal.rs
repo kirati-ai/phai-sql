@@ -219,6 +219,11 @@ pub(crate) struct Wal {
     /// immediate `autocheckpoint` in the same connection skips a redundant WAL `sync()`.
     synced_salts: [u8; 8],
     synced_upto: u32,
+    /// Cached wal-index block and the wal-index header `hdr` it matches, avoiding 32 KB `-shm`
+    /// reads, heap allocations, and full-block rewrites on every single-row commit.
+    idx_block: Option<Block>,
+    idx_hdr: Option<[u8; 48]>,
+    shm_buf: Vec<u8>,
 }
 
 /// Frames appended by the transaction in progress: from frame `base` + 1, with the running
@@ -290,6 +295,9 @@ impl Wal {
             write_buf: Vec::new(),
             synced_salts: [0; 8],
             synced_upto: 0,
+            idx_block: None,
+            idx_hdr: None,
+            shm_buf: Vec::new(),
         })
     }
 
@@ -642,6 +650,10 @@ impl Wal {
                     self.release_write();
                     return Ok(Start::Stale);
                 }
+                if self.idx_hdr != self.hdr || self.hdr.is_none() {
+                    self.idx_block = None;
+                    self.idx_hdr = None;
+                }
                 self.writing = true;
                 if slot == 0 && self.mx_frame > 0 {
                     self.restart()?;
@@ -653,7 +665,10 @@ impl Wal {
 
     /// The writing ends (committed or not): the WRITE lock goes, unless the read needs it.
     pub(crate) fn end_write(&mut self) {
-        self.pending = None;
+        if self.pending.take().is_some() {
+            self.idx_block = None;
+            self.idx_hdr = None;
+        }
         self.writing = false;
         self.release_write();
     }
@@ -707,74 +722,72 @@ impl Wal {
         self.map.clear();
         self.map_upto = 0;
         self.map_salts = h[32..40].try_into().expect("8 bytes");
+        self.idx_block = None;
+        self.idx_hdr = None;
         Ok(())
     }
 
     /// Reads block `ih` of the wal-index (zeros past the end of the -shm).
-    fn load_block(&self, ih: u32) -> Result<Block> {
+    fn load_block(&mut self, ih: u32) -> Result<Block> {
         let n = block_frames(ih);
-        let mut pg = vec![0u8; n * 4];
-        let mut hs = vec![0u8; NSLOT * 2];
+        let need = (n * 4).max(NSLOT * 2);
+        self.shm_buf.clear();
+        self.shm_buf.resize(need, 0);
         let len = self.shm.len()?;
-        for (at, buf) in [(pages_at(ih), &mut pg), (u64::from(ih) * BLOCK + HASH_AT, &mut hs)] {
-            if at < len {
-                let have = ((len - at) as usize).min(buf.len());
-                self.shm.read_at(at, &mut buf[..have])?;
-            }
+        let pg_at = pages_at(ih);
+        let pg_bytes = n * 4;
+        if pg_at < len {
+            let have = ((len - pg_at) as usize).min(pg_bytes);
+            self.shm.read_at(pg_at, &mut self.shm_buf[..have])?;
         }
-        Ok(Block {
-            ih,
-            pages: pg.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
-            hash: hs.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
-        })
+        let pages: Vec<u32> = self.shm_buf[..pg_bytes].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let hs_bytes = NSLOT * 2;
+        self.shm_buf[..hs_bytes].fill(0);
+        let hs_at = u64::from(ih) * BLOCK + HASH_AT;
+        if hs_at < len {
+            let have = ((len - hs_at) as usize).min(hs_bytes);
+            self.shm.read_at(hs_at, &mut self.shm_buf[..have])?;
+        }
+        let hash: Vec<u16> = self.shm_buf[..hs_bytes].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        Ok(Block { ih, pages, hash })
     }
 
-    fn write_block(&self, b: &Block) -> Result<()> {
-        let pg: Vec<u8> = b.pages.iter().flat_map(|p| p.to_le_bytes()).collect();
-        let hs: Vec<u8> = b.hash.iter().flat_map(|h| h.to_le_bytes()).collect();
-        self.shm.write_raw(pages_at(b.ih), &pg)?;
-        self.shm.write_raw(u64::from(b.ih) * BLOCK + HASH_AT, &hs)?;
+    fn write_block(&mut self, b: &Block) -> Result<()> {
+        let pg_bytes = b.pages.len() * 4;
+        self.shm_buf.clear();
+        self.shm_buf.reserve(pg_bytes.max(NSLOT * 2));
+        for &p in &b.pages {
+            self.shm_buf.extend_from_slice(&p.to_le_bytes());
+        }
+        self.shm.write_raw(pages_at(b.ih), &self.shm_buf)?;
+        self.shm_buf.clear();
+        for &h in &b.hash {
+            self.shm_buf.extend_from_slice(&h.to_le_bytes());
+        }
+        self.shm.write_raw(u64::from(b.ih) * BLOCK + HASH_AT, &self.shm_buf)?;
         Ok(())
     }
 
-    /// Puts frame `f` (holding page `pgno`) into the wal-index: its page number, then its hash
-    /// slot. `committed` is the last frame that stays: the WAL's last commit and the frames this
-    /// transaction already wrote. Entries past it, left by a transaction that never committed,
-    /// are cleared first.
-    /// Changes the block in memory only; the caller writes each block it touched once, with
-    /// `write_block`, after all its frames (one write for page numbers, one for the hash slots,
-    /// instead of two small writes per frame). Rewriting the entries other readers use with the
-    /// same bytes changes nothing for them, and they look at no entry past the old end.
-    fn index_frame(&self, cur: &mut Option<Block>, f: u32, pgno: u32, committed: u32) -> Result<()> {
-        let (ih, zero) = block_of(f);
-        if cur.as_ref().is_none_or(|b| b.ih != ih) {
-            if let Some(done) = cur.take() {
-                self.write_block(&done)?;
-            }
-            *cur = Some(self.load_block(ih)?);
+    fn flush_block_range(&mut self, b: &Block, full: bool, pg_lo: usize, pg_hi: usize, hs_lo: usize, hs_hi: usize) -> Result<()> {
+        if full {
+            return self.write_block(b);
         }
-        let b = cur.as_mut().expect("loaded");
-        let idx = (f - zero) as usize;
-        if idx == 1 {
-            b.pages.iter_mut().for_each(|p| *p = 0);
-            b.hash.iter_mut().for_each(|h| *h = 0);
-        } else if b.pages[idx - 1] != 0 {
-            let limit = committed.saturating_sub(zero);
-            for h in &mut b.hash {
-                if u32::from(*h) > limit {
-                    *h = 0;
-                }
+        if pg_lo < pg_hi {
+            self.shm_buf.clear();
+            self.shm_buf.reserve((pg_hi - pg_lo) * 4);
+            for &p in &b.pages[pg_lo..pg_hi] {
+                self.shm_buf.extend_from_slice(&p.to_le_bytes());
             }
-            for p in &mut b.pages[limit as usize..] {
-                *p = 0;
+            self.shm.write_raw(pages_at(b.ih) + (pg_lo as u64) * 4, &self.shm_buf)?;
+        }
+        if hs_lo < hs_hi {
+            self.shm_buf.clear();
+            self.shm_buf.reserve((hs_hi - hs_lo) * 2);
+            for &h in &b.hash[hs_lo..hs_hi] {
+                self.shm_buf.extend_from_slice(&h.to_le_bytes());
             }
+            self.shm.write_raw(u64::from(b.ih) * BLOCK + HASH_AT + (hs_lo as u64) * 2, &self.shm_buf)?;
         }
-        b.pages[idx - 1] = pgno;
-        let mut key = hash_key(pgno);
-        while b.hash[key] != 0 {
-            key = (key + 1) & (NSLOT - 1);
-        }
-        b.hash[key] = idx as u16;
         Ok(())
     }
 
@@ -827,6 +840,8 @@ impl Wal {
             h[32..40].copy_from_slice(&s.salts);
             self.write_header(&mut h)?;
             self.hdr = Some(h);
+            self.idx_block = blocks.pop();
+            self.idx_hdr = Some(h);
             Ok(())
         })();
         self.shm.unlock_bytes(CKPT_LOCK, 2);
@@ -869,7 +884,7 @@ impl Wal {
     /// commit, with the database's size, when `commit` is given. `p` moves on only once all are
     /// written. The frames are put together and written a chunk at a time (WRITE_CHUNK), in one
     /// buffer kept between calls, never all of them at once.
-    fn write_frames(&mut self, p: &mut Pending, pages: &[(u32, Rc<[u8]>)], commit: Option<u32>) -> Result<()> {
+    fn write_frames(&mut self, p: &mut Pending, pages: &[(u32, Rc<[u8]>)], commit: Option<u32>, track_map: bool) -> Result<()> {
         let ps = self.page_size;
         let frame = FRAME_HEADER as usize + ps;
         let first = p.base + p.count + 1;
@@ -904,18 +919,76 @@ impl Wal {
         self.write_buf = buf;
         res?;
         // Into the wal-index now, as SQLite's walFrames does: entries left past `first - 1` by a
-        // writer that never committed are cleared on the way (`index_frame`).
-        let mut cur = None;
-        for (k, (pgno, _)) in pages.iter().enumerate() {
-            self.index_frame(&mut cur, first + k as u32, *pgno, first - 1)?;
-        }
-        if let Some(done) = cur.take() {
-            self.write_block(&done)?;
+        // writer that never committed are cleared on the way.
+        let committed_before = first - 1;
+        let mut cur: Option<Block> = None;
+        let mut full = false;
+        let (mut pg_lo, mut pg_hi) = (usize::MAX, 0usize);
+        let (mut hs_lo, mut hs_hi) = (usize::MAX, 0usize);
+        let idx_res = (|| -> Result<()> {
+            for (k, (pgno, _)) in pages.iter().enumerate() {
+                let f = first + k as u32;
+                let (ih, zero) = block_of(f);
+                if cur.as_ref().is_none_or(|b| b.ih != ih) {
+                    if let Some(done) = cur.take() {
+                        self.flush_block_range(&done, full, pg_lo, pg_hi, hs_lo, hs_hi)?;
+                        self.idx_block = Some(done);
+                    }
+                    let next_b = match self.idx_block.take() {
+                        Some(b) if b.ih == ih => b,
+                        _ => self.load_block(ih)?,
+                    };
+                    cur = Some(next_b);
+                    full = false;
+                    pg_lo = usize::MAX;
+                    pg_hi = 0;
+                    hs_lo = usize::MAX;
+                    hs_hi = 0;
+                }
+                let b = cur.as_mut().expect("loaded");
+                let idx = (f - zero) as usize;
+                if idx == 1 {
+                    b.pages.fill(0);
+                    b.hash.fill(0);
+                    full = true;
+                } else if b.pages[idx - 1] != 0 {
+                    let limit = committed_before.saturating_sub(zero);
+                    for h in &mut b.hash {
+                        if u32::from(*h) > limit {
+                            *h = 0;
+                        }
+                    }
+                    b.pages[limit as usize..].fill(0);
+                    full = true;
+                }
+                b.pages[idx - 1] = *pgno;
+                pg_lo = pg_lo.min(idx - 1);
+                pg_hi = pg_hi.max(idx);
+                let mut key = hash_key(*pgno);
+                while b.hash[key] != 0 {
+                    key = (key + 1) & (NSLOT - 1);
+                }
+                b.hash[key] = idx as u16;
+                hs_lo = hs_lo.min(key);
+                hs_hi = hs_hi.max(key + 1);
+            }
+            if let Some(done) = cur.take() {
+                self.flush_block_range(&done, full, pg_lo, pg_hi, hs_lo, hs_hi)?;
+                self.idx_block = Some(done);
+            }
+            Ok(())
+        })();
+        if let Err(e) = idx_res {
+            self.idx_block = None;
+            self.idx_hdr = None;
+            return Err(e);
         }
         p.sum = sum;
         p.count += pages.len() as u32;
-        for (k, (pgno, _)) in pages.iter().enumerate() {
-            p.map.insert(*pgno, first + k as u32);
+        if track_map {
+            for (k, (pgno, _)) in pages.iter().enumerate() {
+                p.map.insert(*pgno, first + k as u32);
+            }
         }
         Ok(())
     }
@@ -925,7 +998,7 @@ impl Wal {
     pub(crate) fn spill(&mut self, pages: &[(u32, Rc<[u8]>)]) -> Result<()> {
         debug_assert!(self.writing);
         let mut p = self.begin_frames()?;
-        let r = self.write_frames(&mut p, pages, None);
+        let r = self.write_frames(&mut p, pages, None, true);
         self.pending = Some(p);
         r?;
         self.open_wal()?;
@@ -936,6 +1009,8 @@ impl Wal {
     /// over them).
     pub(crate) fn discard_pending(&mut self) {
         self.pending = None;
+        self.idx_block = None;
+        self.idx_hdr = None;
     }
 
     /// Appends a transaction's pages to the WAL as frames (after any it spilled), flushes it, and
@@ -943,14 +1018,25 @@ impl Wal {
     pub(crate) fn commit(&mut self, pages: &[(u32, Rc<[u8]>)], n_page: u32) -> Result<()> {
         debug_assert!(self.writing);
         let mut h = self.hdr.ok_or_else(|| corrupt("writing without a wal-index"))?;
+        let had_spilled = self.pending.is_some();
         let mut p = self.begin_frames()?;
         let committed = p.base;
-        if let Err(e) = self.write_frames(&mut p, pages, Some(n_page)) {
+        let first_this = committed + p.count + 1;
+        if let Err(e) = self.write_frames(&mut p, pages, Some(n_page), had_spilled) {
             self.pending = Some(p);
+            self.idx_block = None;
+            self.idx_hdr = None;
             return Err(e);
         }
         if let Err(e) = self.writer()?.sync() {
+            if !had_spilled {
+                for (k, (pgno, _)) in pages.iter().enumerate() {
+                    p.map.insert(*pgno, first_this + k as u32);
+                }
+            }
             self.pending = Some(p);
+            self.idx_block = None;
+            self.idx_hdr = None;
             return Err(e.into());
         }
         self.synced_salts = p.salts;
@@ -967,6 +1053,7 @@ impl Wal {
             self.shm.write_raw(96, &0u32.to_le_bytes())?;
         }
         self.write_header(&mut h)?;
+        self.idx_hdr = Some(h);
         // This connection's own view: the frames it just wrote. The map must first hold every
         // frame before them: while this read read the file alone (the WAL all copied in), the map
         // wasn't kept up to date, and frames other programs wrote meanwhile would otherwise be
@@ -978,8 +1065,14 @@ impl Wal {
             self.map.clear();
             self.map_salts = salts;
         }
-        for (&pgno, &f) in &p.map {
-            self.map.insert(pgno, f);
+        if had_spilled {
+            for (&pgno, &f) in &p.map {
+                self.map.insert(pgno, f);
+            }
+        } else {
+            for (k, (pgno, _)) in pages.iter().enumerate() {
+                self.map.insert(*pgno, first_this + k as u32);
+            }
         }
         self.map_upto = mx;
         self.scanned = None;
@@ -1155,12 +1248,17 @@ impl Wal {
     fn backfill(&mut self, db: &dyn Storage, h: &[u8; 48], backfill: u32, safe: u32, mx: u32, n_page: u32) -> Result<u32> {
         let mut newest = BTreeMap::new();
         let mut cur: Option<Block> = None;
+        let use_cached_idx = self.idx_hdr == Some(*h);
         for f in backfill + 1..=safe {
             let (ih, zero) = block_of(f);
-            if cur.as_ref().is_none_or(|b| b.ih != ih) {
-                cur = Some(self.load_block(ih)?);
-            }
-            let p = cur.as_ref().expect("loaded").pages[(f - zero - 1) as usize];
+            let p = if use_cached_idx && self.idx_block.as_ref().is_some_and(|b| b.ih == ih) {
+                self.idx_block.as_ref().expect("checked").pages[(f - zero - 1) as usize]
+            } else {
+                if cur.as_ref().is_none_or(|b| b.ih != ih) {
+                    cur = Some(self.load_block(ih)?);
+                }
+                cur.as_ref().expect("loaded").pages[(f - zero - 1) as usize]
+            };
             if p == 0 {
                 return Err(corrupt(format!("frame {f} has no page number in the wal-index")));
             }

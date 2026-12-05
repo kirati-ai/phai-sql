@@ -691,9 +691,14 @@ impl Pager {
 
     /// Starts a read of the WAL: false if a lock is in the way for a moment.
     pub(crate) fn wal_begin_read(&self) -> Result<bool> {
-        self.reshaped();
         match self.wal.borrow_mut().as_mut() {
-            Some(w) if !w.reading() => w.begin_read(),
+            Some(w) if !w.reading() => {
+                let ok = w.begin_read()?;
+                if ok && w.changed() {
+                    self.reshaped();
+                }
+                Ok(ok)
+            }
             _ => Ok(true),
         }
     }
@@ -836,7 +841,6 @@ impl Pager {
 
     /// The transaction reached the file: its pages become ordinary cached pages.
     pub(crate) fn committed(&self) {
-        self.reshaped();
         let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
         let mut c = self.cache.borrow_mut();
         for (n, p) in dirty {

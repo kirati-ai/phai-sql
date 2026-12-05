@@ -130,13 +130,23 @@ pub(crate) struct MappedHead {
 #[cfg(windows)]
 impl MappedHead {
     /// Copies the first `out.len()` bytes; another program may be changing them meanwhile, so
-    /// each byte is read once (volatile) and the caller checks what it got, as with ReadFile.
+    /// each word is read once (volatile) and the caller checks what it got, as with ReadFile.
+    #[inline]
     pub(crate) fn copy_to(&self, out: &mut [u8]) {
         assert!(out.len() <= self.len);
         let p = self.view.Value as *const u8;
-        for (i, b) in out.iter_mut().enumerate() {
+        let mut i = 0usize;
+        while i + 8 <= out.len() {
+            // SAFETY: `i + 8 <= out.len() <= self.len`, `read_unaligned` + volatile via `u64` pointer
+            // when aligned or bytewise otherwise; `view.Value` is page-aligned by `MapViewOfFile`.
+            let w = unsafe { std::ptr::read_volatile(p.add(i) as *const u64) };
+            out[i..i + 8].copy_from_slice(&w.to_ne_bytes());
+            i += 8;
+        }
+        while i < out.len() {
             // SAFETY: the view is `len` bytes long and lives as long as `self`.
-            *b = unsafe { std::ptr::read_volatile(p.add(i)) };
+            out[i] = unsafe { std::ptr::read_volatile(p.add(i)) };
+            i += 1;
         }
     }
 }
@@ -211,9 +221,25 @@ fn win_unlock(file: &std::fs::File, off: u64, len: u64) {
 pub(crate) fn file_len(path: &std::path::Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA};
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut data: WIN32_FILE_ATTRIBUTE_DATA = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, &mut data as *mut _ as *mut _) };
+    let mut stack = [0u16; 260];
+    let mut n = 0usize;
+    let mut fits = true;
+    for u in path.as_os_str().encode_wide() {
+        if n + 1 >= stack.len() {
+            fits = false;
+            break;
+        }
+        stack[n] = u;
+        n += 1;
+    }
+    let ok = if fits {
+        stack[n] = 0;
+        unsafe { GetFileAttributesExW(stack.as_ptr(), GetFileExInfoStandard, &mut data as *mut _ as *mut _) }
+    } else {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe { GetFileAttributesExW(wide.as_ptr(), GetFileExInfoStandard, &mut data as *mut _ as *mut _) }
+    };
     (ok != 0).then(|| (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow))
 }
 
