@@ -1751,6 +1751,90 @@ impl Database {
         r
     }
 
+    /// Restores `src` into this open database: every page of `src` written over this one as one
+    /// transaction (journaled, or into the WAL), as SQLite's `sqlite3_backup` does when its
+    /// destination is open (the sqlite3 shell's `.restore`). Other connections, here or in other
+    /// programs, see the old database or the restored one, never a mix; a crash leaves one or the
+    /// other. As SQLite: page 1 comes from `src` with this file's schema cookie plus one, the WAL
+    /// mark kept when this file is in WAL mode, the file cut to `src`'s size.
+    ///
+    /// Refused: this connection inside a transaction or with a statement running ("destination
+    /// database is in use"), `src` writing (busy), `src` being this connection, a WAL file with
+    /// another page size than `src`'s (SQLite's "attempt to write a readonly database"); and,
+    /// where SQLite would go on but phai-sql can't do it exactly, another page size in rollback
+    /// mode, another number of reserved bytes per page (one file encrypted, the other not), or
+    /// another text encoding.
+    pub fn restore_from(&self, src: &Database) -> Result<()> {
+        if std::ptr::eq(self, src) {
+            return Err(Error::Sql("source and destination must be distinct".into()));
+        }
+        if self.explicit.get() || self.readers.get() > 0 {
+            return Err(Error::Sql("destination database is in use".into()));
+        }
+        if src.held.get() >= Lock::Reserved || src.pager.wal_writing() {
+            return Err(Error::Busy("the source database is being written".into()));
+        }
+        if let Err(e) = self.begin_write() {
+            self.unlock_if_idle();
+            return Err(e);
+        }
+        let r = (|| -> Result<()> {
+            let read = src.begin_read()?;
+            let ps = self.pager.page_size();
+            if src.pager.page_size() != ps {
+                if self.pager.is_wal() {
+                    return Err(Error::Sql("attempt to write a readonly database".into()));
+                }
+                return Err(Error::Unsupported(format!("restoring a database of {}-byte pages into one of {ps}-byte pages", src.pager.page_size())));
+            }
+            let old1 = self.pager.page(1)?.to_vec();
+            let n = src.pager.page_count();
+            let new1 = src.pager.page(1)?.to_vec();
+            if n == 0 {
+                return Err(Error::Unsupported("restoring an empty database".into()));
+            }
+            if new1[20] != old1[20] {
+                return Err(Error::Unsupported("restoring a database with another number of reserved bytes per page (one encrypted, the other not)".into()));
+            }
+            // A file never written to yet has no encoding (0): it takes src's.
+            if new1[56..60] != old1[56..60] && old1[56..60] != [0, 0, 0, 0] {
+                return Err(Error::Unsupported("restoring a database in another text encoding".into()));
+            }
+            // The new size first: pages past it leave the cache (and, as VACUUM's shrink, are
+            // kept by the journal), and pages past the old end may be put.
+            self.pager.set_page_count(n);
+            let lock = crate::file::pager::lock_page(ps);
+            for p in 1..=n {
+                if p == lock {
+                    continue;
+                }
+                let mut page = if p == 1 { new1.clone() } else { src.pager.page(p)?.to_vec() };
+                if p == 1 {
+                    // backupOnePage: the size; sqlite3_backup_step: the schema cookie one past
+                    // this file's, and the WAL mark (sqlite3BtreeSetVersion) when this file is
+                    // in WAL mode.
+                    page[28..32].copy_from_slice(&n.to_be_bytes());
+                    let cookie = u32::from_be_bytes(old1[40..44].try_into().expect("4 bytes")).wrapping_add(1);
+                    page[40..44].copy_from_slice(&cookie.to_be_bytes());
+                    if self.pager.is_wal() {
+                        page[18] = 2;
+                        page[19] = 2;
+                    }
+                }
+                self.pager.put(p, page);
+            }
+            drop(read);
+            self.commit()
+        })();
+        match r {
+            Ok(()) => self.reload_schema(),
+            Err(e) => {
+                let _ = self.rollback();
+                Err(e)
+            }
+        }
+    }
+
     /// Whether this database can be written, and if not, why.
     pub fn read_only_reason(&self) -> Option<&str> {
         self.read_only.as_deref()

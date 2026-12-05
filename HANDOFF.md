@@ -5978,3 +5978,60 @@ docs/bench-logs/2026-12-05/; the section "รอบ 2026-12-05 บ่าย" in 
 2. If speed is to be argued from Gemini's work: find what costs the 3 ms in count/sum/avg
    (record.rs's each_raw grew a lot), and measure with the order of each pair alternating.
 3. The site still shows 2026-12-03 night's numbers (the owner said facts.md only).
+
+## 2026-12-05, evening: `Database::restore_from`, a backup restored into an open database
+
+The owner chose it from the list of work that needs neither a quiet machine nor a VM ("เริ่ม
+restore_from"). Phai Database Studio asked for it (its ENGINE-NEEDS.md item 2): its Restore
+replaces the file, so it must refuse while any program has the file open, and between its check
+and the rename another program could open it.
+
+**What was done**
+- `Database::restore_from(&self, src: &Database) -> Result<()>` (src/database.rs, after
+  `backup_to`): every page of `src` written over this database as one write transaction through
+  the pager (journaled, or into the WAL), as SQLite's `sqlite3_backup_step` does with an open
+  destination (backup.c, read in the bundled sqlite3.c). As SQLite: page 1 is `src`'s with the
+  size, this file's schema cookie plus one (`sqlite3BtreeUpdateMeta(pDest, 1, iDestSchema+1)`),
+  and the WAL mark 2/2 when this file is in WAL mode (`sqlite3BtreeSetVersion`); otherwise the
+  mark is `src`'s, as SQLite leaves it. The change counter is `src`'s plus one (the commit counts
+  from the page it writes). The file is cut to `src`'s size (`set_page_count` first, as VACUUM's
+  shrink); the lock page skipped. `src` is read under one read lock, dropped before the commit.
+  This connection's schema is read again; other connections see the cookie change.
+- Refused: this connection inside a transaction or with a statement running ("destination
+  database is in use", SQLite's words in sqlite3_backup_init), `src` writing (Busy), `src` being
+  this connection ("source and destination must be distinct"), a WAL file with another page
+  size ("attempt to write a readonly database", SQLite's SQLITE_READONLY). Error::Unsupported
+  where SQLite would go on but phai-sql can't do it exactly: another page size in rollback mode
+  (SQLite changes the page size and writes the file directly), another number of reserved bytes
+  (one file encrypted, the other not), another text encoding (unless this file has none yet), an
+  empty source.
+- Encrypted files: pages pass through the pagers in plain form, so each file keeps its own key
+  (restoring one encrypted file into another under a different key works).
+- Cargo.toml: rusqlite's `backup` feature in dev-dependencies (a switch of the crate already
+  there; nothing downloaded), for the tests' referee.
+
+**Tests: tests/restore.rs (5)**
+- `the_same_as_sqlite_backup`: WAL / rollback for each side, the source larger and smaller:
+  phai-sql's restore and SQLite's backup into copies of the same file give the same rows, the
+  same WAL mark, page count and schema cookie, the same size after a checkpoint; integrity_check.
+- `other_connections_see_old_or_new`: WAL: a SQLite reader in a transaction keeps its old
+  snapshot, then sees the new tables; a phai-sql connection opened before sees the new schema;
+  rollback: a SQLite reader's lock makes the restore Busy and leaves the file as it was.
+- `refusals`: each refusal above, and the destination unchanged and usable after them.
+- `encrypted_into_encrypted`: two keys, rollback and WAL; the destination opens with its own key,
+  holds the source's rows, no plain text in the file.
+- `power_cut_at_every_write`: rollback, WAL, and each with a 10-page cache (the transaction
+  spills first): opened again, the old database or the new one, integrity_check ok.
+- The whole suite: 70 test programs, 387 tests, 0 failed (`cargo test --offline --release`). No soak: wal.rs, pager.rs, write.rs and autovac.rs unchanged.
+  sqllogictest not run (nothing that decides a query's result changed).
+
+**Phai Database Studio** (the owner: "ครอบครัวเดียวกัน และ commit ด้วย"): its Restore now copies the
+file beside it with `backup_to`, then calls `restore_from` on the open file (other programs may
+keep it open); on Error::Unsupported it replaces the file as before. ENGINE-NEEDS.md item 2 says
+"in the engine (2026-12-05)". Its own commit and HANDOFF.
+
+### Next, in this order
+1. Push when the owner says.
+2. From before: count/sum/avg's 3 ms (branch fix/each-raw in D:\Project.Rust\phai-sql-fast,
+   each_raw back to the old loop, Fable's first guess) measured on a quiet machine; Phai ERP on
+   phai-sql in the VM Phai-Server-Test (ก8) when the VM is free.
