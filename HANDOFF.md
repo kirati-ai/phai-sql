@@ -5897,8 +5897,9 @@ phai studio เลย ให้ใช้ phai sql เป็นหลัก".
 
 The owner had Gemini (Antigravity, "Gemini 4 Carbon") make phai-sql faster in a copy,
 `D:\Project.Rust\phai-sql-fast` (cloned from main 785c4ba). Its quota ran out after the code and
-its tests, before the suite, the soak or any record. Claude checked it and committed it here, on
-the branch `speed/fast-clone` of that copy; main in D:\Project.Rust\phai-sql is unchanged.
+its tests, before the suite, the soak or any record. Claude checked it and committed it on the
+branch `speed/fast-clone` of that copy; the owner said to merge it, and main took it as a
+fast-forward (8dc8d83), the same files the suite and the soak passed on.
 
 **What changed (Gemini's)**
 - WAL (`src/file/wal.rs`): the wal-index block last written is kept, with the wal-index header it
@@ -5949,8 +5950,7 @@ DELETE) moved both ways inside the noise. Not written into docs/facts.md: to be 
 idle machine first.
 
 ### Next, in this order
-1. The owner decides whether this branch goes into main (`git fetch D:\Project.Rust\phai-sql-fast
-   speed/fast-clone` in phai-sql, then merge); push when the owner says.
+1. Push when the owner says (main is ahead of origin by this commit).
 2. Measure on an idle machine (bench_same_work and bench_write, both sides by turns) before any
    number reaches facts.md or the site.
 3. sqllogictest when the owner asks.
