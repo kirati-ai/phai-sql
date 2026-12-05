@@ -1,0 +1,78 @@
+##### round 1
+== phai-sql-server (C:/Users/defah/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
+admin: password set
+insert in one transaction      11.855 s
+500 single-row commits          0.182 s
+20,000 lookups by id            1.729 s
+5,000 lookups by index          0.447 s
+count, sum, avg x5              0.030 s
+GROUP BY x5                     0.105 s
+read every row                  0.111 s
+UPDATE every row                0.041 s
+DELETE half                     0.164 s
+peak memory: 26.484375 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      17.704 s
+500 single-row commits          0.260 s
+20,000 lookups by id            3.473 s
+5,000 lookups by index          1.074 s
+count, sum, avg x5              0.115 s
+GROUP BY x5                     0.320 s
+read every row                  0.111 s
+UPDATE every row                0.304 s
+DELETE half                     0.295 s
+peak memory: 24.89453125 MB
+DONE
+##### round 2
+== phai-sql-server (C:/Users/defah/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
+admin: password set
+insert in one transaction      10.588 s
+500 single-row commits          0.156 s
+20,000 lookups by id            1.526 s
+5,000 lookups by index          0.355 s
+count, sum, avg x5              0.023 s
+GROUP BY x5                     0.088 s
+read every row                  0.082 s
+UPDATE every row                0.040 s
+DELETE half                     0.132 s
+peak memory: 26.48828125 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction       9.923 s
+500 single-row commits          0.173 s
+20,000 lookups by id            2.133 s
+5,000 lookups by index          0.637 s
+count, sum, avg x5              0.091 s
+GROUP BY x5                     0.269 s
+read every row                  0.104 s
+UPDATE every row                0.216 s
+DELETE half                     0.229 s
+peak memory: 24.90625 MB
+DONE
+##### round 3
+== phai-sql-server (C:/Users/defah/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
+admin: password set
+insert in one transaction      12.277 s
+500 single-row commits          0.167 s
+20,000 lookups by id            2.010 s
+5,000 lookups by index          0.531 s
+count, sum, avg x5              0.025 s
+GROUP BY x5                     0.109 s
+read every row                  0.110 s
+UPDATE every row                0.042 s
+DELETE half                     0.153 s
+peak memory: 26.47265625 MB
+== MySQL 8.0
+buffer pool 128.0000 MB, flush_log_at_trx_commit 1, log_bin 0
+insert in one transaction      12.426 s
+500 single-row commits          0.200 s
+20,000 lookups by id            2.153 s
+5,000 lookups by index          0.652 s
+count, sum, avg x5              0.106 s
+GROUP BY x5                     0.255 s
+read every row                  0.136 s
+UPDATE every row                0.248 s
+DELETE half                     0.231 s
+peak memory: 24.890625 MB
+DONE

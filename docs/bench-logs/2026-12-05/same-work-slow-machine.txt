@@ -1,0 +1,144 @@
+=== sqlite  pair 1
+== SQLite 3.54.1, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.550 s
+500 single-row commits          2.634 s
+20,000 lookups by id            2.350 s
+5,000 lookups by index          0.862 s
+count, sum, avg x5              0.086 s
+GROUP BY x5                     0.462 s
+read every row                  0.117 s
+UPDATE every row                0.095 s
+DELETE half                     0.926 s
+peak memory: 31.1 MB
+=== sqlite --wal pair 1
+== SQLite 3.54.1, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.775 s
+500 single-row commits          0.308 s
+20,000 lookups by id            0.282 s
+5,000 lookups by index          0.179 s
+count, sum, avg x5              0.112 s
+GROUP BY x5                     0.717 s
+read every row                  0.120 s
+UPDATE every row                0.198 s
+DELETE half                     0.971 s
+peak memory: 31.2 MB
+=== ours  pair 1
+== phai-sql, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.255 s
+500 single-row commits          2.161 s
+20,000 lookups by id            2.318 s
+5,000 lookups by index          0.490 s
+count, sum, avg x5              0.047 s
+GROUP BY x5                     0.178 s
+read every row                  0.070 s
+UPDATE every row                0.113 s
+DELETE half                     0.128 s
+peak memory: 39.0 MB
+=== ours --wal pair 1
+== phai-sql, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.384 s
+500 single-row commits          0.135 s
+20,000 lookups by id            0.139 s
+5,000 lookups by index          0.058 s
+count, sum, avg x5              0.045 s
+GROUP BY x5                     0.120 s
+read every row                  0.062 s
+UPDATE every row                0.073 s
+DELETE half                     0.090 s
+peak memory: 39.1 MB
+=== sqlite  pair 2
+== SQLite 3.54.1, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.334 s
+500 single-row commits          1.810 s
+20,000 lookups by id            1.755 s
+5,000 lookups by index          0.489 s
+count, sum, avg x5              0.068 s
+GROUP BY x5                     0.355 s
+read every row                  0.073 s
+UPDATE every row                0.065 s
+DELETE half                     0.516 s
+peak memory: 31.1 MB
+=== sqlite --wal pair 2
+== SQLite 3.54.1, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.301 s
+500 single-row commits          0.136 s
+20,000 lookups by id            0.111 s
+5,000 lookups by index          0.071 s
+count, sum, avg x5              0.054 s
+GROUP BY x5                     0.313 s
+read every row                  0.066 s
+UPDATE every row                0.048 s
+DELETE half                     0.373 s
+peak memory: 31.3 MB
+=== ours  pair 2
+== phai-sql, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.288 s
+500 single-row commits          1.800 s
+20,000 lookups by id            1.047 s
+5,000 lookups by index          0.272 s
+count, sum, avg x5              0.028 s
+GROUP BY x5                     0.112 s
+read every row                  0.048 s
+UPDATE every row                0.062 s
+DELETE half                     0.119 s
+peak memory: 39.0 MB
+=== ours --wal pair 2
+== phai-sql, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.272 s
+500 single-row commits          0.119 s
+20,000 lookups by id            0.099 s
+5,000 lookups by index          0.045 s
+count, sum, avg x5              0.028 s
+GROUP BY x5                     0.122 s
+read every row                  0.042 s
+UPDATE every row                0.076 s
+DELETE half                     0.083 s
+peak memory: 39.0 MB
+=== sqlite  pair 3
+== SQLite 3.54.1, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.296 s
+500 single-row commits          1.589 s
+20,000 lookups by id            1.915 s
+5,000 lookups by index          0.649 s
+count, sum, avg x5              0.053 s
+GROUP BY x5                     0.342 s
+read every row                  0.053 s
+UPDATE every row                0.064 s
+DELETE half                     0.571 s
+peak memory: 31.1 MB
+=== sqlite --wal pair 3
+== SQLite 3.54.1, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.378 s
+500 single-row commits          0.125 s
+20,000 lookups by id            0.142 s
+5,000 lookups by index          0.095 s
+count, sum, avg x5              0.065 s
+GROUP BY x5                     0.421 s
+read every row                  0.078 s
+UPDATE every row                0.059 s
+DELETE half                     0.471 s
+peak memory: 31.2 MB
+=== ours  pair 3
+== phai-sql, in this process, rollback journal mode, 100000 rows, best of 3
+insert in one transaction       0.295 s
+500 single-row commits          1.460 s
+20,000 lookups by id            1.438 s
+5,000 lookups by index          0.249 s
+count, sum, avg x5              0.029 s
+GROUP BY x5                     0.112 s
+read every row                  0.047 s
+UPDATE every row                0.065 s
+DELETE half                     0.114 s
+peak memory: 38.8 MB
+=== ours --wal pair 3
+== phai-sql, in this process, WAL mode, 100000 rows, best of 3
+insert in one transaction       0.194 s
+500 single-row commits          0.065 s
+20,000 lookups by id            0.076 s
+5,000 lookups by index          0.026 s
+count, sum, avg x5              0.023 s
+GROUP BY x5                     0.095 s
+read every row                  0.033 s
+UPDATE every row                0.047 s
+DELETE half                     0.068 s
+peak memory: 39.1 MB

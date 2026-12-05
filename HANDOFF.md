@@ -5954,3 +5954,27 @@ idle machine first.
 2. Measure on an idle machine (bench_same_work and bench_write, both sides by turns) before any
    number reaches facts.md or the site.
 3. sqllogictest when the owner asks.
+
+## 2026-12-05, afternoon: Gemini's speed work measured on a quiet machine
+
+The owner asked for the numbers against SQLite and MySQL, then whether the work is better than
+before, and said to record them in docs/facts.md only (not the site). Logs:
+docs/bench-logs/2026-12-05/; the section "รอบ 2026-12-05 บ่าย" in facts.md.
+- **Against SQLite (embedded, 3 pairs):** WAL wins 8 of 9, rollback 7 of 9; single-row commits
+  now even with SQLite in WAL (0.055 / 0.053 s; on 2026-12-03 night 1.3 times slower). RAM still
+  24% more.
+- **Against MySQL 8.0 (server, 3 rounds):** wins 8 of 9; single-row commits faster in every round
+  (also in the 3 slow-machine rounds); the bulk insert mixed (one round lost).
+- **Old (785c4ba) against new (07a1fb0), 2 x 4 pairs:** no clear difference. With the old run
+  first in each pair the old looked 5-15% faster; with the new first, the new looked 0-18%
+  faster. The midday claim (WAL single-row commits 20-40% faster, measured beside other sessions)
+  did not hold: 5-12% on the quiet machine, inside what this machine can tell apart. One small
+  thing seen both ways: count/sum/avg in rollback mode 0.016-0.017 old, 0.019-0.020 new.
+- The first set measured right after the owner closed everything ran 2-3 times slower on both
+  sides; kept as *-slow-machine.txt, not used in the tables.
+
+### Next, in this order
+1. Push when the owner says.
+2. If speed is to be argued from Gemini's work: find what costs the 3 ms in count/sum/avg
+   (record.rs's each_raw grew a lot), and measure with the order of each pair alternating.
+3. The site still shows 2026-12-03 night's numbers (the owner said facts.md only).
