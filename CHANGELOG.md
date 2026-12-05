@@ -6,6 +6,19 @@
 
 ## ภาษาไทย
 
+### 5 ธันวาคม 2569
+
+- **Rust เร็วกว่า C: วัดใหม่ทั้งชุด** งานเดียวกัน 100,000 แถว เทียบ SQLite 3.54.1 (ภาษา C) ในโหมด WAL
+  Phai SQL ชนะ 8 จาก 9 งาน (DELETE 3.5 เท่า, GROUP BY 2.9, ค้นผ่าน index 1.9) commit ทีละแถวที่เคยแพ้ 1.3 เท่า
+  ตอนนี้เสมอ ผ่านเซิร์ฟเวอร์เทียบ MySQL 8.0 ชนะ 8 จาก 9 งาน commit ทีละแถวชนะทุกรอบ (เดิมช้ากว่า 4–16%)
+  ที่ยังไม่ชนะ: RAM และ insert ก้อนใหญ่ผ่านเซิร์ฟเวอร์ ตัวเลขและ log ใน [docs/facts.md](docs/facts.md)
+- **คืนข้อมูลจาก backup ขณะไฟล์เปิดอยู่:** `Database::restore_from(&src)` เขียน backup ทับฐานข้อมูลที่เปิดอยู่
+  ในทรานแซกชันเดียว แบบ backup API ของ SQLite โปรแกรมอื่นที่เปิดไฟล์อยู่เห็นของเก่าหรือของใหม่ ไม่เห็นครึ่งๆ
+  ไฟดับกลางทางก็ได้ของเก่าหรือของใหม่ แต่ละไฟล์ใช้กุญแจของตัวเอง ทดสอบเทียบกับ backup ของ SQLite ตัวจริง
+  Phai Database Studio ใช้กับปุ่ม Restore แล้ว
+- งานความเร็วรอบสองของ Gemini (wal-index เขียนเฉพาะส่วนที่เปลี่ยน, CHECK แบบง่ายตรวจใน Rust,
+  อ่านและเขียน record เร็วขึ้น) รวมเข้าหลังตรวจ: ชุดทดสอบทั้งหมดผ่าน soak 10 นาทีผ่าน
+
 ### 4 ธันวาคม 2569
 
 - **Phai Studio ใช้ Phai SQL เป็นหลัก:** โปรแกรมทุกตัวที่สร้างด้วย Phai Studio (ผ่าน phai-data) เปิดไฟล์ฐานข้อมูล
@@ -58,6 +71,21 @@
 - เซิร์ฟเวอร์รันบน Linux ได้, prepared INSERT เร็วขึ้น
 
 ## English
+
+### 5 December 2026
+
+- **Rust faster than C, measured again:** the same work on 100,000 rows against SQLite 3.54.1 (written
+  in C), WAL mode: Phai SQL wins 8 of 9 tasks (DELETE 3.5×, GROUP BY 2.9×, lookups by index 1.9×);
+  single-row commits, 1.3× slower before, are now even. Through the server against MySQL 8.0: 8 of 9,
+  single-row commits faster in every round (4-16% slower before). Not ahead yet: RAM, and a big insert
+  through the server. Numbers and logs in [docs/facts.md](docs/facts.md).
+- **Restore a backup while the file is open:** `Database::restore_from(&src)` writes a backup over an
+  open database as one transaction, as SQLite's backup API does: programs with the file open see the
+  old or the new, never half; a power cut leaves one or the other; each file keeps its own key. Tested
+  against SQLite's own backup. Phai Database Studio's Restore uses it.
+- Gemini's second speed work (the wal-index written only where it changed, simple CHECKs tested in
+  Rust, faster record reading and writing) merged after review: the whole suite passes, the 10-minute
+  soak passes.
 
 ### 4 December 2026
 

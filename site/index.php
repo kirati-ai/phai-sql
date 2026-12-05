@@ -108,7 +108,7 @@ $T = $th ? [
     'desc' => 'Phai SQL ฐานข้อมูลที่เขียนด้วย Rust อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสได้ ให้ AI อ่านข้อมูลโดยไม่เห็นข้อมูลส่วนตัว มีเซิร์ฟเวอร์ที่โปรแกรมแบบ MySQL ต่อได้ เรียงภาษาไทยตามพจนานุกรม พร้อมคู่มือเรียน SQL ภาษาไทย 36 บท',
     'tag' => 'วิทยาทาน · ใช้ฟรี · ภาษาไทย',
     'h1' => 'ฐานข้อมูลของตระกูลไผ่ <em>ทำงานในเครื่องของคุณ ข้อมูลเป็นของคุณ</em>',
-    'lead' => 'Phai SQL เขียนด้วยภาษา Rust ตั้งแต่ศูนย์ อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสไฟล์ได้ ให้ AI ใช้ข้อมูลโดยไม่เห็นเลขบัตร เบอร์โทร หรือเงินเดือน และเปิดเป็นเซิร์ฟเวอร์ให้โปรแกรมในสำนักงานต่อได้ ไม่ต้องพึ่งบริการบนคลาวด์',
+    'lead' => 'Phai SQL เขียนด้วยภาษา Rust ตั้งแต่ศูนย์ อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสไฟล์ได้ ให้ AI ใช้ข้อมูลโดยไม่เห็นเลขบัตร เบอร์โทร หรือเงินเดือน และเปิดเป็นเซิร์ฟเวอร์ให้โปรแกรมในสำนักงานต่อได้ ไม่ต้องพึ่งบริการบนคลาวด์ วัดจริงแล้วเร็วกว่า SQLite ที่เขียนด้วย C และ MySQL ในงานส่วนใหญ่',
     'btnDownload' => 'ดาวน์โหลดเซิร์ฟเวอร์', 'btnLearn' => 'เรียน SQL กับ Phai',
     'statTests' => 'ชุดทดสอบ SQL', 'statOs' => 'ใช้บน', 'statVersion' => 'เวอร์ชัน', 'cta' => 'ดาวน์โหลด',
     'featH' => 'ความสามารถ', 'featSub' => 'ทุกข้อทดสอบทีละคำสั่งว่าให้ผลเหมือนต้นแบบ ทั้งผลลัพธ์ ข้อความ error และไฟล์',
@@ -126,13 +126,13 @@ $T = $th ? [
     'newsH' => 'มีอะไรใหม่', 'newsSub' => 'งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง',
     'newsMore' => 'ทั้งหมดใน CHANGELOG บน GitHub',
     'news' => [
+        ['ti-brand-rust', '5 ธ.ค. 2569', 'Rust เร็วกว่า C: วัดใหม่ทั้งชุด', 'เทียบ SQLite (ภาษา C) ชนะ 8 จาก 9 งาน commit ทีละแถวที่เคยแพ้ 1.3 เท่า ตอนนี้เสมอ ผ่านเซิร์ฟเวอร์ commit ทีละแถวชนะ MySQL ทุกรอบ'],
+        ['ti-restore', '5 ธ.ค. 2569', 'คืนข้อมูลจาก backup ขณะไฟล์เปิดอยู่', 'restore_from เขียน backup ทับฐานข้อมูลที่โปรแกรมอื่นเปิดอยู่ในทรานแซกชันเดียว แบบ backup API ของ SQLite ทุกคนเห็นของเก่าหรือของใหม่ ไม่เห็นครึ่งๆ ไฟดับก็ไม่เสีย Phai Database Studio ใช้แล้ว'],
         ['ti-app-window', '4 ธ.ค. 2569', 'ทุกโปรแกรมของ Phai Studio ใช้ Phai SQL', 'โปรแกรมที่สร้างด้วย Phai Studio เปิดไฟล์ฐานข้อมูลด้วย Phai SQL เป็นค่าเริ่มต้น ไม่มี SQLite ภาษา C ข้างใน ใส่รหัสผ่านเมื่อไรไฟล์ก็เข้ารหัสทันที'],
         ['ti-brand-ubuntu', '4 ธ.ค. 2569', 'Phai SQL บน Linux', 'ไฟล์เดียวสำหรับ Linux 64-bit พร้อมตัวติดตั้งเป็น service (OpenRC, systemd) ทดสอบบน Alpine ทั้ง PHP, การเข้ารหัสฐานข้อมูล และ reboot'],
         ['ti-certificate', '4 ธ.ค. 2569', 'TLS ด้วย Rust ล้วน', 'ใช้ไฟล์ใบรับรอง PEM (เช่นของ Let\'s Encrypt) ได้ทุกระบบ ด้วย rustls กับ RustCrypto ไม่พึ่ง OpenSSL ทดสอบกับ mysql และ PHP ทั้ง TLS 1.3 และ 1.2'],
-        ['ti-lock', '4 ธ.ค. 2569', 'เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK และ REMEMBER KEY สั่งจากโปรแกรม MySQL ตัวไหนก็ได้ เฉพาะเจ้าของ รหัสผ่านไม่ลง log (Windows)'],
+        ['ti-lock', '4 ธ.ค. 2569', 'เซิร์ฟเวอร์เปิดฐานข้อมูลเข้ารหัสได้', 'PHAI CREATE DATABASE ... ENCRYPTED และ UNLOCK สั่งจากโปรแกรม MySQL ตัวไหนก็ได้ ทั้ง Windows และ Linux เฉพาะเจ้าของ รหัสผ่านไม่ลง log (REMEMBER KEY เฉพาะ Windows)'],
         ['ti-shield-check', '4 ธ.ค. 2569', 'พิสูจน์ว่าไม่มีอะไรหลุดลงดิสก์', 'เทสต์ค้นข้อความลับในไฟล์ ใน journal และในไฟล์ชั่วคราว ระหว่างที่งานยังทำอยู่ ไม่พบ'],
-        ['ti-gauge', '3 ธ.ค. 2569', 'count(*) และช่วงของ index เร็วขึ้นมาก', 'count(*) 10 ล้านแถวเร็วกว่า SQLite 3.1–3.4 เท่า (เดิมช้ากว่า 3.7 เท่า) ช่วงของ index เร็วกว่า 17 เท่า'],
-        ['ti-server', '3 ธ.ค. 2569', 'เซิร์ฟเวอร์ส่งผลเร็วขึ้น', 'อ่านทุกแถวผ่านเซิร์ฟเวอร์เร็วกว่า MySQL 8.0 1.3–1.7 เท่า (เดิมช้ากว่า 5–13%)'],
         ['ti-bug-off', '3 ธ.ค. 2569', 'ไฟล์เสียไม่ทำให้ล่ม', 'ไฟล์เสียสองแบบที่ fuzzing เจอ ตอบว่าไฟล์เสียแทนการล่ม'],
         ['ti-school', '2 ธ.ค. 2569', 'เรียน SQL กับ Phai', 'คู่มือภาษาไทยและอังกฤษ 36 บท ทุกตัวอย่างรันบน Phai SQL และ SQLite'],
     ],
@@ -146,17 +146,17 @@ $T = $th ? [
         ['ti-users', 'รหัสผ่านแยกรายคน', 'แต่ละคนมีรหัสของตัวเอง เพิ่มหรือถอดคนออกได้ มีกุญแจกู้คืนไว้พิมพ์เก็บ และใช้บัญชี Windows แทนการพิมพ์รหัสได้'],
         ['ti-test-pipe', 'พิสูจน์ด้วยเทสต์', 'เทสต์ค้นหาข้อความลับในทุกไฟล์ที่ลงดิสก์จริง ระหว่างที่งานยังทำอยู่ และเปิดสลับกับ SQLCipher 4 ได้ทั้งสองทาง'],
     ],
-    'secNote' => 'ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust, ใน Phai Database Studio และผ่านเซิร์ฟเวอร์บน Windows (คำสั่ง PHAI) ส่วนเซิร์ฟเวอร์บน Linux ยังไม่ได้ · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่',
+    'secNote' => 'ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust, ใน Phai Database Studio และผ่านเซิร์ฟเวอร์ทั้งบน Windows และ Linux (คำสั่ง PHAI ส่วน REMEMBER KEY ที่ให้เซิร์ฟเวอร์เปิดเองมีเฉพาะ Windows) · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่',
     'proofH' => 'ถูกต้องแค่ไหน', 'proofSub' => 'ตัวเลขทุกตัววัดจริง พร้อมที่มาและข้อจำกัดในเอกสารของโปรเจกต์',
     'proof' => [
-        ['622 / 622', 'ไฟล์ของชุดทดสอบ SQL มาตรฐาน ผ่านทั้งหมด: 5,729,093 query และ 210,786 statement ผิด 0'],
+        ['622 / 622', 'ไฟล์ของชุดทดสอบ SQL มาตรฐาน ผ่านทั้งหมด: 5,729,093 query และ 210,786 statement ผิด 0 (รันล่าสุด 4 ธ.ค. 2569)'],
         ['ไฟดับได้ทุกจังหวะ', 'จำลองไฟดับทุกขั้นของการบันทึก (รวมเขียนครึ่งหน้า) ทั้งแบบปกติ WAL และเข้ารหัส ไฟล์อยู่ในสภาพก่อนหรือหลังเสมอ'],
         ['ไฟล์เสียไม่ทำให้พัง', 'ทดสอบด้วยไบต์มั่ว (fuzzing) ไฟล์ที่เสียได้คำตอบว่า "ไฟล์เสีย" ไม่ใช่โปรแกรมค้างหรือหลุด'],
     ],
-    'speedH' => 'เร็วแค่ไหน', 'speedSub' => 'วัดจริงบนเครื่องเดียวกัน วันที่ 3 ธันวาคม 2569 ตั้งค่าให้เท่ากันทุกตัว ทั้งข้อที่เร็วกว่าและข้อที่ยังช้ากว่า',
+    'speedH' => 'Rust เร็วกว่า C', 'speedSub' => 'Phai SQL เขียนด้วย Rust วัดจริงเทียบกับ SQLite ที่เขียนด้วย C และ MySQL ที่เขียนด้วย C++ บนเครื่องเดียวกัน ตั้งค่าให้เท่ากันทุกตัว แสดงทั้งข้อที่เร็วกว่าและข้อที่ยังไม่เร็วกว่า',
     'speedCol' => 'งาน', 'speedRes' => 'Phai SQL',
     'speedMachine' => 'เครื่องที่วัด: Intel Core Ultra 7 155H, RAM 32 GB, NVMe SSD, Windows 11 ตัวเลขดิบ คำสั่งที่ใช้ และข้อจำกัดทั้งหมด อยู่ในเอกสารของโปรเจกต์ (docs/facts.md)',
-    'speedPromise' => 'ข้อที่ยังช้ากว่า เราจะทำให้ดีขึ้น: commit ทีละแถวผ่านเซิร์ฟเวอร์ และ RAM ตอนเขียนที่ยังมากกว่า SQLite ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง',
+    'speedPromise' => 'ข้อที่ยังไม่เร็วกว่า เราจะทำให้ดีขึ้น: RAM ที่ยังมากกว่า SQLite และ MySQL และ insert ก้อนใหญ่ผ่านเซิร์ฟเวอร์ที่ยังสูสีกับ MySQL ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง',
     'aiH' => 'ข้อมูลของคุณ กับ AI ของคุณ', 'aiP' => 'Phai SQL คือส่วนค้นหาของ RAG: เก็บเอกสารและ vector ค้นตามความหมาย และคุมสิทธิ์ว่าใครค้นอะไรได้ ข้อมูลลับถูกบังก่อนถึงมือ AI ทุกครั้ง เมื่อทำงานคู่กับ Phai AI (กำลังสร้าง) จะได้ AI ที่ตอบจากข้อมูลของคุณเอง ทำงานบนเครื่องของคุณ ไม่ต้องส่งข้อมูลออกไปไหน',
     'learnH' => 'เรียน SQL กับ Phai', 'learnP' => 'คู่มือ SQL ภาษาไทยและอังกฤษ 36 บท ตั้งแต่ SELECT แรก จนถึง window function, trigger, JSON และภาษาไทย บนข้อมูลร้านค้าฝึกหัด ทุกตัวอย่างรันจริงและตรวจผลก่อนขึ้นเว็บ', 'learnBtn' => 'เปิดคู่มือ',
     'insH' => 'ติดตั้งเซิร์ฟเวอร์', 'insSub' => 'ไฟล์เดียว ไม่ต้องลงโปรแกรมอื่นเพิ่ม',
@@ -196,7 +196,7 @@ $T = $th ? [
     'desc' => 'Phai SQL, a database written in Rust: it reads and writes SQLite files both ways, encrypts them, lets an AI read without seeing private data, serves programs that speak MySQL\'s protocol, sorts Thai in dictionary order, with a 36-chapter SQL guide in Thai and English.',
     'tag' => 'A gift of knowledge · Free · Thai first',
     'h1' => 'The Phai family\'s database <em>on your own machine, your data your own</em>',
-    'lead' => 'Phai SQL is written in Rust from the ground up. It reads and writes SQLite files both ways, encrypts them, lets an AI use your data without seeing ID numbers, phone numbers or salaries, and runs as a server for the office\'s programs. No cloud service needed.',
+    'lead' => 'Phai SQL is written in Rust from the ground up. It reads and writes SQLite files both ways, encrypts them, lets an AI use your data without seeing ID numbers, phone numbers or salaries, and runs as a server for the office\'s programs. No cloud service needed. Measured: faster than SQLite, written in C, and than MySQL in most tasks.',
     'btnDownload' => 'Download the server', 'btnLearn' => 'Learn SQL with Phai',
     'statTests' => 'SQL test suite', 'statOs' => 'Runs on', 'statVersion' => 'Version', 'cta' => 'Download',
     'featH' => 'What it does', 'featSub' => 'Each checked statement by statement to give the same results, error messages and file as the reference',
@@ -214,13 +214,13 @@ $T = $th ? [
     'newsH' => 'What\'s new', 'newsSub' => 'Phai SQL\'s latest work, each piece tested, each number measured',
     'newsMore' => 'Everything in the CHANGELOG on GitHub',
     'news' => [
+        ['ti-brand-rust', '5 Dec 2026', 'Rust faster than C: measured again', 'Against SQLite (written in C) it wins 8 of 9 tasks; single-row commits, 1.3× slower before, are now even. Through the server, single-row commits beat MySQL in every round'],
+        ['ti-restore', '5 Dec 2026', 'Restore a backup while the file is open', 'restore_from writes a backup over a database other programs have open, as one transaction, as SQLite\'s backup API does: everyone sees the old or the new, never half; a power cut leaves one or the other. Phai Database Studio uses it'],
         ['ti-app-window', '4 Dec 2026', 'Every Phai Studio program runs on Phai SQL', 'Programs made with Phai Studio open their database files with Phai SQL by default: no C SQLite inside, and a password encrypts the file'],
         ['ti-brand-ubuntu', '4 Dec 2026', 'Phai SQL on Linux', 'One file for 64-bit Linux with an installer as a service (OpenRC, systemd); tested on Alpine with PHP, encrypted databases and a reboot'],
         ['ti-certificate', '4 Dec 2026', 'TLS in Rust all through', 'PEM certificate files (Let\'s Encrypt\'s, say) on every system, with rustls and RustCrypto, no OpenSSL; tested with mysql and PHP, TLS 1.3 and 1.2'],
-        ['ti-lock', '4 Dec 2026', 'The server opens encrypted databases', 'PHAI CREATE DATABASE ... ENCRYPTED, UNLOCK and REMEMBER KEY from any MySQL program; an owner\'s only; no password in the log (Windows)'],
+        ['ti-lock', '4 Dec 2026', 'The server opens encrypted databases', 'PHAI CREATE DATABASE ... ENCRYPTED and UNLOCK from any MySQL program, on Windows and Linux; an owner\'s only; no password in the log (REMEMBER KEY on Windows only)'],
         ['ti-shield-check', '4 Dec 2026', 'Proved: nothing leaks to the disk', 'Tests look for the secret text in the file, the journal and the temporary files while the work runs, and find none'],
-        ['ti-gauge', '3 Dec 2026', 'count(*) and index ranges, much faster', 'count(*) of 10 million rows 3.1-3.4× faster than SQLite (it was 3.7× slower); index ranges 17× faster'],
-        ['ti-server', '3 Dec 2026', 'A faster server', 'Reading every row through the server is 1.3-1.7× faster than MySQL 8.0 (it was 5-13% slower)'],
         ['ti-bug-off', '3 Dec 2026', 'A damaged file doesn\'t crash it', 'Two kinds of damaged file that fuzzing found are refused as damaged instead of crashing'],
         ['ti-school', '2 Dec 2026', 'Learn SQL with Phai', 'A 36-chapter guide in Thai and English, every example run on Phai SQL and SQLite'],
     ],
@@ -234,17 +234,17 @@ $T = $th ? [
         ['ti-users', 'A password for each person', 'Each person has their own password, added or removed on their own; a recovery key to print and keep; or the Windows account instead of typing one.'],
         ['ti-test-pipe', 'Proved by tests', 'Tests search every file that reaches the disk for the secret text, while the work is still running, and files open in SQLCipher 4 both ways.'],
     ],
-    'secNote' => 'Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs, in Phai Database Studio, and through the server on Windows (the PHAI statements); the server on Linux not yet. · Forget the password without a recovery key and nobody can open the file, not even us. · The file\'s size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.',
+    'secNote' => 'Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs, in Phai Database Studio, and through the server on Windows and Linux (the PHAI statements; REMEMBER KEY, the server opening it by itself, on Windows only). · Forget the password without a recovery key and nobody can open the file, not even us. · The file\'s size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.',
     'proofH' => 'How correct it is', 'proofSub' => 'Every number measured, with its source and limits in the project\'s documents',
     'proof' => [
-        ['622 / 622', 'files of the standard SQL test suite pass: 5,729,093 queries and 210,786 statements, 0 wrong'],
+        ['622 / 622', 'files of the standard SQL test suite pass: 5,729,093 queries and 210,786 statements, 0 wrong (last run 4 December 2026)'],
         ['Power cut at any moment', 'a cut simulated at every step of a commit (half-written pages too), plain, WAL and encrypted: the file is always as before or after'],
         ['A damaged file is no crash', 'fuzzed with random bytes: a damaged file gets the answer "damaged", never a hang or a crash'],
     ],
-    'speedH' => 'How fast it is', 'speedSub' => 'Measured on one machine on 3 December 2026, every engine set up alike: where Phai SQL is faster and where it is still slower',
+    'speedH' => 'Rust faster than C', 'speedSub' => 'Phai SQL is written in Rust. Measured against SQLite, written in C, and MySQL, written in C++, on one machine, every engine set up alike: where Phai SQL is faster and where it is not yet',
     'speedCol' => 'Task', 'speedRes' => 'Phai SQL',
     'speedMachine' => 'The machine: Intel Core Ultra 7 155H, 32 GB RAM, NVMe SSD, Windows 11. The raw numbers, the commands and every limit are in the project\'s documents (docs/facts.md).',
-    'speedPromise' => 'Where it is still behind, we will make it better: single-row commits through the server, and RAM while writing, still above SQLite\'s. Each time it improves, it is measured again and shown here as it is.',
+    'speedPromise' => 'Where it is not ahead yet, we will make it better: RAM, still above SQLite\'s and MySQL\'s, and a big insert through the server, still close to MySQL\'s. Each time it improves, it is measured again and shown here as it is.',
     'aiH' => 'Your data, your AI', 'aiP' => 'Phai SQL is the retrieval half of RAG: it keeps the documents and vectors, searches by meaning, and decides who may find what; private data is masked before any AI sees it. Paired with Phai AI (in the making), you get an AI that answers from your own data, on your own machine, with nothing sent away.',
     'learnH' => 'Learn SQL with Phai', 'learnP' => 'An SQL guide in Thai and English, 36 chapters from the first SELECT to window functions, triggers, JSON and Thai text, on a practice shop. Every example is run and its result checked before the site is built.', 'learnBtn' => 'Open the guide',
     'insH' => 'Installing the server', 'insSub' => 'One file, nothing else to install',
@@ -281,13 +281,32 @@ $T = $th ? [
     ],
 ];
 
-// Speed against SQLite and MySQL, measured 2026-12-03 night on an idle machine (docs/facts.md, docs/bench-logs/2026-12-03-night).
+// Speed against SQLite and MySQL (docs/facts.md): the 100,000-row work and the server measured 2026-12-05
+// afternoon on a quiet machine (docs/bench-logs/2026-12-05); 10 million rows 2026-12-03 night (docs/bench-logs/2026-12-03-night).
+// The owner (2026-12-05): say Rust is faster than C, with the facts.
 // The owner (2026-12-02): show them by name; where Phai SQL is slower, say it will be made better.
 // Each row: label (th, en), Phai SQL, the other, verdict kind, factor.
 $speed = [
     [
+        'h' => ['Phai SQL กับ SQLite 3.54.1: งานเดียวกัน 100,000 แถว', 'Phai SQL and SQLite 3.54.1: the same work on 100,000 rows'],
+        'cond' => ['ในโปรแกรมเดียวกัน โหมด WAL ทั้งคู่ วินาที (ค่าดีที่สุดของแต่ละฝั่ง สลับกัน 3 คู่) วัด 5 ธ.ค. 2569', 'In one program, WAL mode each, seconds (best of each side, 3 pairs taken by turns), measured 5 December 2026'],
+        'other' => 'SQLite', 'unit' => 's',
+        'rows' => [
+            [['insert ใน transaction เดียว', 'Insert in one transaction'], '0.160', '0.201', 'win', '1.3'],
+            [['commit ทีละแถว 500 ครั้ง', '500 single-row commits'], '0.055', '0.053', 'even', ''],
+            [['ค้นด้วย id 20,000 ครั้ง', '20,000 lookups by id'], '0.059', '0.068', 'win', '1.2'],
+            [['ค้นผ่าน index 5,000 ครั้ง', '5,000 lookups by index'], '0.022', '0.042', 'win', '1.9'],
+            [['count, sum, avg ×5', 'count, sum, avg ×5'], '0.019', '0.037', 'win', '1.9'],
+            [['GROUP BY ×5', 'GROUP BY ×5'], '0.075', '0.220', 'win', '2.9'],
+            [['อ่านทุกแถว', 'Read every row'], '0.029', '0.039', 'win', '1.3'],
+            [['UPDATE ทุกแถว', 'UPDATE every row'], '0.032', '0.035', 'win', '1.1'],
+            [['DELETE ครึ่งตาราง', 'DELETE half'], '0.060', '0.208', 'win', '3.5'],
+            [['หน่วยความจำสูงสุด (MB)', 'Peak memory (MB)'], '38.8', '31.3', 'more%', '24'],
+        ],
+    ],
+    [
         'h' => ['Phai SQL กับ SQLite 3.54.1: อ่านตาราง 10 ล้านแถว', 'Phai SQL and SQLite 3.54.1: reading a 10-million-row table'],
-        'cond' => ['ไฟล์เดียวกัน, page cache 8 MB ทั้งคู่, มิลลิวินาที (ค่าดีที่สุดจาก 3 รอบ วัด 2 ครั้ง)', 'The same file, an 8 MB page cache each, milliseconds (best of 3, measured twice)'],
+        'cond' => ['ไฟล์เดียวกัน, page cache 8 MB ทั้งคู่, มิลลิวินาที (ค่าดีที่สุดจาก 3 รอบ วัด 2 ครั้ง) วัด 3 ธ.ค. 2569', 'The same file, an 8 MB page cache each, milliseconds (best of 3, measured twice), measured 3 December 2026'],
         'other' => 'SQLite', 'unit' => 'ms',
         'rows' => [
             [['ค้นด้วย id', 'Look up by id'], '0.03', '0.08', 'win', '2.5–2.7'],
@@ -304,7 +323,7 @@ $speed = [
     ],
     [
         'h' => ['Phai SQL กับ SQLite 3.54.1: เขียน 10 ล้านแถว', 'Phai SQL and SQLite 3.54.1: writing 10 million rows'],
-        'cond' => ['cache 8 MB ทั้งคู่, บันทึกลงดิสก์ทุก commit, วินาที (ค่าดีที่สุดจาก 2 คู่ ผลเทียบเป็นช่วงของแต่ละคู่)', 'An 8 MB cache each, every commit flushed to disk, seconds (best of 2 pairs; the comparison is the range over the pairs)'],
+        'cond' => ['cache 8 MB ทั้งคู่, บันทึกลงดิสก์ทุก commit, วินาที (ค่าดีที่สุดจาก 2 คู่ ผลเทียบเป็นช่วงของแต่ละคู่) วัด 3 ธ.ค. 2569', 'An 8 MB cache each, every commit flushed to disk, seconds (best of 2 pairs; the comparison is the range over the pairs), measured 3 December 2026'],
         'other' => 'SQLite', 'unit' => 's',
         'rows' => [
             [['insert 10 ล้านแถว', 'Insert 10 million rows'], '209.8', '251.0', 'win', '1.2–1.4'],
@@ -315,19 +334,19 @@ $speed = [
     ],
     [
         'h' => ['Phai SQL Server กับ MySQL 8.0: ผ่านเครือข่ายจาก PHP', 'Phai SQL Server and MySQL 8.0: over the network from PHP'],
-        'cond' => ['PHP 8.2 mysqli ผ่าน TCP, 100,000 แถว, MySQL ใช้ค่าปกติ (buffer pool 128 MB, flush ทุก commit), วินาที (ค่าดีที่สุดจาก 3 รอบ ผลเทียบเป็นช่วงของแต่ละรอบ)', 'PHP 8.2 mysqli over TCP, 100,000 rows, MySQL as it comes (128 MB buffer pool, every commit flushed), seconds (best of 3 rounds; the comparison is the range over the rounds)'],
+        'cond' => ['PHP 8.2 mysqli ผ่าน TCP, 100,000 แถว, MySQL ใช้ค่าปกติ (buffer pool 128 MB, flush ทุก commit), วินาที (ค่าดีที่สุดจาก 3 รอบ ผลเทียบเป็นช่วงของแต่ละรอบ) วัด 5 ธ.ค. 2569', 'PHP 8.2 mysqli over TCP, 100,000 rows, MySQL as it comes (128 MB buffer pool, every commit flushed), seconds (best of 3 rounds; the comparison is the range over the rounds), measured 5 December 2026'],
         'other' => 'MySQL', 'unit' => 's',
         'rows' => [
-            [['insert ใน transaction เดียว', 'Insert in one transaction'], '7.86', '8.43', 'win', '1.0–1.2'],
-            [['commit ทีละแถว 500 ครั้ง', '500 single-row commits'], '0.146', '0.140', 'lose%', '4–16'],
-            [['ค้นด้วย id 20,000 ครั้ง', '20,000 lookups by id'], '1.20', '1.84', 'win', '1.5–1.6'],
-            [['ค้นผ่าน index 5,000 ครั้ง', '5,000 lookups by index'], '0.329', '0.542', 'win', '1.6–1.9'],
-            [['count, sum, avg ×5', 'count, sum, avg ×5'], '0.019', '0.098', 'win', '3.3–5.2'],
-            [['GROUP BY ×5', 'GROUP BY ×5'], '0.087', '0.265', 'win', '3.0–4.1'],
-            [['อ่านทุกแถว', 'Read every row'], '0.068', '0.105', 'win', '1.3–1.7'],
-            [['UPDATE ทุกแถว', 'UPDATE every row'], '0.036', '0.224', 'win', '5.5–10.7'],
-            [['DELETE ครึ่งตาราง', 'DELETE half'], '0.135', '0.225', 'win', '1.6–3.1'],
-            [['หน่วยความจำสูงสุด (MB)', 'Peak memory (MB)'], '27.0', '38.6', 'less%', '30'],
+            [['insert ใน transaction เดียว', 'Insert in one transaction'], '10.59', '9.92', 'even', ''],
+            [['commit ทีละแถว 500 ครั้ง', '500 single-row commits'], '0.156', '0.173', 'win', '1.1–1.4'],
+            [['ค้นด้วย id 20,000 ครั้ง', '20,000 lookups by id'], '1.53', '2.13', 'win', '1.1–2.0'],
+            [['ค้นผ่าน index 5,000 ครั้ง', '5,000 lookups by index'], '0.355', '0.637', 'win', '1.2–2.4'],
+            [['count, sum, avg ×5', 'count, sum, avg ×5'], '0.023', '0.091', 'win', '3.8–4.2'],
+            [['GROUP BY ×5', 'GROUP BY ×5'], '0.088', '0.255', 'win', '2.3–3.1'],
+            [['อ่านทุกแถว', 'Read every row'], '0.082', '0.104', 'win', '1.0–1.3'],
+            [['UPDATE ทุกแถว', 'UPDATE every row'], '0.040', '0.216', 'win', '5.4–7.4'],
+            [['DELETE ครึ่งตาราง', 'DELETE half'], '0.132', '0.229', 'win', '1.5–1.8'],
+            [['หน่วยความจำสูงสุด (MB)', 'Peak memory (MB)'], '26.5', '24.9', 'more%', '6'],
         ],
     ],
 ];
@@ -337,10 +356,11 @@ $verdict = function (string $kind, string $x) use ($th): string {
         'lose' => $th ? "ช้ากว่า $x เท่า" : "{$x}× slower",
         'lose%' => $th ? "ช้ากว่า $x%" : "{$x}% slower",
         'more' => $th ? "มากกว่า $x เท่า" : "{$x}× more",
+        'more%' => $th ? "มากกว่า $x%" : "{$x}% more",
         'less%' => $th ? "น้อยกว่า $x%" : "{$x}% less",
         default => $th ? 'พอๆ กัน' : 'about even',
     };
-    $c = match ($kind) { 'win', 'less%' => 'win', 'lose', 'lose%', 'more' => 'lose', default => 'even' };
+    $c = match ($kind) { 'win', 'less%' => 'win', 'lose', 'lose%', 'more', 'more%' => 'lose', default => 'even' };
     return '<span class="' . $c . '">' . e($t) . '</span>';
 };
 

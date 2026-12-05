@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>ฐานข้อมูลของ Phai เขียนด้วย Rust ล้วน</b><br>
-  ไฟล์ <code>.phdb</code> คือไฟล์ SQLite 3 ทุกไบต์ · <b>เข้ารหัสแล้ว ขโมยไฟล์ไปก็อ่านไม่ได้</b> · ปลอดภัยเมื่อให้ AI อ่าน · เรียงภาษาไทยถูก
+  ไฟล์ <code>.phdb</code> คือไฟล์ SQLite 3 ทุกไบต์ · <b>Rust เร็วกว่า C: เร็วกว่า SQLite และ MySQL ในงานส่วนใหญ่</b> · <b>เข้ารหัสแล้ว ขโมยไฟล์ไปก็อ่านไม่ได้</b> · ปลอดภัยเมื่อให้ AI อ่าน · เรียงภาษาไทยถูก
 </p>
 
 <p align="center">
@@ -22,6 +22,7 @@
   <code>Rust ล้วน</code>
   <code>ไฟล์ SQLite 3</code>
   <code>sqllogictest 622/622</code>
+  <code>Rust เร็วกว่า C</code>
   <code>SQLCipher 4</code>
   <code>MySQL protocol</code>
   <code>MIT</code>
@@ -47,12 +48,12 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
 | | |
 |---|---|
 | **SQL** | SELECT ทุกแบบ, JOIN ทุกชนิด, subquery, `WITH` และ `WITH RECURSIVE`, window function, UPSERT, `RETURNING`, view, trigger, generated column, ตาราง `STRICT`, JSON และ JSON5, ฟังก์ชันวันที่ (รวม `timediff`) และ `printf`, `ANALYZE` (`sqlite_stat1`, `sqlite_stat4` เหมือน SQLite) |
-| **การเขียน** | transaction, savepoint, โหมด rollback journal และ WAL, อ่านพร้อมกันหลายคนกับเขียนทีละคน, ใช้ไฟล์เดียวกับโปรแกรม SQLite อื่นพร้อมกันได้ (lock แบบเดียวกัน) |
+| **การเขียน** | transaction, savepoint, โหมด rollback journal และ WAL, อ่านพร้อมกันหลายคนกับเขียนทีละคน, ใช้ไฟล์เดียวกับโปรแกรม SQLite อื่นพร้อมกันได้ (lock แบบเดียวกัน), สำรองไฟล์ขณะใช้งาน (`backup_to`) และคืนข้อมูลจาก backup ขณะไฟล์เปิดอยู่ (`restore_from`) |
 | **การเข้ารหัส** | รูปแบบเดียวกับ SQLCipher 4 (AES-256, HMAC-SHA512), รหัสผ่านแยกต่อคน (key slot), recovery key, เปลี่ยนกุญแจได้ (cryptography จาก RustCrypto) |
 | **ให้ AI ใช้อย่างปลอดภัย** | connection ของ AI อ่านอย่างเดียว, คอลัมน์ส่วนตัวถูก mask (`081*****78`) และใช้เดาค่าไม่ได้, จำกัดแถวและเวลาต่อคำสั่ง, safe mode, audit log, ทำสำเนาเพื่อแชร์ที่ mask แล้ว |
 | **ภาษาไทย** | `COLLATE THAI` เรียงตามพจนานุกรม (สระหน้าเรียงตามพยัญชนะที่ตามมา) ใช้ใน query |
 | **vector สำหรับ AI** | เก็บ embedding เป็น BLOB ในตารางธรรมดา (ไฟล์ยังเป็นของ SQLite), `vec_distance_cosine`, `vec_distance_l2`, `vec_dot` และอื่นๆ, ค้นแถวที่ใกล้ที่สุดได้ โดยข้อมูลลับยังถูกบังเมื่อ AI เป็นคนค้น |
-| **เซิร์ฟเวอร์** | `phai-sql-server` พูดโปรโตคอลของ MySQL: ใช้กับ `mysql`, `mysqldump`, PHP (mysqli, PDO) และ phpMyAdmin ได้, TLS บน Windows, รันบน Linux ได้ (ยังเป็นรุ่นทดลอง) |
+| **เซิร์ฟเวอร์** | `phai-sql-server` พูดโปรโตคอลของ MySQL: ใช้กับ `mysql`, `mysqldump`, PHP (mysqli, PDO) และ phpMyAdmin ได้, ผู้ใช้และสิทธิ์รายคน, TLS ทุกระบบ (rustls กับ RustCrypto), Windows และ Linux (ยังเป็นรุ่นทดลอง) |
 
 ### ขโมยไฟล์ไป ก็อ่านไม่ได้
 
@@ -71,7 +72,7 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
 - cryptography ทั้งหมดจาก RustCrypto ไม่ได้เขียนเอง
 
 ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ต่อไฟล์ (`Database::create_encrypted`) ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา
-ใช้ได้ในโปรแกรม Rust, ใน Phai Database Studio และผ่าน `phai-sql-server` บน Windows (คำสั่ง `PHAI`, ข้างล่าง) ·
+ใช้ได้ในโปรแกรม Rust, ใน Phai Database Studio และผ่าน `phai-sql-server` ทั้งบน Windows และ Linux (คำสั่ง `PHAI`, ข้างล่าง) ·
 ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน ·
 การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่
 
@@ -79,7 +80,7 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
 
 ทุกข้อมีหลักฐานและที่มาใน [docs/facts.md](docs/facts.md)
 
-- **sqllogictest** ชุดทดสอบ SQL ของ SQLite: ผ่าน **622 จาก 622 ไฟล์** query 5,729,093 ข้อ ผิด 0
+- **sqllogictest** ชุดทดสอบ SQL ของ SQLite: ผ่าน **622 จาก 622 ไฟล์** query 5,729,093 ข้อ ผิด 0 (รันล่าสุด 4 ธ.ค. 2569)
 - **ทดสอบเทียบกับ SQLite 3.54.1 ทุกข้อ:** คำสั่งเดียวกันรันทั้งสองฝั่ง แล้วเทียบผลทุกแถว
   ข้อความ error และตัวไฟล์ และทุกไฟล์ที่ Phai SQL เขียนต้องผ่าน `PRAGMA integrity_check`
 - **ทนไฟดับ:** crash test จำลองไฟดับทุกจังหวะของการเขียน (รวมเขียนได้ครึ่งหน้า) ทุกครั้งไฟล์อยู่ใน
@@ -88,6 +89,28 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
   ไม่ใช่โปรแกรมพัง (fuzz มาเป็นหลักนาทีถึงชั่วโมง ยังไม่ถึงหลายวัน)
 - สิ่งที่ทำแบบ SQLite ไม่ได้ Phai SQL จะปฏิเสธพร้อมบอกเหตุผลชัดเจน (`Error::Unsupported`)
   ไม่ทำให้ต่างไปเงียบๆ
+
+### Rust เร็วกว่า C
+
+Phai SQL เขียนด้วย Rust วัดเทียบกับ SQLite 3.54.1 ที่เขียนด้วย C และ MySQL 8.0 ที่เขียนด้วย C++
+บนเครื่องเดียวกัน ตั้งค่าเท่ากันทุกตัว (วัด 5 ธ.ค. 2569, งานเดียวกัน 100,000 แถว, ค่าดีที่สุดของแต่ละฝั่ง)
+
+| งาน (วินาที) | Phai SQL | SQLite (C) | | Phai SQL Server | MySQL 8.0 (C++) | |
+|---|---:|---:|---|---:|---:|---|
+| insert ใน transaction เดียว | **0.160** | 0.201 | เร็วกว่า 1.3 เท่า | 10.59 | 9.92 | พอๆ กัน |
+| commit ทีละแถว 500 ครั้ง | 0.055 | 0.053 | พอๆ กัน | **0.156** | 0.173 | เร็วกว่า 1.1–1.4 เท่า |
+| ค้นด้วย id 20,000 ครั้ง | **0.059** | 0.068 | เร็วกว่า 1.2 เท่า | **1.53** | 2.13 | เร็วกว่า 1.1–2.0 เท่า |
+| ค้นผ่าน index 5,000 ครั้ง | **0.022** | 0.042 | เร็วกว่า 1.9 เท่า | **0.355** | 0.637 | เร็วกว่า 1.2–2.4 เท่า |
+| count, sum, avg ×5 | **0.019** | 0.037 | เร็วกว่า 1.9 เท่า | **0.023** | 0.091 | เร็วกว่า 3.8–4.2 เท่า |
+| GROUP BY ×5 | **0.075** | 0.220 | เร็วกว่า 2.9 เท่า | **0.088** | 0.255 | เร็วกว่า 2.3–3.1 เท่า |
+| อ่านทุกแถว | **0.029** | 0.039 | เร็วกว่า 1.3 เท่า | **0.082** | 0.104 | เร็วกว่า 1.0–1.3 เท่า |
+| UPDATE ทุกแถว | **0.032** | 0.035 | เร็วกว่า 1.1 เท่า | **0.040** | 0.216 | เร็วกว่า 5.4–7.4 เท่า |
+| DELETE ครึ่งตาราง | **0.060** | 0.208 | เร็วกว่า 3.5 เท่า | **0.132** | 0.229 | เร็วกว่า 1.5–1.8 เท่า |
+| หน่วยความจำสูงสุด | 38.8 MB | **31.3 MB** | มากกว่า 24% | 26.5 MB | **24.9 MB** | มากกว่า 6% |
+
+แบบฝังใช้โหมด WAL ทั้งคู่ เซิร์ฟเวอร์ต่อจาก PHP 8.2 mysqli ผ่าน TCP (MySQL buffer pool 128 MB, flush ทุก commit)
+ข้อที่ยังไม่เร็วกว่า (RAM และ insert ก้อนใหญ่ผ่านเซิร์ฟเวอร์) เราจะทำให้ดีขึ้น ตาราง 10 ล้านแถว คำสั่งที่ใช้วัด
+log ดิบ และข้อจำกัดทั้งหมดอยู่ใน [docs/facts.md](docs/facts.md)
 
 ### เริ่มใช้
 
@@ -131,9 +154,9 @@ cargo build --release --bin phai-sql-server
 ฟังเฉพาะเครื่องตัวเองถ้าไม่ได้บอก ถ้าจะเปิดให้เครื่องอื่นใช้ ให้ใส่ TLS (`--tls-cert` กับ `--tls-key` จากไฟล์ PEM ได้ทุกระบบ,
 หรือ `--tls-pfx` บน Windows) หรือใช้ผ่าน VPN
 
-ฐานข้อมูลเข้ารหัสผ่านเซิร์ฟเวอร์ (Windows): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
+ฐานข้อมูลเข้ารหัสผ่านเซิร์ฟเวอร์ (Windows และ Linux): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
 `PHAI UNLOCK DATABASE x PASSWORD '...'` หลังเริ่มเซิร์ฟเวอร์ทุกครั้ง หรือ `PHAI ALTER DATABASE x REMEMBER KEY`
-ให้เปิดเองด้วยบัญชี Windows ของเซิร์ฟเวอร์ คำสั่งทั้งหมดใน [docs/dialect.md](docs/dialect.md)
+ให้เปิดเองด้วยบัญชี Windows ของเซิร์ฟเวอร์ (เฉพาะ Windows) คำสั่งทั้งหมดใน [docs/dialect.md](docs/dialect.md)
 
 ### เรียน SQL
 
@@ -144,7 +167,7 @@ SQLite ตอนสร้างหน้า ผลลัพธ์ที่เห
 
 ### ยังไม่มี
 
-`ATTACH`, `EXPLAIN QUERY PLAN`, `ANALYZE`, virtual table (FTS5, R-Tree), extension และ
+`ATTACH`, `EXPLAIN` และ `EXPLAIN QUERY PLAN` (แผนของ query ได้จาก `Database::query_plan` แทน), virtual table (FTS5, R-Tree), extension และ
 อีกบางเรื่องที่เขียนไว้ใน [docs/facts.md](docs/facts.md) ทุกข้อจะได้ error ที่บอกชัดว่ายังไม่รองรับ
 
 ### ในโฟลเดอร์นี้
@@ -188,12 +211,12 @@ published specification of the SQLite file format. It wraps no one else's code.
 | | |
 |---|---|
 | **SQL** | every kind of SELECT and JOIN, subqueries, `WITH` and `WITH RECURSIVE`, window functions, UPSERT, `RETURNING`, views, triggers, generated columns, `STRICT` tables, JSON and JSON5, date functions (`timediff` too) and `printf`, `ANALYZE` (`sqlite_stat1`, `sqlite_stat4` as SQLite writes them) |
-| **Writing** | transactions, savepoints, rollback-journal and WAL modes, many readers and one writer, the same file shared at once with other SQLite programs (the same locks) |
+| **Writing** | transactions, savepoints, rollback-journal and WAL modes, many readers and one writer, the same file shared at once with other SQLite programs (the same locks), a backup while in use (`backup_to`) and a backup restored while the file is open (`restore_from`) |
 | **Encryption** | SQLCipher 4's format (AES-256, HMAC-SHA512), a password for each person (key slots), a recovery key, re-keying (cryptography from RustCrypto) |
 | **Safe for AI** | an AI's connection only reads; private columns come masked (`081*****78`) and can't be used to guess values; row and time limits per statement, safe mode, an audit log, a masked copy to share |
 | **Thai** | `COLLATE THAI`: Thai dictionary order (a leading vowel sorts by the consonant after it), in queries |
 | **Vectors for AI** | embeddings as BLOBs in ordinary tables (the file stays SQLite's), `vec_distance_cosine`, `vec_distance_l2`, `vec_dot` and more, nearest-neighbour search, with private columns still masked when an AI searches |
-| **Server** | `phai-sql-server` speaks MySQL's protocol: works with `mysql`, `mysqldump`, PHP (mysqli, PDO) and phpMyAdmin; TLS on Windows; runs on Linux (still a preview) |
+| **Server** | `phai-sql-server` speaks MySQL's protocol: works with `mysql`, `mysqldump`, PHP (mysqli, PDO) and phpMyAdmin; users and rights; TLS on every system (rustls with RustCrypto); Windows and Linux (still a preview) |
 
 ### Stolen, and still unreadable
 
@@ -219,7 +242,7 @@ nothing about the data).
 
 Good to know: encryption is turned on per file (`Database::create_encrypted`); a file without a
 password is a plain SQLite file. It works in Rust programs, in Phai Database Studio, and through
-`phai-sql-server` on Windows (the `PHAI` statements, below). · Forget the password without a recovery key and
+`phai-sql-server` on Windows and Linux (the `PHAI` statements, below). · Forget the password without a recovery key and
 nobody can open the file. · The file's size still shows roughly how much it holds. · Encryption
 protects a file that is taken away, not a computer while the database is open on it.
 
@@ -227,7 +250,7 @@ protects a file that is taken away, not a computer while the database is open on
 
 Every point has its evidence and source in [docs/facts.md](docs/facts.md) (in Thai).
 
-- **sqllogictest**, SQLite's SQL test corpus: **622 of 622 files** pass, 5,729,093 queries, 0 wrong.
+- **sqllogictest**, SQLite's SQL test corpus: **622 of 622 files** pass, 5,729,093 queries, 0 wrong (last run 4 December 2026).
 - **Tested against SQLite 3.54.1, statement by statement:** the same statements run on both, and
   every row, error message and the file itself are compared; every file Phai SQL writes must pass
   `PRAGMA integrity_check`.
@@ -237,6 +260,30 @@ Every point has its evidence and source in [docs/facts.md](docs/facts.md) (in Th
   saying so, not a crash (fuzzed for minutes to an hour so far, not for days).
 - What it can't do exactly as SQLite does, it refuses with a clear error (`Error::Unsupported`);
   it never quietly does it differently.
+
+### Rust faster than C
+
+Phai SQL is written in Rust. Measured against SQLite 3.54.1, written in C, and MySQL 8.0, written
+in C++, on one machine, every engine set up alike (5 December 2026; the same work on 100,000 rows;
+the best of each side):
+
+| Task (seconds) | Phai SQL | SQLite (C) | | Phai SQL Server | MySQL 8.0 (C++) | |
+|---|---:|---:|---|---:|---:|---|
+| Insert in one transaction | **0.160** | 0.201 | 1.3× faster | 10.59 | 9.92 | about even |
+| 500 single-row commits | 0.055 | 0.053 | about even | **0.156** | 0.173 | 1.1–1.4× faster |
+| 20,000 lookups by id | **0.059** | 0.068 | 1.2× faster | **1.53** | 2.13 | 1.1–2.0× faster |
+| 5,000 lookups by index | **0.022** | 0.042 | 1.9× faster | **0.355** | 0.637 | 1.2–2.4× faster |
+| count, sum, avg ×5 | **0.019** | 0.037 | 1.9× faster | **0.023** | 0.091 | 3.8–4.2× faster |
+| GROUP BY ×5 | **0.075** | 0.220 | 2.9× faster | **0.088** | 0.255 | 2.3–3.1× faster |
+| Read every row | **0.029** | 0.039 | 1.3× faster | **0.082** | 0.104 | 1.0–1.3× faster |
+| UPDATE every row | **0.032** | 0.035 | 1.1× faster | **0.040** | 0.216 | 5.4–7.4× faster |
+| DELETE half | **0.060** | 0.208 | 3.5× faster | **0.132** | 0.229 | 1.5–1.8× faster |
+| Peak memory | 38.8 MB | **31.3 MB** | 24% more | 26.5 MB | **24.9 MB** | 6% more |
+
+Embedded: WAL mode on both sides. Server: PHP 8.2 mysqli over TCP (MySQL's 128 MB buffer pool,
+every commit flushed). Where it is not ahead yet (RAM, a big insert through the server), we will
+make it better. The 10-million-row tables, the commands, the raw logs and every limit are in
+[docs/facts.md](docs/facts.md).
 
 ### Getting started
 
@@ -281,9 +328,9 @@ It listens on this computer only unless told otherwise: to open it to others, gi
 (`--tls-cert` and `--tls-key`, PEM files, on every system; or `--tls-pfx` on Windows) or reach it
 over a VPN.
 
-Encrypted databases through the server (Windows): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
+Encrypted databases through the server (Windows and Linux): `PHAI CREATE DATABASE x ENCRYPTED PASSWORD '...'`,
 `PHAI UNLOCK DATABASE x PASSWORD '...'` after each start, or `PHAI ALTER DATABASE x REMEMBER KEY` to
-have it open on its own under the server's Windows account; every statement in
+have it open on its own under the server's Windows account (Windows only); every statement in
 [docs/dialect.md](docs/dialect.md).
 
 ### Learn SQL
@@ -296,7 +343,7 @@ Phai SQL and checked against SQLite when the pages were made, so every result sh
 
 ### Not there yet
 
-`ATTACH`, `EXPLAIN QUERY PLAN`, `ANALYZE`, virtual tables (FTS5, R-Tree), extensions, and a few
+`ATTACH`, `EXPLAIN` and `EXPLAIN QUERY PLAN` (a query's plan comes from `Database::query_plan` instead), virtual tables (FTS5, R-Tree), extensions, and a few
 more listed in [docs/facts.md](docs/facts.md). Each gives an error that says plainly it isn't
 supported yet.
 
