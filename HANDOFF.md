@@ -6060,3 +6060,23 @@ MySQL, in C++, with the 5 December numbers beside the claim.
 - Found while looking (the owner asked): Anthropic moved the Claude Messages API from Python to
   Rust, about 70% less CPU per request (https://www.anthropic.com/research/migrating-api-to-rust).
   Not on the site.
+
+## 2026-12-05, night: the downloads rebuilt from main 01172c6
+
+The owner: "build ใหม่เลย" (the downloads were 4 December's; the site's numbers are 5 December's).
+- **Windows:** `cargo build --release --bin phai-sql-server` at 01172c6 (Gemini's speed work and
+  restore_from in), into dist/phai-sql-preview-windows with packaging/windows/อ่านก่อน.txt and
+  SHA256SUMS.txt (exe 9464e128...ad88c). Zip phai-sql-0.1.0-windows-x64.zip, 2,768,744 bytes,
+  SHA-256 21c5bd91...ee454.
+- **Linux:** `bash packaging/linux/make.sh`: phai-sql-0.1.0-linux-x86_64.tar.gz, 2,909,110 bytes,
+  SHA-256 ec20b6bc...7a79e; the program a static-pie x86-64 ELF (390d753d...35f1), installer,
+  service files and the Thai readme inside, root-owned with unix modes.
+- **Checked (Windows):** the new exe in a scratch folder on port 3398: password set, `mysql`
+  (with --get-server-public-key) CREATE DATABASE / TABLE / INSERT / SELECT, VERSION()
+  8.0.27-PhaiSQL-0.1.0; PHP mysqli (prepared and literal) and PDO with utf8mb4: Thai stored and read
+  back byte for byte. (Thai typed through `mysql -e` from this console arrives as '?': the client's
+  console code page, not the server.) The test server stopped by its own PID.
+- **Not checked:** the Linux package in a VM (the owner's tests are using it): to run in
+  Phai-Server-Test when it is free.
+- Deployed (`bash site/deploy.sh`); curl: /download/server and /download/linux 200, the files'
+  SHA-256 the same as built; the page shows 2026-12-05. This HANDOFF commit is local (not pushed).
