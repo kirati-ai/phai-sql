@@ -6310,3 +6310,109 @@ The engine side is here, so Phai Database Studio, phai-sql-server and Phai Suite
 1. Phai ERP on phai-sql: a date alone into DATETIME (the demo data stops there); the checks of
    05-09 that fail without an error; then 10-15.
 2. Push when the owner says. sqllogictest when the owner says.
+
+## 2026-12-06, night: dates as MySQL stores them, SET left to right (stopped midway; committed in the next section)
+
+The owner: "ทำตามที่เสนอเลย ERP ก่อน แล้วค่อย tunnel", then mid-way "พอก่อน เขียนไว้ใน handoff".
+**Nothing here is committed**: the changes are in the working tree, the whole suite was not run.
+
+**What was done (in the working tree)**
+- **A value into DATE / DATETIME / TIMESTAMP is stored as MySQL stores it** (dialect row 3):
+  - `mysqlfn::store(v, fsp)` and the SQL function `phai_store_date(v, fsp)` (src/sql/mysqlfn.rs):
+    '2026-12-06' into DATETIME is '2026-12-06 00:00:00'; '2026/12/6', '20261206', 20261206,
+    '2026-12-06T10:05', '2026-12-06 9:5:3' in MySQL's one form; a fraction rounded to the column's
+    digits (carrying into the next second, day, year: '2026-12-31 23:59:59.9' is '2027-01-01
+    00:00:00'); a time dropped for a DATE (MySQL's Note 1292). Not a date: left as it is, for the
+    column's CHECK to refuse with 1292, as before.
+  - src/server/mysql/dates.rs `store_dates`: INSERT / REPLACE VALUES rows (with or without a column
+    list), INSERT ... SET, ON DUPLICATE KEY UPDATE and UPDATE SET lists. A literal is written out
+    again in MySQL's form (the SQL stays plain SQLite); a `?` or an expression is wrapped in
+    `phai_store_date(..., fsp)`. INSERT ... SELECT is left to the CHECK (refused, not different).
+  - Every case checked against MySQL 8.0.27 (the private one on 3310) before being written down.
+- **SET lists left to right**: MySQL evaluates a single-table UPDATE's SET list, and ON DUPLICATE KEY
+  UPDATE's, left to right (`SET a = a + 1, b = a` gives b the new a); SQLite reads the old row.
+  This was a silent difference, and it is why the ERP's PO, sales order and (likely) vouchers did not
+  close: `UPDATE pod_det SET pod_qty_rcvd = pod_qty_rcvd + ?, pod_status = IF(pod_qty_rcvd >=
+  pod_qty_ord, 'C', 'O')`. mysql/updates.rs `left_to_right` writes a column set earlier as its
+  expression (`?` numbered first; number_params is now done once). A name inside a subquery is the
+  subquery's own and `VALUES(a)` the inserted row, as MySQL; an UPDATE of several tables is left as
+  it is (MySQL promises no order). Checked on MySQL: `UPDATE w SET a = a + 1, b = a * 10, a = a +
+  100, c = (SELECT a FROM (SELECT 7 AS a) x) + a` gives 102, 20, 109 there and here.
+  Still to write in docs/dialect.md: rows 3 (dates stored) and 43 (left to right, and its one limit:
+  an unqualified name in a subquery that has no such column means the row's old value here).
+- Both run in session.rs `prepare_tokens` and import.rs, before ON UPDATE CURRENT_TIMESTAMP.
+- Tests: mysqlfn `stored_as_mysql_stores`; dates.rs (3); updates.rs `set_left_to_right`;
+  tests/server.rs `phai_erp_forms` gains a `stored` line (PHP mysqli, literal, prepared, UPDATE, a
+  bad date's 1292) equal to MySQL's own output of the same script. These pass (lib: dates, updates,
+  mysql, mysqlfn; server: phai_erp_forms). **The whole suite was not run; no soak needed (no file
+  code); sqllogictest not run.**
+
+**Phai ERP's suites with the date fix only** (before left_to_right; run in the scratch folder,
+PHP 8.4's own web server on 8791, phai-sql-server on 3312 at +07:00):
+- 02 39/39, 03 78/78, 04 98/98, 12-petty-cash 39/39, 13-signatures 36/36: pass.
+- **10-15 are reached now** (the date stopped them before).
+- Failing, with what is known:
+  - 05 (4) and 06 (1): PO / order not closed: the left-to-right SET above (fixed, not re-run).
+  - 08 (5) voucher paid, partial payment, fully paid, cancel receipt; 11-demo (1) two rates: likely
+    the same; re-run to see.
+  - 07: "WO firm with components from BOM": RM2 5 instead of 5.5, the BOM line's ps_scrap
+    (decimal(5,2), 10 from the PUT /api/boms/SUB) read back as 0. Not found yet: run_keep.php (a
+    copy of run.php that keeps the database) was started to look into it, then stopped.
+  - 07 "people list": `GET /api/people?q=สม` failed as an HTTP request: probably PHP's web server
+    and a raw Thai URL, not phai-sql; check on Apache.
+  - 09 "sidebar has no chat while AI is off": not looked at.
+  - 10 ".htaccess served": PHP's web server ignores .htaccess; Apache's job, not phai-sql's.
+  - 14: `UPDATE ... WHERE ... LIMIT 1` refused (1064 near LIMIT). To do: UPDATE / DELETE with ORDER
+    BY / LIMIT as `... WHERE rowid IN (SELECT rowid FROM t WHERE ... ORDER BY ... LIMIT n)`.
+- The scratch ERP: %TEMP%\claude\s\719775562593\scratchpad\erp (phaierp, data, router.php); the
+  e2e command: `PHAI_URL=http://127.0.0.1:8791 PHAI_DB_PORT=3312 PHAI_DB_USER=admin
+  PHAI_DB_PASS=erp-test-1 php tests/e2e/run.php [suite]`. Servers and the MySQL on 3310 are stopped.
+
+### Next, in this order
+1. Run the whole suite; if it passes, dialect.md rows 3 and 43, then commit.
+2. Phai ERP: re-run 05-15; then ps_scrap (07), UPDATE ... LIMIT (14), 09's sidebar.
+3. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh) (the owner,
+   2026-12-06: "ERP ก่อน แล้วค่อย tunnel").
+4. Push when the owner says. sqllogictest when the owner says.
+
+## 2026-12-06, night (2): SET left to right through subqueries; dates and SET order committed
+
+The owner: "อ่าน handoff แล้วทำต่อ". The section before this one left its work uncommitted; it is
+committed now, with what checking it found.
+
+**A name inside a subquery, as MySQL finds it** (mysql/updates.rs `left_to_right`, `scope`)
+- The night's work left one limit (dialect row 43): an unqualified name inside a subquery whose
+  tables have no such column was read as the row's old value here. Asked of MySQL 8.0.27 (a
+  private instance on 3310 over a fresh scratch data folder): it reads the row's **new** value
+  there (`UPDATE w SET a = a + 10, b = (SELECT a FROM o ...)` gives b 11), through two levels of
+  subquery, a derived table without the column, and the second part of a UNION. A silent
+  difference, so it is closed, not written down as a limit.
+- Each such name is looked up as MySQL does, from the innermost SELECT outwards: its FROM's tables
+  (columns from the database: `left_to_right` now takes `cols`, the callers in session.rs and
+  import.rs pass `db.table`), derived tables (their select list's names), JOIN ... USING, the
+  select list's aliases after the select list; the row's when none has it. `t.a` is the row's
+  unless a subquery's own table goes by `t`.
+- **Refused** (`Error::Unsupported`) when the subquery reads something whose columns can't be known
+  here (a view, a CTE, a table function, `*` from a derived table) and the name is a column set
+  earlier: who owns it can't be told, so it is not guessed.
+- What it must bear: the parentheses are matched once per expression and each subquery read once
+  however many names in it are looked up (3,000 subqueries in one SET list: one test, well under
+  its 5 s bound); a list that doubles at each step (`SET a = a + a, a = a + a, ...`) would grow
+  without end, so past 100,000 written tokens it is refused.
+- Tests: updates.rs `set_left_to_right_in_subqueries` (each case's answer from MySQL), and
+  tests/server.rs `phai_erp_forms` gains an `ltr` line (a prepared UPDATE like the ERP's pod_det,
+  subqueries, a UNION, ON DUPLICATE KEY UPDATE with VALUES()), equal to MySQL's own output of the
+  same PHP lines (`ltr 11 1 16|2 42 2|7 7 0`).
+- docs/dialect.md: row 3 (dates stored as MySQL stores them; INSERT ... SELECT still left to the
+  CHECK) and row 43 (new) written.
+
+**The whole suite passes** (70 programs, 406 tests; tests/server.rs's `phai_erp_forms` ran with PHP 8.2).
+No soak needed (no file code changed). **sqllogictest not run** (the SET rewrite and the dates decide
+results only for statements through the server, but the rule says to say it).
+
+### Next, in this order
+1. Phai ERP: re-run 05-15 on phai-sql-server; then ps_scrap (07), UPDATE / DELETE ... ORDER BY /
+   LIMIT (14), 09's sidebar.
+2. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh) (the owner,
+   2026-12-06: "ERP ก่อน แล้วค่อย tunnel").
+3. Push when the owner says. sqllogictest when the owner says.

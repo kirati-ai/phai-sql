@@ -17,7 +17,11 @@ pub(crate) const MARK: &str = "phai_on_update";
 
 /// Each `?` numbered in order (`?1`, `?2`, ...), so a part of the statement written twice still
 /// takes the same value (SQLite's `?NNN`).
+/// Done once: a statement already numbered is left as it is.
 fn number_params(t: &mut [Tok]) {
+    if t.iter().any(|x| x.k == K::Param && x.t != "?") {
+        return;
+    }
     let mut n = 0;
     for x in t.iter_mut().filter(|x| x.k == K::Param) {
         n += 1;
@@ -302,6 +306,441 @@ pub(crate) fn update_join(t: &mut Vec<Tok>) -> Result<()> {
     Ok(())
 }
 
+/// MySQL's order for a SET list: "single-table UPDATE assignments are generally evaluated from
+/// left to right", and so are ON DUPLICATE KEY UPDATE's. `SET a = a + 1, b = a` gives b the new
+/// a. SQLite reads every column of the SET list from the row as it was, so each column an
+/// assignment names that an earlier one set is written as that assignment's expression.
+/// - A name inside a subquery is found as MySQL finds it, from the innermost SELECT outwards
+///   (`scope`): a column of the subquery's own tables stays; one none of them has is the row's,
+///   and MySQL reads the row's new value there too (`b = (SELECT a FROM o)` after `a = a + 10`).
+///   `cols` gives a table's columns (None: not a table this database knows). When a subquery
+///   reads a table whose columns can't be known here (a view, a CTE, `*` from a derived table),
+///   the statement is refused rather than read differently. One named with the table or its
+///   alias (`t.a`) is the row's unless a subquery's own table goes by that name.
+/// - `VALUES(a)` is the row the INSERT gave, left as it is.
+/// - An UPDATE of several tables is left as it is (MySQL promises no order for it).
+pub(crate) fn left_to_right(mut t: Vec<Tok>, cols: &dyn Fn(&str) -> Option<Vec<String>>) -> Result<Vec<Tok>> {
+    let Some(f) = next_solid(&t, 0) else { return Ok(t) };
+    let (names, set, end) = if t[f].is("UPDATE") {
+        let Some(set) = top(&t, f + 1, t.len(), |x| x.is("SET")) else { return Ok(t) };
+        let Some(mut k) = next_solid(&t, f + 1) else { return Ok(t) };
+        while t[k].is("LOW_PRIORITY") || t[k].is("IGNORE") {
+            let Some(n) = next_solid(&t, k + 1) else { return Ok(t) };
+            k = n;
+        }
+        let Some((table, after)) = table_at(&t, k) else { return Ok(t) };
+        if top(&t, k, set, |x| x.is("JOIN") || x.k == K::Punct && x.t == ",").is_some() {
+            return Ok(t);
+        }
+        let (alias, _) = alias_at(&t, after);
+        let mut names = vec![table];
+        names.extend(alias.map(|a| bare(&a)));
+        let end = top(&t, set + 1, t.len(), |x| x.is("WHERE") || x.is("ORDER") || x.is("LIMIT")).unwrap_or(t.len());
+        (names, set, end)
+    } else if t[f].is("INSERT") {
+        let Some(on) = top(&t, f, t.len(), |x| x.is("DUPLICATE")) else { return Ok(t) };
+        let Some(upd) = next_solid(&t, on + 1).and_then(|k| next_solid(&t, k + 1)).filter(|&u| t[u].is("UPDATE")) else { return Ok(t) };
+        let Some(into) = top(&t, f, on, |x| x.is("INTO")).and_then(|i| next_solid(&t, i + 1)) else { return Ok(t) };
+        let Some((table, _)) = table_at(&t, into) else { return Ok(t) };
+        (vec![table], upd, t.len())
+    } else {
+        return Ok(t);
+    };
+    let mut end = end;
+    while end > set + 1 && (t[end - 1].k == K::Space || t[end - 1].t == ";") {
+        end -= 1;
+    }
+    let is_ours = |q: &Tok| names.iter().any(|n| n.eq_ignore_ascii_case(&bare(q)));
+    // Whether any assignment names a column set before it (outside subqueries and VALUES()).
+    let list = args(&t, set + 1, end);
+    let mut seen: Vec<String> = Vec::new();
+    let mut needed = false;
+    for a in &list {
+        let (_, col, rhs) = assignment(a)?;
+        if !seen.is_empty() && refs(&rhs, &|x| seen.contains(&x.to_ascii_uppercase()), &is_ours, cols)?.iter().any(|r| r.is_some()) {
+            needed = true;
+            break;
+        }
+        seen.push(col);
+    }
+    if !needed {
+        return Ok(t);
+    }
+    number_params(&mut t);
+    let list = args(&t, set + 1, end);
+    let mut known: Vec<(String, Vec<Tok>)> = Vec::new();
+    let mut out: Vec<Tok> = Vec::new();
+    let given = end - set;
+    for (n, a) in list.iter().enumerate() {
+        let (_, col, rhs) = assignment(a)?;
+        let eq = top(a, 0, a.len(), |x| x.k == K::Punct && x.t == "=").expect("assignment has =");
+        let marks = refs(&rhs, &|x| known.iter().any(|(k, _)| k.eq_ignore_ascii_case(x)), &is_ours, cols)?;
+        let mut new_rhs: Vec<Tok> = Vec::new();
+        let mut i = 0;
+        while i < rhs.len() {
+            match marks[i] {
+                Some(len) => {
+                    let name = bare(&rhs[i + len - 1]).to_ascii_uppercase();
+                    let e = &known.iter().find(|(k, _)| *k == name).expect("known").1;
+                    if new_rhs.len() + out.len() + e.len() > given + MAX_WRITTEN {
+                        return Err(unsupported(format!("a SET list whose assignments, written out left to right, would grow by more than {MAX_WRITTEN} tokens")));
+                    }
+                    new_rhs.extend(e.iter().cloned());
+                    i += len;
+                }
+                None => {
+                    new_rhs.push(rhs[i].clone());
+                    i += 1;
+                }
+            }
+        }
+        if n > 0 {
+            out.push(punct(","));
+        }
+        out.extend(a[..=eq].iter().cloned());
+        out.extend(new_rhs.iter().cloned());
+        let mut e = vec![punct("(")];
+        let first = new_rhs.iter().position(|x| x.k != K::Space).unwrap_or(new_rhs.len());
+        let last = new_rhs.iter().rposition(|x| x.k != K::Space).map_or(first, |l| l + 1);
+        e.extend(new_rhs[first..last].iter().cloned());
+        e.push(punct(")"));
+        known.retain(|(k, _)| *k != col);
+        known.push((col, e));
+    }
+    t.splice(set + 1..end, out);
+    Ok(t)
+}
+
+/// The most tokens a SET list may grow by when each column set earlier is written as its
+/// expression: `SET a = a + a, a = a + a, ...` doubles at each step, so a list of a few dozen
+/// would otherwise take all memory. Refused past it (no real SET list comes near).
+const MAX_WRITTEN: usize = 100_000;
+
+/// For each token of an expression: Some(n) where a column `is_set` takes starts, n tokens long
+/// (`a`, or `t.a` / `t . a` with `ours` taking the qualifier), where it means the row being
+/// updated: outside subqueries and VALUES(), and inside a subquery where `scope` finds it is
+/// the row's; None elsewhere. Refused where a subquery's tables can't be known.
+fn refs(e: &[Tok], is_set: &dyn Fn(&str) -> bool, ours: &dyn Fn(&Tok) -> bool, cols: &dyn Fn(&str) -> Option<Vec<String>>) -> Result<Vec<Option<usize>>> {
+    let mut out = vec![None; e.len()];
+    let closes = closes(e);
+    // For each open parenthesis: what it opens.
+    let mut stack: Vec<Paren> = Vec::new();
+    let mut blocks = Blocks::default();
+    let solid_before = |i: usize| e[..i].iter().rposition(|x| x.k != K::Space);
+    let solid_after = |i: usize| e.iter().enumerate().skip(i + 1).find(|(_, x)| x.k != K::Space).map(|(j, _)| j);
+    let mut i = 0;
+    while i < e.len() {
+        let x = &e[i];
+        if x.k == K::Punct && x.t == "(" {
+            let p = if solid_after(i).is_some_and(|j| e[j].is("SELECT") || e[j].is("WITH")) {
+                Paren::Sub(i)
+            } else if solid_before(i).is_some_and(|j| e[j].is("VALUES")) {
+                Paren::Values
+            } else {
+                Paren::Plain
+            };
+            stack.push(p);
+        } else if x.k == K::Punct && x.t == ")" {
+            stack.pop();
+        } else if matches!(x.k, K::Word | K::Name) {
+            let in_values = stack.iter().any(|p| matches!(p, Paren::Values));
+            let subs = || -> Vec<usize> { stack.iter().rev().filter_map(|p| if let Paren::Sub(o) = p { Some(*o) } else { None }).collect() };
+            let before = solid_before(i);
+            let after = solid_after(i);
+            let call = after.is_some_and(|j| e[j].k == K::Punct && e[j].t == "(");
+            let dotted_after = after.is_some_and(|j| e[j].t == ".");
+            let dotted_before = before.is_some_and(|j| e[j].t == ".");
+            let after_as = before.is_some_and(|j| e[j].is("AS"));
+            if dotted_after {
+                // A qualifier: `t.a`.
+                if let (true, Some(d)) = (ours(x), after) {
+                    if let Some(c) = solid_after(d).filter(|&c| matches!(e[c].k, K::Word | K::Name) && is_set(&bare(&e[c]))) {
+                        if !dotted_before && !in_values && scope(e, &closes, i, &subs(), Name::Qualifier(&bare(x)), cols, &mut blocks)? == Scope::Row {
+                            out[i] = Some(c - i + 1);
+                            i = c + 1;
+                            continue;
+                        }
+                    }
+                }
+            } else if !in_values && !call && !dotted_before && !after_as && is_set(&bare(x)) && scope(e, &closes, i, &subs(), Name::Column(&bare(x)), cols, &mut blocks)? == Scope::Row {
+                out[i] = Some(1);
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Copy)]
+enum Paren {
+    Plain,
+    /// A subquery, opened at this index.
+    Sub(usize),
+    Values,
+}
+
+#[derive(Clone, Copy)]
+enum Name<'a> {
+    Column(&'a str),
+    Qualifier(&'a str),
+}
+
+#[derive(PartialEq, Debug)]
+enum Scope {
+    /// The row being updated.
+    Row,
+    /// A subquery's own.
+    Own,
+}
+
+/// One SELECT of a subquery, as far as finding a name in it needs.
+struct Block {
+    /// The names its tables go by (alias, else the table's name), upper case.
+    names: Vec<String>,
+    /// Each table's columns, upper case; None when they can't be known here.
+    cols: Vec<Option<Vec<String>>>,
+    /// Tokens that are names of tables, aliases or USING's columns, not columns of an expression.
+    skip: std::collections::HashSet<usize>,
+    /// The select list's aliases, upper case, and where the select list ends.
+    aliases: Vec<String>,
+    list_end: usize,
+}
+
+/// The SELECTs of each subquery already read (by the index of its `(`), each with where it
+/// starts and ends: read once however many names inside it are looked up.
+#[derive(Default)]
+struct Blocks(std::collections::HashMap<usize, Vec<(usize, usize, Block)>>);
+
+/// What the name at `i` means, looked up through the subqueries around it (`subs`, the
+/// innermost first, each the index of its `(`), as MySQL looks it up: the innermost SELECT's
+/// tables (and select-list aliases, after the select list) first, then each SELECT outside it;
+/// the row being updated when none has it.
+fn scope(e: &[Tok], closes: &[usize], i: usize, subs: &[usize], name: Name, cols: &dyn Fn(&str) -> Option<Vec<String>>, blocks: &mut Blocks) -> Result<Scope> {
+    for &open in subs {
+        if !blocks.0.contains_key(&open) {
+            let mut parts = Vec::new();
+            for (bs, be) in segments(e, open + 1, close(closes, open)) {
+                parts.push((bs, be, block(e, closes, bs, be, cols)?));
+            }
+            blocks.0.insert(open, parts);
+        }
+        let parts = &blocks.0[&open];
+        let Some((_, _, b)) = parts.iter().find(|(bs, be, _)| (*bs..*be).contains(&i)).or(parts.last()) else { continue };
+        if b.skip.contains(&i) {
+            return Ok(Scope::Own);
+        }
+        match name {
+            Name::Qualifier(q) => {
+                if b.names.iter().any(|n| n.eq_ignore_ascii_case(q)) {
+                    return Ok(Scope::Own);
+                }
+            }
+            Name::Column(c) => {
+                let c = c.to_ascii_uppercase();
+                if i > b.list_end && b.aliases.contains(&c) {
+                    return Ok(Scope::Own);
+                }
+                if b.cols.iter().any(|t| t.as_ref().is_some_and(|t| t.contains(&c))) {
+                    return Ok(Scope::Own);
+                }
+                if b.cols.iter().any(|t| t.is_none()) {
+                    return Err(unsupported(format!(
+                        "a column set earlier in the SET list ({c}) named inside a subquery that reads a view, a CTE or a table whose columns aren't known (MySQL reads the new value when the subquery has no such column)"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(Scope::Row)
+}
+
+/// For each `(`, the index of the `)` that closes it (usize::MAX elsewhere, and for one never
+/// closed): found in one pass.
+fn closes(e: &[Tok]) -> Vec<usize> {
+    let mut out = vec![usize::MAX; e.len()];
+    let mut open = Vec::new();
+    for (k, x) in e.iter().enumerate() {
+        if x.k == K::Punct && x.t == "(" {
+            open.push(k);
+        } else if x.k == K::Punct && x.t == ")" {
+            if let Some(o) = open.pop() {
+                out[o] = k;
+            }
+        }
+    }
+    out
+}
+
+/// The `)` that closes the `(` at `open`; the end when there is none.
+fn close(closes: &[usize], open: usize) -> usize {
+    closes.get(open).copied().filter(|&c| c != usize::MAX).unwrap_or(closes.len())
+}
+
+/// The parts of `from..to` between UNION / INTERSECT / EXCEPT at its own level.
+fn segments(e: &[Tok], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut d = 0i32;
+    let mut start = from;
+    for (k, x) in e.iter().enumerate().take(to).skip(from) {
+        if x.k == K::Punct && x.t == "(" {
+            d += 1;
+        } else if x.k == K::Punct && x.t == ")" {
+            d -= 1;
+        } else if d == 0 && (x.is("UNION") || x.is("INTERSECT") || x.is("EXCEPT")) {
+            out.push((start, k));
+            start = k + 1;
+        }
+    }
+    out.push((start, to));
+    out
+}
+
+const CLAUSES: [&str; 7] = ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW", "FOR"];
+
+/// A table's alias in FROM (`[AS] a`) from `at`, before `fe`: the alias's index, and the index
+/// after it.
+fn from_alias(e: &[Tok], at: usize, fe: usize) -> (Option<usize>, usize) {
+    let Some(k) = next_solid(e, at).filter(|&k| k < fe) else { return (None, at) };
+    let k2 = if e[k].is("AS") { match next_solid(e, k + 1).filter(|&n| n < fe) { Some(n) => n, None => return (None, at) } } else { k };
+    let x = &e[k2];
+    let ok = x.k == K::Name || x.k == K::Word && !crate::sql::lexer::is_keyword(&x.t) && !x.is("STRAIGHT_JOIN") && !x.is("LATERAL");
+    if ok { (Some(k2), k2 + 1) } else { (None, at) }
+}
+
+/// Reads the SELECT in `e[bs..be]`: its tables (FROM's names, derived tables and joins) and its
+/// select list's aliases. A WITH in front makes every table unknown (a CTE's name may be any).
+fn block(e: &[Tok], closes: &[usize], bs: usize, be: usize, cols: &dyn Fn(&str) -> Option<Vec<String>>) -> Result<Block> {
+    let mut b = Block { names: Vec::new(), cols: Vec::new(), skip: Default::default(), aliases: Vec::new(), list_end: be };
+    let with = next_solid(e, bs).is_some_and(|k| k < be && e[k].is("WITH"));
+    let Some(sel) = top(e, bs, be, |x| x.is("SELECT")) else {
+        b.cols.push(None);
+        return Ok(b);
+    };
+    let from = top(e, sel + 1, be, |x| x.is("FROM"));
+    let list_end = from.or_else(|| top(e, sel + 1, be, |x| CLAUSES.iter().any(|w| x.is(w)))).unwrap_or(be);
+    b.list_end = list_end;
+    for (a, z) in items(e, sel + 1, list_end) {
+        if let Some(k) = alias_of(e, a, z) {
+            b.aliases.push(bare(&e[k]).to_ascii_uppercase());
+            b.skip.insert(k);
+        }
+    }
+    if with {
+        b.cols.push(None);
+    }
+    let Some(from) = from else { return Ok(b) };
+    let fe = top(e, from + 1, be, |x| CLAUSES.iter().any(|w| x.is(w))).unwrap_or(be);
+    let mut expect = true;
+    let mut k = from + 1;
+    while let Some(n) = next_solid(e, k).filter(|&n| n < fe) {
+        let x = &e[n];
+        if expect {
+            expect = false;
+            let (tcols, after) = if x.k == K::Punct && x.t == "(" {
+                let c = close(closes, n);
+                let tc = if next_solid(e, n + 1).is_some_and(|s| e[s].is("SELECT")) { select_names(e, n + 1, c) } else { None };
+                (tc, c + 1)
+            } else if let Some((name, after)) = table_at(e, n).filter(|_| matches!(x.k, K::Word | K::Name)) {
+                b.skip.extend(n..after.min(fe));
+                b.names.push(name.to_ascii_uppercase());
+                if let Some(o) = next_solid(e, after).filter(|&a| a < fe && e[a].k == K::Punct && e[a].t == "(") {
+                    // A table function (JSON_TABLE(...)), LATERAL (...): columns not known here.
+                    (None, close(closes, o) + 1)
+                } else if x.is("DUAL") {
+                    (Some(Vec::new()), after)
+                } else {
+                    (cols(&name).map(|v| v.iter().map(|c| c.to_ascii_uppercase()).collect()), after)
+                }
+            } else {
+                b.cols.push(None);
+                k = n + 1;
+                continue;
+            };
+            b.cols.push(tcols);
+            let (al, after) = from_alias(e, after, fe);
+            if let Some(al) = al {
+                b.names.push(bare(&e[al]).to_ascii_uppercase());
+                b.skip.insert(al);
+            }
+            k = after;
+            continue;
+        }
+        if x.k == K::Punct && x.t == "," || x.is("JOIN") || x.is("STRAIGHT_JOIN") {
+            expect = true;
+        } else if x.is("USING") {
+            if let Some(o) = next_solid(e, n + 1).filter(|&o| e[o].k == K::Punct && e[o].t == "(") {
+                let c = close(closes, o);
+                b.skip.extend(o..=c.min(e.len() - 1));
+                k = c + 1;
+                continue;
+            }
+        } else if x.k == K::Punct && x.t == "(" {
+            // An ON condition's parenthesis (a subquery there is a level of its own).
+            k = close(closes, n) + 1;
+            continue;
+        }
+        k = n + 1;
+    }
+    Ok(b)
+}
+
+/// The select list's items in `from..to`, each as its token range.
+fn items(e: &[Tok], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut d = 0i32;
+    let mut a = from;
+    for (k, x) in e.iter().enumerate().take(to).skip(from) {
+        if x.k == K::Punct && x.t == "(" {
+            d += 1;
+        } else if x.k == K::Punct && x.t == ")" {
+            d -= 1;
+        } else if d == 0 && x.k == K::Punct && x.t == "," {
+            out.push((a, k));
+            a = k + 1;
+        }
+    }
+    out.push((a, to));
+    out
+}
+
+/// The alias token of a select-list item (`expr AS a`, `expr a`), if it has one.
+fn alias_of(e: &[Tok], a: usize, z: usize) -> Option<usize> {
+    let last = e[a..z].iter().rposition(|x| x.k != K::Space).map(|p| a + p)?;
+    if !matches!(e[last].k, K::Word | K::Name) || e[last].k == K::Word && crate::sql::lexer::is_keyword(&e[last].t) {
+        return None;
+    }
+    let prev = e[a..last].iter().rposition(|x| x.k != K::Space).map(|p| a + p)?;
+    let p = &e[prev];
+    let ends_expr = p.is("AS")
+        || matches!(p.k, K::Name | K::Num | K::Str | K::Param)
+        || p.k == K::Punct && p.t == ")"
+        || p.k == K::Word && !crate::sql::lexer::is_keyword(&p.t) && !["DISTINCT", "ALL", "DISTINCTROW", "HIGH_PRIORITY", "SQL_CALC_FOUND_ROWS", "SQL_NO_CACHE", "BINARY", "INTERVAL"].iter().any(|w| p.is(w));
+    ends_expr.then_some(last)
+}
+
+/// The names of the columns a derived table's SELECT gives (its first SELECT's, for a UNION):
+/// each item's alias, else the column it names (`x`, `q.x`), else its text; None for `*`.
+fn select_names(e: &[Tok], from: usize, to: usize) -> Option<Vec<String>> {
+    let (bs, be) = segments(e, from, to)[0];
+    let sel = top(e, bs, be, |x| x.is("SELECT"))?;
+    let list_end = top(e, sel + 1, be, |x| x.is("FROM") || CLAUSES.iter().any(|w| x.is(w))).unwrap_or(be);
+    let mut out = Vec::new();
+    for (a, z) in items(e, sel + 1, list_end) {
+        let solid: Vec<&Tok> = e[a..z].iter().filter(|x| x.k != K::Space).collect();
+        if solid.last().is_some_and(|x| x.k == K::Punct && x.t == "*") {
+            return None;
+        }
+        if let Some(k) = alias_of(e, a, z) {
+            out.push(bare(&e[k]).to_ascii_uppercase());
+        } else if let Some(x) = solid.last().filter(|x| matches!(x.k, K::Word | K::Name) && (solid.len() == 1 || solid.len() == 3 && solid[1].t == ".")) {
+            out.push(bare(x).to_ascii_uppercase());
+        } else {
+            out.push(solid.iter().map(|x| x.t.as_str()).collect::<String>());
+        }
+    }
+    Some(out)
+}
+
 const AGGREGATE_WORDS: [&str; 9] = ["COUNT", "SUM", "AVG", "MIN", "MAX", "GROUP_CONCAT", "BIT_AND", "BIT_OR", "STD"];
 
 /// `SELECT ... HAVING c` with no GROUP BY and no aggregate (MySQL takes it: a filter that may
@@ -389,6 +828,103 @@ mod tests {
     fn with_on_update(sql: &str) -> String {
         let cols = |t: &str| if t.eq_ignore_ascii_case("ih") { vec!["updated_at".to_string()] } else { Vec::new() };
         join(&on_update(tokens(sql).unwrap(), &cols).unwrap())
+    }
+
+    /// The tables these tests know: w(id, a, b, c), o(id, z), p(id, a), pod_det.
+    fn known(name: &str) -> Option<Vec<String>> {
+        let c: &[&str] = match name.to_ascii_lowercase().as_str() {
+            "w" => &["id", "a", "b", "c"],
+            "o" => &["id", "z"],
+            "p" => &["id", "a"],
+            "pod_det" => &["n", "q", "o", "st", "by"],
+            _ => return None,
+        };
+        Some(c.iter().map(|s| s.to_string()).collect())
+    }
+
+    fn ltr_result(sql: &str) -> Result<String> {
+        let t = split(tokens(sql).unwrap()).remove(0);
+        left_to_right(t, &known).map(|t| join(&t))
+    }
+
+    fn ltr(sql: &str) -> String {
+        ltr_result(sql).unwrap()
+    }
+
+    /// Each as MySQL 8.0.27 evaluates it (the mysql client, 2026-12-06): `UPDATE w SET a = a + 1,
+    /// b = a * 10, a = a + 100, c = (SELECT a FROM (SELECT 7 AS a) x) + a` gives 102, 20, 109.
+    #[test]
+    fn set_left_to_right() {
+        assert_eq!(ltr("UPDATE w SET a = a + 1, b = a * 10, a = a + 100, c = (SELECT a FROM (SELECT 7 AS a) x) + a WHERE id = 1"), "UPDATE w SET a = a + 1, b = (a + 1) * 10, a = (a + 1) + 100, c = (SELECT a FROM (SELECT 7 AS a) x) + ((a + 1) + 100) WHERE id = 1");
+        assert_eq!(ltr("UPDATE pod_det SET q = q + ?, st = IF(q >= o, 'C', 'O'), by = ? WHERE n = ?"), "UPDATE pod_det SET q = q + ?1, st = IF((q + ?1) >= o, 'C', 'O'), by = ?2 WHERE n = ?3");
+        assert_eq!(ltr("INSERT INTO w VALUES (1, 0, 0, 0) ON DUPLICATE KEY UPDATE a = a + 1, b = a, c = VALUES(a)"), "INSERT INTO w VALUES (1, 0, 0, 0) ON DUPLICATE KEY UPDATE a = a + 1, b = (a + 1), c = VALUES(a)");
+        assert_eq!(ltr("UPDATE w t SET t.a = 9, b = t.a + a WHERE id = 1"), "UPDATE w t SET t.a = 9, b = (9) + (9) WHERE id = 1");
+        assert_eq!(ltr("UPDATE w SET a = 5, b = w.a, c = CAST(x AS a)"), "UPDATE w SET a = 5, b = (5), c = CAST(x AS a)");
+        // Nothing to do: as it was, `?` not numbered.
+        assert_eq!(ltr("UPDATE w SET a = ?, b = c WHERE a = 1"), "UPDATE w SET a = ?, b = c WHERE a = 1");
+        assert_eq!(ltr("UPDATE w JOIN v ON v.id = w.id SET w.a = 1, w.b = w.a"), "UPDATE w JOIN v ON v.id = w.id SET w.a = 1, w.b = w.a");
+    }
+
+    /// A column set earlier, named inside a subquery: each as MySQL 8.0.27 evaluates it (the
+    /// mysql client, 2026-12-06; w = (1, 1, 0, 0), o = (1, 5)): the row's new value where the
+    /// subquery's tables have no such column, the subquery's own where they have.
+    #[test]
+    fn set_left_to_right_in_subqueries() {
+        // MySQL: 11, 11, 16.
+        assert_eq!(
+            ltr("UPDATE w SET a = a + 10, b = (SELECT a FROM o WHERE o.id = w.id), c = (SELECT z + a FROM o LIMIT 1) WHERE id = 1"),
+            "UPDATE w SET a = a + 10, b = (SELECT (a + 10) FROM o WHERE o.id = w.id), c = (SELECT z + (a + 10) FROM o LIMIT 1) WHERE id = 1"
+        );
+        // MySQL: 100, 100, 5.
+        assert_eq!(
+            ltr("UPDATE w SET a = 100, b = (SELECT w.a FROM o LIMIT 1), c = (SELECT max(o.z) FROM o WHERE o.z < a) WHERE id = 1"),
+            "UPDATE w SET a = 100, b = (SELECT (100) FROM o LIMIT 1), c = (SELECT max(o.z) FROM o WHERE o.z < (100)) WHERE id = 1"
+        );
+        // MySQL: 7, 8 (a derived table without a column a).
+        assert_eq!(ltr("UPDATE w SET a = 7, b = (SELECT a + q FROM (SELECT 1 AS q) x) WHERE id = 1"), "UPDATE w SET a = 7, b = (SELECT (7) + q FROM (SELECT 1 AS q) x) WHERE id = 1");
+        // MySQL: 3, 3 (two levels of subquery, neither with a column a).
+        assert_eq!(ltr("UPDATE w SET a = 3, b = (SELECT (SELECT a FROM o LIMIT 1) FROM o LIMIT 1)"), "UPDATE w SET a = 3, b = (SELECT (SELECT (3) FROM o LIMIT 1) FROM o LIMIT 1)");
+        // MySQL: 50, 50.
+        assert_eq!(
+            ltr("INSERT INTO w VALUES (1,0,0,0) ON DUPLICATE KEY UPDATE a = 50, b = (SELECT a FROM o LIMIT 1)"),
+            "INSERT INTO w VALUES (1,0,0,0) ON DUPLICATE KEY UPDATE a = 50, b = (SELECT (50) FROM o LIMIT 1)"
+        );
+        // The subquery's own: p has a column a; `w` as p's alias; an alias of the select list
+        // (MySQL: 42, 42 for the first and third; 5, 5 for the aliases; 47 for the join).
+        for own in [
+            "UPDATE w SET a = 1, b = (SELECT max(a) FROM p)",
+            "UPDATE w SET a = 1, b = (SELECT max(a) FROM o JOIN p ON p.id = o.id)",
+            "UPDATE w SET a = 1, b = (SELECT w.a FROM p w LIMIT 1)",
+            "UPDATE w SET a = 1, b = (SELECT z AS a FROM o ORDER BY a LIMIT 1)",
+            "UPDATE w SET a = 1, b = (SELECT z a FROM o LIMIT 1)",
+            "UPDATE w SET a = 1, b = (SELECT a FROM (SELECT 7 AS a) x)",
+            "UPDATE w SET a = 1, b = (SELECT o.z + a FROM o JOIN p USING (id) LIMIT 1)",
+        ] {
+            assert_eq!(ltr(own), own);
+        }
+        // A UNION's parts each look in their own tables (MySQL, with ORDER BY 1 LIMIT 1: 1).
+        assert_eq!(ltr("UPDATE w SET a = 1, b = (SELECT a FROM p UNION SELECT a FROM o)"), "UPDATE w SET a = 1, b = (SELECT a FROM p UNION SELECT (1) FROM o)");
+        // Tables whose columns aren't known here: refused, not read differently.
+        for unknown in [
+            "UPDATE w SET a = 1, b = (SELECT a FROM v LIMIT 1)",
+            "UPDATE w SET a = 1, b = (SELECT a FROM (SELECT * FROM o) x)",
+            "UPDATE w SET a = 1, b = (WITH k AS (SELECT 1 AS q) SELECT a FROM k)",
+        ] {
+            assert!(matches!(ltr_result(unknown), Err(crate::error::Error::Unsupported(_))), "{unknown}");
+        }
+        // A name none sets is never looked up: an unknown table is fine then.
+        assert_eq!(ltr("UPDATE w SET a = 1, b = (SELECT z FROM v)"), "UPDATE w SET a = 1, b = (SELECT z FROM v)");
+
+        // What it must bear: a list that doubles at each step is refused, not grown until memory
+        // runs out; thousands of subqueries in one list are read once each.
+        let doubling = format!("UPDATE w SET {}", vec!["a = a + a"; 40].join(", "));
+        assert!(matches!(ltr_result(&doubling), Err(crate::error::Error::Unsupported(_))));
+        let many = format!("UPDATE w SET a = 1, {}", (0..3000).map(|_| "b = (SELECT a + z FROM o JOIN p ON p.id = o.id UNION SELECT a FROM o)").collect::<Vec<_>>().join(", "));
+        let started = std::time::Instant::now();
+        let out = ltr(&many);
+        assert_eq!(out.matches("SELECT a + z").count(), 3000);
+        assert_eq!(out.matches("SELECT (1) FROM o").count(), 3000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]

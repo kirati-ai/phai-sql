@@ -383,8 +383,10 @@ fn compound_parts(t: &mut Vec<Tok>) -> Result<()> {
     Ok(())
 }
 
+mod dates;
 mod updates;
-pub(crate) use updates::{having_alone, on_update, MARK as ON_UPDATE_MARK};
+pub(crate) use dates::{kind as date_kind, store_dates};
+pub(crate) use updates::{having_alone, left_to_right, on_update, MARK as ON_UPDATE_MARK};
 
 /// An index's name as MySQL knows it: without the `table.` its file name starts with (the name a
 /// MySQL KEY gets, see create_table); an older file's own name as it is.

@@ -1076,6 +1076,10 @@ impl Session<'_> {
         } else {
             st
         };
+        let kinds = |name: &str| -> Vec<(String, Option<i64>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::date_kind(&c.decl_type))).collect()).unwrap_or_default() };
+        let st = mysql::store_dates(st, &kinds).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        let tcols = |name: &str| -> Option<Vec<String>> { db.table(name).map(|t| t.columns.iter().map(|c| c.name.clone()).collect()) };
+        let st = mysql::left_to_right(st, &tcols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         let cols = |name: &str| -> Vec<String> { db.table(name).map(|t| t.columns.iter().filter(|c| super::showcreate::on_update(c)).map(|c| c.name.clone()).collect()).unwrap_or_default() };
         mysql::on_update(st, &cols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))
     }

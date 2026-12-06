@@ -11,7 +11,7 @@ use crate::value::Value;
 
 /// Whether `name` is one of these.
 pub(crate) fn is_mysql(name: &str) -> bool {
-    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second")
+    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second" | "phai_store_date")
 }
 
 /// A date and time as MySQL reads one from a value.
@@ -406,8 +406,51 @@ pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
             arity(name, a, a.is_empty())?;
             Value::Integer(super::datetime::now_offset())
         }
+        // A value going into a DATE (fsp -1), DATETIME or TIMESTAMP(fsp) column, as MySQL stores
+        // it; a value that isn't a date as it was, for the column's CHECK to refuse.
+        "phai_store_date" => {
+            arity(name, a, a.len() == 2)?;
+            let fsp = amount(&a[1]).unwrap_or(0);
+            match store(&a[0], fsp) {
+                Some(s) => Value::Text(s),
+                None => a[0].clone(),
+            }
+        }
         _ => return Err(Error::Sql(format!("no such function: {name}"))),
     })
+}
+
+/// A value as MySQL stores it in a DATE column (`fsp` -1) or a DATETIME / TIMESTAMP column with
+/// `fsp` digits of a second (0-6): MySQL's relaxed forms ('2026/12/6', '20261206', 20261206,
+/// '2026-12-06T10:05') written in its one form; a date alone at 00:00:00; a fraction rounded to
+/// the column's digits (MySQL's default, without TIME_TRUNCATE_FRACTIONAL), carrying into the
+/// next second, day or year; a time dropped for a DATE (MySQL's Note 1292). None when the value
+/// isn't a valid date (or is NULL).
+pub(crate) fn store(v: &Value, fsp: i64) -> Option<String> {
+    let t = dt(v)?;
+    if fsp < 0 {
+        return Some(date_text(&t));
+    }
+    let fsp = fsp.min(6) as u32;
+    let unit = 10i64.pow(6 - fsp);
+    let us = (t.us + unit / 2) / unit * unit;
+    let mut secs = days_from_civil(t.y, t.m, t.d) * 86_400 + t.hh * 3600 + t.mi * 60 + t.ss;
+    let us = if us >= 1_000_000 {
+        secs += 1;
+        us - 1_000_000
+    } else {
+        us
+    };
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    if y > 9999 {
+        return None;
+    }
+    let r = secs.rem_euclid(86_400);
+    let mut s = format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}", r / 3600, r / 60 % 60, r % 60);
+    if fsp > 0 {
+        s.push_str(&format!(".{:0w$}", us / unit, w = fsp as usize));
+    }
+    Some(s)
 }
 
 #[cfg(test)]
@@ -430,6 +473,40 @@ mod tests {
 
     fn q(name: &str, a: &[Value]) -> String {
         show(call(name, a).unwrap())
+    }
+
+    /// Each stored value is MySQL 8.0.27's for the same INSERT into a DATETIME, a DATE, a
+    /// DATETIME(3) and a TIMESTAMP column (mysql client, 2026-12-06).
+    #[test]
+    fn stored_as_mysql_stores() {
+        let n = Value::Integer;
+        let cases: &[(Value, i64, Option<&str>)] = &[
+            (t("2026-12-06"), 0, Some("2026-12-06 00:00:00")),
+            (t("2026-12-06"), -1, Some("2026-12-06")),
+            (t("2026-12-06 10:05"), 0, Some("2026-12-06 10:05:00")),
+            (t("2026-12-06 10:05"), -1, Some("2026-12-06")),
+            (t("2026-12-06 9:5:3"), 0, Some("2026-12-06 09:05:03")),
+            (t("2026/12/06"), 0, Some("2026-12-06 00:00:00")),
+            (t("20261206"), 0, Some("2026-12-06 00:00:00")),
+            (n(20261206), 0, Some("2026-12-06 00:00:00")),
+            (n(20261206), -1, Some("2026-12-06")),
+            (t("2026-12-06T10:00:00"), 0, Some("2026-12-06 10:00:00")),
+            (t("2026-12-06 10:00:00.5"), 0, Some("2026-12-06 10:00:01")),
+            (t("2026-12-06 10:00:00.5"), -1, Some("2026-12-06")),
+            (t("2026-1-6"), 0, Some("2026-01-06 00:00:00")),
+            (t("2026-12-06 "), 0, Some("2026-12-06 00:00:00")),
+            (t(""), 0, None),
+            (t("2026-02-30"), 0, None),
+            (Value::Null, 0, None),
+            (t("2026-12-31 23:59:59.9"), 0, Some("2027-01-01 00:00:00")),
+            (t("2026-12-06 10:00:00.1234"), 3, Some("2026-12-06 10:00:00.123")),
+            (t("2026-12-06 10:00:00.9996"), 3, Some("2026-12-06 10:00:01.000")),
+            (t("2026-12-06"), 3, Some("2026-12-06 00:00:00.000")),
+        ];
+        for (v, fsp, want) in cases {
+            assert_eq!(store(v, *fsp).as_deref(), *want, "{v:?} fsp {fsp}");
+        }
+        assert_eq!(q("phai_store_date", &[t("x"), n(0)]), "x");
     }
 
     /// Each answer is MySQL 8.0.27's to the same call (SELECT through mysqli, 2026-12-06).

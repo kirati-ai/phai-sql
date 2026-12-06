@@ -396,7 +396,7 @@ fn phai_erp_forms() {
     assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         stdout,
-        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100 P x\nalias B1 150\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10|10.5\n"
+        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100 P x\nalias B1 150\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10|10.5\nstored 2026-12-09 07:05:00 2026-12-06 2026-12-06 10:00:00.123|2026-12-07 00:00:00 2026-12-07 2027-01-01 00:00:00.000|2026-12-08 00:00:00   1292\nltr 11 1 16|2 42 2|7 7 0\n"
     );
     common::integrity(&dir.join("erp.phdb"));
 }
@@ -451,6 +451,25 @@ $m->query("INSERT INTO dec_t VALUES (1, 10), (2, 10.5)");
 $s = $m->prepare("SELECT q FROM dec_t WHERE id > ? ORDER BY id");
 $z = 0; $s->bind_param('i', $z); $s->execute();
 echo "decimal ", implode('|', array_map(fn ($x) => $x[0], $s->get_result()->fetch_all())), "\n";
+$m->query("CREATE TABLE ev (id INT PRIMARY KEY, at DATETIME, day DATE, ms DATETIME(3))");
+$m->query("INSERT INTO ev VALUES (1, '2026-12-06', '2026-12-06 10:00', '2026-12-06 10:00:00.1234'), (2, 20261207, '2026/12/7', '2026-12-31 23:59:59.9996')");
+$s = $m->prepare("INSERT INTO ev (id, at) VALUES (3, ?)");
+$d = '2026-12-08'; $s->bind_param('s', $d); $s->execute();
+$m->query("UPDATE ev SET at = '2026-12-09 7:5' WHERE id = 1");
+$bad = $m->query("INSERT INTO ev (id, at) VALUES (4, '2026-02-30')") ? 'ok' : $m->errno;
+echo "stored ", implode('|', array_map(fn ($x) => implode(' ', $x), $m->query("SELECT at, day, ms FROM ev ORDER BY id")->fetch_all())), " $bad\n";
+$m->query("CREATE TABLE lw (id INT PRIMARY KEY, a INT, b INT, c INT)");
+$m->query("CREATE TABLE lo (id INT PRIMARY KEY, z INT)");
+$m->query("CREATE TABLE lp (id INT PRIMARY KEY, a INT)");
+$m->query("INSERT INTO lw VALUES (1, 1, 0, 0)"); $m->query("INSERT INTO lo VALUES (1, 5)"); $m->query("INSERT INTO lp VALUES (1, 42)");
+$s = $m->prepare("UPDATE lw SET a = a + ?, b = IF(a >= ?, 1, 2), c = (SELECT z + a FROM lo LIMIT 1) WHERE id = ?");
+$x = 10; $y = 11; $one = 1; $s->bind_param('iii', $x, $y, $one); $s->execute();
+$r = [implode(' ', $m->query("SELECT a, b, c FROM lw")->fetch_row())];
+$m->query("UPDATE lw SET a = 2, b = (SELECT max(a) FROM lp), c = (SELECT a FROM lp UNION SELECT a FROM lo ORDER BY 1 LIMIT 1) WHERE id = 1");
+$r[] = implode(' ', $m->query("SELECT a, b, c FROM lw")->fetch_row());
+$m->query("INSERT INTO lw VALUES (1, 0, 0, 0) ON DUPLICATE KEY UPDATE a = a + 5, b = a, c = VALUES(a)");
+$r[] = implode(' ', $m->query("SELECT a, b, c FROM lw")->fetch_row());
+echo "ltr ", implode('|', $r), "\n";
 "#;
 
 /// What phpMyAdmin does: its own SQL export (tables made without keys, then ALTER TABLE adding the
