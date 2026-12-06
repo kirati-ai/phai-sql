@@ -18,10 +18,13 @@ phai-sql, part of the Phai family by Monrak Net. Read this first, then:
 - **Ask before downloading** anything from outside (crates, toolchains, packages, models, data).
 - **Claims need evidence.** "Works" means run where it will run, with the numbers written down.
 - **Think ahead: "what if..."** (the owner, 2026-12-06: "เราจะรอให้เกิดขึ้นก่อนไม่ได้ เราจะต้องสมมติฐานก่อนว่า ถ้า...").
-  Before calling work done, list what could happen to it (a script or a late stylesheet changes it,
-  it is removed, nested, zoomed, off screen, right-to-left, in an iframe, under fast or odd input)
-  and handle each in the same change, testing those that can be tested. A gap nobody has seen yet
-  is still a gap: never leave a known one as "rare".
+  And 2026-12-06: "ต้องสมมติฐาน เหตุการณ์ที่จะเกิดขึ้น มีได้กี่ทาง รับได้มากน้อยแค่ไหน และเขียน code ออกมารองรับ".
+  Before writing, list every way it can go (a script or a late stylesheet changes it, it is removed,
+  nested, zoomed, off screen, right-to-left, in an iframe, under fast or odd input) and how much it
+  must bear (thousands of items, huge pages, long sessions that only add, fast repeats): no work that
+  grows as the square of the count, nothing that keeps growing without being cleared. Write the code
+  for each, in the same change, and test those that can be tested. A gap nobody has seen yet is
+  still a gap: never leave a known one as "rare".
 - **Phai's own engines are written from specifications**, phase by phase, each with a test that
   checks it against the spec or a reference program. Not wrappers. Never copy GPL code into Phai's code.
 - **Fix gaps in the shared layer.** When a product needs something its foundation lacks (Phai
