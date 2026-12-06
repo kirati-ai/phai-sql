@@ -384,8 +384,37 @@ fn compound_parts(t: &mut Vec<Tok>) -> Result<()> {
 }
 
 mod dates;
+mod decimals;
+mod limits;
 mod updates;
 pub(crate) use dates::{kind as date_kind, store_dates};
+pub(crate) use limits::{info_of as limit_info, order_limit};
+pub(crate) use decimals::concat_decimals;
+
+/// The DECIMAL scale of the column `col` (named with `q`, a table, or alone) among the tables a
+/// statement names: None when it isn't a DECIMAL, or the tables named disagree.
+pub(crate) fn decimal_scale(db: &crate::Database, st: &[Tok], q: Option<&str>, col: &str) -> Option<u8> {
+    let of = |t: &crate::schema::Table| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(col)).map(|c| super::origin::decimal_of(&c.decl_type).map(|(_, s)| s));
+    if let Some(t) = q.and_then(|q| db.table(q)) {
+        return of(&t).flatten();
+    }
+    let mut found: Option<Option<u8>> = None;
+    let mut seen: Vec<String> = Vec::new();
+    for x in st.iter().filter(|x| matches!(x.k, K::Word | K::Name)) {
+        let n = x.t.trim_matches(['"', '`']);
+        if seen.iter().any(|s| s.eq_ignore_ascii_case(n)) {
+            continue;
+        }
+        seen.push(n.to_string());
+        if let Some(s) = db.table(n).as_ref().and_then(of) {
+            if found.is_some_and(|f| f != s) {
+                return None;
+            }
+            found = Some(s);
+        }
+    }
+    found.flatten()
+}
 pub(crate) use updates::{having_alone, left_to_right, on_update, MARK as ON_UPDATE_MARK};
 
 /// An index's name as MySQL knows it: without the `table.` its file name starts with (the name a
@@ -426,8 +455,32 @@ pub(crate) fn locking_read(t: &mut Vec<Tok>) -> Result<bool> {
     Ok(true)
 }
 
+/// An argument of CONCAT / CONCAT_WS made text as MySQL makes it, not as SQLite's || does (a
+/// REAL 7.0 is `7` in MySQL, `7.0` in SQLite): a string as it is, a whole number as it is, a
+/// decimal literal as written (MySQL keeps 2.50's digits), anything else through phai_text
+/// (src/sql/mysqlfn.rs).
+fn as_text(solid: Vec<Tok>) -> Vec<Tok> {
+    match solid.as_slice() {
+        [x] if x.k == K::Str => solid,
+        [x] if x.k == K::Num && x.t.bytes().all(|b| b.is_ascii_digit()) => solid,
+        [x] if x.k == K::Num && x.t.bytes().all(|b| b.is_ascii_digit() || b == b'.') => vec![Tok { k: K::Str, t: format!("'{}'", x.t) }],
+        // Already text: a DECIMAL column (mysql/decimals.rs).
+        [x, ..] if x.k == K::Word && x.t.eq_ignore_ascii_case("phai_decimal") => solid,
+        _ => {
+            let mut r = vec![word("phai_text"), punct("(")];
+            r.extend(solid);
+            r.push(punct(")"));
+            r
+        }
+    }
+}
+
 pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
     let toks = strip_current_db(toks, cx.db);
+    // Phai's own table is not the client's: answered as a table that isn't there.
+    if toks.iter().any(|x| matches!(x.k, K::Word | K::Name) && x.t.trim_matches(['"', '`']).eq_ignore_ascii_case(super::SETTINGS_TABLE)) {
+        return Err(Error::Sql(format!("no such table: {}", super::SETTINGS_TABLE)));
+    }
     let w0 = toks.iter().find(|t| t.k != K::Space).map(|t| t.t.to_ascii_uppercase()).unwrap_or_default();
     let cx = &Ctx { write: matches!(w0.as_str(), "INSERT" | "UPDATE" | "REPLACE"), ..*cx };
     let mut t = expressions(toks, cx)?;
@@ -651,19 +704,30 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                                 let end = solid.iter().rposition(|x| x.k != K::Space).map_or(0, |e| e + 1);
                                 solid[..end].to_vec()
                             };
-                            let single = solid.len() == 1 || (solid.first().is_some_and(|x| x.t == "(") && close_of(&solid, 0).is_ok_and(|c| c + 1 == solid.len()))
-                                || (solid.len() == 3 && solid[1].t == "." );
-                            if single {
-                                r.extend(solid);
-                            } else {
-                                r.push(punct("("));
-                                r.extend(solid);
-                                r.push(punct(")"));
-                            }
+                            // A number becomes text as MySQL writes it, not as SQLite's || does
+                            // (a REAL 7.0 is `7` in MySQL, `7.0` in SQLite): a string as it is, a
+                            // decimal literal as written (MySQL keeps 2.50's digits), anything
+                            // else through phai_text (src/sql/mysqlfn.rs).
+                            r.extend(as_text(solid));
                         }
                         if !alone {
                             r.push(punct(")"));
                         }
+                        Some(r)
+                    }
+                    // CONCAT_WS: SQLite's concat_ws (NULLs skipped, as MySQL), each argument as
+                    // MySQL writes it into text, as for CONCAT.
+                    "CONCAT_WS" if !empty => {
+                        let mut r = vec![word("concat_ws"), punct("(")];
+                        for (k, a) in args(&t, open + 1, close).into_iter().enumerate() {
+                            if k > 0 {
+                                r.extend([punct(","), sp()]);
+                            }
+                            let solid: Vec<Tok> = a.into_iter().skip_while(|x| x.k == K::Space).collect();
+                            let end = solid.iter().rposition(|x| x.k != K::Space).map_or(0, |e| e + 1);
+                            r.extend(as_text(solid[..end].to_vec()));
+                        }
+                        r.push(punct(")"));
                         Some(r)
                     }
                     "LENGTH" | "OCTET_LENGTH" => {
@@ -711,18 +775,61 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                         r.push(punct(")"));
                         Some(r)
                     }
-                    "GROUP_CONCAT" => {
-                        // GROUP_CONCAT([DISTINCT] x [ORDER BY ...] [SEPARATOR s])
-                        if let Some(sep) = (open..close).find(|&k| t[k].is("SEPARATOR")) {
-                            let s = next_solid(&t, sep + 1).filter(|&k| k < close && t[k].k == K::Str).ok_or_else(|| syntax("SEPARATOR needs a string"))?;
-                            let mut r: Vec<Tok> = t[i..sep].to_vec();
+                    "GROUP_CONCAT" if !empty => {
+                        // GROUP_CONCAT([DISTINCT] x [, y ...] [ORDER BY ...] [SEPARATOR s]) as
+                        // SQLite's group_concat([DISTINCT] x', s ORDER BY ...):
+                        // - the expressions made text as MySQL makes them (as_text: ROUND's 1.0
+                        //   is `1`); several are joined (MySQL concatenates them, where SQLite
+                        //   would take the second as the separator; a NULL in any skips the
+                        //   row in both);
+                        // - the separator before ORDER BY (after it, SQLite would read it as a
+                        //   second ORDER BY term); none written is MySQL's `,`, SQLite's too.
+                        let sep = updates::top(&t, open + 1, close, |x| x.is("SEPARATOR"));
+                        let s = match sep {
+                            Some(sep) => Some(next_solid(&t, sep + 1).filter(|&k| k < close && t[k].k == K::Str).ok_or_else(|| syntax("SEPARATOR needs a string"))?),
+                            None => None,
+                        };
+                        let body_end = sep.unwrap_or(close);
+                        let order = updates::top(&t, open + 1, body_end, |x| x.is("ORDER"));
+                        let mut from = next_solid(&t, open + 1).unwrap_or(close);
+                        let distinct = from < body_end && t[from].is("DISTINCT");
+                        if distinct {
+                            from = next_solid(&t, from + 1).unwrap_or(close);
+                        }
+                        let expr_end = order.unwrap_or(body_end);
+                        let mut r = vec![t[i].clone(), punct("(")];
+                        if distinct {
+                            r.extend([word("DISTINCT"), sp()]);
+                        }
+                        let parts = args(&t, from, expr_end);
+                        let several = parts.len() > 1;
+                        if several {
+                            r.push(punct("("));
+                        }
+                        for (k, a) in parts.into_iter().enumerate() {
+                            if k > 0 {
+                                r.extend([sp(), word("||"), sp()]);
+                            }
+                            let solid: Vec<Tok> = a.into_iter().skip_while(|x| x.k == K::Space).collect();
+                            let end = solid.iter().rposition(|x| x.k != K::Space).map_or(0, |e| e + 1);
+                            r.extend(as_text(solid[..end].to_vec()));
+                        }
+                        if several {
+                            r.push(punct(")"));
+                        }
+                        if let Some(s) = s {
                             r.push(punct(","));
                             r.push(t[s].clone());
-                            r.push(punct(")"));
-                            Some(r)
-                        } else {
-                            None
                         }
+                        if let Some(o) = order {
+                            r.push(sp());
+                            r.extend(t[o..body_end].iter().cloned());
+                            while r.last().is_some_and(|x| x.k == K::Space) {
+                                r.pop();
+                            }
+                        }
+                        r.push(punct(")"));
+                        Some(r)
                     }
                     "DATABASE" | "SCHEMA" if empty => Some(vec![cx.db.map_or(word("NULL"), lit)]),
                     "USER" | "CURRENT_USER" | "SESSION_USER" | "SYSTEM_USER" if empty => Some(vec![lit(&format!("{}@localhost", cx.user))]),
@@ -775,9 +882,9 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                 if let Some(r) = replace {
                     let n = r.len();
                     t.splice(i..=close, r);
-                    // CONCAT's and DATE_ADD's arguments are looked at again (they may hold more to
+                    // CONCAT's, GROUP_CONCAT's and DATE_ADD's arguments are looked at again (they may hold more to
                     // rewrite).
-                    if up != "CONCAT" && !matches!(up.as_str(), "DATE_ADD" | "DATE_SUB" | "ADDDATE" | "SUBDATE") {
+                    if !matches!(up.as_str(), "CONCAT" | "CONCAT_WS" | "GROUP_CONCAT" | "DATE_ADD" | "DATE_SUB" | "ADDDATE" | "SUBDATE") {
                         i += n;
                     } else {
                         i += 1;
@@ -1313,9 +1420,13 @@ y', "col`1" FROM "t""#]);
 
     #[test]
     fn functions() {
-        assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT (a || 'x' || b), octet_length(n), datetime('now'), 'shop', 42"]);
-        assert_eq!(tr("SELECT f(CONCAT(a + 1, t.c)), -CONCAT(x, y)"), ["SELECT f((a + 1) || t.c), -(x || y)"]);
-        assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(name ,'; ') FROM t"]);
+        assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT (phai_text(a) || 'x' || phai_text(b)), octet_length(n), datetime('now'), 'shop', 42"]);
+        assert_eq!(tr("SELECT f(CONCAT(a + 1, t.c)), -CONCAT(x, y)"), ["SELECT f(phai_text(a + 1) || phai_text(t.c)), -(phai_text(x) || phai_text(y))"]);
+        assert_eq!(tr("SELECT CONCAT('n', 7, 2.50, 1e3)"), ["SELECT ('n' || 7 || '2.50' || phai_text(1e3))"]);
+        assert_eq!(tr("SELECT CONCAT_WS('-', a, 2.50, phai_decimal(b, 2))"), ["SELECT concat_ws('-', phai_text(a), '2.50', phai_decimal(b, 2))"]);
+        assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(phai_text(name),'; ') FROM t"]);
+        assert_eq!(tr("SELECT GROUP_CONCAT(DISTINCT name ORDER BY n DESC SEPARATOR ';') FROM t"), ["SELECT GROUP_CONCAT(DISTINCT phai_text(name),';' ORDER BY n DESC) FROM t"]);
+        assert_eq!(tr("SELECT GROUP_CONCAT(ROUND(p) ORDER BY n), GROUP_CONCAT(a, '-', b)"), ["SELECT GROUP_CONCAT(phai_text(ROUND(p)) ORDER BY n), GROUP_CONCAT((phai_text(a) || '-' || phai_text(b)))"]);
         assert_eq!(
             tr("SELECT DATE_ADD(?, INTERVAL 30 DAY), DATE_SUB(CURDATE(), INTERVAL n + 1 MONTH), ADDDATE(d, 2), date_add(d, interval '3' hour)"),
             ["SELECT phai_date_add(?, 30 , 'DAY'), phai_date_add(date('now'),-( n + 1 ), 'MONTH'), phai_date_add(d, 2, 'DAY'), phai_date_add(d, '3' , 'HOUR')"]

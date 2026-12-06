@@ -262,6 +262,9 @@ struct Session<'a> {
     /// the schema cookie they were worked out under, as the engine keeps its plans: a statement
     /// run again and again (a prepared one) doesn't read the schema for them each time.
     origins: std::cell::RefCell<HashMap<String, (u32, Option<Vec<Option<origin::Origin>>>)>>,
+    /// The time zone this connection works in (seconds east of UTC): its database's own
+    /// (super::database_time_zone), else the server's.
+    zone: i32,
 }
 
 /// How many files the operating system lets this process open: Windows' limit on a process's
@@ -424,9 +427,11 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
-    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, held: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
-    // This connection's thread works in the server's time zone ('now' as its local time).
-    crate::sql::datetime::set_now_offset(i64::from(s.cfg.time_zone));
+    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, held: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default(), zone: 0 };
+    // This connection's thread works in the server's time zone ('now' as its local time), and
+    // in its database's own once it has one (use_db).
+    s.zone = s.cfg.time_zone;
+    crate::sql::datetime::set_now_offset(i64::from(s.zone));
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -725,7 +730,7 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         ("sql_mode", t(SQL_MODE)),
         ("sql_select_limit", Value::Integer(i64::MAX)),
         ("system_time_zone", t(&if s.cfg.time_zone == 0 { "UTC".to_string() } else { super::time_zone_text(s.cfg.time_zone) })),
-        ("time_zone", t(&super::time_zone_text(s.cfg.time_zone))),
+        ("time_zone", t(&super::time_zone_text(s.zone))),
         ("transaction_isolation", t("SERIALIZABLE")),
         ("transaction_read_only", i(0)),
         ("tx_isolation", t("SERIALIZABLE")),
@@ -812,6 +817,8 @@ impl Session<'_> {
             self.origins.borrow_mut().clear();
             self.open = None;
             self.db_name = Some("information_schema".into());
+            self.zone = self.cfg.time_zone;
+            crate::sql::datetime::set_now_offset(i64::from(self.zone));
             return Ok(());
         }
         // The `mysql` schema: an owner's (infoschema.rs), as MySQL lets only those with rights.
@@ -824,6 +831,8 @@ impl Session<'_> {
             self.origins.borrow_mut().clear();
             self.open = None;
             self.db_name = Some("mysql".into());
+            self.zone = self.cfg.time_zone;
+            crate::sql::datetime::set_now_offset(i64::from(self.zone));
             return Ok(());
         }
         let path = db_file(&self.cfg.dir, name)?;
@@ -833,6 +842,19 @@ impl Session<'_> {
             return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
         }
         let db = open_db(&path, name)?;
+        // The database's own time zone (else the server's). A connection that named its zone
+        // (SET time_zone = '+07:00') keeps it: a database kept in another is refused, as its
+        // TIMESTAMPs and NOW() would silently mean another zone.
+        let zone = super::database_time_zone(&db).unwrap_or(self.cfg.time_zone);
+        if let Some(Value::Text(named)) = self.vars.get("time_zone") {
+            if super::parse_time_zone(named).is_some_and(|z| z != zone) {
+                return Err(MyErr::new(
+                    1235,
+                    "42000",
+                    format!("phai-sql doesn't support this yet: this connection set time_zone '{named}', and database {name} is kept in {} (SET time_zone = SYSTEM first; docs/dialect.md, 19)", super::time_zone_text(zone)),
+                ));
+            }
+        }
         // Foreign keys are enforced, as MySQL's foreign_key_checks = 1 by default (SQLite's
         // default is off); SET FOREIGN_KEY_CHECKS = 0 turns them off, as mysqldump's files do.
         let fk = match self.vars.get("foreign_key_checks") {
@@ -858,6 +880,8 @@ impl Session<'_> {
         self.origins.borrow_mut().clear();
         self.open = Some(super::stats::OpenFile::new());
         self.db_name = Some(name.to_string());
+        self.zone = zone;
+        crate::sql::datetime::set_now_offset(i64::from(zone));
         Ok(())
     }
 
@@ -915,6 +939,14 @@ impl Session<'_> {
                     d.table = o.table;
                     d.org_table = o.org_table;
                     d.org_name = o.org_name;
+                    // A DECIMAL(p,s) column is MySQL's DECIMAL in every row (not the first
+                    // row's type: an integer there made a later 5.5 arrive as 5 in PHP).
+                    if let Some((p, s)) = o.decimal {
+                        let n = ColDef::new(&d.name, T_NEWDECIMAL);
+                        (d.ty, d.charset, d.flags) = (n.ty, n.charset, n.flags);
+                        d.decimals = s;
+                        d.length = p + 1 + u32::from(s > 0);
+                    }
                     d.flags |= o.flags;
                 }
             }
@@ -1076,12 +1108,19 @@ impl Session<'_> {
         } else {
             st
         };
+        let st = if st.iter().any(|x| x.k == mysql::K::Word && x.t.to_ascii_uppercase().contains("CONCAT")) {
+            let named = st.clone();
+            mysql::concat_decimals(st, &|q, c| mysql::decimal_scale(db, &named, q, c))
+        } else {
+            st
+        };
         let kinds = |name: &str| -> Vec<(String, Option<i64>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::date_kind(&c.decl_type))).collect()).unwrap_or_default() };
         let st = mysql::store_dates(st, &kinds).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         let tcols = |name: &str| -> Option<Vec<String>> { db.table(name).map(|t| t.columns.iter().map(|c| c.name.clone()).collect()) };
         let st = mysql::left_to_right(st, &tcols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         let cols = |name: &str| -> Vec<String> { db.table(name).map(|t| t.columns.iter().filter(|c| super::showcreate::on_update(c)).map(|c| c.name.clone()).collect()).unwrap_or_default() };
-        mysql::on_update(st, &cols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))
+        let st = mysql::on_update(st, &cols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        mysql::order_limit(st, &|name: &str| mysql::limit_info(db, name)).map_err(|e| mysql_error(&e, self.db_name.as_deref()))
     }
 
     /// An ALTER TABLE planned by alter.rs: after MySQL's implicit commit, in a transaction of its
@@ -1221,7 +1260,8 @@ impl Session<'_> {
             })
             .map_err(|e| mysql_error(&e, dbname))?;
             let mut defs = self.with_origins(db, sql, self.defs(&cols, all.first().map(|x| x.as_slice())));
-            for (i, d) in defs.iter_mut().enumerate().filter(|(i, _)| !fixed(&cols[*i].1)) {
+            // A declared DECIMAL(p,s) keeps its type (with_origins); the others from their values.
+            for (i, d) in defs.iter_mut().enumerate().filter(|(i, d)| !fixed(&cols[*i].1) && !(d.ty == T_NEWDECIMAL && d.decimals != 31)) {
                 let (mut int, mut real, mut text, mut blob) = (false, false, false, false);
                 for row in &all {
                     match row.get(i) {
@@ -1295,7 +1335,7 @@ impl Session<'_> {
                 .map_err(|i| MyErr::new(1105, "HY000", format!("column {} holds values of more than one type (SQLite lets a column hold any), which a prepared statement's result can't carry: use a plain query, or CAST the column", defs[i].name)))?;
             io_res.map_err(io_err)
         } else {
-            c.write_text_row(row).map_err(io_err)
+            c.write_text_row_typed(row, defs).map_err(io_err)
         }
     }
 
@@ -1383,17 +1423,23 @@ impl Session<'_> {
                     self.autocommit = on;
                 }
                 "time_zone" => {
-                    // One time zone for the whole server (Config::time_zone): naming it is fine;
-                    // another would need every TIMESTAMP moved, which phai-sql doesn't do.
-                    let zone = self.cfg.time_zone;
+                    // One time zone for each database (its own, else the server's): naming it is
+                    // fine; another would need every TIMESTAMP moved, which phai-sql doesn't do.
+                    let zone = self.zone;
                     if !(matches!(vu.as_str(), "SYSTEM" | "DEFAULT") || super::parse_time_zone(&v) == Some(zone)) {
                         return Err(MyErr::new(
                             1235,
                             "42000",
-                            format!("phai-sql doesn't support this yet: time_zone '{v}': this server works in {} only (phai-sql-server --time-zone; docs/dialect.md, 19)", super::time_zone_text(zone)),
+                            format!("phai-sql doesn't support this yet: time_zone '{v}': {} works in {} only (the zone it was made in; docs/dialect.md, 19)", self.db_name.as_deref().map_or("this server".to_string(), |d| format!("database {d}")), super::time_zone_text(zone)),
                         ));
                     }
-                    self.vars.insert("time_zone".into(), Value::Text(if matches!(vu.as_str(), "SYSTEM" | "DEFAULT") { super::time_zone_text(zone) } else { v.clone() }));
+                    // A zone named stays this connection's: a USE of a database kept in another
+                    // is refused. SYSTEM / DEFAULT follow the database.
+                    if matches!(vu.as_str(), "SYSTEM" | "DEFAULT") {
+                        self.vars.remove("time_zone");
+                    } else {
+                        self.vars.insert("time_zone".into(), Value::Text(v.clone()));
+                    }
                 }
                 "character_set_client" | "character_set_results" | "character_set_connection" => {
                     if !(vu.starts_with("UTF8") || vu == "NULL" || vu == "DEFAULT" || vu == "BINARY") {
@@ -1467,6 +1513,9 @@ impl Session<'_> {
             // A new database is in WAL mode: readers and the writer don't wait for each other.
             let db = Database::create(&path).map_err(|e| mysql_error(&e, None))?;
             db.execute("PRAGMA journal_mode = WAL", &[]).map_err(|e| mysql_error(&e, None))?;
+            // Its own time zone: the server's (the computer's unless told another), kept in
+            // the file, so another server serves it in the same zone.
+            super::set_database_time_zone(&db, self.cfg.time_zone).map_err(|e| mysql_error(&e, None))?;
             return self.ok(c, 1, 0, more);
         }
         // DROP DATABASE: as MySQL, an owner's; the tables dropped are the rows affected, and a
@@ -1493,7 +1542,7 @@ impl Session<'_> {
         } else {
             None
         };
-        let r = inuse::drop_files(&path, || keys::open(&path).map(|db| db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")).count() as u64).unwrap_or(0));
+        let r = inuse::drop_files(&path, || keys::open(&path).map(|db| db.tables().iter().filter(|t| !super::is_internal_table(&t.name)).count() as u64).unwrap_or(0));
         match r {
             Ok(n) => {
                 if mine {
@@ -1600,7 +1649,7 @@ impl Session<'_> {
                 if path.exists() {
                     return Err(MyErr::new(1007, "HY000", format!("Can't create database '{name}'; database exists")));
                 }
-                let recovery = keys::create(&path, &self.user, &string(6)?).map_err(err)?;
+                let recovery = keys::create(&path, &self.user, &string(6)?, self.cfg.time_zone).map_err(err)?;
                 return self.send_rows(c, &["Recovery_key"], vec![vec![Value::Text(recovery)]], more);
             }
             _ => return Err(syntax()),
@@ -1676,7 +1725,7 @@ impl Session<'_> {
                 let other = open_db(&path, &name)?;
                 let g = self.grants(&name);
                 let mut rows = Vec::new();
-                for tb in other.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name) && Self::sees(&g, &x.name)) {
+                for tb in other.tables().iter().filter(|x| !super::is_internal_table(&x.name) && keep(&x.name) && Self::sees(&g, &x.name)) {
                     rows.push(if full { vec![t(&tb.name), t("BASE TABLE")] } else { vec![t(&tb.name)] });
                 }
                 for v in other.views().iter().filter(|v| keep(&v.name) && Self::sees(&g, &v.name)) {
@@ -1700,7 +1749,7 @@ impl Session<'_> {
                 let g = self.grants(&self.db_name.clone().unwrap_or_default());
                 let db = self.need_db()?;
                 let mut rows = Vec::new();
-                for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_")) {
+                for tb in db.tables().iter().filter(|x| !super::is_internal_table(&x.name)) {
                     if keep(&tb.name) && Self::sees(&g, &tb.name) {
                         rows.push(if full { vec![t(&tb.name), t("BASE TABLE")] } else { vec![t(&tb.name)] });
                     }
@@ -1774,7 +1823,7 @@ impl Session<'_> {
                 let db = self.need_db()?;
                 let mut rows = Vec::new();
                 let n = Value::Null;
-                for tb in db.tables().iter().filter(|x| !x.name.to_ascii_lowercase().starts_with("sqlite_") && keep(&x.name) && Self::sees(&g, &x.name)) {
+                for tb in db.tables().iter().filter(|x| !super::is_internal_table(&x.name) && keep(&x.name) && Self::sees(&g, &x.name)) {
                     rows.push(vec![t(&tb.name), t("InnoDB"), Value::Integer(10), t("Dynamic"), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), t("utf8mb4_bin"), n.clone(), t(""), t("")]);
                 }
                 for v in db.views().iter().filter(|v| keep(&v.name) && Self::sees(&g, &v.name)) {

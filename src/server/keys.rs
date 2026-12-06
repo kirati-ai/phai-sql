@@ -190,7 +190,7 @@ pub(crate) fn forget(path: &Path) -> Result<()> {
 
 /// A new encrypted database at `path`: a random file key, a password slot for `person` and a
 /// recovery slot. Gives the recovery key's text, to be shown once. The key is held: it opens now.
-pub(crate) fn create(path: &Path, person: &str, password: &str) -> Result<String> {
+pub(crate) fn create(path: &Path, person: &str, password: &str, zone: i32) -> Result<String> {
     let keys = KeySlots::path_for(path);
     if keys.exists() {
         return Err(Error::Sql(format!("{} is there already: move it away first", keys.display())));
@@ -199,7 +199,7 @@ pub(crate) fn create(path: &Path, person: &str, password: &str) -> Result<String
     let made = (|| -> Result<()> {
         let db = Database::create_encrypted(path, &key)?;
         db.execute("PRAGMA journal_mode = WAL", &[])?;
-        Ok(())
+        super::set_database_time_zone(&db, zone)
     })();
     if let Err(e) = made {
         let _ = std::fs::remove_file(&keys);

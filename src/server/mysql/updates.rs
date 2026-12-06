@@ -30,7 +30,7 @@ fn number_params(t: &mut [Tok]) {
 }
 
 /// The first token from `from` to `to` at the top level (outside parentheses) that `f` takes.
-fn top(t: &[Tok], from: usize, to: usize, f: impl Fn(&Tok) -> bool) -> Option<usize> {
+pub(super) fn top(t: &[Tok], from: usize, to: usize, f: impl Fn(&Tok) -> bool) -> Option<usize> {
     let mut d = 0i32;
     for (i, x) in t.iter().enumerate().take(to).skip(from) {
         if x.k == K::Punct && x.t == "(" {
@@ -44,12 +44,12 @@ fn top(t: &[Tok], from: usize, to: usize, f: impl Fn(&Tok) -> bool) -> Option<us
     None
 }
 
-fn bare(x: &Tok) -> String {
+pub(super) fn bare(x: &Tok) -> String {
     x.t.trim_matches('"').to_string()
 }
 
 /// A table named at `i` (`name` or `db.name`): its name and the index after it.
-fn table_at(t: &[Tok], i: usize) -> Option<(String, usize)> {
+pub(super) fn table_at(t: &[Tok], i: usize) -> Option<(String, usize)> {
     let mut name = i;
     let mut after = next_solid(t, i + 1);
     if let Some(dot) = after.filter(|&d| t[d].t == ".") {
@@ -62,7 +62,7 @@ fn table_at(t: &[Tok], i: usize) -> Option<(String, usize)> {
 const NOT_ALIAS: [&str; 10] = ["SET", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS", "STRAIGHT_JOIN", "NATURAL", "OUTER", "ON"];
 
 /// An alias after a table at `i` (`[AS] alias`): the alias token and the index after it.
-fn alias_at(t: &[Tok], i: usize) -> (Option<Tok>, usize) {
+pub(super) fn alias_at(t: &[Tok], i: usize) -> (Option<Tok>, usize) {
     let Some(k) = next_solid(t, i).filter(|_| i < t.len()) else { return (None, t.len()) };
     let k = if t[k].is("AS") { match next_solid(t, k + 1) { Some(n) => n, None => return (None, t.len()) } } else { k };
     if matches!(t[k].k, K::Word | K::Name) && !NOT_ALIAS.iter().any(|w| t[k].is(w)) {
@@ -73,7 +73,7 @@ fn alias_at(t: &[Tok], i: usize) -> (Option<Tok>, usize) {
 }
 
 /// One `col = expr` of a SET list: the column's tokens, the column's name, the expression.
-fn assignment(a: &[Tok]) -> Result<(Vec<Tok>, String, Vec<Tok>)> {
+pub(super) fn assignment(a: &[Tok]) -> Result<(Vec<Tok>, String, Vec<Tok>)> {
     let eq = top(a, 0, a.len(), |x| x.k == K::Punct && x.t == "=").ok_or_else(|| syntax("SET needs column = value"))?;
     let lhs: Vec<Tok> = a[..eq].iter().filter(|x| x.k != K::Space).cloned().collect();
     let col = lhs.last().filter(|x| matches!(x.k, K::Word | K::Name)).ok_or_else(|| syntax("SET needs a column"))?;

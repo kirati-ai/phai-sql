@@ -11,7 +11,7 @@ use crate::value::Value;
 
 /// Whether `name` is one of these.
 pub(crate) fn is_mysql(name: &str) -> bool {
-    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second" | "phai_store_date")
+    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second" | "phai_store_date" | "phai_text" | "phai_decimal")
 }
 
 /// A date and time as MySQL reads one from a value.
@@ -416,8 +416,104 @@ pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
                 None => a[0].clone(),
             }
         }
+        // A value as MySQL's CONCAT takes it: a REAL as MySQL writes a DOUBLE (7.0 is `7`,
+        // shortest digits, an exponent past 1e15 and under 1e-4), anything else as it is.
+        "phai_text" => {
+            arity(name, a, a.len() == 1)?;
+            match &a[0] {
+                Value::Real(r) => Value::Text(double_text(*r)),
+                v => v.clone(),
+            }
+        }
+        // A DECIMAL(p,s) column's value as MySQL writes it into text (CONCAT): s digits after the
+        // point (src/server/mysql/decimals.rs puts it around such a column).
+        "phai_decimal" => {
+            arity(name, a, a.len() == 2)?;
+            let s = amount(&a[1]).unwrap_or(0).clamp(0, 30) as u8;
+            match &a[0] {
+                v @ (Value::Integer(_) | Value::Real(_)) => Value::Text(decimal_text(v, s)),
+                v => v.clone(),
+            }
+        }
         _ => return Err(Error::Sql(format!("no such function: {name}"))),
     })
+}
+
+/// A number as MySQL sends a DECIMAL with `scale` digits after the point: `30` as `30.00000`,
+/// `5.5` as `5.50000`, rounded to the scale; never `-0.00`.
+pub(crate) fn decimal_text(v: &Value, scale: u8) -> String {
+    let s = usize::from(scale);
+    let mut t = match v {
+        Value::Integer(n) if s == 0 => n.to_string(),
+        Value::Integer(n) => format!("{n}.{}", "0".repeat(s)),
+        Value::Real(r) => round_half_away(&format!("{r}"), s),
+        Value::Text(t) => return t.clone(),
+        Value::Blob(b) => return String::from_utf8_lossy(b).into_owned(),
+        Value::Null => return String::new(),
+    };
+    if t.starts_with('-') && t[1..].bytes().all(|b| b == b'0' || b == b'.') {
+        t.remove(0);
+    }
+    t
+}
+
+/// A number written out in full (`-12.345`, as Rust's `{}` writes an f64: never an exponent)
+/// rounded to `s` digits after the point, half away from zero, as MySQL rounds a value it
+/// stores in a DECIMAL: the shortest digits that read back as the number are rounded, so 0.125
+/// is 0.13 (as written), not the 0.12 its binary form would give.
+pub(crate) fn round_half_away(t: &str, s: usize) -> String {
+    let (neg, t) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t),
+    };
+    if !t.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return t.to_string(); // inf, NaN: as they are
+    }
+    let (int, frac) = t.split_once('.').unwrap_or((t, ""));
+    let mut digits: Vec<u8> = int.bytes().chain(frac.bytes().chain(std::iter::repeat(b'0')).take(s)).collect();
+    if frac.as_bytes().get(s).is_some_and(|&d| d >= b'5') {
+        let mut i = digits.len();
+        loop {
+            if i == 0 {
+                digits.insert(0, b'1');
+                break;
+            }
+            i -= 1;
+            if digits[i] == b'9' {
+                digits[i] = b'0';
+            } else {
+                digits[i] += 1;
+                break;
+            }
+        }
+    }
+    let point = digits.len() - s;
+    let mut out = String::with_capacity(digits.len() + 2);
+    if neg && digits.iter().any(|&d| d != b'0') {
+        out.push('-');
+    }
+    out.push_str(std::str::from_utf8(&digits[..point]).unwrap_or("0"));
+    if s > 0 {
+        out.push('.');
+        out.push_str(std::str::from_utf8(&digits[point..]).unwrap_or(""));
+    }
+    out
+}
+
+/// A REAL as MySQL writes a DOUBLE: the shortest digits that read back the same, `7` for 7.0,
+/// an exponent for very large and very small numbers (1e20, 1.5e-7), `-0` kept.
+pub(crate) fn double_text(r: f64) -> String {
+    if r.is_nan() {
+        return "NaN".into();
+    }
+    if r.is_infinite() {
+        return if r > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    let a = r.abs();
+    if a != 0.0 && !(1e-4..1e15).contains(&a) {
+        return format!("{r:e}");
+    }
+    format!("{r}")
 }
 
 /// A value as MySQL stores it in a DATE column (`fsp` -1) or a DATETIME / TIMESTAMP column with

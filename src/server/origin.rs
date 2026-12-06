@@ -23,6 +23,30 @@ pub(crate) struct Origin {
     pub(crate) org_table: String,
     pub(crate) org_name: String,
     pub(crate) flags: u16,
+    /// The column's DECIMAL(p,s) as declared (precision, scale): MySQL sends such a column as
+    /// DECIMAL with s digits after the point, every row alike.
+    pub(crate) decimal: Option<(u32, u8)>,
+}
+
+/// A declared type's DECIMAL(p,s): `decimal(15,5)`, `DEC(10)`, `numeric(12,2)`, `fixed(8,3)`,
+/// and DECIMAL alone, MySQL's (10,0). A bare NUMERIC is SQLite's (any number), not this.
+pub(crate) fn decimal_of(decl: &str) -> Option<(u32, u8)> {
+    let d = decl.trim().to_ascii_lowercase();
+    let word: String = d.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    if !matches!(word.as_str(), "decimal" | "dec" | "numeric" | "fixed") {
+        return None;
+    }
+    let rest = d[word.len()..].trim_start();
+    let Some(inner) = rest.strip_prefix('(').and_then(|r| r.split(')').next()) else {
+        return (word != "numeric").then_some((10, 0));
+    };
+    let mut parts = inner.split(',').map(|x| x.trim().parse::<u32>());
+    let p = parts.next()?.ok()?;
+    let s = match parts.next() {
+        Some(s) => s.ok()?,
+        None => 0,
+    };
+    (parts.next().is_none() && (1..=65).contains(&p) && s <= 30 && s <= p).then_some((p, s as u8))
 }
 
 fn origin(db: &Database, alias: &str, table: &str, col: &str) -> Option<Origin> {
@@ -55,7 +79,7 @@ fn origin(db: &Database, alias: &str, table: &str, col: &str) -> Option<Origin> 
             }
         }
     }
-    Some(Origin { table: alias.to_string(), org_table: t.name.clone(), org_name: c.name.clone(), flags })
+    Some(Origin { table: alias.to_string(), org_table: t.name.clone(), org_name: c.name.clone(), flags, decimal: decimal_of(&c.decl_type) })
 }
 
 /// The origin of each result column of `sql`, if it can be told.
@@ -107,4 +131,23 @@ pub(crate) fn origins(db: &Database, sql: &str, count: usize) -> Option<Vec<Opti
         }
     }
     (out.len() == count).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decimal_of;
+
+    #[test]
+    fn declared_decimals() {
+        assert_eq!(decimal_of("decimal(15,5)"), Some((15, 5)));
+        assert_eq!(decimal_of("DECIMAL( 5 , 2 ) NOT NULL"), Some((5, 2)));
+        assert_eq!(decimal_of("dec(10)"), Some((10, 0)));
+        assert_eq!(decimal_of("decimal"), Some((10, 0)));
+        assert_eq!(decimal_of("numeric(12,2)"), Some((12, 2)));
+        assert_eq!(decimal_of("fixed(8,3)"), Some((8, 3)));
+        // SQLite's NUMERIC alone holds any number: not a DECIMAL.
+        for not in ["numeric", "NUMERIC", "decimalx(5,2)", "int", "double", "decimal(5,6)", "decimal(66,2)", "decimal(5,2,1)", "decimal(a,b)", ""] {
+            assert_eq!(decimal_of(not), None, "{not}");
+        }
+    }
 }

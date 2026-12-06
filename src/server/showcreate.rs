@@ -49,6 +49,72 @@ pub(crate) fn expr_text(sql: &str) -> Result<String> {
         p.push(Piece { gap: sql[at..t.start].to_string(), text, op });
         at = t.end;
     }
+    // The server's phai_text(x) and phai_decimal(x, s) around CONCAT's arguments (mysql.rs,
+    // mysql/decimals.rs) go: MySQL's own CONCAT takes x. Their parentheses go too where x is one
+    // primary (a name, `t.c`, a call, a group).
+    let mut k = 0;
+    while k + 1 < p.len() {
+        let decimal = p[k].text.eq_ignore_ascii_case("phai_decimal");
+        if !(p[k].op.is_empty() && (decimal || p[k].text.eq_ignore_ascii_case("phai_text")) && p[k + 1].op == "(") {
+            k += 1;
+            continue;
+        }
+        let mut c = k + 1;
+        let mut depth = 0;
+        loop {
+            if p[c].op == "(" {
+                depth += 1;
+            } else if p[c].op == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            c += 1;
+            if c >= p.len() {
+                return Err(Error::Unsupported(format!("phai_text( in {sql} is not closed")));
+            }
+        }
+        // phai_decimal's `, s` goes first.
+        if decimal {
+            let mut d = 0;
+            let comma = (k + 2..c).rev().find(|&j| {
+                if p[j].op == ")" {
+                    d += 1;
+                } else if p[j].op == "(" {
+                    d -= 1;
+                }
+                d == 0 && p[j].op == ","
+            });
+            if let Some(comma) = comma {
+                p.drain(comma..c);
+                c = comma;
+            }
+        }
+        let inner = &p[k + 2..c];
+        let primary = inner.len() == 1
+            || (inner.len() == 3 && inner[0].op.is_empty() && inner[1].op == "." && inner[2].op.is_empty())
+            || (inner.len() >= 3 && inner[0].op.is_empty() && inner[1].op == "(" && {
+                let mut d = 0;
+                inner[1..].iter().position(|x| {
+                    if x.op == "(" {
+                        d += 1;
+                    } else if x.op == ")" {
+                        d -= 1;
+                    }
+                    d == 0
+                }) == Some(inner.len() - 2)
+            });
+        let gap = p[k].gap.clone();
+        if primary {
+            p.remove(c);
+            p.remove(k + 1);
+            p.remove(k);
+        } else {
+            p.remove(k);
+        }
+        p[k].gap = gap;
+    }
     // `||`, from the first: its operands are the primaries beside it (it binds tighter than any
     // other binary operator).
     while let Some(i) = p.iter().position(|x| x.op == "||") {
@@ -134,6 +200,11 @@ mod tests {
         assert_eq!(expr_text(r#""a" || 'x''y' || f("b", 2) || t.c"#).unwrap(), "CONCAT(CONCAT(CONCAT(`a`, 'x''y'), f(`b`, 2)), t.c)");
         assert_eq!(expr_text("UPDATE \"i\" SET n = ((('m ')) || ((NEW.\"q\"))) WHERE id = 1").unwrap(), "UPDATE `i` SET n = (CONCAT((('m ')), ((NEW.`q`)))) WHERE id = 1");
         assert_eq!(expr_text(r"'a\b'").unwrap(), r"'a\\b'");
+        // The server's wrappers around CONCAT's arguments go again (a view made through it).
+        assert_eq!(
+            expr_text("(phai_text(a) || 'x' || phai_decimal(t.amt,2) || phai_text(a + 1) || phai_text(f(b, 2)))").unwrap(),
+            "(CONCAT(CONCAT(CONCAT(CONCAT(a, 'x'), t.amt), (a + 1)), f(b, 2)))"
+        );
     }
 }
 

@@ -188,11 +188,18 @@ impl Run<'_> {
         }
         let db = self.db;
         let kinds = |name: &str| -> Vec<(String, Option<i64>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::date_kind(&c.decl_type))).collect()).unwrap_or_default() };
+        let st = if st.iter().any(|x| x.k == mysql::K::Word && x.t.to_ascii_uppercase().contains("CONCAT")) {
+            let named = st.clone();
+            mysql::concat_decimals(st, &|q, c| mysql::decimal_scale(db, &named, q, c))
+        } else {
+            st
+        };
         let st = mysql::store_dates(st, &kinds)?;
         let tcols = |name: &str| -> Option<Vec<String>> { db.table(name).map(|t| t.columns.iter().map(|c| c.name.clone()).collect()) };
         let st = mysql::left_to_right(st, &tcols)?;
         let cols = |name: &str| -> Vec<String> { db.table(name).map(|t| t.columns.iter().filter(|c| super::showcreate::on_update(c)).map(|c| c.name.clone()).collect()).unwrap_or_default() };
         let st = mysql::on_update(st, &cols)?;
+        let st = mysql::order_limit(st, &|name: &str| mysql::limit_info(db, name))?;
         let is_col = |n: &str| db.tables().iter().any(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)));
         let st = if w.iter().any(|x| x == "HAVING") { mysql::having_alone(st, &is_col)? } else { st };
         let cx = mysql::Ctx { db: self.current_db.as_deref(), user: "import", conn_id: 0, last_id: 0, version: super::VERSION, write: false };
@@ -253,7 +260,7 @@ fn run(db: &Database, script: &str, time_zone: i32, record: bool) -> Result<(Imp
         let _ = db.execute("PRAGMA foreign_keys = ON", &[]);
     }
     result?;
-    r.report.tables = db.tables().into_iter().map(|t| t.name).filter(|n| !before.contains(n) && !n.to_ascii_lowercase().starts_with("sqlite_")).collect();
+    r.report.tables = db.tables().into_iter().map(|t| t.name).filter(|n| !before.contains(n) && !super::is_internal_table(n)).collect();
     Ok((r.report, r.record))
 }
 

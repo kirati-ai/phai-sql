@@ -131,15 +131,19 @@ fn main() {
         eprintln!("warning: listening on {} lets other computers in; without --require-tls their passwords and data may cross the network unencrypted", cfg.addr);
     }
     cfg.log = args.iter().any(|a| a == "--log");
-    if let Some(z) = flag("--time-zone") {
-        cfg.time_zone = phai_sql::server::parse_time_zone(&z).unwrap_or_else(|| {
+    // The zone new databases are given (each keeps its own in its file) and older files are
+    // served in: the computer's unless told another.
+    cfg.time_zone = match flag("--time-zone") {
+        Some(z) => phai_sql::server::parse_time_zone(&z).unwrap_or_else(|| {
             eprintln!("--time-zone {z}: an offset such as +07:00 (or UTC)");
             std::process::exit(2);
-        });
-    }
+        }),
+        None => phai_sql::server::system_time_zone(),
+    };
     if let Some(n) = flag("--max-connections").and_then(|n| n.parse().ok()) {
         cfg.max_connections = n;
     }
+    let zone = cfg.time_zone;
     let server = match phai_sql::server::Server::bind(cfg) {
         Ok(s) => s,
         Err(e) => {
@@ -148,7 +152,7 @@ fn main() {
         }
     };
     let also = socket.map(|p| format!(" and {}", p.display())).unwrap_or_default();
-    println!("{} {} serving {} on {}{also}", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default());
+    println!("{} {} serving {} on {}{also}; new databases kept in {}", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default(), phai_sql::server::time_zone_text(zone));
     if let Err(e) = server.run() {
         eprintln!("{e}");
         std::process::exit(1);
@@ -164,11 +168,11 @@ fn import(dir: &str, name: Option<&String>, file: Option<&String>, zone: Option<
         std::process::exit(2);
     };
     let zone = match zone {
-        Some(z) => phai_sql::server::parse_time_zone(&z).unwrap_or_else(|| {
+        Some(z) => Some(phai_sql::server::parse_time_zone(&z).unwrap_or_else(|| {
             eprintln!("--time-zone {z}: an offset such as +07:00 (or UTC)");
             std::process::exit(2);
-        }),
-        None => 0,
+        })),
+        None => None,
     };
     if name.is_empty() || name.starts_with(['_', '.']) || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || ('\u{0e00}'..='\u{0e7f}').contains(&c)) {
         eprintln!("{name}: a database name is letters, digits, _ and -");
@@ -196,6 +200,23 @@ fn import(dir: &str, name: Option<&String>, file: Option<&String>, zone: Option<
         eprintln!("{}: {e}", path.display());
         std::process::exit(1);
     });
+    // The zone the file is served in: a new database is given the one named, else the
+    // computer's; one there already keeps its own (a zone named that differs is refused).
+    let own = phai_sql::server::database_time_zone(&db);
+    let zone = match (made, own, zone) {
+        (false, Some(o), Some(z)) if o != z => {
+            eprintln!("{name} is kept in {}; --time-zone {} would put rows in another zone", phai_sql::server::time_zone_text(o), phai_sql::server::time_zone_text(z));
+            std::process::exit(2);
+        }
+        (false, Some(o), _) => o,
+        (_, _, z) => z.unwrap_or_else(phai_sql::server::system_time_zone),
+    };
+    if made {
+        if let Err(e) = phai_sql::server::set_database_time_zone(&db, zone) {
+            eprintln!("{}: {e}", path.display());
+            std::process::exit(1);
+        }
+    }
     let started = std::time::Instant::now();
     match phai_sql::server::import_mysql(&db, &script, zone) {
         Ok(r) => {

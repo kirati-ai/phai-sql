@@ -6416,3 +6416,108 @@ results only for statements through the server, but the rule says to say it).
 2. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh) (the owner,
    2026-12-06: "ERP ก่อน แล้วค่อย tunnel").
 3. Push when the owner says. sqllogictest when the owner says.
+
+## 2026-12-06, late night: Phai ERP 05-15 again; UPDATE / DELETE ... LIMIT; each database's own time zone; DECIMAL as MySQL sends it
+
+The owner: "Go on with ERP", and mid-way: "ตอนสร้าง database set database เป็น time default ของระบบเลย".
+
+**Phai ERP's suites** (scratch ERP as before: PHP 8.4's web server on 8791, phai-sql-server on 3312,
+now started **without** `--time-zone`: it took this computer's +07:00 itself). Before today's fixes,
+after the dates / SET-order commit: 02 39, 03 78, 04 98, **06 97 (all pass now)**, 12 39, 13 36 pass;
+05 1 left, 07 2, 08 3 (from 5), 09 1, 10 1, 11 1, 14 stopped at `UPDATE ... LIMIT 1`.
+After today's fixes (last full run, e2e-all6, with the whole cargo suite building beside it):
+02 39, 03 78, 04 98, 06 97, 11 12, 12 39, 13 36, **14 64**, 15 1 pass; run alone just before, **05 99
+and 08 182 pass too**. What still fails is not phai-sql's:
+- 05 "no browser ... print page" and 08 "e-Tax sent ... PDF/A-3": the PDF made by a headless browser,
+  slow under load (both pass when the suite runs alone).
+- 07 "people list": `GET /api/people?q=สม`, a raw Thai URL that PHP's own web server refuses.
+- 09 "sidebar has no chat while AI is off": served at `/`, the test's E2E_BASE is empty and its
+  `/ai"` matches the page's `/settings/ai"` link (checked); under Apache at /phaierp it is distinct.
+- 10 ".htaccess served": PHP's web server ignores .htaccess.
+- The scratch ERP's tests/e2e/run_keep.php (run.php that keeps the database, to look into a failure)
+  is mine; the debugging lines put into Bom.php and Db.php were taken out again.
+
+**UPDATE / DELETE ... ORDER BY / LIMIT n of one table** (src/server/mysql/limits.rs, dialect row 44)
+- Written as `... WHERE rowid IN (SELECT rowid FROM t WHERE w ORDER BY o LIMIT n)`: the same rows.
+  Without ORDER BY, the primary key's order (InnoDB's for a scan; MySQL's manual promises none), else
+  the first UNIQUE key of NOT NULL columns, else the order rows came. ORDER BY without LIMIT goes when
+  the order can't show. An alias is written as the table's name.
+- Refused where the order rows are changed in would show (here they change in rowid order): ORDER BY
+  on a table with triggers; UPDATE ... ORDER BY setting a PRIMARY KEY / UNIQUE column (`SET pos = pos +
+  1 ORDER BY pos DESC`); a WITHOUT ROWID table; columns named rowid, _rowid_ and oid all. `LIMIT a, b`,
+  OFFSET, LIMIT before ORDER BY: 1064, as MySQL. A count past i64 is every row.
+- Runs last in session.rs `prepare_tokens` and in import.rs.
+- Tests: limits.rs `rows_picked_as_mysql_picks_them`; tests/server.rs `phai_erp_forms` gains a `limit`
+  line equal to MySQL 8.0.27's output of the same PHP (`limit 1 b 10|3 b 30|4 a 5 1064`). ERP 14: 64 ok.
+
+**Each database keeps its own time zone** (the owner's word above; dialect row 19)
+- `CREATE DATABASE`, `PHAI CREATE DATABASE ... ENCRYPTED` and `--import` into a new database give it the
+  server's zone, kept in the file: Phai's own table `_phai_settings (name, value)`, row
+  `time_zone = '+07:00'` (server/mod.rs `database_time_zone`, `set_database_time_zone`, SETTINGS_TABLE).
+- The server's zone is now **the computer's** unless `--time-zone` says another
+  (`system_time_zone()`, the offset of the day it starts; the start line says "new databases kept in
+  +07:00"). `Config::new` keeps UTC for programs that embed the server.
+- A connection works in its database's zone (`Session::zone`, set on USE; the server's for a file
+  without one, information_schema and mysql). The file carries its zone to another server. `SET
+  time_zone` may name that zone (or SYSTEM); a connection that named a zone and then USEs a database
+  kept in another is refused (1235), not silently moved.
+- `_phai_settings` is hidden from MySQL's clients: SHOW TABLES, information_schema, mysqldump, DROP
+  DATABASE's count, the import report (`is_internal_table`); a statement naming it gets 1146. Any
+  SQLite program reads it. Phai Database Studio (another repository) shows it today; it may want to
+  hide it too.
+- Why not the header: application_id already holds `PHAI` (header.rs PHAI_APPLICATION_ID) and
+  user_version belongs to programs.
+- One risk, said once: a zone with summer time keeps the offset of the day the database was made.
+- Tests: tests/server.rs `each_database_keeps_its_time_zone` (made at +07:00, served at +07:00 by a
+  server set to UTC; an older file in the server's zone; the refused USE; the hidden table) and
+  `database_time_zone_in_the_file`.
+
+**DECIMAL(p,s) sent as MySQL sends it** (dialect row 25, the sending part) — what ERP 07's "RM2 5
+instead of 5.5" really was
+- The value was stored right (5.5). The text protocol took each column's type from the **first row**:
+  `wod_qty_req decimal(15,5)` with 30 first was announced LONGLONG, and PHP with native types
+  (PDO's STRINGIFY_FETCHES off, as the ERP sets it) turned "5.5" into int 5. Silent, and in money columns.
+- Now a column whose origin is a declared DECIMAL(p,s) (origin.rs `decimal_of`; DECIMAL alone is
+  (10,0); SQLite's bare NUMERIC is not one) is announced as DECIMAL with s decimals in both protocols,
+  and every value sent with s digits, rounded half away from zero from its shortest digits
+  (proto.rs `decimal_text`): `30.00000`, `0.125` in (5,2) is `0.13`, never `-0.00`, as MySQL sends
+  what it stored. Checked against MySQL 8.0.27 through PHP mysqli (text and prepared).
+- tests/server.rs `phai_erp_forms`: three older expectations (`join A1 100`, `alias B1 150`,
+  `decimal 10|10.5`) were phai-sql's own output, not MySQL's: MySQL gives `100.00`, `150.00`,
+  `10.00|10.50` (checked); corrected. A new `decimal` line from MySQL's own output.
+- **Still open, the same kind of gap: expression columns in the text protocol** (`IF(x, 1, 2.5)`,
+  `SUM(decimal)`, `a * 1.5` without a fixed affinity) still take their type from the first row, so a
+  PHP client with native types can get 2 for 2.5. The binary protocol already reads all rows first.
+  For the text protocol that would hold a whole result in memory; the choice (buffer up to a bound,
+  or announce such columns as DECIMAL text) is the next item.
+
+**Numbers in CONCAT, CONCAT_WS, GROUP_CONCAT as MySQL writes them** (dialect row 45) — ERP 05, 08, 11
+- `CONCAT` became SQLite's `||`, which writes a REAL 7.0 as `7.0` (MySQL: `7`) and a DECIMAL(10,2) of
+  200 as `200` (MySQL: `200.00`). Now each argument goes through `as_text` (mysql.rs): strings and
+  whole numbers as they are, a decimal literal as written (`2.50`), the rest through `phai_text(x)`
+  (mysqlfn.rs: a REAL as MySQL writes a DOUBLE, `double_text`, the same as the protocol's). A
+  DECIMAL(p,s) column named alone as an argument is put in `phai_decimal(col, s)` before translation
+  (mysql/decimals.rs `concat_decimals`, the scale from the tables the statement names,
+  `decimal_scale`; session.rs and import.rs).
+- `CONCAT_WS` the same (SQLite's concat_ws skips NULLs as MySQL does).
+- `GROUP_CONCAT`: its expressions the same; `GROUP_CONCAT(a, b)` is MySQL's a and b joined (SQLite
+  would take b as the separator); **`SEPARATOR` now before `ORDER BY`**: written after it (as
+  before today), SQLite read the separator as a second ORDER BY term and used `,`, silently.
+- SHOW CREATE VIEW takes `phai_text` / `phai_decimal` off again (showcreate.rs), so mysqldump writes
+  the view as it was given.
+- Tests: mysql.rs `functions`, decimals.rs `decimal_columns_in_text`, showcreate.rs, and a `concat`
+  line in `phai_erp_forms` equal to MySQL 8.0.27's output (a view included).
+- Still open (said in row 45): an expression of DECIMALs (`amt * 2`, `ROUND(amt, 2)`, `SUM(amt)`)
+  has a DECIMAL type with a scale in MySQL; here it is written as a number.
+
+**The whole suite passes** (70 programs, 412 tests, with all of the above). No soak needed (no file
+code changed). **sqllogictest not run** (translation and the protocol changed, the engine's SQL didn't).
+
+### Next, in this order
+1. MySQL's DECIMAL through expressions: the types of expression columns in the text protocol, and
+   the scale of `amt * 2`, `ROUND(amt, 2)`, `SUM(amt)` (both above). One piece of work: give the
+   translator the columns' DECIMAL scales and work the result's type out as MySQL's rules do.
+2. Phai ERP: what still fails (listed above), then the whole run on Apache (07's Thai URL, 10's
+   .htaccess are the PHP web server's, not phai-sql's).
+3. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh).
+4. Push when the owner says. sqllogictest when the owner says.

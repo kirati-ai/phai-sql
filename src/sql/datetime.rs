@@ -359,6 +359,12 @@ pub(crate) fn set_now_offset(secs: i64) {
     NOW_OFFSET_MS.with(|o| o.set(secs * 1000));
 }
 
+/// The computer's time zone now, in seconds east of UTC (None when the system can't say).
+pub(crate) fn local_offset_now() -> Option<i64> {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    utc_offset(t)
+}
+
 /// This thread's zone, in seconds east of UTC.
 pub(crate) fn now_offset() -> i64 {
     NOW_OFFSET_MS.with(|o| o.get()) / 1000

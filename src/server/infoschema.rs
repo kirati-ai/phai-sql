@@ -74,7 +74,7 @@ fn add_schema(info: &Database, name: &str, db: &Database, only: Option<&[String]
     };
     ins("SCHEMATA", vec![text("def"), text(name), text("utf8mb4"), text("utf8mb4_bin"), Value::Null, text(if encrypted { "YES" } else { "NO" })])?;
     let indexes = db.indexes();
-    for t in db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_") && shown(&t.name)) {
+    for t in db.tables().iter().filter(|t| !super::is_internal_table(&t.name) && shown(&t.name)) {
         let auto = t.sql.to_ascii_uppercase().contains("AUTOINCREMENT");
         ins("TABLES", vec![text("def"), text(name), text(&t.name), text("BASE TABLE"), text("InnoDB"), Value::Integer(10), text("Dynamic"), Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, text("utf8mb4_bin"), Value::Null, text(""), text("")])?;
         let own: Vec<_> = indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name)).collect();

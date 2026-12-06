@@ -135,10 +135,12 @@ pub struct Config {
     pub pem_tls: Option<Arc<pem_tls::Identity>>,
     /// A login not inside TLS is refused (MySQL's require_secure_transport).
     pub require_tls: bool,
-    /// The server's time zone, seconds east of UTC (`--time-zone +07:00`; UTC by default). Every
-    /// connection works in it: NOW(), CURRENT_TIMESTAMP and DEFAULT CURRENT_TIMESTAMP give its
-    /// local time, and a TIMESTAMP is kept as written in it. `SET time_zone` may name this zone
-    /// only (docs/dialect.md, 19).
+    /// The server's time zone, seconds east of UTC (`--time-zone +07:00`; phai-sql-server takes
+    /// the computer's when not told, [`system_time_zone`]; UTC in `Config::new`). A database
+    /// made through the server is given it as its own zone ([`database_time_zone`]), kept in the
+    /// file; a connection works in its database's own zone, else in this one: NOW(),
+    /// CURRENT_TIMESTAMP and DEFAULT CURRENT_TIMESTAMP give its local time, and a TIMESTAMP is
+    /// kept as written in it. `SET time_zone` may name that zone only (docs/dialect.md, 19).
     pub time_zone: i32,
 }
 
@@ -161,6 +163,49 @@ pub fn parse_time_zone(s: &str) -> Option<i32> {
     let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
     let secs = sign * (h * 3600 + m * 60);
     (m < 60 && (-(13 * 3600 + 59 * 60)..=14 * 3600).contains(&secs)).then_some(secs)
+}
+
+/// The computer's time zone now, as seconds east of UTC to the minute, within MySQL's range
+/// (UTC when the system can't say). A new database is given it when the server isn't told
+/// another (`--time-zone`). A zone with summer time gives the offset of the day it is asked.
+pub fn system_time_zone() -> i32 {
+    let s = crate::sql::datetime::local_offset_now().unwrap_or(0);
+    let m = (s as f64 / 60.0).round() as i64 * 60;
+    m.clamp(-(13 * 3600 + 59 * 60), 14 * 3600) as i32
+}
+
+/// Phai's own table in a database the server serves: its settings, one row each (today only
+/// `time_zone`, the zone the database was made in, as `+07:00`). Hidden from MySQL's clients
+/// (SHOW TABLES, information_schema, mysqldump, DROP DATABASE's count; a statement naming it is
+/// answered as for a table that isn't there); in the file, any SQLite program reads it.
+pub const SETTINGS_TABLE: &str = "_phai_settings";
+
+/// Whether a table is SQLite's or Phai's own, not the user's: never shown to MySQL's clients.
+pub fn is_internal_table(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("sqlite_") || name.eq_ignore_ascii_case(SETTINGS_TABLE)
+}
+
+/// A database's own time zone (seconds east of UTC), given when it was made; None when it has
+/// none (made before 2026-12-06, or not through the server): the server's zone is its zone. It
+/// goes with the file: another server serves it in the same zone.
+pub fn database_time_zone(db: &crate::Database) -> Option<i32> {
+    db.table(SETTINGS_TABLE)?;
+    let r = db.query(&format!("SELECT value FROM {SETTINGS_TABLE} WHERE name = 'time_zone'"), &[]).ok()?;
+    match r.rows.first()?.first()? {
+        crate::Value::Text(z) => parse_time_zone(z),
+        _ => None,
+    }
+}
+
+/// Gives a database its own time zone (`zone` seconds east of UTC, to the minute, in MySQL's
+/// range), kept in its SETTINGS_TABLE.
+pub fn set_database_time_zone(db: &crate::Database, zone: i32) -> crate::Result<()> {
+    if zone % 60 != 0 || !(-(13 * 3600 + 59 * 60)..=14 * 3600).contains(&zone) {
+        return Err(crate::Error::Sql(format!("time zone {zone} s: whole minutes from -13:59 to +14:00")));
+    }
+    db.execute(&format!("CREATE TABLE IF NOT EXISTS {SETTINGS_TABLE} (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)"), &[])?;
+    db.execute(&format!("INSERT OR REPLACE INTO {SETTINGS_TABLE} (name, value) VALUES ('time_zone', ?1)"), &[crate::Value::Text(time_zone_text(zone))])?;
+    Ok(())
 }
 
 /// A time zone as MySQL shows an offset: `+07:00`.

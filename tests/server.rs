@@ -396,10 +396,99 @@ fn phai_erp_forms() {
     assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         stdout,
-        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100 P x\nalias B1 150\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10|10.5\nstored 2026-12-09 07:05:00 2026-12-06 2026-12-06 10:00:00.123|2026-12-07 00:00:00 2026-12-07 2027-01-01 00:00:00.000|2026-12-08 00:00:00   1292\nltr 11 1 16|2 42 2|7 7 0\n"
+        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100.00 P x\nalias B1 150.00\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10.00|10.50\nstored 2026-12-09 07:05:00 2026-12-06 2026-12-06 10:00:00.123|2026-12-07 00:00:00 2026-12-07 2027-01-01 00:00:00.000|2026-12-08 00:00:00   1292\nltr 11 1 16|2 42 2|7 7 0\nlimit 1 b 10|3 b 30|4 a 5 1064\ndecimal '30.00000' '10.00' '7'|'5.50000' '0.00' '-3'|NULL '0.13' '0' / '30.00000' '10.00' '7'|'5.50000' '0.00' '-3'|NULL '0.13' '0'\nconcat O200.00 a:7 7/7.00000 200.00-2.50-7-7|P0.13 b:3 0.1/2.50000 0.13-2.50-7-0.1 200.00;0.13 O200.00,P0.13\n"
     );
     common::integrity(&dir.join("erp.phdb"));
 }
+
+/// Each database keeps the time zone it was made in (the owner, 2026-12-06: a new database is
+/// given the system's zone): made by a server at +07:00, it is served at +07:00 by a server
+/// set to UTC too; a file without a zone of its own is served in the server's; a connection
+/// that named its zone can't move into a database kept in another.
+#[test]
+fn each_database_keeps_its_time_zone() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-server-zones", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_password(&dir, "phai", "ลับ-123").unwrap();
+    // A file made before databases had zones (or by another program): none of its own.
+    phai_sql::Database::create(dir.join("old.phdb")).unwrap();
+    let serve = |zone: i32| {
+        let mut cfg = Config::new(&dir);
+        cfg.addr = "127.0.0.1:0".parse().unwrap();
+        cfg.time_zone = zone;
+        let server = Server::bind(cfg).unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || server.run());
+        port
+    };
+    let (bangkok, utc) = (serve(7 * 3600), serve(0));
+    let script = dir.join("t.php");
+    std::fs::write(&script, ZONES).unwrap();
+    let out = Command::new(&php).arg(&script).arg(bangkok.to_string()).arg(utc.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout, "made +07:00 420\nmoved +07:00 420 2026-12-06 10:00:00\nold +00:00 0\nnamed 1235 1235 ok\nhidden 1146 1146 1\n");
+    let db = phai_sql::Database::open(dir.join("tz.phdb")).unwrap();
+    assert_eq!(phai_sql::server::database_time_zone(&db), Some(7 * 3600));
+    assert_eq!(phai_sql::server::database_time_zone(&phai_sql::Database::open(dir.join("old.phdb")).unwrap()), None);
+    common::integrity(&dir.join("tz.phdb"));
+}
+
+/// A database's zone in its file: every offset MySQL takes, back as written; a zone outside
+/// MySQL's range or not in whole minutes refused; the computer's zone is in that range.
+#[test]
+fn database_time_zone_in_the_file() {
+    let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-zone-header", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = phai_sql::Database::create(dir.join("z.phdb")).unwrap();
+    assert_eq!(phai_sql::server::database_time_zone(&db), None);
+    for z in ["+07:00", "+00:00", "-03:30", "+05:45", "-13:59", "+14:00", "+12:45"] {
+        let secs = phai_sql::server::parse_time_zone(z).unwrap();
+        phai_sql::server::set_database_time_zone(&db, secs).unwrap();
+        assert_eq!(phai_sql::server::database_time_zone(&db).map(phai_sql::server::time_zone_text).as_deref(), Some(z));
+    }
+    for bad in [15 * 3600, -14 * 3600, 7 * 3600 + 30] {
+        assert!(phai_sql::server::set_database_time_zone(&db, bad).is_err(), "{bad}");
+    }
+    // Kept as text in Phai's own table, which SQLite reads too.
+    assert_eq!(db.query("SELECT value FROM _phai_settings WHERE name = 'time_zone'", &[]).unwrap().rows[0][0], phai_sql::Value::Text("+12:45".into()));
+    drop(db);
+    common::integrity(&dir.join("z.phdb"));
+    let sys = phai_sql::server::system_time_zone();
+    assert!(sys % 60 == 0 && (-(13 * 3600 + 59 * 60)..=14 * 3600).contains(&sys), "{sys}");
+}
+
+const ZONES: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+[$_, $bkk, $utc] = $argv;
+$diff = fn ($m) => (int) round((strtotime(($r = $m->query('SELECT NOW(), UTC_TIMESTAMP()')->fetch_row())[0] . ' UTC') - strtotime($r[1] . ' UTC')) / 60);
+$a = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', (int) $bkk);
+$a->query('CREATE DATABASE tz');
+$a->select_db('tz');
+$a->query("CREATE TABLE ev (id INT PRIMARY KEY, at TIMESTAMP)");
+$a->query("INSERT INTO ev VALUES (1, '2026-12-06 10:00:00')");
+echo "made ", $a->query('SELECT @@time_zone')->fetch_row()[0], " ", $diff($a), "\n";
+$b = new mysqli('127.0.0.1', 'phai', 'ลับ-123', 'tz', (int) $utc);
+echo "moved ", $b->query('SELECT @@time_zone')->fetch_row()[0], " ", $diff($b), " ", $b->query('SELECT at FROM ev')->fetch_row()[0], "\n";
+$b->select_db('old');
+echo "old ", $b->query('SELECT @@time_zone')->fetch_row()[0], " ", $diff($b), "\n";
+$c = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', (int) $utc);
+$c->query("SET time_zone = '+00:00'");
+$x = $c->select_db('tz') ? 'ok' : $c->errno;
+$y = $c->query("SET time_zone = '+07:00'") ? 'ok' : $c->errno;
+$c->query("SET time_zone = SYSTEM");
+$z = $c->select_db('tz') ? 'ok' : $c->errno;
+echo "named $x $y $z\n";
+// Phai's own table: not there for the client, read or written; SHOW TABLES has ev alone.
+$h = [$a->query('SELECT * FROM _phai_settings') ? 'ok' : $a->errno, $a->query("UPDATE `_phai_settings` SET value = '+00:00'") ? 'ok' : $a->errno, $a->query("SHOW TABLES")->num_rows];
+echo "hidden ", implode(' ', $h), "\n";
+"#;
 
 const ERP: &str = r#"<?php
 mysqli_report(MYSQLI_REPORT_OFF);
@@ -470,6 +559,30 @@ $r[] = implode(' ', $m->query("SELECT a, b, c FROM lw")->fetch_row());
 $m->query("INSERT INTO lw VALUES (1, 0, 0, 0) ON DUPLICATE KEY UPDATE a = a + 5, b = a, c = VALUES(a)");
 $r[] = implode(' ', $m->query("SELECT a, b, c FROM lw")->fetch_row());
 echo "ltr ", implode('|', $r), "\n";
+$m->query("CREATE TABLE lq (id INT PRIMARY KEY AUTO_INCREMENT, k VARCHAR(5), n INT)");
+$m->query("INSERT INTO lq (k, n) VALUES ('b', 1), ('a', 2), ('b', 3), ('a', 4), ('b', 5)");
+$m->query("UPDATE lq SET n = n * 10 WHERE k = 'b' LIMIT 2");
+$s = $m->prepare("UPDATE lq SET n = n + 1 WHERE k = ? ORDER BY n DESC LIMIT ?");
+$k = 'a'; $one = 1; $s->bind_param('si', $k, $one); $s->execute();
+$m->query("DELETE FROM lq ORDER BY n LIMIT 1");
+$m->query("DELETE FROM lq AS x WHERE x.k = 'b' ORDER BY x.id DESC LIMIT 1");
+$bad = $m->query("DELETE FROM lq LIMIT 1, 1") ? 'ok' : $m->errno;
+echo "limit ", implode('|', array_map(fn ($x) => implode(' ', $x), $m->query("SELECT id, k, n FROM lq ORDER BY id")->fetch_all())), " $bad\n";
+// A DECIMAL column as MySQL sends it, to a client that takes numbers as numbers (the bug: a first
+// row's integer made the column LONGLONG, and a later 5.5 arrived as 5).
+$d = mysqli_init(); $d->options(MYSQLI_OPT_INT_AND_FLOAT_NATIVE, 1); $d->real_connect('127.0.0.1', 'phai', 'ลับ-123', 'erp', $port);
+$d->query("CREATE TABLE dq (id INT PRIMARY KEY, q DECIMAL(15,5), s DECIMAL(5,2), n DECIMAL(10,0))");
+$d->query("INSERT INTO dq VALUES (1, 30, 10, 7), (2, 5.5, -0.001, -3), (3, NULL, 0.125, 0)");
+$st = $d->prepare("SELECT q, s, n FROM dq WHERE id > ? ORDER BY id");
+$z = 0; $st->bind_param('i', $z); $st->execute();
+$bin = array_map(fn ($r) => implode(' ', array_map(fn ($x) => var_export($x, true), $r)), $st->get_result()->fetch_all());
+$txt = array_map(fn ($r) => implode(' ', array_map(fn ($x) => var_export($x, true), $r)), $d->query("SELECT q, s, n FROM dq ORDER BY id")->fetch_all());
+echo "decimal ", implode('|', $bin), " / ", implode('|', $txt), "\n";
+$d->query("CREATE TABLE cq (nbr VARCHAR(5) PRIMARY KEY, st CHAR(1), amt DECIMAL(10,2), q DECIMAL(15,5), r DOUBLE)");
+$d->query("INSERT INTO cq VALUES ('a', 'O', 200, 7, 7), ('b', 'P', 0.125, 2.5, 0.1)");
+$cc = array_map(fn ($x) => implode(' ', $x), $d->query("SELECT CONCAT(st, amt), CONCAT(nbr, ':', ROUND(q)), CONCAT(r, '/', q), CONCAT_WS('-', amt, 2.50, 7, NULL, r) FROM cq ORDER BY nbr")->fetch_all());
+$d->query("CREATE VIEW cv AS SELECT CONCAT(st, amt) AS s FROM cq");
+echo "concat ", implode('|', $cc), " ", $d->query("SELECT GROUP_CONCAT(amt ORDER BY nbr SEPARATOR ';') FROM cq")->fetch_row()[0], " ", implode(',', array_column($d->query("SELECT s FROM cv ORDER BY s")->fetch_all(), 0)), "\n";
 "#;
 
 /// What phpMyAdmin does: its own SQL export (tables made without keys, then ALTER TABLE adding the

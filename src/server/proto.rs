@@ -234,6 +234,19 @@ impl<S: Read + Write> Conn<S> {
         })
     }
 
+    /// A row of the text protocol whose columns' definitions went before it: a DECIMAL(p,s)
+    /// column's numbers with its s digits after the point, as MySQL sends them.
+    pub(crate) fn write_text_row_typed(&mut self, vals: &[Value], cols: &[ColDef]) -> io::Result<()> {
+        self.write_payload_with(|out| {
+            for (i, v) in vals.iter().enumerate() {
+                match (cols.get(i), v) {
+                    (Some(c), Value::Integer(_) | Value::Real(_)) if c.ty == T_NEWDECIMAL && c.decimals <= 30 => lenenc_str(out, decimal_text(v, c.decimals).as_bytes()),
+                    _ => write_text_val(out, v),
+                }
+            }
+        })
+    }
+
     #[inline]
     pub(crate) fn write_binary_row(&mut self, vals: &[Value], cols: &[ColDef]) -> std::result::Result<io::Result<()>, usize> {
         let hdr_at = self.out.len();
@@ -254,6 +267,7 @@ impl<S: Read + Write> Conn<S> {
                 (T_DOUBLE, Value::Integer(n)) => self.out.extend_from_slice(&(*n as f64).to_le_bytes()),
                 (T_BLOB, Value::Blob(b)) => lenenc_str(&mut self.out, b),
                 (T_BLOB, v) | (T_VAR_STRING, v) => write_text_val(&mut self.out, v),
+                (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) if c.decimals <= 30 => lenenc_str(&mut self.out, decimal_text(v, c.decimals).as_bytes()),
                 (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) => write_text_val(&mut self.out, v),
                 _ => {
                     self.out.truncate(hdr_at);
@@ -551,20 +565,12 @@ fn write_text_val(out: &mut Vec<u8>, v: &Value) {
 /// A REAL as MySQL shows a DOUBLE: the shortest digits that read back the same, with an
 /// exponent for very large and very small numbers.
 pub(crate) fn real_text(r: f64) -> String {
-    if r.is_nan() {
-        return "NaN".into();
-    }
-    if r.is_infinite() {
-        return if r > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    let a = r.abs();
-    if a != 0.0 && !(1e-4..1e15).contains(&a) {
-        let s = format!("{r:e}");
-        // Rust writes 1e20 and 1.5e-7; MySQL writes 1e20 and 1.5e-7 too.
-        return s;
-    }
-    let s = format!("{r}");
-    if s == "-0" { "-0".into() } else { s }
+    crate::sql::mysqlfn::double_text(r)
+}
+
+/// A number as MySQL sends a DECIMAL with `scale` digits after the point (mysqlfn::decimal_text).
+pub(crate) fn decimal_text(v: &Value, scale: u8) -> String {
+    crate::sql::mysqlfn::decimal_text(v, scale)
 }
 
 /// A value as the text protocol sends it (None: NULL).
@@ -610,6 +616,7 @@ pub(crate) fn binary_row(vals: &[Value], cols: &[ColDef]) -> std::result::Result
             (T_DOUBLE, Value::Integer(n)) => p.extend_from_slice(&(*n as f64).to_le_bytes()),
             (T_BLOB, Value::Blob(b)) => lenenc_str(&mut p, b),
             (T_BLOB, v) | (T_VAR_STRING, v) => lenenc_str(&mut p, &text_value(v).unwrap_or_default()),
+            (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) if c.decimals <= 30 => lenenc_str(&mut p, decimal_text(v, c.decimals).as_bytes()),
             (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) => lenenc_str(&mut p, &text_value(v).unwrap_or_default()),
             _ => return Err(i),
         }
@@ -729,6 +736,30 @@ pub(crate) fn binary_param_into(r: &mut Reader, ty: u8, unsigned: bool, slot: &m
 
 #[cfg(test)]
 mod tests {
+
+    /// Each as MySQL 8.0.27 stores and sends the value in a DECIMAL of that scale (2026-12-06).
+    #[test]
+    fn decimals_as_mysql_sends_them() {
+        let cases: &[(Value, u8, &str)] = &[
+            (Value::Integer(30), 5, "30.00000"),
+            (Value::Real(5.5), 5, "5.50000"),
+            (Value::Integer(10), 2, "10.00"),
+            (Value::Real(-0.001), 2, "0.00"),
+            (Value::Real(0.125), 2, "0.13"),
+            (Value::Real(-0.125), 2, "-0.13"),
+            (Value::Integer(-3), 0, "-3"),
+            (Value::Real(2.675), 2, "2.68"),
+            (Value::Real(9.995), 2, "10.00"),
+            (Value::Real(-9.5), 0, "-10"),
+            (Value::Real(0.1 + 0.2), 5, "0.30000"),
+            (Value::Real(1e20), 2, "100000000000000000000.00"),
+            (Value::Real(1e-7), 3, "0.000"),
+            (Value::Text("x".into()), 2, "x"),
+        ];
+        for (v, s, want) in cases {
+            assert_eq!(decimal_text(v, *s), *want, "{v:?} scale {s}");
+        }
+    }
     use super::*;
 
     #[test]
