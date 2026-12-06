@@ -386,6 +386,15 @@ fn compound_parts(t: &mut Vec<Tok>) -> Result<()> {
 mod updates;
 pub(crate) use updates::{having_alone, on_update, MARK as ON_UPDATE_MARK};
 
+/// An index's name as MySQL knows it: without the `table.` its file name starts with (the name a
+/// MySQL KEY gets, see create_table); an older file's own name as it is.
+pub(crate) fn key_name(table: &str, index: &str) -> String {
+    match index.get(..table.len() + 1) {
+        Some(p) if p.len() == table.len() + 1 && p[..table.len()].eq_ignore_ascii_case(table) && p.ends_with('.') => index[table.len() + 1..].to_string(),
+        _ => index.to_string(),
+    }
+}
+
 /// A locking read, `SELECT ... FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE` (with `OF t`):
 /// the words taken off; whether there were. The server then takes the write lock before the read
 /// inside a transaction (phai-sql locks the file, not rows), so another connection waits as it
@@ -901,6 +910,7 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
     let after: Vec<Tok> = t[close + 1..].to_vec();
     // Table options after the columns.
     let mut extra_index = Vec::new();
+    let mut auto_next: Option<i64> = None;
     let mut opts = after.iter().filter(|x| x.k != K::Space).peekable();
     let mut select_tail = Vec::new();
     let mut seen_select = false;
@@ -944,11 +954,10 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             "COLLATE" | "COMMENT" | "ROW_FORMAT" | "STATS_PERSISTENT" | "KEY_BLOCK_SIZE" => {
                 value(&mut opts);
             }
+            // AUTO_INCREMENT = n (mysqldump writes the next id): the counter starts there.
             "AUTO_INCREMENT" => {
                 let v = value(&mut opts).unwrap_or_default();
-                if v != "1" {
-                    return Err(unsupported("AUTO_INCREMENT = n for a new table"));
-                }
+                auto_next = Some(v.parse::<i64>().map_err(|_| syntax(format!("AUTO_INCREMENT = {v}")))?);
             }
             _ => return Err(unsupported(format!("table option {}", o.t))),
         }
@@ -1011,7 +1020,12 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
                 }
                 list.push(s.iter().map(|x| x.t.as_str()).collect::<Vec<_>>().join(" "));
             }
-            let iname = name.unwrap_or_else(|| format!("\"{}_{}\"", table.trim_matches('"'), list[0].trim_matches('"')));
+            // MySQL's index names are the table's own; SQLite's share one name space with every
+            // table and index of the file (a foreign key's index named for its column often names
+            // another table). So the index is `table.name` in the file, and shown as `name`
+            // (key_name below). A key without a name is named for its first column, as MySQL does.
+            let key = name.map_or_else(|| list[0].trim_matches('"').to_string(), |n| n.trim_matches('"').to_string());
+            let iname = format!("\"{}.{}\"", table.trim_matches('"').replace('"', "\"\""), key.replace('"', "\"\""));
             extra_index.push(format!("CREATE {}INDEX {iname} ON {table}({})", if unique { "UNIQUE " } else { "" }, list.join(", ")));
             continue;
         }
@@ -1210,6 +1224,10 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
     }
     let mut out = vec![format!("{} ({})", join(&head), out_defs.join(", "))];
     out.extend(extra_index);
+    // The counter's next value, as SQLite keeps it: the last one given, in sqlite_sequence.
+    if let Some(n) = auto_next.filter(|&n| n > 1 && auto_pk_done) {
+        out.push(format!("INSERT INTO sqlite_sequence(name, seq) VALUES ({}, {})", string_literal(table.trim_matches('"')), n - 1));
+    }
     Ok(out)
 }
 
@@ -1317,8 +1335,8 @@ y', "col`1" FROM "t""#]);
             tr("CREATE TABLE `items` (`id` int(11) unsigned NOT NULL AUTO_INCREMENT, `name` varchar(50) NOT NULL DEFAULT '' COMMENT 'ชื่อ', `kind` enum('a','b') DEFAULT 'a', PRIMARY KEY (`id`), KEY `items_name` (`name`(10)), UNIQUE KEY `u` (`kind`, `name`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"),
             [
                 r#"CREATE TABLE "items" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "name" varchar(50) NOT NULL DEFAULT '' CONSTRAINT "phai_len_name" CHECK (length("name") <= 50), "kind" TEXT CONSTRAINT "phai_enum_kind" CHECK ("kind" IN ('a','b')) DEFAULT 'a')"#,
-                r#"CREATE INDEX "items_name" ON "items"("name")"#,
-                r#"CREATE UNIQUE INDEX "u" ON "items"("kind", "name")"#,
+                r#"CREATE INDEX "items.items_name" ON "items"("name")"#,
+                r#"CREATE UNIQUE INDEX "items.u" ON "items"("kind", "name")"#,
             ]
         );
         // AUTO_INCREMENT with a UNIQUE key of its own under a PRIMARY KEY of other columns.
@@ -1326,8 +1344,8 @@ y', "col`1" FROM "t""#]);
             tr("CREATE TABLE `ld` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `site` varchar(5) NOT NULL, `part` varchar(5), `qty` int, PRIMARY KEY (`site`,`part`), UNIQUE KEY `uk_id` (`id`), KEY `k` (`part`))"),
             [
                 r#"CREATE TABLE "ld" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "site" varchar(5) NOT NULL CONSTRAINT "phai_len_site" CHECK (length("site") <= 5), "part" varchar(5) CONSTRAINT "phai_len_part" CHECK (length("part") <= 5) NOT NULL, "qty" int CONSTRAINT "phai_int_qty" CHECK ("qty" IS NULL OR (typeof("qty") = 'integer' AND "qty" BETWEEN -2147483648 AND 2147483647)), UNIQUE ("site", "part"))"#,
-                r#"CREATE UNIQUE INDEX "uk_id" ON "ld"("id")"#,
-                r#"CREATE INDEX "k" ON "ld"("part")"#,
+                r#"CREATE UNIQUE INDEX "ld.uk_id" ON "ld"("id")"#,
+                r#"CREATE INDEX "ld.k" ON "ld"("part")"#,
             ]
         );
         // ON UPDATE CURRENT_TIMESTAMP: the column marked.

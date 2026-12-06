@@ -23,6 +23,7 @@ mod users;
 pub mod tls;
 pub mod pem_tls;
 mod groupby;
+mod import;
 mod infoschema;
 mod inuse;
 mod keys;
@@ -39,6 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use auth::{grant, set_password, set_user, UserRole};
+pub use import::{convert_mysql, import_mysql, ImportError, ImportReport};
 
 /// What SHOW GLOBAL STATUS reports, counted by the server since it started.
 pub(crate) mod stats {

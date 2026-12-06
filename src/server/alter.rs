@@ -143,7 +143,9 @@ pub(crate) fn plan(db: &Database, toks: &[Tok]) -> Result<Option<Vec<String>>> {
             }
             ("DROP", "INDEX") | ("DROP", "KEY") => {
                 let name = w.get(2).map(|x| bare(&x.t)).ok_or_else(|| refuse("DROP INDEX needs a name"))?;
-                after.push(format!("DROP INDEX {}", q(&name)));
+                // The file's name of the key: `table.name` (mysql.rs key_name), or an older plain one.
+                let file_name = db.indexes().into_iter().find(|ix| ix.table.eq_ignore_ascii_case(&t.name) && mysql::key_name(&t.name, &ix.name).eq_ignore_ascii_case(&name)).map_or(name, |ix| ix.name);
+                after.push(format!("DROP INDEX {}", q(&file_name)));
             }
             ("DROP", "FOREIGN") => {
                 // DROP FOREIGN KEY t_ibfk_n: the n-th foreign key, by the name SHOW CREATE gives.

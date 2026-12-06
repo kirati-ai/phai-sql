@@ -1826,7 +1826,7 @@ impl Session<'_> {
                 }
                 for ix in db.indexes().iter().filter(|i| i.table.eq_ignore_ascii_case(&tb.name)) {
                     let unique = ix.sql.as_deref().is_none_or(|s| s.to_ascii_uppercase().contains("UNIQUE"));
-                    let kname = if ix.sql.is_none() && !tb.primary_key.is_empty() && ix.name.ends_with("_1") { "PRIMARY".to_string() } else { ix.name.clone() };
+                    let kname = if ix.sql.is_none() && !tb.primary_key.is_empty() && ix.name.ends_with("_1") { "PRIMARY".to_string() } else { mysql::key_name(&tb.name, &ix.name) };
                     for (seq, col) in ix.columns.iter().flatten().enumerate() {
                         let nullable = tb.columns.iter().find(|x| x.name.eq_ignore_ascii_case(&col.name)).is_some_and(|x| !x.not_null);
                         rows.push(vec![t(&tb.name), Value::Integer(i64::from(!unique)), t(&kname), Value::Integer(seq as i64 + 1), t(&col.name), t(if col.desc { "D" } else { "A" }), Value::Null, Value::Null, Value::Null, t(if nullable { "YES" } else { "" }), t("BTREE"), t(""), t(""), t("YES"), Value::Null]);

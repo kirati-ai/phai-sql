@@ -146,7 +146,7 @@ fn add_schema(info: &Database, name: &str, db: &Database, only: Option<&[String]
             if ix.sql.is_none() && cols.iter().map(|c| c.to_ascii_lowercase()).eq(t.primary_key.iter().map(|c| c.to_ascii_lowercase())) {
                 continue;
             }
-            add_index(&ix.name, unique, cols)?;
+            add_index(&super::mysql::key_name(&t.name, &ix.name), unique, cols)?;
         }
         // Foreign keys.
         for (n, fk) in t.foreign_keys.iter().enumerate() {

@@ -333,7 +333,7 @@ pub(crate) fn mysql_create(db: &Database, t: &Table) -> Result<String> {
         };
         let unique = ix.sql.as_deref().is_some_and(|s| s.to_ascii_uppercase().starts_with("CREATE UNIQUE"));
         let list: Vec<String> = cols.iter().map(|c| format!("{}{}", bq(&c.name), if c.desc { " DESC" } else { "" })).collect();
-        lines.push(format!("  {}KEY {} ({})", if unique { "UNIQUE " } else { "" }, bq(&ix.name), list.join(",")));
+        lines.push(format!("  {}KEY {} ({})", if unique { "UNIQUE " } else { "" }, bq(&super::mysql::key_name(&t.name, &ix.name)), list.join(",")));
     }
     for (expr, name) in &checks {
         match name {

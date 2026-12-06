@@ -6249,3 +6249,64 @@ scratch data folder; the owner's on 3306 untouched) was the referee: the same su
 2. Phai ERP: a date into DATETIME; then the failing checks of 05-09, then 10-15; then RAM against
    MySQL and moving data from MySQL (ก8's "done when").
 3. Push when the owner says. sqllogictest when the owner says.
+
+## 2026-12-06, evening: a MySQL / MariaDB script into phai-sql (import and convert)
+
+The owner: "ใน phai database studio น่าจะมี ตัว import และ convert sql นะ เสร็จงานนี้ แล้วไปทำต่อเลย".
+The engine side is here, so Phai Database Studio, phai-sql-server and Phai Suite all share it.
+
+**What was done**
+- **`phai_sql::server::import_mysql(db, script, time_zone)`** (src/server/import.rs): a script
+  from mysqldump, phpMyAdmin or a hand-written .sql, statement by statement, as phai-sql-server
+  takes it from a client:
+  - the same translation (mysql.rs), ALTER TABLE plans (alter.rs) and ON UPDATE columns;
+  - DELIMITER lines as the mysql client reads them;
+  - left out, with a note: CREATE / DROP DATABASE and USE (the file is the database), SET NAMES and
+    the like, LOCK TABLES, the script's own transactions, DISABLE / ENABLE KEYS;
+  - stored procedures, functions and events refused.
+  - All of it is one transaction, with foreign keys off while it runs (as mysqldump's own `SET
+    FOREIGN_KEY_CHECKS = 0`), then PRAGMA foreign_key_check counted. An error stops it with the
+    statement's number and first words, and leaves the database as it was.
+  - TIMESTAMPs: mysqldump writes them in UTC (`SET TIME_ZONE='+00:00'`). The TIMESTAMP columns of
+    the tables the script made are moved into `time_zone`, the zone the file will be served in
+    (dialect row 19). Rows with TIMESTAMPs in another zone, put into a table that was there
+    before, are refused.
+- **`phai_sql::server::convert_mysql(script, time_zone)`**: the same over a database in memory,
+  giving the statements phai-sql ran (the script in SQLite's SQL); the result makes the same
+  database on its own (tested).
+- **`phai-sql-server <folder> --import <database> <dump.sql> [--time-zone +07:00]`**: into the
+  folder's database, made in WAL mode when it isn't there (and removed again if the import
+  fails). This is the "move data from MariaDB" of blueprint ก8.
+- Gaps found on a real mysqldump, fixed:
+  - **`AUTO_INCREMENT=n` as a table option** was refused for a new table. Now the counter starts
+    there (sqlite_sequence's seq = n - 1, as SQLite keeps it).
+  - **Index names.** MySQL's belong to their table; SQLite's share one name space with every
+    table and index. A foreign key's index, named for its column, often names another table
+    (`KEY fa_category` in fa_mstr beside the table fa_category), and two tables often have keys of
+    the same name. A MySQL key's index is now `table.name` in the file (an unnamed key
+    `table.<first column>`, as MySQL names it). SHOW CREATE TABLE, SHOW INDEX and
+    information_schema show `name`, and ALTER TABLE ... DROP INDEX finds either form (older files'
+    plain names still work).
+- **Checked on real data:** Phai ERP's schema and seed data loaded into MySQL 8.0.27 (a private
+  instance), dumped by MySQL's own mysqldump (1,036,898 bytes, --triggers), then
+  `phai-sql-server --import` at +07:00:
+  - 279 statements, 125 tables, 2.4 s;
+  - every table's row count the same as MySQL's (8,957 rows), integrity_check ok.
+- Tests: src/server/import.rs (3):
+  - a mysqldump-shaped script: header, a child table put in before its parent, LOCK TABLES,
+    DISABLE KEYS, phpMyAdmin's ALTER TABLE key, a DELIMITER trigger, TIMESTAMPs moved from UTC;
+  - nothing changes when a statement fails, and procedures are refused;
+  - a converted script makes the same database.
+  mysql.rs's create_table expectations now carry `table.name` indexes.
+- The whole suite: 70 programs, 400 tests passed, 0 failed (`cargo test --offline --release`, 2026-12-06). No soak (no file code). sqllogictest not run.
+
+**Not done yet**
+- Encrypted target files through `--import` (opened plain only). Phai Database Studio's import
+  opens with the file's key.
+- A dump not in UTF-8 is refused with a clear word; mysqldump writes utf8mb4 by default.
+- Procedures, functions, events: refused (phai-sql has none).
+
+### Next, in this order
+1. Phai ERP on phai-sql: a date alone into DATETIME (the demo data stops there); the checks of
+   05-09 that fail without an error; then 10-15.
+2. Push when the owner says. sqllogictest when the owner says.
