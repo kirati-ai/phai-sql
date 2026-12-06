@@ -15,6 +15,7 @@ pub(crate) mod func;
 pub(crate) mod guard;
 pub(crate) mod json;
 pub(crate) mod lexer;
+pub(crate) mod mysqlfn;
 pub(crate) mod parser;
 pub(crate) mod pragma;
 pub(crate) mod printf;

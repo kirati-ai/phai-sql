@@ -129,7 +129,25 @@ pub(crate) fn check(db: &Database, dbname: &str, sel: &Select) -> Option<(u16, S
                 None => tabs.iter().position(|x| x.columns.contains(&n)),
             }
         };
-        let grouped: Vec<String> = group.iter().map(key).collect();
+        let mut grouped: Vec<String> = group.iter().map(key).collect();
+        // GROUP BY a SELECT list's alias (a name no table has: MySQL looks in FROM first) or its
+        // position (GROUP BY 1): that expression is grouped.
+        for g in group {
+            let picked = match g {
+                Expr::Col { table: None, name, .. } if owner(&None, name).is_none() => cols.iter().find_map(|c| match c {
+                    ResultCol::Expr(e, Some(a), _) if a.eq_ignore_ascii_case(name) => Some(e),
+                    _ => None,
+                }),
+                Expr::Lit(crate::value::Value::Integer(n)) if *n >= 1 => match cols.get(*n as usize - 1) {
+                    Some(ResultCol::Expr(e, ..)) => Some(e),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(e) = picked {
+                grouped.push(key(e));
+            }
+        }
         let grouped_cols: Vec<(Option<usize>, String)> = group
             .iter()
             .filter_map(|g| match g {

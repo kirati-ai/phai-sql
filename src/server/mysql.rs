@@ -383,12 +383,45 @@ fn compound_parts(t: &mut Vec<Tok>) -> Result<()> {
     Ok(())
 }
 
+mod updates;
+pub(crate) use updates::{having_alone, on_update, MARK as ON_UPDATE_MARK};
+
+/// A locking read, `SELECT ... FOR UPDATE` / `FOR SHARE` / `LOCK IN SHARE MODE` (with `OF t`):
+/// the words taken off; whether there were. The server then takes the write lock before the read
+/// inside a transaction (phai-sql locks the file, not rows), so another connection waits as it
+/// would for MySQL's row lock, and reads what was committed (docs/dialect.md, 15). NOWAIT and
+/// SKIP LOCKED are refused (another connection's answer would not be MySQL's).
+pub(crate) fn locking_read(t: &mut Vec<Tok>) -> Result<bool> {
+    let Some(f) = next_solid(t, 0) else { return Ok(false) };
+    if !(t[f].is("SELECT") || t[f].is("WITH") || t[f].t == "(") {
+        return Ok(false);
+    }
+    let mut d = 0i32;
+    let mut at = None;
+    for i in 0..t.len() {
+        if t[i].k == K::Punct && t[i].t == "(" {
+            d += 1;
+        } else if t[i].k == K::Punct && t[i].t == ")" {
+            d -= 1;
+        } else if d == 0 && ((t[i].is("FOR") && next_solid(t, i + 1).is_some_and(|j| t[j].is("UPDATE") || t[j].is("SHARE"))) || (t[i].is("LOCK") && next_solid(t, i + 1).is_some_and(|j| t[j].is("IN")))) {
+            at = Some(i);
+        }
+    }
+    let Some(at) = at else { return Ok(false) };
+    if t[at..].iter().any(|x| x.is("NOWAIT") || x.is("SKIP")) {
+        return Err(unsupported("FOR UPDATE NOWAIT / SKIP LOCKED"));
+    }
+    t.truncate(at);
+    Ok(true)
+}
+
 pub(crate) fn translate(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<String>> {
     let toks = strip_current_db(toks, cx.db);
     let w0 = toks.iter().find(|t| t.k != K::Space).map(|t| t.t.to_ascii_uppercase()).unwrap_or_default();
     let cx = &Ctx { write: matches!(w0.as_str(), "INSERT" | "UPDATE" | "REPLACE"), ..*cx };
     let mut t = expressions(toks, cx)?;
     compound_parts(&mut t)?;
+    updates::update_join(&mut t)?;
     let w = words(&t);
     let first = |n: usize| w.get(n).map(String::as_str).unwrap_or("");
     // START TRANSACTION [READ WRITE | READ ONLY | WITH CONSISTENT SNAPSHOT], BEGIN WORK.
@@ -641,12 +674,18 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                     "NOW" | "CURRENT_TIMESTAMP" | "LOCALTIME" | "LOCALTIMESTAMP" | "SYSDATE" if empty => Some(vec![word("datetime"), punct("("), lit("now"), punct(")")]),
                     "CURDATE" | "CURRENT_DATE" if empty => Some(vec![word("date"), punct("("), lit("now"), punct(")")]),
                     "CURTIME" | "CURRENT_TIME" if empty => Some(vec![word("time"), punct("("), lit("now"), punct(")")]),
-                    "UNIX_TIMESTAMP" if empty => Some(vec![word("unixepoch"), punct("("), punct(")")]),
+                    // Seconds since 1970 UTC: 'now' and a date written are in the server's time
+                    // zone, as MySQL reads them in the session's, so the zone comes off.
+                    "UNIX_TIMESTAMP" if empty => Some(tokens("(unixepoch() - phai_tz_offset())")?),
+                    // UTC's time whatever the server's zone.
+                    "UTC_TIMESTAMP" if empty => Some(tokens("datetime(unixepoch() - phai_tz_offset(), 'unixepoch')")?),
+                    "UTC_DATE" if empty => Some(tokens("date(unixepoch() - phai_tz_offset(), 'unixepoch')")?),
+                    "UTC_TIME" if empty => Some(tokens("time(unixepoch() - phai_tz_offset(), 'unixepoch')")?),
                     "UNIX_TIMESTAMP" => {
                         let a = args(&t, open + 1, close).remove(0);
-                        let mut r = vec![word("unixepoch"), punct("(")];
+                        let mut r = vec![punct("("), word("unixepoch"), punct("(")];
                         r.extend(a);
-                        r.push(punct(")"));
+                        r.extend([punct(")"), sp(), punct("-"), sp(), word("phai_tz_offset"), punct("("), punct(")"), punct(")")]);
                         Some(r)
                     }
                     "LOCATE" => {
@@ -682,13 +721,52 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                     "CONNECTION_ID" if empty => Some(vec![Tok { k: K::Num, t: cx.conn_id.to_string() }]),
                     "LAST_INSERT_ID" if empty => Some(vec![Tok { k: K::Num, t: cx.last_id.to_string() }]),
                     "RAND" if empty => Some(tokens("((random() & 9007199254740991) / 9007199254740992.0)")?),
+                    // DATE_ADD(d, INTERVAL n unit), DATE_SUB, ADDDATE, SUBDATE (also with a number
+                    // of days, ADDDATE(d, n)): phai_date_add(d, n, 'UNIT'), n negated to go back
+                    // (src/sql/mysqlfn.rs). The units of one number only; DAY_HOUR and the like
+                    // are refused.
+                    "DATE_ADD" | "DATE_SUB" | "ADDDATE" | "SUBDATE" if !empty => {
+                        let parts = args(&t, open + 1, close);
+                        if parts.len() != 2 {
+                            return Err(syntax(format!("{up} needs a date and an INTERVAL")));
+                        }
+                        let solid: Vec<Tok> = parts[1].iter().filter(|x| x.k != K::Space).cloned().collect();
+                        let (amount, unit) = if solid.first().is_some_and(|x| x.is("INTERVAL")) {
+                            let unit = solid.last().filter(|x| x.k == K::Word && solid.len() >= 3).ok_or_else(|| syntax("INTERVAL needs an amount and a unit"))?;
+                            let u = unit.t.to_ascii_uppercase();
+                            if !matches!(u.as_str(), "SECOND" | "MINUTE" | "HOUR" | "DAY" | "WEEK" | "MONTH" | "QUARTER" | "YEAR") {
+                                return Err(unsupported(format!("INTERVAL ... {u}")));
+                            }
+                            let first = parts[1].iter().position(|x| x.is("INTERVAL")).expect("seen") + 1;
+                            let last = parts[1].iter().rposition(|x| x.k == K::Word && x.t == unit.t).expect("seen");
+                            (parts[1][first..last].to_vec(), u)
+                        } else if up == "ADDDATE" || up == "SUBDATE" {
+                            (parts[1].clone(), "DAY".to_string())
+                        } else {
+                            return Err(syntax(format!("{up} needs an INTERVAL")));
+                        };
+                        let mut r = vec![word("phai_date_add"), punct("(")];
+                        r.extend(parts[0].iter().cloned());
+                        r.push(punct(","));
+                        let back = up == "DATE_SUB" || up == "SUBDATE";
+                        if back {
+                            r.extend([punct("-"), punct("(")]);
+                        }
+                        r.extend(amount);
+                        if back {
+                            r.push(punct(")"));
+                        }
+                        r.extend([punct(","), sp(), lit(&unit), punct(")")]);
+                        Some(r)
+                    }
                     _ => None,
                 };
                 if let Some(r) = replace {
                     let n = r.len();
                     t.splice(i..=close, r);
-                    // CONCAT's arguments are looked at again (they may hold more to rewrite).
-                    if up != "CONCAT" {
+                    // CONCAT's and DATE_ADD's arguments are looked at again (they may hold more to
+                    // rewrite).
+                    if up != "CONCAT" && !matches!(up.as_str(), "DATE_ADD" | "DATE_SUB" | "ADDDATE" | "SUBDATE") {
                         i += n;
                     } else {
                         i += 1;
@@ -887,6 +965,22 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             }
         }
     }
+    // The columns of a table-level PRIMARY KEY as written, and the columns that have a UNIQUE key
+    // of their own: an AUTO_INCREMENT column that is one of those, under a PRIMARY KEY of other
+    // columns, becomes the rowid (below).
+    let mut pk_cols: Vec<String> = Vec::new();
+    let mut unique_alone: Vec<String> = Vec::new();
+    for d in &defs {
+        let s: Vec<&Tok> = d.iter().filter(|x| x.k != K::Space).collect();
+        let Some(o) = s.iter().position(|x| x.t == "(") else { continue };
+        let cols: Vec<String> = s[o + 1..].iter().take_while(|x| x.t != ")").filter(|x| x.t != ",").map(|x| x.t.clone()).collect();
+        if s.len() > 1 && s[0].is("PRIMARY") && s[1].is("KEY") {
+            pk_cols = cols;
+        } else if s[0].is("UNIQUE") && cols.len() == 1 {
+            unique_alone.push(cols[0].trim_matches('"').to_ascii_uppercase());
+        }
+    }
+    let mut moved_pk: Vec<String> = Vec::new();
     let mut out_defs: Vec<String> = Vec::new();
     let mut auto_pk_done = false;
     for d in defs {
@@ -933,11 +1027,39 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
         // A column: name, type, attributes.
         let mut cd: Vec<Tok> = d.clone();
         let has = |cd: &[Tok], w: &str| cd.iter().any(|x| x.is(w));
-        if has(&cd, "ON") && cd.windows(5).any(|win| {
-            let s: Vec<&Tok> = win.iter().filter(|x| x.k != K::Space).collect();
-            s.len() >= 2 && s[0].is("ON") && s[1].is("UPDATE")
-        }) {
-            return Err(unsupported("ON UPDATE CURRENT_TIMESTAMP (docs/dialect.md, 20)"));
+        // ON UPDATE CURRENT_TIMESTAMP (or CURRENT_TIMESTAMP(), NOW(), by here datetime('now')):
+        // taken out, the column marked in its declared type; the server sets it in each UPDATE
+        // (mysql/updates.rs; docs/dialect.md, 20).
+        let mut on_update = false;
+        if let Some(on) = (0..cd.len()).find(|&k| cd[k].is("ON") && next_solid(&cd, k + 1).is_some_and(|u| cd[u].is("UPDATE"))) {
+            let u = next_solid(&cd, on + 1).expect("seen");
+            let v = next_solid(&cd, u + 1).ok_or_else(|| syntax("ON UPDATE needs CURRENT_TIMESTAMP"))?;
+            let end = if ["CURRENT_TIMESTAMP", "NOW", "LOCALTIME", "LOCALTIMESTAMP"].iter().any(|w| cd[v].is(w)) {
+                match next_solid(&cd, v + 1).filter(|&o| cd[o].t == "(") {
+                    Some(o) => {
+                        let c = close_of(&cd, o)?;
+                        if next_solid(&cd, o + 1) != Some(c) {
+                            return Err(unsupported("ON UPDATE CURRENT_TIMESTAMP(n) with fractions of a second"));
+                        }
+                        c
+                    }
+                    None => v,
+                }
+            } else if cd[v].is("datetime") && next_solid(&cd, v + 1).is_some_and(|o| cd[o].t == "(") {
+                let o = next_solid(&cd, v + 1).expect("seen");
+                if next_solid(&cd, o + 1).map(|a| cd[a].t.as_str()) != Some("'now'") {
+                    return Err(syntax("ON UPDATE needs CURRENT_TIMESTAMP"));
+                }
+                close_of(&cd, o)?
+            } else {
+                return Err(syntax("ON UPDATE needs CURRENT_TIMESTAMP"));
+            };
+            let ty = solid.get(1).map(|x| x.t.to_ascii_uppercase()).unwrap_or_default();
+            if !matches!(ty.as_str(), "TIMESTAMP" | "DATETIME") {
+                return Err(syntax(format!("Invalid ON UPDATE clause for '{}' column", solid[0].t.trim_matches('"'))));
+            }
+            cd.drain(on..=end);
+            on_update = true;
         }
         // Column COMMENT 'x', CHARACTER SET x, COLLATE x: dropped (docs/dialect.md, 2 and 22).
         let mut k = 0;
@@ -1005,7 +1127,14 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             }
             let inline_pk = cd.windows(3).any(|w| w[0].is("PRIMARY") && w[2].is("KEY")) || cd.iter().zip(cd.iter().skip(1)).any(|(a, b)| a.is("PRIMARY") && b.is("KEY"));
             if !inline_pk && table_pk.as_deref() != Some(name.as_str()) {
-                return Err(unsupported("AUTO_INCREMENT on a column that isn't the whole PRIMARY KEY"));
+                // AUTO_INCREMENT on a column with a UNIQUE key of its own, under a PRIMARY KEY of
+                // other columns (Phai ERP's ld_det): the counter becomes the rowid, and the PRIMARY
+                // KEY's columns a UNIQUE key, NOT NULL (docs/dialect.md, 23). The same rows are
+                // taken and refused; SHOW CREATE TABLE shows the swap.
+                if !unique_alone.contains(&name) {
+                    return Err(unsupported("AUTO_INCREMENT on a column that isn't the whole PRIMARY KEY and has no UNIQUE key of its own"));
+                }
+                moved_pk = pk_cols.clone();
             }
             // INTEGER PRIMARY KEY AUTOINCREMENT, keeping NOT NULL / DEFAULT / CHECK after it.
             let mut rest: Vec<Tok> = Vec::new();
@@ -1059,12 +1188,25 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
                 }
             }
         }
+        if on_update {
+            let ty = cd.iter().position(|x| x.k != K::Space).and_then(|n| next_solid(&cd, n + 1)).expect("a type");
+            cd.splice(ty + 1..ty + 1, [sp(), word(updates::MARK)]);
+        }
         out_defs.push(format!("{}{checks}", join(&cd)));
     }
     // A table-level PRIMARY KEY seen before the AUTO_INCREMENT column: dropped above only when it
     // came after; take it out here too.
     if auto_pk_done {
         out_defs.retain(|d| !d.to_ascii_uppercase().starts_with("PRIMARY KEY"));
+    }
+    if !moved_pk.is_empty() {
+        for d in out_defs.iter_mut() {
+            let first = d.split_whitespace().next().unwrap_or("").to_string();
+            if moved_pk.iter().any(|c| c.eq_ignore_ascii_case(&first)) && !d.to_ascii_uppercase().contains("NOT NULL") {
+                d.push_str(" NOT NULL");
+            }
+        }
+        out_defs.push(format!("UNIQUE ({})", moved_pk.join(", ")));
     }
     let mut out = vec![format!("{} ({})", join(&head), out_defs.join(", "))];
     out.extend(extra_index);
@@ -1154,6 +1296,14 @@ y', "col`1" FROM "t""#]);
         assert_eq!(tr("SELECT CONCAT(a, 'x', b), LENGTH(n), NOW(), DATABASE(), LAST_INSERT_ID()"), ["SELECT (a || 'x' || b), octet_length(n), datetime('now'), 'shop', 42"]);
         assert_eq!(tr("SELECT f(CONCAT(a + 1, t.c)), -CONCAT(x, y)"), ["SELECT f((a + 1) || t.c), -(x || y)"]);
         assert_eq!(tr("SELECT GROUP_CONCAT(name SEPARATOR '; ') FROM t"), ["SELECT GROUP_CONCAT(name ,'; ') FROM t"]);
+        assert_eq!(
+            tr("SELECT DATE_ADD(?, INTERVAL 30 DAY), DATE_SUB(CURDATE(), INTERVAL n + 1 MONTH), ADDDATE(d, 2), date_add(d, interval '3' hour)"),
+            ["SELECT phai_date_add(?, 30 , 'DAY'), phai_date_add(date('now'),-( n + 1 ), 'MONTH'), phai_date_add(d, 2, 'DAY'), phai_date_add(d, '3' , 'HOUR')"]
+        );
+        let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
+        for bad in ["SELECT DATE_ADD(d, INTERVAL '1 2' DAY_HOUR)", "SELECT DATE_ADD(d, 1)", "SELECT DATE_ADD(d)"] {
+            assert!(translate(split(tokens(bad).unwrap()).remove(0), &cx).is_err(), "{bad}");
+        }
         assert_eq!(tr("SELECT 7 / 2, a/b"), ["SELECT 7 * 1.0 / 2, a* 1.0 /b"]);
         assert_eq!(tr("SELECT (COUNT(x) DIV 100) * 100, -7 DIV 2, t.a DIV t.b FROM t"), ["SELECT (CAST((COUNT(x) ) * 1.0 / ( 100) AS INTEGER)) * 100, -CAST((7 ) * 1.0 / ( 2) AS INTEGER), CAST((t.a ) * 1.0 / ( t.b) AS INTEGER) FROM t"]);
         assert_eq!(tr("UPDATE t SET a = b / (c - 1), d = e / -f.g, h = 1 / sum(x)"), ["UPDATE t SET a = b * 1.0 / phai_nonzero((c - 1)), d = e * 1.0 / phai_nonzero(-f.g), h = 1 * 1.0 / phai_nonzero(sum(x))"]);
@@ -1171,13 +1321,26 @@ y', "col`1" FROM "t""#]);
                 r#"CREATE UNIQUE INDEX "u" ON "items"("kind", "name")"#,
             ]
         );
+        // AUTO_INCREMENT with a UNIQUE key of its own under a PRIMARY KEY of other columns.
+        assert_eq!(
+            tr("CREATE TABLE `ld` (`id` bigint(20) NOT NULL AUTO_INCREMENT, `site` varchar(5) NOT NULL, `part` varchar(5), `qty` int, PRIMARY KEY (`site`,`part`), UNIQUE KEY `uk_id` (`id`), KEY `k` (`part`))"),
+            [
+                r#"CREATE TABLE "ld" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "site" varchar(5) NOT NULL CONSTRAINT "phai_len_site" CHECK (length("site") <= 5), "part" varchar(5) CONSTRAINT "phai_len_part" CHECK (length("part") <= 5) NOT NULL, "qty" int CONSTRAINT "phai_int_qty" CHECK ("qty" IS NULL OR (typeof("qty") = 'integer' AND "qty" BETWEEN -2147483648 AND 2147483647)), UNIQUE ("site", "part"))"#,
+                r#"CREATE UNIQUE INDEX "uk_id" ON "ld"("id")"#,
+                r#"CREATE INDEX "k" ON "ld"("part")"#,
+            ]
+        );
+        // ON UPDATE CURRENT_TIMESTAMP: the column marked.
+        let t = tr("CREATE TABLE t (`u` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(), `v` datetime(3) ON UPDATE NOW())").remove(0);
+        assert!(t.contains(r#""u" timestamp phai_on_update NOT NULL DEFAULT CURRENT_TIMESTAMP CONSTRAINT"#), "{t}");
+        assert!(t.contains(r#""v" datetime phai_on_update(3) CONSTRAINT"#), "{t}");
         // MariaDB's dumps: a display width before UNSIGNED, DEFAULT current_timestamp().
         let t = tr("CREATE TABLE t (`a` tinyint(3) unsigned NOT NULL DEFAULT 1, `b` int(11) DEFAULT NULL, `c` timestamp NULL DEFAULT current_timestamp(), `d` datetime DEFAULT NOW(), `e` smallint(5) zerofill)").remove(0);
         for part in [r#""a" tinyint unsigned NOT NULL DEFAULT 1 CONSTRAINT "phai_int_a" CHECK ("a" IS NULL OR (typeof("a") = 'integer' AND "a" BETWEEN 0 AND 255))"#, r#""b" int(11) DEFAULT NULL"#, r#""c" timestamp NULL DEFAULT CURRENT_TIMESTAMP CONSTRAINT"#, r#""d" datetime DEFAULT CURRENT_TIMESTAMP CONSTRAINT"#, r#""e" smallint zerofill"#] {
             assert!(t.contains(part), "{part} in {t}");
         }
         let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
-        for bad in ["CREATE TABLE t(a INT) ENGINE=MyISAM", "CREATE TABLE t(a TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)", "CREATE TABLE t(a INT AUTO_INCREMENT)", "CREATE TABLE t(a DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6))"] {
+        for bad in ["CREATE TABLE t(a INT) ENGINE=MyISAM", "CREATE TABLE t(a VARCHAR(5) ON UPDATE CURRENT_TIMESTAMP)", "CREATE TABLE t(a TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6))", "CREATE TABLE t(a INT AUTO_INCREMENT)", "CREATE TABLE t(a INT AUTO_INCREMENT, b INT, PRIMARY KEY (b), KEY (a))", "CREATE TABLE t(a DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6))"] {
             assert!(translate(split(tokens(bad).unwrap()).remove(0), &cx).is_err(), "{bad}");
         }
     }

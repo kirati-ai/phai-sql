@@ -47,6 +47,9 @@ impl Drop for InUse {
     }
 }
 
+/// How long DROP DATABASE waits for other connections to close the database.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Why a database's files were not deleted.
 pub(crate) enum DropError {
     /// Another connection has it open.
@@ -60,10 +63,20 @@ pub(crate) enum DropError {
 /// same lock (it counts the tables to report). The side files go first, so that a file another
 /// program holds stops the drop before the database itself is gone.
 pub(crate) fn drop_files<T>(path: &Path, before: impl FnOnce() -> T) -> Result<T, DropError> {
-    let g = open();
-    if g.as_ref().is_some_and(|m| m.get(&super::keys::id(path)).is_some_and(|n| *n > 0)) {
-        return Err(DropError::InUse);
-    }
+    // A connection that has it open is waited for, up to WAIT (as MySQL's DROP DATABASE waits
+    // for the locks on it): one that has just closed may not have been seen to yet.
+    let until = std::time::Instant::now() + WAIT;
+    let g = loop {
+        let g = open();
+        if !g.as_ref().is_some_and(|m| m.get(&super::keys::id(path)).is_some_and(|n| *n > 0)) {
+            break g;
+        }
+        drop(g);
+        if std::time::Instant::now() >= until {
+            return Err(DropError::InUse);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
     let r = before();
     let side = |ext: &str| PathBuf::from(format!("{}{ext}", path.display()));
     for p in [side("-wal"), side("-shm"), side("-journal"), path.to_path_buf(), side("-keys")] {

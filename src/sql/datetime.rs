@@ -346,6 +346,24 @@ thread_local! {
     static STMT_NOW: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
 
+thread_local! {
+    /// Milliseconds added to the clock's UTC for 'now' on this thread: the MySQL server's time
+    /// zone (`Config::time_zone`), set for each connection's thread, so NOW(), CURRENT_TIMESTAMP
+    /// and DEFAULT CURRENT_TIMESTAMP give the zone's local time as MySQL does. Zero (UTC, as
+    /// SQLite) everywhere else.
+    static NOW_OFFSET_MS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+/// This thread's 'now' in the zone `secs` east of UTC (the MySQL server's connections only).
+pub(crate) fn set_now_offset(secs: i64) {
+    NOW_OFFSET_MS.with(|o| o.set(secs * 1000));
+}
+
+/// This thread's zone, in seconds east of UTC.
+pub(crate) fn now_offset() -> i64 {
+    NOW_OFFSET_MS.with(|o| o.get()) / 1000
+}
+
 /// A new statement starts: its first 'now' reads the clock again.
 pub(crate) fn new_statement() {
     STMT_NOW.with(|n| n.set(None));
@@ -362,7 +380,7 @@ fn set_to_current(p: &mut DateTime) {
             ms
         }
     });
-    p.i_jd = ms + 210_866_760_000_000;
+    p.i_jd = ms + NOW_OFFSET_MS.with(|o| o.get()) + 210_866_760_000_000;
     p.valid_jd = true;
     p.is_utc = true;
     p.is_local = false;

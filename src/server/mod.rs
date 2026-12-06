@@ -133,6 +133,38 @@ pub struct Config {
     pub pem_tls: Option<Arc<pem_tls::Identity>>,
     /// A login not inside TLS is refused (MySQL's require_secure_transport).
     pub require_tls: bool,
+    /// The server's time zone, seconds east of UTC (`--time-zone +07:00`; UTC by default). Every
+    /// connection works in it: NOW(), CURRENT_TIMESTAMP and DEFAULT CURRENT_TIMESTAMP give its
+    /// local time, and a TIMESTAMP is kept as written in it. `SET time_zone` may name this zone
+    /// only (docs/dialect.md, 19).
+    pub time_zone: i32,
+}
+
+/// A time zone written as MySQL's offsets are, `+07:00` or `-3:30` (MySQL's range, -13:59 to
+/// +14:00), as seconds east of UTC; `UTC` too.
+pub fn parse_time_zone(s: &str) -> Option<i32> {
+    let s = s.trim().trim_matches('\'');
+    if s.eq_ignore_ascii_case("UTC") {
+        return Some(0);
+    }
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'+' => (1, &s[1..]),
+        b'-' => (-1, &s[1..]),
+        _ => return None,
+    };
+    let (h, m) = rest.split_once(':')?;
+    if h.is_empty() || h.len() > 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    let secs = sign * (h * 3600 + m * 60);
+    (m < 60 && (-(13 * 3600 + 59 * 60)..=14 * 3600).contains(&secs)).then_some(secs)
+}
+
+/// A time zone as MySQL shows an offset: `+07:00`.
+pub fn time_zone_text(secs: i32) -> String {
+    let a = secs.unsigned_abs();
+    format!("{}{:02}:{:02}", if secs < 0 { '-' } else { '+' }, a / 3600, a / 60 % 60)
 }
 
 impl Config {
@@ -149,6 +181,7 @@ impl Config {
             tls: None,
             pem_tls: None,
             require_tls: false,
+            time_zone: 0,
         }
     }
 }

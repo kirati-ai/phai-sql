@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! phai-sql-server --version
-//! phai-sql-server <folder> [--listen 127.0.0.1:3306] [--socket <path>] [--max-connections 64] [--log]
+//! phai-sql-server <folder> [--listen 127.0.0.1:3306] [--socket <path>] [--max-connections 64] [--log] [--time-zone +07:00]
 //!     (--socket: a unix socket as well, for clients on this computer, as PHP's "localhost"; not on Windows)
 //!     [--tls-cert <cert.pem> --tls-key <key.pem>] [--tls-pfx <file.pfx>] [--require-tls]
 //!     (--tls-cert/--tls-key: TLS from PEM files on every system, rustls with RustCrypto;
@@ -126,6 +126,12 @@ fn main() {
         eprintln!("warning: listening on {} lets other computers in; without --require-tls their passwords and data may cross the network unencrypted", cfg.addr);
     }
     cfg.log = args.iter().any(|a| a == "--log");
+    if let Some(z) = flag("--time-zone") {
+        cfg.time_zone = phai_sql::server::parse_time_zone(&z).unwrap_or_else(|| {
+            eprintln!("--time-zone {z}: an offset such as +07:00 (or UTC)");
+            std::process::exit(2);
+        });
+    }
     if let Some(n) = flag("--max-connections").and_then(|n| n.parse().ok()) {
         cfg.max_connections = n;
     }

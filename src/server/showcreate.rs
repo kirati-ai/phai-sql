@@ -264,8 +264,14 @@ pub(crate) fn column_type(t: &Table, i: usize, checks: &[(String, Option<String>
     } else if c.decl_type.trim().is_empty() {
         "longblob".to_string()
     } else {
-        c.decl_type.to_ascii_lowercase()
+        // The ON UPDATE CURRENT_TIMESTAMP mark is not part of MySQL's type (mysql/updates.rs).
+        c.decl_type.to_ascii_lowercase().replace(&format!(" {}", super::mysql::ON_UPDATE_MARK), "")
     })
+}
+
+/// Whether column `c` is ON UPDATE CURRENT_TIMESTAMP (its declared type carries the mark).
+pub(crate) fn on_update(c: &crate::schema::Column) -> bool {
+    c.decl_type.to_ascii_lowercase().split(|ch: char| ch.is_whitespace() || ch == '(').any(|w| w == super::mysql::ON_UPDATE_MARK)
 }
 
 /// The table's CREATE TABLE in MySQL's form.
@@ -289,6 +295,9 @@ pub(crate) fn mysql_create(db: &Database, t: &Table) -> Result<String> {
             Some(d) => s.push_str(&format!(" DEFAULT {}", expr_text(&d)?)),
             None if !c.not_null && !pk && c.generated.is_none() => s.push_str(" DEFAULT NULL"),
             None => {}
+        }
+        if on_update(c) {
+            s.push_str(" ON UPDATE CURRENT_TIMESTAMP");
         }
         if Some(i) == t.rowid_alias && auto {
             s.push_str(" AUTO_INCREMENT");

@@ -1,0 +1,542 @@
+//! MySQL's date functions and GREATEST / LEAST, for SQL that comes through the MySQL server
+//! (docs/dialect.md): YEAR, MONTH, DAY / DAYOFMONTH, DATEDIFF, DATE_FORMAT, LAST_DAY, and
+//! DATE_ADD / DATE_SUB, which the server's translator turns into `phai_date_add(date, n, 'UNIT')`.
+//!
+//! Written from MySQL 8.0's manual (never its code) and checked against MySQL 8.0.27's answers
+//! (the tests below). As MySQL does in a SELECT, a value that isn't a valid date gives NULL: a
+//! month or day out of range ('2026-02-30', '0000-00-00'), text that isn't a date.
+
+use crate::error::{Error, Result};
+use crate::value::Value;
+
+/// Whether `name` is one of these.
+pub(crate) fn is_mysql(name: &str) -> bool {
+    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second")
+}
+
+/// A date and time as MySQL reads one from a value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Dt {
+    y: i64,
+    m: i64,
+    d: i64,
+    hh: i64,
+    mi: i64,
+    ss: i64,
+    us: i64,
+    /// Whether it has a time part (a DATETIME rather than a DATE).
+    time: bool,
+    /// Whether it was written with a fraction of a second.
+    frac: bool,
+}
+
+fn leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn month_days(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if leap(y) {
+                29
+            } else {
+                28
+            }
+        }
+    }
+}
+
+/// Days since 1970-01-01 of a date in the proleptic Gregorian calendar.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
+}
+
+/// A two-digit year as MySQL reads it: 70-99 are 1970-1999, 00-69 are 2000-2069.
+fn year2(y: i64) -> i64 {
+    if y < 70 {
+        2000 + y
+    } else {
+        1900 + y
+    }
+}
+
+fn valid(t: Dt) -> Option<Dt> {
+    let ok = (0..=9999).contains(&t.y) && (1..=12).contains(&t.m) && t.d >= 1 && t.d <= month_days(t.y, t.m) && (0..=23).contains(&t.hh) && (0..=59).contains(&t.mi) && (0..=59).contains(&t.ss);
+    ok.then_some(t)
+}
+
+/// Digits only, as a number or text of 6, 8, 12 or 14 digits: YYMMDD, YYYYMMDD, and with HHMMSS.
+fn from_digits(s: &str) -> Option<Dt> {
+    let n = |a: usize, b: usize| s[a..b].parse::<i64>().ok();
+    let (date, rest) = match s.len() {
+        6 | 12 => ((year2(n(0, 2)?), n(2, 4)?, n(4, 6)?), 6),
+        8 | 14 => ((n(0, 4)?, n(4, 6)?, n(6, 8)?), 8),
+        _ => return None,
+    };
+    let time = s.len() > rest;
+    let (hh, mi, ss) = if time { (n(rest, rest + 2)?, n(rest + 2, rest + 4)?, n(rest + 4, rest + 6)?) } else { (0, 0, 0) };
+    valid(Dt { y: date.0, m: date.1, d: date.2, hh, mi, ss, us: 0, time, frac: false })
+}
+
+/// A date and time from text: year, month and day separated by any punctuation, then a time
+/// after a space or T (hours, minutes, seconds, a fraction), as MySQL's relaxed format.
+fn from_text(s: &str) -> Option<Dt> {
+    let s = s.trim();
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+        return from_digits(s);
+    }
+    let b = s.as_bytes();
+    let mut i = 0;
+    let num = |i: &mut usize| -> Option<(i64, usize)> {
+        let st = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        (*i > st && *i - st <= 9).then(|| (s[st..*i].parse().unwrap_or(0), *i - st))
+    };
+    let (y, ylen) = num(&mut i)?;
+    let y = if ylen <= 2 { year2(y) } else { y };
+    let mut part = [0i64; 2];
+    for p in &mut part {
+        if i >= b.len() || !b[i].is_ascii_punctuation() {
+            return None;
+        }
+        i += 1;
+        *p = num(&mut i)?.0;
+    }
+    let mut t = Dt { y, m: part[0], d: part[1], hh: 0, mi: 0, ss: 0, us: 0, time: false, frac: false };
+    if i < b.len() && (b[i] == b' ' || b[i] == b'T') {
+        while i < b.len() && (b[i] == b' ' || b[i] == b'T') {
+            i += 1;
+        }
+        if i < b.len() {
+            t.time = true;
+            t.hh = num(&mut i)?.0;
+            if i < b.len() && b[i] == b':' {
+                i += 1;
+                t.mi = num(&mut i)?.0;
+                if i < b.len() && b[i] == b':' {
+                    i += 1;
+                    t.ss = num(&mut i)?.0;
+                    if i < b.len() && b[i] == b'.' {
+                        i += 1;
+                        let st = i;
+                        while i < b.len() && b[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let f = &s[st..i.min(st + 6)];
+                        t.us = format!("{f:0<6}").parse().unwrap_or(0);
+                        t.frac = true;
+                    }
+                }
+            }
+        }
+    }
+    if s[i..].trim().is_empty() {
+        valid(t)
+    } else {
+        None
+    }
+}
+
+/// A value as a date and time; None when it isn't one (or is NULL).
+fn dt(v: &Value) -> Option<Dt> {
+    match v {
+        Value::Null => None,
+        Value::Integer(n) if *n >= 0 => from_digits(&n.to_string()),
+        Value::Integer(_) => None,
+        Value::Real(r) if r.fract() == 0.0 && *r >= 0.0 && *r < 1e15 => from_digits(&(*r as i64).to_string()),
+        Value::Real(_) => None,
+        Value::Text(s) => from_text(s),
+        Value::Blob(b) => from_text(&String::from_utf8_lossy(b)),
+    }
+}
+
+fn date_text(t: &Dt) -> String {
+    format!("{:04}-{:02}-{:02}", t.y, t.m, t.d)
+}
+
+fn datetime_text(t: &Dt) -> String {
+    let mut s = format!("{} {:02}:{:02}:{:02}", date_text(t), t.hh, t.mi, t.ss);
+    if t.frac {
+        s.push_str(&format!(".{:06}", t.us));
+    }
+    s
+}
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/// DATE_FORMAT's specifiers (MySQL's manual, "DATE_FORMAT(date, format)"). The week numbers
+/// (%U %u %V %v %X %x) are not done: refused.
+fn format(t: &Dt, f: &str) -> Result<String> {
+    let mut out = String::new();
+    let mut it = f.chars();
+    let h12 = if t.hh % 12 == 0 { 12 } else { t.hh % 12 };
+    let ampm = if t.hh < 12 { "AM" } else { "PM" };
+    let wd = (days_from_civil(t.y, t.m, t.d) + 4).rem_euclid(7) as usize;
+    while let Some(c) = it.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let Some(s) = it.next() else {
+            out.push('%');
+            break;
+        };
+        match s {
+            'a' => out.push_str(&DAYS[wd][..3]),
+            'b' => out.push_str(&MONTHS[t.m as usize - 1][..3]),
+            'c' => out.push_str(&t.m.to_string()),
+            'D' => {
+                let suf = match (t.d % 100, t.d % 10) {
+                    (11..=13, _) => "th",
+                    (_, 1) => "st",
+                    (_, 2) => "nd",
+                    (_, 3) => "rd",
+                    _ => "th",
+                };
+                out.push_str(&format!("{}{suf}", t.d));
+            }
+            'd' => out.push_str(&format!("{:02}", t.d)),
+            'e' => out.push_str(&t.d.to_string()),
+            'f' => out.push_str(&format!("{:06}", t.us)),
+            'H' => out.push_str(&format!("{:02}", t.hh)),
+            'h' | 'I' => out.push_str(&format!("{h12:02}")),
+            'i' => out.push_str(&format!("{:02}", t.mi)),
+            'j' => out.push_str(&format!("{:03}", days_from_civil(t.y, t.m, t.d) - days_from_civil(t.y, 1, 1) + 1)),
+            'k' => out.push_str(&t.hh.to_string()),
+            'l' => out.push_str(&h12.to_string()),
+            'M' => out.push_str(MONTHS[t.m as usize - 1]),
+            'm' => out.push_str(&format!("{:02}", t.m)),
+            'p' => out.push_str(ampm),
+            'r' => out.push_str(&format!("{h12:02}:{:02}:{:02} {ampm}", t.mi, t.ss)),
+            'S' | 's' => out.push_str(&format!("{:02}", t.ss)),
+            'T' => out.push_str(&format!("{:02}:{:02}:{:02}", t.hh, t.mi, t.ss)),
+            'W' => out.push_str(DAYS[wd]),
+            'w' => out.push_str(&wd.to_string()),
+            'Y' => out.push_str(&format!("{:04}", t.y)),
+            'y' => out.push_str(&format!("{:02}", t.y % 100)),
+            'U' | 'u' | 'V' | 'v' | 'X' | 'x' => return Err(Error::Unsupported(format!("DATE_FORMAT's week numbers (%{s})"))),
+            other => out.push(other),
+        }
+    }
+    Ok(out)
+}
+
+/// DATE_ADD's amount: a whole number (text or a number); NULL stays NULL.
+fn amount(v: &Value) -> Option<i64> {
+    match v {
+        Value::Null => None,
+        Value::Integer(n) => Some(*n),
+        Value::Real(r) => Some(r.round() as i64),
+        v => super::convert::to_text(v).and_then(|s| s.trim().parse::<f64>().ok()).map(|r| r.round() as i64),
+    }
+}
+
+/// `t` moved by `n` of `unit`, as DATE_ADD does: a DATE stays a DATE for days and longer; by
+/// months the day is cut to the month's last; outside years 0-9999, NULL.
+fn add(t: Dt, n: i64, unit: &str) -> Result<Option<Dt>> {
+    let months = match unit {
+        "MONTH" => Some(n),
+        "QUARTER" => n.checked_mul(3),
+        "YEAR" => n.checked_mul(12),
+        _ => None,
+    };
+    if matches!(unit, "MONTH" | "QUARTER" | "YEAR") {
+        let Some(k) = months.and_then(|k| (t.y * 12 + t.m - 1).checked_add(k)) else { return Ok(None) };
+        let (y, m) = (k.div_euclid(12), k.rem_euclid(12) + 1);
+        if !(0..=9999).contains(&y) {
+            return Ok(None);
+        }
+        return Ok(Some(Dt { y, m, d: t.d.min(month_days(y, m)), ..t }));
+    }
+    let secs = match unit {
+        "SECOND" => 1,
+        "MINUTE" => 60,
+        "HOUR" => 3600,
+        "DAY" => 86_400,
+        "WEEK" => 604_800,
+        _ => return Err(Error::Unsupported(format!("DATE_ADD / DATE_SUB by {unit}"))),
+    };
+    let Some(by) = n.checked_mul(secs) else { return Ok(None) };
+    let now = days_from_civil(t.y, t.m, t.d) * 86_400 + t.hh * 3600 + t.mi * 60 + t.ss;
+    let Some(then) = now.checked_add(by) else { return Ok(None) };
+    let (y, m, d) = civil_from_days(then.div_euclid(86_400));
+    let s = then.rem_euclid(86_400);
+    if !(0..=9999).contains(&y) {
+        return Ok(None);
+    }
+    let time = t.time || matches!(unit, "SECOND" | "MINUTE" | "HOUR");
+    Ok(Some(Dt { y, m, d, hh: s / 3600, mi: s / 60 % 60, ss: s % 60, time, ..t }))
+}
+
+fn arity(name: &str, a: &[Value], ok: bool) -> Result<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Sql(format!("wrong number of arguments to function {name}() ({} given)", a.len())))
+    }
+}
+
+/// GREATEST / LEAST as MySQL compares (its manual): NULL if any argument is NULL; all integers as
+/// integers; numbers as doubles (the result a real, as MySQL's decimal); with any text, all as
+/// text (GREATEST(5, '10') is '5'), byte by byte as phai-sql's binary collation.
+fn extreme(a: &[Value], greatest: bool) -> Value {
+    if a.iter().any(|v| matches!(v, Value::Null)) {
+        return Value::Null;
+    }
+    let better = |o: std::cmp::Ordering| if greatest { o.is_gt() } else { o.is_lt() };
+    if a.iter().all(|v| matches!(v, Value::Integer(_))) {
+        let ints = a.iter().map(|v| if let Value::Integer(i) = v { *i } else { 0 });
+        return Value::Integer(if greatest { ints.max().unwrap_or(0) } else { ints.min().unwrap_or(0) });
+    }
+    if a.iter().all(|v| matches!(v, Value::Integer(_) | Value::Real(_))) {
+        let mut best = f64::NAN;
+        for v in a {
+            let x = match v {
+                Value::Integer(i) => *i as f64,
+                Value::Real(r) => *r,
+                _ => unreachable!(),
+            };
+            if best.is_nan() || better(x.total_cmp(&best)) {
+                best = x;
+            }
+        }
+        return Value::Real(best);
+    }
+    let texts: Vec<String> = a.iter().map(|v| super::convert::to_text(v).unwrap_or_default()).collect();
+    let mut best = &texts[0];
+    for t in &texts[1..] {
+        if better(t.as_bytes().cmp(best.as_bytes())) {
+            best = t;
+        }
+    }
+    Value::Text(best.clone())
+}
+
+/// One of these functions' value.
+pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
+    Ok(match name {
+        "year" | "month" | "day" | "dayofmonth" => {
+            arity(name, a, a.len() == 1)?;
+            match dt(&a[0]) {
+                None => Value::Null,
+                Some(t) => Value::Integer(match name {
+                    "year" => t.y,
+                    "month" => t.m,
+                    _ => t.d,
+                }),
+            }
+        }
+        // HOUR, MINUTE, SECOND of a date and time (a date alone: 0).
+        "hour" | "minute" | "second" => {
+            arity(name, a, a.len() == 1)?;
+            match dt(&a[0]) {
+                None => Value::Null,
+                Some(t) => Value::Integer(match name {
+                    "hour" => t.hh,
+                    "minute" => t.mi,
+                    _ => t.ss,
+                }),
+            }
+        }
+        "datediff" => {
+            arity(name, a, a.len() == 2)?;
+            match (dt(&a[0]), dt(&a[1])) {
+                (Some(x), Some(y)) => Value::Integer(days_from_civil(x.y, x.m, x.d) - days_from_civil(y.y, y.m, y.d)),
+                _ => Value::Null,
+            }
+        }
+        "date_format" => {
+            arity(name, a, a.len() == 2)?;
+            match (dt(&a[0]), &a[1]) {
+                (Some(t), f) if !matches!(f, Value::Null) => Value::Text(format(&t, &super::convert::to_text(f).unwrap_or_default())?),
+                _ => Value::Null,
+            }
+        }
+        "last_day" => {
+            arity(name, a, a.len() == 1)?;
+            match dt(&a[0]) {
+                None => Value::Null,
+                Some(t) => Value::Text(date_text(&Dt { d: month_days(t.y, t.m), ..t })),
+            }
+        }
+        "phai_date_add" => {
+            arity(name, a, a.len() == 3)?;
+            let unit = super::convert::to_text(&a[2]).unwrap_or_default().to_ascii_uppercase();
+            match (dt(&a[0]), amount(&a[1])) {
+                (Some(t), Some(n)) => match add(t, n, &unit)? {
+                    Some(r) => Value::Text(if r.time { datetime_text(&r) } else { date_text(&r) }),
+                    None => Value::Null,
+                },
+                _ => {
+                    // Still refuse a unit not done, even for NULL.
+                    add(Dt { y: 2000, m: 1, d: 1, hh: 0, mi: 0, ss: 0, us: 0, time: false, frac: false }, 0, &unit)?;
+                    Value::Null
+                }
+            }
+        }
+        "greatest" | "least" => {
+            arity(name, a, a.len() >= 2)?;
+            extreme(a, name == "greatest")
+        }
+        // The server's time zone in seconds east of UTC (UNIX_TIMESTAMP takes it off).
+        "phai_tz_offset" => {
+            arity(name, a, a.is_empty())?;
+            Value::Integer(super::datetime::now_offset())
+        }
+        _ => return Err(Error::Sql(format!("no such function: {name}"))),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(s: &str) -> Value {
+        Value::Text(s.into())
+    }
+
+    fn show(v: Value) -> String {
+        match v {
+            Value::Null => "NULL".into(),
+            Value::Integer(i) => i.to_string(),
+            Value::Real(r) => format!("{r:?}"),
+            Value::Text(s) => s,
+            Value::Blob(_) => "blob".into(),
+        }
+    }
+
+    fn q(name: &str, a: &[Value]) -> String {
+        show(call(name, a).unwrap())
+    }
+
+    /// Each answer is MySQL 8.0.27's to the same call (SELECT through mysqli, 2026-12-06).
+    #[test]
+    fn as_mysql_answers() {
+        let cases: &[(&str, &[Value], &str)] = &[
+            ("year", &[t("2026-12-06")], "2026"),
+            ("year", &[t("2026-12-06 23:59:59")], "2026"),
+            ("year", &[t("2026-2-3")], "2026"),
+            ("year", &[t("2026-02-30")], "NULL"),
+            ("year", &[t("0000-00-00")], "NULL"),
+            ("year", &[t("x")], "NULL"),
+            ("year", &[Value::Null], "NULL"),
+            ("year", &[Value::Integer(20261206)], "2026"),
+            ("year", &[t("2026-12-06T10:00:00")], "2026"),
+            ("year", &[t("26-12-06")], "2026"),
+            ("month", &[t("2026-12-06")], "12"),
+            ("hour", &[t("2026-12-06 13:05:09")], "13"),
+            ("minute", &[t("2026-12-06 13:05:09")], "5"),
+            ("second", &[t("2026-12-06 13:05:09")], "9"),
+            ("hour", &[t("2026-12-06")], "0"),
+            ("month", &[t("2026-02-30")], "NULL"),
+            ("day", &[t("2026-12-06")], "6"),
+            ("dayofmonth", &[t("2026-12-31 10:00")], "31"),
+            ("datediff", &[t("2026-12-06"), t("2026-12-01")], "5"),
+            ("datediff", &[t("2026-12-01"), t("2026-12-06")], "-5"),
+            ("datediff", &[t("2026-12-06 23:00"), t("2026-12-01 01:00")], "5"),
+            ("datediff", &[t("2024-03-01"), t("2024-02-01")], "29"),
+            ("datediff", &[t("2026-12-06"), Value::Null], "NULL"),
+            ("datediff", &[t("2026-13-01"), t("2026-12-01")], "NULL"),
+            ("datediff", &[t("2000-01-01"), t("1970-01-01")], "10957"),
+            ("date_format", &[t("2026-12-06 13:05:09"), t("%Y-%m")], "2026-12"),
+            ("date_format", &[t("2026-12-06"), t("%Y-%m-01")], "2026-12-01"),
+            ("date_format", &[t("2026-12-06 13:05:09"), t("%Y-%m-%d %H:%i:%s")], "2026-12-06 13:05:09"),
+            ("date_format", &[t("2026-12-06 13:05:09"), t("%W %M %b %a %e %c %y %j")], "Sunday December Dec Sun 6 12 26 340"),
+            ("date_format", &[t("2026-12-06 13:05:09"), t("%T %r %p %h %I %l %k %S %f")], "13:05:09 01:05:09 PM PM 01 01 1 13 09 000000"),
+            ("date_format", &[t("2026-12-06 00:05:09"), t("%r %h %l %p")], "12:05:09 AM 12 12 AM"),
+            ("date_format", &[t("2026-12-01"), t("%D")], "1st"),
+            ("date_format", &[t("2026-12-02"), t("%D %w")], "2nd 3"),
+            ("date_format", &[t("2026-12-03"), t("%D")], "3rd"),
+            ("date_format", &[t("2026-12-11"), t("%D")], "11th"),
+            ("date_format", &[t("2026-12-12"), t("%D")], "12th"),
+            ("date_format", &[t("2026-12-13"), t("%D")], "13th"),
+            ("date_format", &[t("2026-12-21"), t("%D")], "21st"),
+            ("date_format", &[t("2026-12-22"), t("%D")], "22nd"),
+            ("date_format", &[t("2026-12-23"), t("%D")], "23rd"),
+            ("date_format", &[t("2026-12-06"), t("%% %q %Z")], "% q Z"),
+            ("date_format", &[t("2026-12-06 13:05:09.123456"), t("%f %s")], "123456 09"),
+            ("date_format", &[Value::Null, t("%Y")], "NULL"),
+            ("date_format", &[t("2026-12-06"), Value::Null], "NULL"),
+            ("date_format", &[t("bad"), t("%Y")], "NULL"),
+            ("last_day", &[t("2024-02-10")], "2024-02-29"),
+            ("last_day", &[t("2026-02-10 10:00:00")], "2026-02-28"),
+            ("last_day", &[t("2026-12-06")], "2026-12-31"),
+            ("last_day", &[t("2026-04-01")], "2026-04-30"),
+            ("last_day", &[Value::Null], "NULL"),
+            ("last_day", &[t("2026-02-30")], "NULL"),
+            ("phai_date_add", &[t("2026-12-06"), Value::Integer(30), t("DAY")], "2027-01-05"),
+            ("phai_date_add", &[t("2026-01-31"), Value::Integer(1), t("MONTH")], "2026-02-28"),
+            ("phai_date_add", &[t("2024-02-29"), Value::Integer(1), t("YEAR")], "2025-02-28"),
+            ("phai_date_add", &[t("2026-12-06 10:00"), Value::Integer(90), t("MINUTE")], "2026-12-06 11:30:00"),
+            ("phai_date_add", &[t("2026-12-06"), Value::Integer(1), t("HOUR")], "2026-12-06 01:00:00"),
+            ("phai_date_add", &[t("2026-12-06"), Value::Integer(2), t("WEEK")], "2026-12-20"),
+            ("phai_date_add", &[t("2026-11-30"), Value::Integer(1), t("QUARTER")], "2027-02-28"),
+            ("phai_date_add", &[t("2026-12-06 23:59:59"), Value::Integer(1), t("SECOND")], "2026-12-07 00:00:00"),
+            ("phai_date_add", &[t("2026-12-06"), Value::Integer(-7), t("DAY")], "2026-11-29"),
+            ("phai_date_add", &[Value::Null, Value::Integer(1), t("DAY")], "NULL"),
+            ("phai_date_add", &[t("2026-12-06"), Value::Null, t("DAY")], "NULL"),
+            ("phai_date_add", &[t("bad"), Value::Integer(1), t("DAY")], "NULL"),
+            ("phai_date_add", &[t("2026-12-06"), t("3"), t("DAY")], "2026-12-09"),
+            // DATE_SUB(x, INTERVAL n u) is phai_date_add(x, -(n), u).
+            ("phai_date_add", &[t("2026-03-31"), Value::Integer(-1), t("MONTH")], "2026-02-28"),
+            ("phai_date_add", &[t("2026-12-06"), Value::Integer(-30), t("DAY")], "2026-11-06"),
+            ("phai_date_add", &[t("2026-01-01 00:00:00"), Value::Integer(-1), t("SECOND")], "2025-12-31 23:59:59"),
+            ("greatest", &[Value::Integer(5), t("10")], "5"),
+            ("greatest", &[Value::Integer(1), Value::Real(2.5)], "2.5"),
+            ("greatest", &[Value::Integer(3), Value::Real(2.5)], "3.0"),
+            ("greatest", &[Value::Integer(-3), Value::Integer(0)], "0"),
+            ("greatest", &[Value::Integer(0), Value::Integer(-3)], "0"),
+            ("greatest", &[Value::Integer(1), Value::Integer(2), Value::Integer(3)], "3"),
+            ("least", &[Value::Integer(4), Value::Integer(2)], "2"),
+            ("least", &[t("b"), t("a")], "a"),
+            ("least", &[t("b"), t("A")], "A"),
+            ("greatest", &[Value::Null, Value::Integer(1)], "NULL"),
+            ("least", &[Value::Integer(1), Value::Null], "NULL"),
+            ("greatest", &[t("2026-12-01"), t("2026-11-30")], "2026-12-01"),
+            ("greatest", &[Value::Real(1.5), Value::Real(2.25)], "2.25"),
+            ("least", &[Value::Real(1.0), Value::Integer(2)], "1.0"),
+        ];
+        for (name, args, want) in cases {
+            assert_eq!(q(name, args), *want, "{name}({args:?})");
+        }
+    }
+
+    #[test]
+    fn refused() {
+        assert!(matches!(call("date_format", &[t("2026-12-06"), t("%U")]), Err(Error::Unsupported(_))));
+        assert!(matches!(call("phai_date_add", &[t("2026-12-06"), Value::Integer(1), t("DAY_HOUR")]), Err(Error::Unsupported(_))));
+        assert!(call("year", &[]).is_err());
+        assert!(call("greatest", &[Value::Integer(1)]).is_err());
+    }
+
+    #[test]
+    fn days_both_ways() {
+        for z in [-800_000, -1, 0, 1, 10957, 20_000, 2_932_896] {
+            let (y, m, d) = civil_from_days(z);
+            assert_eq!(days_from_civil(y, m, d), z);
+        }
+    }
+}

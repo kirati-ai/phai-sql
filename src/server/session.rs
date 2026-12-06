@@ -425,6 +425,8 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         return c.flush();
     }
     let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, held: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
+    // This connection's thread works in the server's time zone ('now' as its local time).
+    crate::sql::datetime::set_now_offset(i64::from(s.cfg.time_zone));
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -722,8 +724,8 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         ("query_cache_type", t("OFF")),
         ("sql_mode", t(SQL_MODE)),
         ("sql_select_limit", Value::Integer(i64::MAX)),
-        ("system_time_zone", t("UTC")),
-        ("time_zone", t("+00:00")),
+        ("system_time_zone", t(&if s.cfg.time_zone == 0 { "UTC".to_string() } else { super::time_zone_text(s.cfg.time_zone) })),
+        ("time_zone", t(&super::time_zone_text(s.cfg.time_zone))),
         ("transaction_isolation", t("SERIALIZABLE")),
         ("transaction_read_only", i(0)),
         ("tx_isolation", t("SERIALIZABLE")),
@@ -1051,9 +1053,31 @@ impl Session<'_> {
                 return self.run_alter(c, &stmts, more);
             }
         }
+        let st = self.prepare_tokens(st)?;
         let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
         let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         self.engine(c, &sqls, more, binary)
+    }
+
+    /// MySQL's tokens made ready to translate: a locking read's words taken off (and the write
+    /// lock taken inside a transaction); an UPDATE (or ON DUPLICATE KEY UPDATE) with the table's
+    /// ON UPDATE CURRENT_TIMESTAMP columns it doesn't set added to its SET list (mysql/updates.rs).
+    fn prepare_tokens(&self, mut st: Vec<mysql::Tok>) -> R<Vec<mysql::Tok>> {
+        let locking = mysql::locking_read(&mut st).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        let Some(db) = self.db.as_ref() else { return Ok(st) };
+        if locking && db.in_explicit() {
+            db.begin_write().map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        }
+        // Every table the statement names: a HAVING alias that is also one of their columns.
+        let st = if st.iter().any(|x| x.k == mysql::K::Word && x.t.eq_ignore_ascii_case("HAVING")) {
+            let named: Vec<crate::schema::Table> = st.iter().filter(|x| matches!(x.k, mysql::K::Word | mysql::K::Name)).filter_map(|x| db.table(x.t.trim_matches('"'))).collect();
+            let is_col = |n: &str| named.iter().any(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)));
+            mysql::having_alone(st, &is_col).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?
+        } else {
+            st
+        };
+        let cols = |name: &str| -> Vec<String> { db.table(name).map(|t| t.columns.iter().filter(|c| super::showcreate::on_update(c)).map(|c| c.name.clone()).collect()).unwrap_or_default() };
+        mysql::on_update(st, &cols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))
     }
 
     /// An ALTER TABLE planned by alter.rs: after MySQL's implicit commit, in a transaction of its
@@ -1181,6 +1205,53 @@ impl Session<'_> {
             }
             return self.end_rows(c, more).map_err(io_err);
         };
+        // The binary protocol gives each column one type, and a column without one fixed (an
+        // expression, a DECIMAL's NUMERIC) may hold integers in some rows and reals in others:
+        // then all the rows first, and each such column's type from all of them.
+        let fixed = |a: &Option<Affinity>| matches!(a, Some(Affinity::Integer | Affinity::Real | Affinity::Text));
+        if binary && cols.iter().any(|(_, a)| !fixed(a)) {
+            let mut all: Vec<Vec<Value>> = Vec::new();
+            db.query_each(sql, params, &mut |row| {
+                all.push(row.to_vec());
+                true
+            })
+            .map_err(|e| mysql_error(&e, dbname))?;
+            let mut defs = self.with_origins(db, sql, self.defs(&cols, all.first().map(|x| x.as_slice())));
+            for (i, d) in defs.iter_mut().enumerate().filter(|(i, _)| !fixed(&cols[*i].1)) {
+                let (mut int, mut real, mut text, mut blob) = (false, false, false, false);
+                for row in &all {
+                    match row.get(i) {
+                        Some(Value::Integer(_)) => int = true,
+                        Some(Value::Real(_)) => real = true,
+                        Some(Value::Text(_)) => text = true,
+                        Some(Value::Blob(_)) => blob = true,
+                        _ => {}
+                    }
+                }
+                let ty = if blob {
+                    T_BLOB
+                } else if text {
+                    T_VAR_STRING
+                } else if int && real {
+                    T_NEWDECIMAL
+                } else if real {
+                    T_DOUBLE
+                } else if int {
+                    T_LONGLONG
+                } else {
+                    d.ty
+                };
+                if ty != d.ty {
+                    let n = ColDef::new(&d.name, ty);
+                    (d.ty, d.charset, d.length, d.flags, d.decimals) = (n.ty, n.charset, n.length, n.flags | (d.flags & !128), n.decimals);
+                }
+            }
+            self.header(c, &defs).map_err(io_err)?;
+            for row in &all {
+                self.row(c, row, &defs, true)?;
+            }
+            return self.end_rows(c, more).map_err(io_err);
+        }
         let mut defs: Option<Vec<ColDef>> = None;
         let mut failed: Option<MyErr> = None;
         let r = db.query_each(sql, params, &mut |row| {
@@ -1308,9 +1379,17 @@ impl Session<'_> {
                     self.autocommit = on;
                 }
                 "time_zone" => {
-                    if !matches!(vu.as_str(), "+00:00" | "UTC" | "SYSTEM" | "DEFAULT" | "+0:00") {
-                        return Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: a time_zone other than +00:00 (docs/dialect.md, 19)"));
+                    // One time zone for the whole server (Config::time_zone): naming it is fine;
+                    // another would need every TIMESTAMP moved, which phai-sql doesn't do.
+                    let zone = self.cfg.time_zone;
+                    if !(matches!(vu.as_str(), "SYSTEM" | "DEFAULT") || super::parse_time_zone(&v) == Some(zone)) {
+                        return Err(MyErr::new(
+                            1235,
+                            "42000",
+                            format!("phai-sql doesn't support this yet: time_zone '{v}': this server works in {} only (phai-sql-server --time-zone; docs/dialect.md, 19)", super::time_zone_text(zone)),
+                        ));
                     }
+                    self.vars.insert("time_zone".into(), Value::Text(if matches!(vu.as_str(), "SYSTEM" | "DEFAULT") { super::time_zone_text(zone) } else { v.clone() }));
                 }
                 "character_set_client" | "character_set_results" | "character_set_connection" => {
                     if !(vu.starts_with("UTF8") || vu == "NULL" || vu == "DEFAULT" || vu == "BINARY") {
@@ -2032,6 +2111,7 @@ impl Session<'_> {
                 (vec![sql], cols)
             }
             None => {
+                let st = self.prepare_tokens(st)?;
                 let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
                 let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
                 let db = self.need_db()?;

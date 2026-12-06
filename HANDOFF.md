@@ -6171,3 +6171,81 @@ SQL); no soak (no file code). The whole suite: 70 programs, 388 tests passed, 0 
 2. Then the ERP's e2e suites, all 14, on phai-sql; then RAM against MariaDB and moving data from
    MariaDB (blueprint ก8's "done when").
 3. From before: a quiet machine's numbers for facts.md; the Linux package in a VM.
+
+## 2026-12-06, afternoon: Phai ERP on phai-sql-server, what it needed (ก8, part 2)
+
+The owner said "Go ahead" to the proposals in the section before. Phai ERP's own e2e suites
+were run on phai-sql-server again and again (a clone of D:\DesktopServer\www\phaierp in a scratch
+folder; PHP 8.4, as this computer's Monrak Desktop Server runs it; the ERP's repository not
+touched; its harness takes the port from PHAI_DB_PORT in the clone only), and each gap fixed here
+with a test. MySQL 8.0.27 (D:\DesktopServer\mysql80, a private instance on port 3310 over a
+scratch data folder; the owner's on 3306 untouched) was the referee: the same suite there passes
+02-install in full; MySQL's answers for every function were taken from it.
+
+**Done (docs/dialect.md rows 15, 19, 20, 24 changed; 36-42 new)**
+- **MySQL's date functions and GREATEST / LEAST** (src/sql/mysqlfn.rs): YEAR, MONTH, DAY,
+  DAYOFMONTH, HOUR, MINUTE, SECOND, DATEDIFF, DATE_FORMAT, LAST_DAY, GREATEST, LEAST, and
+  DATE_ADD / DATE_SUB / ADDDATE / SUBDATE with INTERVAL (the translator makes them
+  `phai_date_add(d, n, 'UNIT')`). Written from MySQL's manual; 81 answers checked one by one
+  against MySQL 8.0.27 (`as_mysql_answers`): invalid dates NULL, months cut to their last day,
+  two-digit years, GREATEST(5, '10') = '5'. DATE_FORMAT's week numbers and INTERVAL of two units
+  are refused.
+- **Time zone: one for the whole server** (`phai-sql-server --time-zone +07:00`, Config::time_zone,
+  UTC by default). Each connection's thread gives 'now' in that zone (src/sql/datetime.rs
+  NOW_OFFSET_MS, set per connection, zero anywhere else, so embedded use is as SQLite):
+  NOW(), CURRENT_TIMESTAMP, CURDATE(), DEFAULT CURRENT_TIMESTAMP. UNIX_TIMESTAMP takes the zone
+  off; UTC_TIMESTAMP / UTC_DATE / UTC_TIME added. `SET time_zone` naming the server's zone (or
+  SYSTEM) is taken, another refused. **Not the proposal as written** (TIMESTAMP kept in UTC and
+  shown in each session's zone): that needs every read of a TIMESTAMP column converted, index
+  searches included, deep in the engine. One zone per server gives what MySQL gives inside that
+  server; it differs only when a file moves to a server set to another zone, or `--time-zone`
+  changes over existing data (the values don't move). The owner may want to look at this.
+- **ON UPDATE CURRENT_TIMESTAMP** as proposed, the exact way: the column marked in its declared
+  type (`timestamp phai_on_update`; SHOW CREATE TABLE and information_schema show it as MySQL
+  does), and the server adds `col = CASE WHEN <another column changes> THEN CURRENT_TIMESTAMP
+  ELSE col END` to each UPDATE's and ON DUPLICATE KEY UPDATE's SET list that doesn't set the
+  column (src/server/mysql/updates.rs). The `?` are numbered first (`?1`, `?2`), so a value
+  written twice takes the same parameter: the first version broke the ERP's prepared UPDATEs.
+- **AUTO_INCREMENT on a column with a UNIQUE key of its own, under a PRIMARY KEY of other
+  columns** (the ERP's ld_det), as proposed: the counter is the rowid, the PRIMARY KEY's columns
+  a UNIQUE key, NOT NULL.
+- Found on the way, each a gap the ERP met:
+  - UPDATE ... JOIN ... SET as SQLite's UPDATE ... FROM; UPDATE with an alias (one table)
+    written with the table's name (the engine takes no alias on UPDATE yet).
+  - HAVING without GROUP BY or aggregates moved into WHERE, its aliases written out.
+  - GROUP BY an alias or a position counts as grouped for ONLY_FULL_GROUP_BY.
+  - SELECT ... FOR UPDATE / FOR SHARE / LOCK IN SHARE MODE: dialect row 15 said it was taken,
+    but it was a syntax error. Now the server takes the write lock before the read inside a
+    transaction.
+  - A prepared statement's column that isn't fixed (DECIMAL as NUMERIC, an expression) with whole
+    and fractional numbers: was refused; now all rows are read first and the column sent as
+    NEWDECIMAL (text, as MySQL sends DECIMAL), BIGINT or DOUBLE.
+  - DROP DATABASE waits up to 10 s for another connection to let go (one just closed may not
+    have been seen yet) before refusing.
+- Tests: src/sql/mysqlfn.rs (3), src/server/mysql/updates.rs (5: ON UPDATE added, UPDATE JOIN,
+  one table with an alias, HAVING, locking reads), mysql.rs `create_table` and `functions` (more
+  cases), tests/server.rs `phai_erp_forms` (PHP mysqli, prepared statements, a server at +07:00:
+  time zone, ON UPDATE, JOIN, alias, HAVING, GROUP BY alias, FOR UPDATE, dates, DECIMAL).
+  Before them, a live comparison of ON UPDATE and UPDATE ... JOIN against MySQL 8.0.27: the same
+  rows and the same moved timestamps.
+- The whole suite: 70 programs, 397 tests passed, 0 failed. No soak (wal.rs, pager.rs, write.rs,
+  autovac.rs unchanged). sqllogictest not run: src/sql/func.rs (new function names) and
+  datetime.rs ('now' plus an offset that is zero outside the server) changed; the owner says when.
+
+**Where Phai ERP stands on phai-sql (its suites, PHP 8.4)**
+- 02-install 39/39, 03-master 78/78, 04-inventory 98/98: all pass. The ERP's whole schema and seed
+  data (285 statements) go in unchanged.
+- 05-purchase 95 + 4 failing, 06-sales 96 + 1, 07-production 68 + 13, 08-accounting 177 + 5,
+  09-ai 35 + 1: these fail without an error in the log (an answer that differs), still to find
+  one by one. Known differences that may be among the causes: ON DUPLICATE KEY UPDATE's affected
+  rows (MySQL 0 unchanged / 2 updated; phai-sql 1); DECIMAL as REAL (row 25, the owner's
+  decision still open).
+- 10-15 not reached: the demo data stops at **'2026-12-06' into a DATETIME column**: MySQL takes a
+  date alone and stores it at 00:00:00; phai-sql refuses it (row 3's CHECK). Next to fix.
+
+### Next, in this order
+1. Phai Database Studio: import and convert SQL (the owner, 2026-12-06: "ใน phai database studio
+   น่าจะมี ตัว import และ convert sql นะ เสร็จงานนี้ แล้วไปทำต่อเลย").
+2. Phai ERP: a date into DATETIME; then the failing checks of 05-09, then 10-15; then RAM against
+   MySQL and moving data from MySQL (ก8's "done when").
+3. Push when the owner says. sqllogictest when the owner says.

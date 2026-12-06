@@ -367,6 +367,92 @@ echo "new ", $a->query("SELECT count(*) FROM information_schema.TABLES WHERE TAB
 ";
 "#;
 
+/// What Phai ERP needs of the server (blueprint ก8), through PHP mysqli with prepared
+/// statements, as the ERP sends them: the server's time zone (`SET time_zone` naming it, another
+/// refused; NOW() in it), ON UPDATE CURRENT_TIMESTAMP (moved only when another column changes,
+/// not when the statement sets it), UPDATE ... JOIN and UPDATE with an alias, HAVING without
+/// GROUP BY, GROUP BY an alias, SELECT ... FOR UPDATE, MySQL's date functions, DATE_ADD, and a
+/// DECIMAL column of whole and fractional numbers in a prepared statement's result.
+#[test]
+fn phai_erp_forms() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let dir = std::env::temp_dir().join("phai-sql-tests").join(format!("{}-server-erp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_password(&dir, "phai", "ลับ-123").unwrap();
+    let mut cfg = Config::new(&dir);
+    cfg.addr = "127.0.0.1:0".parse().unwrap();
+    cfg.time_zone = 7 * 3600;
+    let server = Server::bind(cfg).unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || server.run());
+    let script = dir.join("t.php");
+    std::fs::write(&script, ERP).unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout,
+        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100 P x\nalias B1 150\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10|10.5\n"
+    );
+    common::integrity(&dir.join("erp.phdb"));
+}
+
+const ERP: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+$port = (int)$argv[1];
+$m = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+$m->set_charset('utf8mb4');
+$m->query('CREATE DATABASE erp');
+$m->select_db('erp');
+$ok = $m->query("SET time_zone = '+07:00'") ? 'ok' : $m->errno;
+$m->query("SET time_zone = '+00:00'");
+echo "tz $ok {$m->errno} ", $m->query('SELECT @@time_zone')->fetch_row()[0], "\n";
+echo "thai ", $m->query("SELECT TIMESTAMPDIFF_IS_7 FROM (SELECT (strftime('%H', NOW()) - strftime('%H', UTC_TIMESTAMP()) + 24) % 24 = 7 AS TIMESTAMPDIFF_IS_7) x")->fetch_row()[0], "\n";
+$m->query("CREATE TABLE ih (inv VARCHAR(10) PRIMARY KEY, tot DECIMAL(10,2), paid DECIMAL(10,2) DEFAULT 0, st CHAR(1) DEFAULT 'U', updated_by VARCHAR(10), updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
+$m->query("CREATE TABLE ar (nbr VARCHAR(10) PRIMARY KEY, st CHAR(1), amt DECIMAL(10,2))");
+$m->query("INSERT INTO ih (inv, tot, updated_at) VALUES ('A1',100,'2020-01-01 00:00:00'),('A2',200,'2020-01-01 00:00:00'),('A3',300,'2020-01-01 00:00:00')");
+$m->query("INSERT INTO ar VALUES ('A1','P',100)");
+$s = $m->prepare('UPDATE ih SET tot = ? WHERE inv = ?');
+foreach ([['101', 'A1'], ['200', 'A2']] as [$t, $i]) { $s->bind_param('ss', $t, $i); $s->execute(); }
+$m->query("UPDATE ih SET tot = 1, updated_at = '2021-01-01 00:00:00' WHERE inv = 'A3'");
+$r = $m->query("SELECT inv, updated_at > '2025-01-01' FROM ih ORDER BY inv")->fetch_all();
+echo "moved ", implode(' ', array_map(fn ($x) => "$x[0]:$x[1]", $r)), "\n";
+$s = $m->prepare("UPDATE ih h JOIN ar a ON a.nbr = h.inv SET h.paid = IF(a.st = 'P', h.tot - 1, 0), h.st = a.st, h.updated_by = ? WHERE h.inv = ?");
+$u = 'x'; $i = 'A1'; $s->bind_param('ss', $u, $i); $s->execute();
+echo "join ", implode(' ', $m->query("SELECT inv, paid, st, updated_by FROM ih WHERE inv = 'A1'")->fetch_row()), "\n";
+$m->query("CREATE TABLE bl (nbr VARCHAR(10) PRIMARY KEY, amt DECIMAL(10,2))");
+$m->query("INSERT INTO bl VALUES ('B1', 0)");
+$s = $m->prepare("UPDATE bl b SET b.amt = (SELECT SUM(h.tot) FROM ih h WHERE h.inv IN ('A1', 'A2')) - ? WHERE b.nbr = ?");
+$x = 151; $n = 'B1'; $s->bind_param('is', $x, $n); $s->execute();
+echo "alias ", implode(' ', $m->query("SELECT nbr, amt FROM bl")->fetch_row()), "\n";
+$m->query("CREATE TABLE ps (part VARCHAR(5), safe INT, rop INT)");
+$m->query("INSERT INTO ps VALUES ('P1', 5, 2), ('P2', 0, 9)");
+echo "having ", $m->query("SELECT part, GREATEST(safe, rop) AS point, (SELECT 4) AS oh FROM ps WHERE GREATEST(safe, rop) > 0 HAVING oh < point ORDER BY oh / point LIMIT 5")->fetch_row()[0], "\n";
+$m->query("CREATE TABLE gl (d DATE, amt INT)");
+$m->query("INSERT INTO gl VALUES ('2026-11-30', 1), ('2026-12-01', 1), ('2026-12-06', 1)");
+$r = $m->query("SELECT DATE_FORMAT(d, '%Y-%m') AS ym, COUNT(*) FROM gl GROUP BY ym ORDER BY ym")->fetch_all();
+echo "group ", implode(' ', array_map(fn ($x) => "$x[0]:$x[1]", $r)), "\n";
+$m->query("CREATE TABLE ctrl (id INT PRIMARY KEY, n INT)");
+$m->query("INSERT INTO ctrl VALUES (1, 6)");
+$m->begin_transaction();
+$n = $m->query("SELECT n FROM ctrl WHERE id = 1 FOR UPDATE")->fetch_row()[0];
+$m->query("UPDATE ctrl SET n = " . ($n + 1) . " WHERE id = 1");
+$m->commit();
+echo "lock ", $m->query("SELECT n FROM ctrl")->fetch_row()[0], "\n";
+$s = $m->prepare("SELECT YEAR(?), DATEDIFF(?, '2026-12-01'), DATE_FORMAT(?, '%Y-%m'), DATE_ADD(?, INTERVAL 30 DAY), LAST_DAY('2024-02-10'), MONTH(DATE_SUB('2026-04-30', INTERVAL 1 MONTH))");
+$d = '2026-12-06'; $s->bind_param('ssss', $d, $d, $d, $d); $s->execute();
+echo "dates ", implode(' ', $s->get_result()->fetch_row()), "\n";
+$m->query("CREATE TABLE dec_t (id INT PRIMARY KEY, q DECIMAL(10,2))");
+$m->query("INSERT INTO dec_t VALUES (1, 10), (2, 10.5)");
+$s = $m->prepare("SELECT q FROM dec_t WHERE id > ? ORDER BY id");
+$z = 0; $s->bind_param('i', $z); $s->execute();
+echo "decimal ", implode('|', array_map(fn ($x) => $x[0], $s->get_result()->fetch_all())), "\n";
+"#;
+
 /// What phpMyAdmin does: its own SQL export (tables made without keys, then ALTER TABLE adding the
 /// primary keys, indexes, AUTO_INCREMENT and the foreign key) imported through mysqli; then the
 /// counter, the foreign key, MySQL's DIV and SUBSTRING_INDEX, a `db`.`table` name with no database

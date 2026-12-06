@@ -84,7 +84,7 @@ fn add_schema(info: &Database, name: &str, db: &Database, only: Option<&[String]
             let (base, full, len) = types(&super::showcreate::column_type(t, i, &checks)?);
             let pk = c.primary_key || t.primary_key.iter().any(|p| p.eq_ignore_ascii_case(&c.name));
             let key = if pk { "PRI" } else if unique_first(&c.name, true) { "UNI" } else if unique_first(&c.name, false) { "MUL" } else { "" };
-            let extra = if Some(i) == t.rowid_alias && auto { "auto_increment" } else { "" };
+            let extra = if Some(i) == t.rowid_alias && auto { "auto_increment" } else if super::showcreate::on_update(c) { "on update CURRENT_TIMESTAMP" } else { "" };
             let is_text = c.affinity == Affinity::Text;
             let default = c.default.as_ref().map_or(Value::Null, |v| match v {
                 Value::Integer(n) => text(&n.to_string()),

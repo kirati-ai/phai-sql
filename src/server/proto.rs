@@ -59,6 +59,9 @@ pub(crate) const T_DATE: u8 = 10;
 pub(crate) const T_TIME: u8 = 11;
 pub(crate) const T_DATETIME: u8 = 12;
 pub(crate) const T_YEAR: u8 = 13;
+/// MySQL's DECIMAL, sent as text: a column of numbers some whole and some not (phai-sql keeps a
+/// DECIMAL as INTEGER or REAL), as MySQL sends its DECIMAL columns and sums.
+pub(crate) const T_NEWDECIMAL: u8 = 246;
 pub(crate) const T_BLOB: u8 = 252;
 pub(crate) const T_VAR_STRING: u8 = 253;
 
@@ -251,6 +254,7 @@ impl<S: Read + Write> Conn<S> {
                 (T_DOUBLE, Value::Integer(n)) => self.out.extend_from_slice(&(*n as f64).to_le_bytes()),
                 (T_BLOB, Value::Blob(b)) => lenenc_str(&mut self.out, b),
                 (T_BLOB, v) | (T_VAR_STRING, v) => write_text_val(&mut self.out, v),
+                (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) => write_text_val(&mut self.out, v),
                 _ => {
                     self.out.truncate(hdr_at);
                     return Err(i);
@@ -439,6 +443,7 @@ impl ColDef {
         let (charset, length, flags, decimals) = match ty {
             T_LONGLONG => (BINARY, 20, BINARY_FLAG, 0),
             T_DOUBLE => (BINARY, 22, BINARY_FLAG, 31),
+            T_NEWDECIMAL => (BINARY, 67, BINARY_FLAG, 31),
             T_BLOB => (BINARY, 4_294_967_295, BINARY_FLAG, 0),
             T_NULL => (BINARY, 0, BINARY_FLAG, 0),
             _ => (UTF8MB4_BIN, 1_020, 0, 31),
@@ -605,6 +610,7 @@ pub(crate) fn binary_row(vals: &[Value], cols: &[ColDef]) -> std::result::Result
             (T_DOUBLE, Value::Integer(n)) => p.extend_from_slice(&(*n as f64).to_le_bytes()),
             (T_BLOB, Value::Blob(b)) => lenenc_str(&mut p, b),
             (T_BLOB, v) | (T_VAR_STRING, v) => lenenc_str(&mut p, &text_value(v).unwrap_or_default()),
+            (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) => lenenc_str(&mut p, &text_value(v).unwrap_or_default()),
             _ => return Err(i),
         }
     }
