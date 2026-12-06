@@ -5,6 +5,17 @@ and encrypts them as SQLCipher 4 does. It doesn't wrap SQLite's code. SQLite (th
 `rusqlite`, bundled 3.54.1) is only the referee in the tests. The owner writes in Thai; answer
 in Thai.
 
+## Think ahead: "what if..." (every Phai repository, same as D:\Project.Rust\CLAUDE.md)
+
+- **Think ahead: "what if..."** (the owner, 2026-12-06: "เราจะรอให้เกิดขึ้นก่อนไม่ได้ เราจะต้องสมมติฐานก่อนว่า ถ้า...").
+  And 2026-12-06: "ต้องสมมติฐาน เหตุการณ์ที่จะเกิดขึ้น มีได้กี่ทาง รับได้มากน้อยแค่ไหน และเขียน code ออกมารองรับ".
+  Before writing, list every way it can go (a script or a late stylesheet changes it, it is removed,
+  nested, zoomed, off screen, right-to-left, in an iframe, under fast or odd input) and how much it
+  must bear (thousands of items, huge pages, long sessions that only add, fast repeats): no work that
+  grows as the square of the count, nothing that keeps growing without being cleared. Write the code
+  for each, in the same change, and test those that can be tested. A gap nobody has seen yet is
+  still a gap: never leave a known one as "rare".
+
 ## Before any work
 
 1. Read **HANDOFF.md's last section**, "2026-11-29, night, end of the day: where the whole
