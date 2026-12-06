@@ -35,7 +35,7 @@ fn held<R>(f: impl FnOnce(&mut HashMap<PathBuf, [u8; 32]>) -> R) -> R {
 
 /// How a file is known in `HELD`: on Windows, whose file names ignore case, lower-cased, so
 /// `USE SHOP` finds the key `shop` was unlocked with.
-fn id(path: &Path) -> PathBuf {
+pub(crate) fn id(path: &Path) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(path.to_string_lossy().to_lowercase())
     } else {

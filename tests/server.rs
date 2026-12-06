@@ -288,6 +288,85 @@ fn php_mysqli_and_pdo() {
     common::integrity(&dir.join("app.phdb"));
 }
 
+/// DROP DATABASE, as Phai ERP's installer and tests use it: an owner's; the tables dropped are
+/// the rows affected; IF EXISTS; refused while another connection is using it (phai-sql doesn't
+/// drop a file from under one); the connection that was using it is left with none; the files
+/// gone; a database of the same name made again starts empty. A reader can't drop.
+#[test]
+fn drop_database() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let (dir, port) = start("drop");
+    set_user(&dir, "reader", "อ่าน-1", Some(UserRole::Guest)).unwrap();
+    grant(&dir, "reader", "shop", "items").unwrap();
+    let script = dir.join("t.php");
+    std::fs::write(&script, DROP).unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("
+", "
+");
+    assert!(out.status.success(), "php failed:
+{stdout}
+{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout,
+        "in use 1235
+still 2
+reader 1044
+dropped 2
+db none
+files 0
+again 1008
+if exists ok
+new 0
+"
+    );
+    common::integrity(&dir.join("shop.phdb"));
+}
+
+const DROP: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+$port = (int)$argv[1];
+$dir = dirname(__FILE__);
+$a = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+$a->query('CREATE DATABASE shop');
+$a->select_db('shop');
+$a->query('CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20))');
+$a->query('CREATE TABLE orders (id INT PRIMARY KEY)');
+$a->query("INSERT INTO items VALUES (1, 'ข้าว')");
+$b = new mysqli('127.0.0.1', 'phai', 'ลับ-123', 'shop', $port);
+$a->query('DROP DATABASE shop');
+echo "in use ", $b->errno ?: $a->errno, "
+";
+echo "still ", $a->query("SELECT count(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'shop'")->fetch_row()[0], "
+";
+$b->close();
+$r = new mysqli('127.0.0.1', 'reader', 'อ่าน-1', '', $port);
+$r->query('DROP DATABASE shop');
+echo "reader ", $r->errno, "
+";
+$a->query('START TRANSACTION');
+$a->query("INSERT INTO items VALUES (2, 'น้ำ')");
+$a->query('DROP DATABASE shop');
+echo "dropped ", $a->errno ?: $a->affected_rows, "
+";
+echo "db ", $a->query('SELECT DATABASE()')->fetch_row()[0] ?? 'none', "
+";
+echo "files ", count(glob($dir . '/shop.phdb*')), "
+";
+$a->query('DROP DATABASE shop');
+echo "again ", $a->errno, "
+";
+$a->query('DROP DATABASE IF EXISTS shop');
+echo "if exists ", $a->errno ? $a->errno : 'ok', "
+";
+$a->query('CREATE DATABASE shop');
+echo "new ", $a->query("SELECT count(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'shop'")->fetch_row()[0], "
+";
+"#;
+
 /// What phpMyAdmin does: its own SQL export (tables made without keys, then ALTER TABLE adding the
 /// primary keys, indexes, AUTO_INCREMENT and the foreign key) imported through mysqli; then the
 /// counter, the foreign key, MySQL's DIV and SUBSTRING_INDEX, a `db`.`table` name with no database

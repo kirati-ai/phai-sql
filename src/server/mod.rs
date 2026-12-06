@@ -24,6 +24,7 @@ pub mod tls;
 pub mod pem_tls;
 mod groupby;
 mod infoschema;
+mod inuse;
 mod keys;
 mod showcreate;
 mod mysql;

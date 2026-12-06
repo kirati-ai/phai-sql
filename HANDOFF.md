@@ -6109,3 +6109,65 @@ when).
 1. Push when the owner says.
 2. On a quiet machine: bench_same_work against SQLite again, and facts.md with the count/sum/avg row.
 3. From before: the Linux package and Phai ERP on phai-sql (ก8) in Phai-Server-Test when it is free.
+
+## 2026-12-06: Phai ERP on phai-sql-server, first try on this computer (ก8): what it needs
+
+The owner: "ลอง phai erp ใน เครื่องนี้เลย ไม่ต้อง vm ทำได้เลย clone มา". Phai ERP (PHP, MariaDB today)
+cloned from its working copy D:\DesktopServer\www\phaierp (31bca1d) into a scratch folder; its
+own repository not touched. phai-sql-server (main) on 127.0.0.1:3312 over a scratch folder, PHP
+8.2's built-in server for the ERP, and the ERP's own `tests/e2e/run.php` (it installs through the
+real web installer). Its harness takes the port from PHAI_DB_PORT in the scratch copy only (it
+assumes 3306, where the owner's MySQL is).
+
+**Fixed here (MySQL takes them; the meaning is exactly the same)**
+- **DROP DATABASE** (was refused): an owner's; IF EXISTS; the tables dropped are the rows
+  affected; 1008 when there is no such database; the connection that was using it is left with
+  none (its transaction committed first, as MySQL commits before DDL). The files go: -wal, -shm,
+  -journal, the .phdb, then -keys, and the server forgets the key it held. **Refused while another
+  connection has it open** (1235, "close it first"): MySQL would drop it from under them;
+  phai-sql doesn't. For that the server now counts, per file, the connections that have it open
+  (src/server/inuse.rs: a `USE`, a look into another database for SHOW TABLES FROM or
+  information_schema), taken before the file is looked for, so a drop and an open never cross.
+  The file system refusing (another program holds it) is 1010. The ERP's installer drops its
+  database when an install fails, and its tests drop and make one for every suite.
+- **`int(11) unsigned`** (a display width before UNSIGNED / SIGNED / ZEROFILL) was a syntax error:
+  SQLite's type names can't go on after the (n). The width goes (it means nothing; MySQL 8 drops
+  it too); the range CHECK was worked out before. MariaDB's dumps write every integer so.
+- **`DEFAULT current_timestamp()`** (with the parentheses, as MariaDB's dumps write it; also
+  NOW(), LOCALTIMESTAMP()): now SQLite's DEFAULT CURRENT_TIMESTAMP, the same value. With a
+  precision, CURRENT_TIMESTAMP(6), refused (the fraction would be lost).
+- Tests: tests/server.rs `drop_database` (PHP mysqli: in use, a reader refused, dropped inside a
+  transaction, DATABASE() NULL after, the files gone, 1008, IF EXISTS, made again empty);
+  src/server/mysql.rs `create_table` (the two translations, and DATETIME(6) DEFAULT
+  CURRENT_TIMESTAMP(6) refused).
+
+**Still in the way, in the order the ERP meets them (285 statements of its schema and seeds;
+none of these is done yet)**
+1. **`SET time_zone = '+07:00'`** (dialect row 19 refuses it): the ERP sets the PHP time zone's
+   offset on every connection (src/Core/Db/Db.php, Installer.php). Needs a decision: NOW() and
+   friends in that offset is simple; TIMESTAMP columns kept in UTC and shown in the session's
+   offset, as MySQL does, is the exact way and more work.
+2. **`ON UPDATE CURRENT_TIMESTAMP`** (row 20 refuses it): 110 columns in the ERP's
+   schema (`updated_at`). Proposal: a trigger per column, AFTER UPDATE, when another column changed and
+   this one did not, setting it to CURRENT_TIMESTAMP. It differs from MySQL in one case: an UPDATE
+   that sets the column to the value it already has (MySQL then leaves it; the trigger can't tell).
+   Exact would be the server adding the column to each UPDATE's SET list.
+3. **AUTO_INCREMENT on a column that isn't the whole PRIMARY KEY** (1 table, `ld_det`, inventory
+   balances: the key is (site, loc, part, lot), `ld_id` AUTO_INCREMENT UNIQUE). Proposal: the
+   counter as the rowid (INTEGER PRIMARY KEY AUTOINCREMENT) and the four columns a UNIQUE key,
+   NOT NULL; rows without ORDER BY then come in id order, not key order as InnoDB gives them.
+4. **MySQL's date and other functions missing**: YEAR, MONTH, DAY (in the seeds already),
+   DATEDIFF (7 uses), DATE_FORMAT (4), DATE_ADD / DATE_SUB with INTERVAL (a syntax error now),
+   LAST_DAY, GREATEST / LEAST (13). IF, IFNULL, CONCAT_WS, COALESCE, NULLIF, ROUND work. To write
+   from MySQL's manual (never its code), each with a test against MySQL 8.0's answers.
+- With 2 and 3 worked around in the scratch copy's schema (only there), the schema and seeds go in
+  but for YEAR(). The ERP's e2e suites were not run past the installer yet: they need 1-4.
+
+**Not changed:** sqllogictest not run (the translator's CREATE TABLE changed, not the engine's
+SQL); no soak (no file code). The whole suite: 70 programs, 388 tests passed, 0 failed (`cargo test --offline --release`, 2026-12-06).
+
+### Next, in this order
+1. The owner decides rows 19 and 20 (and 3's way); then 4, the functions, written and tested.
+2. Then the ERP's e2e suites, all 14, on phai-sql; then RAM against MariaDB and moving data from
+   MariaDB (blueprint ก8's "done when").
+3. From before: a quiet machine's numbers for facts.md; the Linux package in a VM.

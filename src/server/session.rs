@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 
 use super::proto::*;
-use super::{auth, groupby, infoschema, keys, mysql, origin, showcreate, Config, VERSION};
+use super::{auth, groupby, infoschema, inuse, keys, mysql, origin, showcreate, Config, VERSION};
 use crate::database::Database;
 use crate::error::Error;
 use crate::schema::Affinity;
@@ -237,6 +237,8 @@ struct Session<'a> {
     caps: u32,
     db_name: Option<String>,
     db: Option<Database>,
+    /// This connection's hold on `db`'s file, so DROP DATABASE leaves it alone (inuse.rs).
+    held: Option<inuse::InUse>,
     db_gen: u64,
     autocommit: bool,
     last_id: u64,
@@ -422,7 +424,7 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
-    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
+    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, held: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default() };
     if let Some(d) = db {
         if let Err(e) = s.use_db(&d) {
             c.write(&err_packet(e.code, e.state, &e.msg))?;
@@ -804,6 +806,7 @@ impl Session<'_> {
         self.db_gen = self.db_gen.wrapping_add(1);
         if name.eq_ignore_ascii_case("information_schema") {
             self.db = None;
+            self.held = None;
             self.origins.borrow_mut().clear();
             self.open = None;
             self.db_name = Some("information_schema".into());
@@ -815,12 +818,15 @@ impl Session<'_> {
                 return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}'@'localhost' to database 'mysql'", self.user)));
             }
             self.db = None;
+            self.held = None;
             self.origins.borrow_mut().clear();
             self.open = None;
             self.db_name = Some("mysql".into());
             return Ok(());
         }
         let path = db_file(&self.cfg.dir, name)?;
+        // Held before the file is looked for, so a DROP DATABASE either comes first (no file) or waits.
+        let held = inuse::InUse::take(&path);
         if !path.exists() {
             return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
         }
@@ -846,6 +852,7 @@ impl Session<'_> {
             }
         }
         self.db = Some(db);
+        self.held = Some(held);
         self.origins.borrow_mut().clear();
         self.open = Some(super::stats::OpenFile::new());
         self.db_name = Some(name.to_string());
@@ -997,6 +1004,7 @@ impl Session<'_> {
                 self.use_db(&n)?;
                 let r = self.one(c, st, more, binary);
                 self.db = None;
+                self.held = None;
                 self.origins.borrow_mut().clear();
                 self.open = None;
                 self.db_name = None;
@@ -1378,7 +1386,52 @@ impl Session<'_> {
             db.execute("PRAGMA journal_mode = WAL", &[]).map_err(|e| mysql_error(&e, None))?;
             return self.ok(c, 1, 0, more);
         }
-        Err(MyErr::new(1235, "42000", "phai-sql doesn't support this yet: DROP DATABASE (delete the .phdb file while the server is stopped)"))
+        // DROP DATABASE: as MySQL, an owner's; the tables dropped are the rows affected, and a
+        // connection that was using it is left with no database. Refused while another
+        // connection has it open (MySQL would drop it from under them; phai-sql doesn't).
+        if self.role != auth::UserRole::Owner {
+            return Err(MyErr::new(1044, "42000", format!("Access denied for user '{}' to database '{name}' (this user only reads)", self.user)));
+        }
+        if !path.exists() {
+            if if_x {
+                return self.ok(c, 0, 0, more);
+            }
+            return Err(MyErr::new(1008, "HY000", format!("Can't drop database '{name}'; database doesn't exist")));
+        }
+        let mine = self.held.as_ref().is_some_and(|h| h.is(&path));
+        let kept = if mine {
+            if self.db.as_ref().is_some_and(Database::in_explicit) {
+                // MySQL commits a transaction before DDL; DROP DATABASE is DDL.
+                let _ = self.db.as_ref().expect("checked").execute("COMMIT", &[]);
+            }
+            // Its own hold given back first, or the drop would count this connection.
+            self.held = None;
+            Some(self.db.take())
+        } else {
+            None
+        };
+        let r = inuse::drop_files(&path, || keys::open(&path).map(|db| db.tables().iter().filter(|t| !t.name.to_ascii_lowercase().starts_with("sqlite_")).count() as u64).unwrap_or(0));
+        match r {
+            Ok(n) => {
+                if mine {
+                    self.db_gen = self.db_gen.wrapping_add(1);
+                    self.origins.borrow_mut().clear();
+                    self.open = None;
+                    self.db_name = None;
+                }
+                self.ok(c, n, 0, more)
+            }
+            Err(e) => {
+                if let Some(db) = kept {
+                    self.held = Some(inuse::InUse::take(&path));
+                    self.db = db;
+                }
+                Err(match e {
+                    inuse::DropError::InUse => MyErr::new(1235, "42000", format!("phai-sql doesn't support this yet: DROP DATABASE while another connection is using '{name}' (close it first)")),
+                    inuse::DropError::Io(e) => MyErr::new(1010, "HY000", format!("Error dropping database (can't delete '{name}.phdb': {e})")),
+                })
+            }
+        }
     }
 
     /// The server's statements about encrypted databases (docs/server-encryption.md), an owner's
@@ -1533,6 +1586,7 @@ impl Session<'_> {
                     return if full { self.send_rows(c, &["Tables_in_mysql", "Table_type"], rows, more) } else { self.send_rows(c, &["Tables_in_mysql"], rows, more) };
                 }
                 let path = db_file(&self.cfg.dir, &name)?;
+                let _held = inuse::InUse::take(&path);
                 if !path.exists() {
                     return Err(MyErr::new(1049, "42000", format!("Unknown database '{name}'")));
                 }

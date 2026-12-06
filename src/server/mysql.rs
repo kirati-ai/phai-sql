@@ -960,6 +960,31 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             }
             k += 1;
         }
+        // DEFAULT CURRENT_TIMESTAMP() / NOW() / LOCALTIMESTAMP() (as MariaDB's dumps write
+        // them, and MySQL takes; by here datetime('now')): SQLite's DEFAULT CURRENT_TIMESTAMP,
+        // the same value. With a precision, (n), the fraction of a second would be lost: refused.
+        if let Some(d) = cd.iter().position(|x| x.is("DEFAULT")) {
+            let f = next_solid(&cd, d + 1);
+            let o = f.and_then(|f| next_solid(&cd, f + 1));
+            let a = o.and_then(|o| next_solid(&cd, o + 1));
+            let c = a.and_then(|a| next_solid(&cd, a + 1));
+            if let (Some(f), Some(o), Some(a), Some(c)) = (f, o, a, c) {
+                if cd[f].is("datetime") && cd[o].t == "(" && cd[a].k == K::Str && cd[a].t == "'now'" && cd[c].t == ")" {
+                    cd.splice(f..=c, [word("CURRENT_TIMESTAMP")]);
+                }
+            }
+            if let Some(f) = next_solid(&cd, d + 1).filter(|&f| ["CURRENT_TIMESTAMP", "NOW", "LOCALTIME", "LOCALTIMESTAMP"].iter().any(|w| cd[f].is(w))) {
+                if let Some(o) = next_solid(&cd, f + 1).filter(|&o| cd[o].t == "(") {
+                    let c = close_of(&cd, o)?;
+                    if next_solid(&cd, o + 1) != Some(c) {
+                        return Err(unsupported("DEFAULT CURRENT_TIMESTAMP(n) with fractions of a second"));
+                    }
+                    cd.splice(f..=c, [word("CURRENT_TIMESTAMP")]);
+                } else if cd[f].is("NOW") || cd[f].is("LOCALTIME") || cd[f].is("LOCALTIMESTAMP") {
+                    cd[f] = word("CURRENT_TIMESTAMP");
+                }
+            }
+        }
         // ENUM('a', 'b'): TEXT with a CHECK of the values (docs/dialect.md, 8).
         if let Some(e) = cd.iter().position(|x| x.is("ENUM") || x.is("SET")) {
             if cd[e].is("SET") {
@@ -1022,6 +1047,18 @@ fn create_table(t: Vec<Tok>) -> Result<Vec<String>> {
             continue;
         }
         let checks = type_checks(&cd)?;
+        // An integer's display width before UNSIGNED / SIGNED / ZEROFILL, int(11) unsigned:
+        // SQLite's type names can't go on after the (n), and the width means nothing (MySQL 8
+        // drops it too), so it goes; the CHECK above has the range already.
+        let ty = cd.iter().position(|x| x.k != K::Space).and_then(|n| next_solid(&cd, n + 1));
+        if let Some(ty) = ty.filter(|&ty| INT_TYPES.contains(&cd[ty].t.to_ascii_uppercase().as_str())) {
+            if let Some(o) = next_solid(&cd, ty + 1).filter(|&o| cd[o].t == "(") {
+                let c = close_of(&cd, o)?;
+                if next_solid(&cd, c + 1).is_some_and(|m| cd[m].is("UNSIGNED") || cd[m].is("SIGNED") || cd[m].is("ZEROFILL")) {
+                    cd.drain(o..=c);
+                }
+            }
+        }
         out_defs.push(format!("{}{checks}", join(&cd)));
     }
     // A table-level PRIMARY KEY seen before the AUTO_INCREMENT column: dropped above only when it
@@ -1134,8 +1171,13 @@ y', "col`1" FROM "t""#]);
                 r#"CREATE UNIQUE INDEX "u" ON "items"("kind", "name")"#,
             ]
         );
+        // MariaDB's dumps: a display width before UNSIGNED, DEFAULT current_timestamp().
+        let t = tr("CREATE TABLE t (`a` tinyint(3) unsigned NOT NULL DEFAULT 1, `b` int(11) DEFAULT NULL, `c` timestamp NULL DEFAULT current_timestamp(), `d` datetime DEFAULT NOW(), `e` smallint(5) zerofill)").remove(0);
+        for part in [r#""a" tinyint unsigned NOT NULL DEFAULT 1 CONSTRAINT "phai_int_a" CHECK ("a" IS NULL OR (typeof("a") = 'integer' AND "a" BETWEEN 0 AND 255))"#, r#""b" int(11) DEFAULT NULL"#, r#""c" timestamp NULL DEFAULT CURRENT_TIMESTAMP CONSTRAINT"#, r#""d" datetime DEFAULT CURRENT_TIMESTAMP CONSTRAINT"#, r#""e" smallint zerofill"#] {
+            assert!(t.contains(part), "{part} in {t}");
+        }
         let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };
-        for bad in ["CREATE TABLE t(a INT) ENGINE=MyISAM", "CREATE TABLE t(a TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)", "CREATE TABLE t(a INT AUTO_INCREMENT)"] {
+        for bad in ["CREATE TABLE t(a INT) ENGINE=MyISAM", "CREATE TABLE t(a TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)", "CREATE TABLE t(a INT AUTO_INCREMENT)", "CREATE TABLE t(a DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6))"] {
             assert!(translate(split(tokens(bad).unwrap()).remove(0), &cx).is_err(), "{bad}");
         }
     }

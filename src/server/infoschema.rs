@@ -244,6 +244,7 @@ pub(crate) fn build(dir: &Path, user: &str, owner: bool) -> Result<Database> {
         // An encrypted database the server holds no key for (locked) is listed, with nothing in
         // it; a damaged file is left out rather than failing the query.
         let path = dir.join(format!("{n}.phdb"));
+        let _held = super::inuse::InUse::take(&path);
         match super::keys::key_for(&path) {
             Ok(None) => {
                 if let Ok(db) = Database::open(&path) {
