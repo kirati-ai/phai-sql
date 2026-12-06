@@ -6,6 +6,31 @@
 
 ## ภาษาไทย
 
+### 6 ธันวาคม 2569
+
+- **นำเข้าสคริปต์ MySQL / MariaDB:** ไฟล์ .sql จาก mysqldump หรือ phpMyAdmin เข้าฐานข้อมูล Phai SQL ได้ตรงๆ
+  `phai-sql-server <โฟลเดอร์> --import <ชื่อฐานข้อมูล> <ไฟล์.sql> --time-zone +07:00` หรือปุ่ม
+  **นำเข้าสคริปต์ MySQL...** ใน Phai Database Studio ใช้ตัวแปลงเดียวกับเซิร์ฟเวอร์ เข้าทั้งหมดหรือไม่เข้าเลย
+  ค่า TIMESTAMP ที่ mysqldump เขียนเป็น UTC ย้ายเข้าเขตเวลาของไฟล์ให้ ทดสอบกับ Phai ERP ที่ dump ด้วย mysqldump
+  ของ MySQL 8.0.27: 125 ตาราง 8,957 แถว จำนวนแถวตรงทุกตาราง ไฟล์ผ่าน integrity_check ใช้เวลา 2.4 วินาที
+- **แปลงสคริปต์ MySQL เป็น SQL ของ Phai SQL:** `phai_sql::server::convert_mysql` และปุ่ม **แปลงสคริปต์ MySQL...**
+  ใน Phai Database Studio ได้ไฟล์ที่สร้างฐานข้อมูลเดียวกันได้เอง
+- **Phai ERP บน Phai SQL (ก้าวแรก):** ติดตั้งผ่านหน้าติดตั้งจริงของ ERP ได้ schema และข้อมูลตั้งต้น 285 คำสั่ง
+  เข้าโดยไม่ต้องแก้ ชุดทดสอบของ ERP เอง ติดตั้ง ข้อมูลหลัก และคลังสินค้า ผ่านครบ (39, 78 และ 98 ข้อ)
+  ชุดซื้อ ขาย ผลิต บัญชี ผ่านเกือบหมด ที่เหลือกำลังไล่ทีละข้อ
+- **SQL แบบ MySQL รับเพิ่ม** (ทุกข้อเทียบกับ MySQL 8.0.27 ตัวจริง):
+  - ฟังก์ชันวันที่ `YEAR` `MONTH` `DAY` `HOUR` `DATEDIFF` `DATE_FORMAT` `LAST_DAY` `DATE_ADD` / `DATE_SUB`
+    (INTERVAL) และ `GREATEST` / `LEAST` ตรวจคำตอบกับ MySQL 81 ข้อ ตรงทั้งหมด
+  - `ON UPDATE CURRENT_TIMESTAMP` ตามกฎของ MySQL ทุกกรณี
+  - `UPDATE ... JOIN`, UPDATE ที่มี alias, `HAVING` ที่ไม่มี GROUP BY, `GROUP BY` ด้วย alias,
+    `SELECT ... FOR UPDATE`, `DROP DATABASE`
+  - dump ของ MariaDB: `int(11) unsigned`, `DEFAULT current_timestamp()`, `AUTO_INCREMENT=n`,
+    AUTO_INCREMENT นอก primary key, ชื่อ index ซ้ำกันระหว่างตาราง
+  - คอลัมน์ DECIMAL ใน prepared statement ส่งเป็น DECIMAL แบบ MySQL
+- **เขตเวลาของเซิร์ฟเวอร์:** `--time-zone +07:00` ทำให้ `NOW()` และ `DEFAULT CURRENT_TIMESTAMP` เป็นเวลาไทย
+  และ `SET time_zone = '+07:00'` ใช้ได้ (หนึ่งเขตเวลาต่อเซิร์ฟเวอร์ รายละเอียดใน [docs/dialect.md](docs/dialect.md) ข้อ 19)
+- `count(*)`, `sum`, `avg` กลับมาเร็วเท่าก่อนงานความเร็วรอบสอง (ช้าลงไปราว 1.4 ms ต่อคำสั่งบนตาราง 100,000 แถว)
+
 ### 5 ธันวาคม 2569
 
 - **Rust เร็วกว่า C: วัดใหม่ทั้งชุด** งานเดียวกัน 100,000 แถว เทียบ SQLite 3.54.1 (ภาษา C) ในโหมด WAL
@@ -71,6 +96,36 @@
 - เซิร์ฟเวอร์รันบน Linux ได้, prepared INSERT เร็วขึ้น
 
 ## English
+
+### 6 December 2026
+
+- **Import a MySQL / MariaDB script:** a .sql from mysqldump or phpMyAdmin straight into a Phai SQL
+  database, with `phai-sql-server <folder> --import <database> <file.sql> --time-zone +07:00` or the
+  **Import a MySQL Script...** button in Phai Database Studio. The server's own translation; all of it
+  goes in, or nothing; TIMESTAMPs mysqldump writes in UTC moved into the file's zone. Tested on Phai
+  ERP dumped by MySQL 8.0.27's mysqldump: 125 tables, 8,957 rows, every table's count the same,
+  integrity_check ok, 2.4 s.
+- **Convert a MySQL script to Phai SQL's SQL:** `phai_sql::server::convert_mysql` and the
+  **Convert a MySQL Script...** button in Phai Database Studio; the result makes the same database on
+  its own.
+- **Phai ERP on Phai SQL, a first step:** installed through the ERP's real installer; its schema and
+  seed data (285 statements) go in unchanged. The ERP's own suites for installing, master data and
+  inventory pass in full (39, 78 and 98 checks); purchasing, sales, production and accounting pass
+  nearly all, the rest being found one by one.
+- **More of MySQL's SQL** (each checked against MySQL 8.0.27 itself):
+  - date functions `YEAR` `MONTH` `DAY` `HOUR` `DATEDIFF` `DATE_FORMAT` `LAST_DAY` `DATE_ADD` /
+    `DATE_SUB` (INTERVAL), and `GREATEST` / `LEAST`: 81 answers, all the same as MySQL's;
+  - `ON UPDATE CURRENT_TIMESTAMP`, MySQL's rule in every case;
+  - `UPDATE ... JOIN`, UPDATE with an alias, `HAVING` without GROUP BY, `GROUP BY` an alias,
+    `SELECT ... FOR UPDATE`, `DROP DATABASE`;
+  - MariaDB's dumps: `int(11) unsigned`, `DEFAULT current_timestamp()`, `AUTO_INCREMENT=n`,
+    AUTO_INCREMENT outside the primary key, index names repeated across tables;
+  - DECIMAL columns in prepared statements sent as DECIMAL, as MySQL sends them.
+- **The server's time zone:** `--time-zone +07:00` gives Thai time to `NOW()` and `DEFAULT
+  CURRENT_TIMESTAMP`, and `SET time_zone = '+07:00'` is taken (one zone per server; see
+  [docs/dialect.md](docs/dialect.md), row 19).
+- `count(*)`, `sum`, `avg` as fast again as before the second speed work (it had cost about 1.4 ms a
+  query on 100,000 rows).
 
 ### 5 December 2026
 

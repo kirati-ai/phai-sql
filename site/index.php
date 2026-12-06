@@ -126,6 +126,9 @@ $T = $th ? [
     'newsH' => 'มีอะไรใหม่', 'newsSub' => 'งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง',
     'newsMore' => 'ทั้งหมดใน CHANGELOG บน GitHub',
     'news' => [
+        ['ti-database-import', '6 ธ.ค. 2569', 'นำเข้าสคริปต์ MySQL / MariaDB', 'ไฟล์ .sql จาก mysqldump หรือ phpMyAdmin เข้า Phai SQL ได้ตรงๆ ด้วย phai-sql-server --import หรือปุ่มใน Phai Database Studio เข้าทั้งหมดหรือไม่เข้าเลย ทดสอบกับ Phai ERP 125 ตาราง 8,957 แถว ตรงทุกตาราง และแปลงสคริปต์ MySQL เป็น SQL ของ Phai SQL ได้'],
+        ['ti-building-store', '6 ธ.ค. 2569', 'Phai ERP บน Phai SQL ก้าวแรก', 'ติดตั้งผ่านหน้าติดตั้งจริงของ ERP ชุดทดสอบติดตั้ง ข้อมูลหลัก และคลังสินค้า ผ่านครบ ซื้อ ขาย ผลิต บัญชี ผ่านเกือบหมด'],
+        ['ti-sql', '6 ธ.ค. 2569', 'SQL แบบ MySQL รับเพิ่ม', 'ฟังก์ชันวันที่ (ตรวจกับ MySQL 8.0.27 ตรงทั้ง 81 ข้อ), ON UPDATE CURRENT_TIMESTAMP, UPDATE ... JOIN, SELECT ... FOR UPDATE, DROP DATABASE และเขตเวลาของเซิร์ฟเวอร์ --time-zone +07:00'],
         ['ti-brand-rust', '5 ธ.ค. 2569', 'Rust เร็วกว่า C: วัดใหม่ทั้งชุด', 'เทียบ SQLite (ภาษา C) ชนะ 8 จาก 9 งาน commit ทีละแถวที่เคยแพ้ 1.3 เท่า ตอนนี้เสมอ ผ่านเซิร์ฟเวอร์ commit ทีละแถวชนะ MySQL ทุกรอบ'],
         ['ti-restore', '5 ธ.ค. 2569', 'คืนข้อมูลจาก backup ขณะไฟล์เปิดอยู่', 'restore_from เขียน backup ทับฐานข้อมูลที่โปรแกรมอื่นเปิดอยู่ในทรานแซกชันเดียว แบบ backup API ของ SQLite ทุกคนเห็นของเก่าหรือของใหม่ ไม่เห็นครึ่งๆ ไฟดับก็ไม่เสีย Phai Database Studio ใช้แล้ว'],
         ['ti-app-window', '4 ธ.ค. 2569', 'ทุกโปรแกรมของ Phai Studio ใช้ Phai SQL', 'โปรแกรมที่สร้างด้วย Phai Studio เปิดไฟล์ฐานข้อมูลด้วย Phai SQL เป็นค่าเริ่มต้น ไม่มี SQLite ภาษา C ข้างใน ใส่รหัสผ่านเมื่อไรไฟล์ก็เข้ารหัสทันที'],
@@ -214,6 +217,9 @@ $T = $th ? [
     'newsH' => 'What\'s new', 'newsSub' => 'Phai SQL\'s latest work, each piece tested, each number measured',
     'newsMore' => 'Everything in the CHANGELOG on GitHub',
     'news' => [
+        ['ti-database-import', '6 Dec 2026', 'Import a MySQL / MariaDB script', 'A .sql from mysqldump or phpMyAdmin straight into Phai SQL, with phai-sql-server --import or a button in Phai Database Studio; all of it or nothing. Tested on Phai ERP: 125 tables, 8,957 rows, every one the same. A MySQL script converted to Phai SQL\'s SQL too'],
+        ['ti-building-store', '6 Dec 2026', 'Phai ERP on Phai SQL: a first step', 'Installed through the ERP\'s real installer; its suites for installing, master data and inventory pass in full; purchasing, sales, production and accounting nearly all'],
+        ['ti-sql', '6 Dec 2026', 'More of MySQL\'s SQL', 'Date functions (81 answers, all the same as MySQL 8.0.27\'s), ON UPDATE CURRENT_TIMESTAMP, UPDATE ... JOIN, SELECT ... FOR UPDATE, DROP DATABASE, and the server\'s time zone with --time-zone +07:00'],
         ['ti-brand-rust', '5 Dec 2026', 'Rust faster than C: measured again', 'Against SQLite (written in C) it wins 8 of 9 tasks; single-row commits, 1.3× slower before, are now even. Through the server, single-row commits beat MySQL in every round'],
         ['ti-restore', '5 Dec 2026', 'Restore a backup while the file is open', 'restore_from writes a backup over a database other programs have open, as one transaction, as SQLite\'s backup API does: everyone sees the old or the new, never half; a power cut leaves one or the other. Phai Database Studio uses it'],
         ['ti-app-window', '4 Dec 2026', 'Every Phai Studio program runs on Phai SQL', 'Programs made with Phai Studio open their database files with Phai SQL by default: no C SQLite inside, and a password encrypts the file'],
