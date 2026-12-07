@@ -6587,10 +6587,13 @@ MySQL 8.0.27's output of the same PHP (text and prepared, sums, 1264, 1366, IGNO
 
 **The whole suite passes** (70 programs, 419 tests). `the_mysql_command`'s `7 / 2` is now `3.5000`, MySQL's own client's answer (it held phai-sql's old `3.5`). No soak needed (no file code changed). **sqllogictest not run** (translation and the server changed; the engine's own SQL didn't, but MySQL functions were added to mysqlfn.rs).
 
+**Phai ERP on this commit** (the owner: "Yes, run ERP"). PHP 8.4's web server, 02-15: all pass
+but 07 (Thai URL), 09 (the ERP at `/`), 10 (`.htaccess` served), the web server's, as before; 05 and
+08 now pass in the full run. **On Apache**: a second instance of D:\DesktopServer\apache24 from a
+copy of its config (port 8792, the ERP at /phaierp, php84's folder on PATH so curl loads; the
+machine's own Apache on 80/443 untouched): **all 14 suites pass** (781 checks, 601 s).
+
 ### Next, in this order
-1. Phai ERP: run 05-15 again on this (stored DECIMALs now round: totals may move by a satang where
-   the ERP stored more digits than its columns hold), then the whole run on Apache (07's Thai URL,
-   10's .htaccess are the PHP web server's, not phai-sql's).
-2. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh).
-3. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
-4. Push when the owner says. sqllogictest when the owner says.
+1. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh).
+2. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
+3. Push when the owner says. sqllogictest when the owner says.
