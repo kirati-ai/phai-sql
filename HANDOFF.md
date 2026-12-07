@@ -6729,3 +6729,20 @@ names `CAST(... AS DECIMAL(p,s))`.
    it (the DECIMAL, CAST and UPDATE ... ORDER BY work of these days touches results).
 2. The owner's questions in docs/positioning.md section 4 (who first; in-program database,
    company server, or both): they set the next big piece of work.
+
+## 2026-12-07, night: sqllogictest before the push
+
+The owner: "Yes, run and push". sqllogictest over the whole corpus on 77904f8: **622 of 622 files
+clean**, 210,786 statements and 5,729,093 queries, none failed (1,466,249 skipped, as before),
+161.2 s. Then pushed: phai-sql, phai-studio, phai-dbstudio, phai-os.
+
+### Next, in this order
+1. The owner's questions in docs/positioning.md section 4. A proposal was put to the owner this
+   night, waiting for their word:
+   - first users: Thai small businesses through Phai ERP, then Thai PHP developers, then
+     Phai Studio's;
+   - where it stands: a MySQL-speaking server whose databases are SQLite files, for the small
+     office and offline, not the large web;
+   - next: measure writers waiting on each other with ~20 ERP users, and run 2-3 free PHP
+     programs (WordPress...) on phai-sql-server; downloading them needs asking.
+2. Phai ERP's 14 suites once before a release (not run since the DECIMAL change).
