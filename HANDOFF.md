@@ -6618,3 +6618,29 @@ not done, not asked for.
 1. Phai Database Studio: the SSH tunnel (ask before downloading russh).
 2. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
 3. Push when the owner says. sqllogictest when the owner says.
+
+## 2026-12-07, night: Phai Database Studio through SSH (item 1 of the list, its second half)
+
+The owner, asked whether to download russh: "ลองไปหาดูใน phai-os", then "งั้นก็ทำเลย". phai-os had
+an SSH server of its own (crates/phai-ssh, from the RFCs on phai-crypto); its **client side** was
+written there (phai-os 15e8344 and the commit after it; its server/HANDOFF.md says what and how it
+was tried against OpenSSH 10.3: every host key and cipher, 4 MB through 65 key renewals). Nothing
+was downloaded. Then **phai-data's `net`** (Phai Studio): every driver opens its socket through it,
+straight or through SSH. And **Phai Database Studio's Add Connection** gains an SSH tab, the server's
+key asked about the first time and remembered (its HANDOFF). Nothing in this repository changed but
+this section.
+
+What it showed of phai-sql-server: reached through SSH it answers as straight (MySQL through the
+tunnel in 330-730 ms in a debug build, 520 KB of Thai text there and back). One gap: **CREATE
+DATABASE / DROP DATABASE as a prepared statement** are refused ("(1235) phai-sql doesn't support
+this yet: CREATE DATABASE here (the server handles it)"): the text protocol takes them
+(src/server/session.rs, `"CREATE" | "DROP" if w1 == "DATABASE"`, only when `binary.is_none()`), the
+prepared one falls through to the translator. MySQL 8 takes both prepared. phai-data's
+Connection::execute prepares even without parameters, which is how it was found.
+
+### Next, in this order
+1. phai-sql-server: CREATE / DROP DATABASE (and SCHEMA) as prepared statements, as MySQL takes
+   them, with a test through phai-data's execute and PHP's PDO.
+2. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
+3. Push when the owner says (phai-sql, phai-studio, phai-dbstudio, phai-os). sqllogictest when the
+   owner says.
