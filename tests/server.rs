@@ -368,6 +368,77 @@ echo "new ", $a->query("SELECT count(*) FROM information_schema.TABLES WHERE TAB
 ";
 "#;
 
+/// CREATE / DROP DATABASE (and SCHEMA) as prepared statements, as MySQL 8 takes them (Phai
+/// Database Studio's phai-data prepares every statement; PDO with emulation off does too): the
+/// same answers as the text protocol's, each checked again at every execute (a statement run
+/// twice finds the database already there, or already gone); a `?` for the name refused at
+/// prepare (1064, as MySQL); a reader's refused at execute; a Thai name; IF [NOT] EXISTS; the
+/// drop refused while another connection uses it, then done, leaving the dropper with none.
+#[test]
+fn databases_as_prepared_statements() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let (dir, port) = start("prepdb");
+    set_user(&dir, "reader", "อ่าน-1", Some(UserRole::Guest)).unwrap();
+    let script = dir.join("t.php");
+    std::fs::write(&script, PREPARED_DATABASES).unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout,
+        "create 1\nfile 1\ncreate again 1007\nif not exists 0\nthai 1\nparam 1064\nreader 1044\nin use 1235\ndropped 2\ndb none\nfiles 0\ndrop again 1008\nif exists 0\nthai dropped 0\npdo create 1\npdo drop 0\npdo again 1008\nstill serving 7\n"
+    );
+}
+
+const PREPARED_DATABASES: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+$port = (int)$argv[1];
+$dir = dirname(__FILE__);
+$a = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+function run($m, $sql) {
+    $st = $m->prepare($sql);
+    if (!$st) return 'prepare ' . $m->errno;
+    $r = $st->execute() ? $st->affected_rows : $st->errno;
+    $st->close();
+    return $r;
+}
+$st = $a->prepare('CREATE DATABASE shop');
+echo "create ", $st->execute() ? $st->affected_rows : $st->errno, "\n";
+echo "file ", count(glob($dir . '/shop.phdb')), "\n";
+echo "create again ", $st->execute() ? $st->affected_rows : $st->errno, "\n";
+$st->close();
+echo "if not exists ", run($a, 'CREATE DATABASE IF NOT EXISTS shop'), "\n";
+echo "thai ", run($a, 'CREATE SCHEMA `ร้านค้า`'), "\n";
+$st = $a->prepare('CREATE DATABASE ?');
+echo "param ", $st ? 'prepared' : $a->errno, "\n";
+$r = new mysqli('127.0.0.1', 'reader', 'อ่าน-1', '', $port);
+echo "reader ", run($r, 'DROP DATABASE shop'), "\n";
+$a->select_db('shop');
+$a->query('CREATE TABLE items (id INT PRIMARY KEY)');
+$a->query('CREATE TABLE orders (id INT PRIMARY KEY)');
+$b = new mysqli('127.0.0.1', 'phai', 'ลับ-123', 'shop', $port);
+$drop = $a->prepare('DROP DATABASE shop');
+echo "in use ", $drop->execute() ? 'dropped' : $drop->errno, "\n";
+$b->close();
+echo "dropped ", $drop->execute() ? $drop->affected_rows : $drop->errno, "\n";
+echo "db ", $a->query('SELECT DATABASE()')->fetch_row()[0] ?? 'none', "\n";
+echo "files ", count(glob($dir . '/shop.phdb*')), "\n";
+echo "drop again ", $drop->execute() ? $drop->affected_rows : $drop->errno, "\n";
+$drop->close();
+echo "if exists ", run($a, 'DROP DATABASE IF EXISTS shop'), "\n";
+echo "thai dropped ", run($a, 'DROP SCHEMA `ร้านค้า`'), "\n";
+$pdo = new PDO("mysql:host=127.0.0.1;port=$port", 'phai', 'ลับ-123', [PDO::ATTR_EMULATE_PREPARES => false, PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]);
+$s = $pdo->prepare('CREATE DATABASE pdo_made');
+echo "pdo create ", $s->execute() ? $s->rowCount() : $s->errorInfo()[1], "\n";
+$s = $pdo->prepare('DROP DATABASE pdo_made');
+echo "pdo drop ", $s->execute() ? $s->rowCount() : $s->errorInfo()[1], "\n";
+echo "pdo again ", $s->execute() ? $s->rowCount() : $s->errorInfo()[1], "\n";
+echo "still serving ", $a->query('SELECT 7')->fetch_row()[0], "\n";
+"#;
+
 /// What Phai ERP needs of the server (blueprint ก8), through PHP mysqli with prepared
 /// statements, as the ERP sends them: the server's time zone (`SET time_zone` naming it, another
 /// refused; NOW() in it), ON UPDATE CURRENT_TIMESTAMP (moved only when another column changes,

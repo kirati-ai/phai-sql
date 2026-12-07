@@ -219,6 +219,9 @@ enum PrepKind {
         gb_ok: Option<(u64, u32)>,
         defs_cache: Option<(u64, u32, Vec<ColDef>)>,
     },
+    /// CREATE / DROP DATABASE (or SCHEMA): its tokens, run at each execute as the text protocol
+    /// runs them (`Session::database`), since a database is a file the server makes or removes.
+    Database(Vec<mysql::Tok>),
     Other,
 }
 
@@ -2221,8 +2224,16 @@ impl Session<'_> {
             return Err(MyErr::new(1295, "HY000", "This command is not supported in the prepared statement protocol yet"));
         }
         let nparams = mysql::params(&st);
+        // CREATE / DROP DATABASE (or SCHEMA), which MySQL prepares: nothing to describe, and kept
+        // to run at execute as the text protocol runs them. A database's name is not a value, so
+        // a `?` in one is a syntax error, as in MySQL.
+        let words = mysql::words(&st);
+        let db_ddl = (matches!(w0.as_str(), "CREATE" | "DROP") && matches!(words.get(1).map(String::as_str), Some("DATABASE" | "SCHEMA"))).then(|| st.clone());
+        if db_ddl.is_some() && nparams > 0 {
+            return Err(MyErr::new(1064, "42000", "You have an error in your SQL syntax: a database's name can't be a parameter (?)"));
+        }
         // On information_schema or `mysql`: described, and later run, on their tables.
-        let virt = self.virtual_sql(&st)?;
+        let virt = if db_ddl.is_some() { None } else { self.virtual_sql(&st)? };
         let info_stmt = virt.is_some();
         let mut result = None;
         let (sqls, cols) = match virt {
@@ -2232,6 +2243,7 @@ impl Session<'_> {
                 let cols = info.describe(&sql).map_err(|e| mysql_error(&e, Some("information_schema")))?;
                 (vec![sql], cols)
             }
+            None if db_ddl.is_some() => (Vec::new(), None),
             None => {
                 let st = self.prepare_tokens(st)?;
                 result = self.result_types(&st);
@@ -2276,7 +2288,9 @@ impl Session<'_> {
                 c.write_eof(self.status(false), 0).map_err(io_err)?;
             }
         }
-        let kind = if !info_stmt && sqls.len() == 1 {
+        let kind = if let Some(toks) = db_ddl {
+            PrepKind::Database(toks)
+        } else if !info_stmt && sqls.len() == 1 {
             let s0 = &sqls[0];
             let up = s0.to_ascii_uppercase();
             let first = up.split_whitespace().next().unwrap_or("");
@@ -2428,6 +2442,11 @@ impl Session<'_> {
                     st |= STATUS_IN_TRANS;
                 }
                 c.write_ok(changed as u64, last_id, st, 0, false).map_err(io_err)
+            }
+            PrepKind::Database(toks) => {
+                let toks = toks.clone();
+                let words = mysql::words(&toks);
+                self.database(c, &words, &toks, false)
             }
             PrepKind::FastSelect { tableless: false, sel, gb_ok, defs_cache } if self.db.is_some() => {
                 let full_gb = matches!(self.vars.get("sql_mode"), None)

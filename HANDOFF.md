@@ -6644,3 +6644,39 @@ Connection::execute prepares even without parameters, which is how it was found.
 2. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
 3. Push when the owner says (phai-sql, phai-studio, phai-dbstudio, phai-os). sqllogictest when the
    owner says.
+
+## 2026-12-07, night: CREATE / DROP DATABASE as prepared statements (item 1 of the list)
+
+The owner: "Start it". phai-sql-server refused CREATE DATABASE / DROP DATABASE (and SCHEMA) sent
+as a prepared statement ((1235) "... CREATE DATABASE here (the server handles it)"): the text
+protocol runs them in `Session::database` (src/server/session.rs), the prepared one fell through to
+the translator. MySQL 8 prepares both. Found through Phai Database Studio over SSH, since
+phai-data's `Connection::execute` prepares every statement.
+
+- **What changed:**
+  - **PREPARE:** a new `PrepKind::Database(tokens)` keeps the statement. Its answer has no columns
+    and no parameters.
+  - **EXECUTE:** runs those tokens through the same `Session::database` as the text protocol, so
+    it gives the same answers: an owner's only (1044), IF [NOT] EXISTS, rows affected, 1007 / 1008,
+    the drop refused while another connection uses it (1235), and the dropper left with no
+    database.
+  - **At every execute:** everything is checked again. A statement run twice finds the database
+    already made (1007) or already gone (1008).
+  - **A `?` for the name:** refused at prepare with 1064, as MySQL refuses it (a database's name is
+    not a value).
+- **Tests:**
+  - **tests/server.rs `databases_as_prepared_statements`**, through PHP 8.2:
+    - mysqli: create, run again, IF NOT EXISTS, a Thai name with SCHEMA, `?` refused, a reader
+      refused, the drop refused while in use then done (2 tables), no database left, the files
+      gone, drop again, IF EXISTS;
+    - PDO with emulation off: create, drop, drop again.
+  - **phai-data (Phai Studio) `databases_made_and_dropped_through_execute`:** the same through
+    `Connection::execute`, against phai-sql-server in its process.
+  - `drop_database` (the text protocol's) passes unchanged.
+- sqllogictest was not run (the owner's word): the change is in the server's session, not in what
+  decides a query's result.
+
+### Next, in this order
+1. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
+2. Push when the owner says (phai-sql, phai-studio, phai-dbstudio, phai-os). sqllogictest when the
+   owner says.
