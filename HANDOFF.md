@@ -6597,3 +6597,24 @@ machine's own Apache on 80/443 untouched): **all 14 suites pass** (781 checks, 6
 1. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh).
 2. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
 3. Push when the owner says. sqllogictest when the owner says.
+
+## 2026-12-07, night: Phai Database Studio's PHP tunnel (item 1 of the list, its first half)
+
+The owner: "ทำต่อเลยๆ". The work is in two other repositories, as the proposal of 2026-12-06 said
+(the shared part in the shared layer): **phai-data's `tunnel`** (Phai Studio, its HANDOFF's section of
+this night: one PHP file on a web host, every request and answer encrypted and signed with the file's
+key, HTTPS; transactions kept and sent whole, their reads checked again at the end) and **Phai
+Database Studio's Add Connection** (its HANDOFF: Through the web (PHP tunnel), Make the file...).
+Nothing in this repository changed but this section.
+
+What it showed of phai-sql-server: PHP's mysqli (7.4, 8.2, 8.4) through the tunnel does everything
+the test asks of it (multi_query, prepared statements with NULL, 1.3 MB values, BEGIN / ROLLBACK /
+COMMIT); TEXT refuses 1.3 MB as MySQL does (1406; MEDIUMTEXT takes it); PHP 5.6's mysqli cannot log
+in, since the server offers caching_sha2_password only, as MySQL 8 does by default (MySQL 8 turns
+5.6 away earlier still, on its charset 255). A mysql_native_password account would let PHP 5.6 in:
+not done, not asked for.
+
+### Next, in this order
+1. Phai Database Studio: the SSH tunnel (ask before downloading russh).
+2. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
+3. Push when the owner says. sqllogictest when the owner says.
