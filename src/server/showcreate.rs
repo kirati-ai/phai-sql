@@ -115,6 +115,54 @@ pub(crate) fn expr_text(sql: &str) -> Result<String> {
         }
         p[k].gap = gap;
     }
+    // The server's CASTs (mysql.rs) as they were written: phai_signed(x, how, unsigned) is
+    // CAST(x AS SIGNED / UNSIGNED), phai_store_decimal(x, p, s, '', 1) CAST(x AS DECIMAL(p,s)).
+    let mut k = 0;
+    while k + 1 < p.len() {
+        let name = p[k].text.to_ascii_lowercase();
+        // phai_mod(a, b) is MOD(a, b).
+        if name == "phai_mod" && p.get(k + 1).is_some_and(|x| x.op == "(") {
+            p[k].text = "MOD".into();
+        }
+        let signed = name == "phai_signed";
+        if !(p[k].op.is_empty() && (signed || name == "phai_store_decimal") && p[k + 1].op == "(") {
+            k += 1;
+            continue;
+        }
+        let mut depth = 0;
+        let mut commas = Vec::new();
+        let mut c = k + 1;
+        loop {
+            if p[c].op == "(" {
+                depth += 1;
+            } else if p[c].op == ")" {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            } else if depth == 1 && p[c].op == "," {
+                commas.push(c);
+            }
+            c += 1;
+            if c >= p.len() {
+                return Err(Error::Unsupported(format!("{name}( in {sql} is not closed")));
+            }
+        }
+        let arg = |a: usize, b: usize| p[a + 1..b].iter().map(|x| x.text.as_str()).collect::<String>();
+        let l = commas.len();
+        let tail = if signed && l >= 2 {
+            Some((commas[l - 2], if arg(commas[l - 1], c) == "1" { "UNSIGNED".to_string() } else { "SIGNED".to_string() }))
+        } else if !signed && l >= 4 && arg(commas[l - 2], commas[l - 1]) == "''" {
+            Some((commas[l - 4], format!("DECIMAL({},{})", arg(commas[l - 4], commas[l - 3]), arg(commas[l - 3], commas[l - 2]))))
+        } else {
+            None
+        };
+        if let Some((from, ty)) = tail {
+            p.splice(from..c, [Piece { gap: " ".into(), text: "AS".into(), op: String::new() }, Piece { gap: " ".into(), text: ty, op: String::new() }]);
+            p[k].text = "CAST".into();
+        }
+        k += 1;
+    }
     // `||`, from the first: its operands are the primaries beside it (it binds tighter than any
     // other binary operator).
     while let Some(i) = p.iter().position(|x| x.op == "||") {
@@ -205,6 +253,11 @@ mod tests {
             expr_text("(phai_text(a) || 'x' || phai_decimal(t.amt,2) || phai_text(a + 1) || phai_text(f(b, 2)))").unwrap(),
             "(CONCAT(CONCAT(CONCAT(CONCAT(a, 'x'), t.amt), (a + 1)), f(b, 2)))"
         );
+        // And its CASTs.
+        assert_eq!(expr_text("phai_signed(a * 2,3,0) + phai_signed(phai_signed(b,1,0),1,1) - phai_store_decimal(c,10,2,'',1)").unwrap(), "CAST(a * 2 AS SIGNED) + CAST(CAST(b AS SIGNED) AS UNSIGNED) - CAST(c AS DECIMAL(10,2))");
+        assert_eq!(expr_text("phai_mod(a , 2) + 1").unwrap(), "MOD(a , 2) + 1");
+        // A column's own phai_store_decimal (not a CAST's) is left.
+        assert_eq!(expr_text("phai_store_decimal(c,10,2,'amt',0)").unwrap(), "phai_store_decimal(c,10,2,'amt',0)");
     }
 }
 

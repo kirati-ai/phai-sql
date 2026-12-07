@@ -6521,3 +6521,76 @@ code changed). **sqllogictest not run** (translation and the protocol changed, t
    .htaccess are the PHP web server's, not phai-sql's).
 3. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh).
 4. Push when the owner says. sqllogictest when the owner says.
+
+
+## 2026-12-07: MySQL's DECIMAL through expressions, DECIMAL values stored as MySQL stores them, CAST / TRUNCATE / MOD
+
+The owner: "Yes, go on" (item 1 of the list above), then "ทำต่อๆ เลยให้จบๆ". Each rule below was
+checked against MySQL 8.0.27 (D:\DesktopServer\mysql80, a private instance on port 3310) through
+PHP mysqli with native types, text and prepared; the scratch probes compared 76 expressions, 21
+stores, 20 CAST / TRUNCATE calls line by line.
+
+**The type of each result column, as MySQL works it out** (new src/server/mysql/types.rs; dialect 25)
+- Worked out from MySQL's tokens before translation (after it, `2.50` and `2.5` are one REAL and
+  `a / b` reads `a * 1.0 / b`): a small reader of expressions by MySQL's precedence, the FROM's
+  tables (aliases, joins, derived tables as unknown), correlated subqueries.
+- Rules: columns by declared type; `2.50` DECIMAL(3,2), `1e2` DOUBLE; `+ -` larger scale, `*` scales
+  added, `/` dividend's + 4, `%` larger; ROUND / TRUNCATE(x, n) min(n, s); CEIL / FLOOR of a DECIMAL
+  an integer; SUM s (an integer's SUM is DECIMAL(p+22,0), as MySQL's), AVG s + 4; IF / IFNULL /
+  COALESCE / CASE / GREATEST / LEAST joined; CAST; comparisons an integer; precision 65, scale 30.
+- session.rs: `result_types` before translation, kept for the statement (`Session::types`, and
+  `Prepared::result`), applied by `typed` over with_origins in every path (text, binary,
+  prepare's column definitions). A column so typed is one type in every row, so the binary
+  protocol no longer reads a whole result first for it.
+- What it can't tell (a date, a variable, `?`, a function not listed, a view's column, a UNION) keeps
+  the old way for that column only. Plain columns cost nothing (it returns at once).
+- proto.rs: a whole REAL in an integer column goes as the integer; text a DECIMAL expression gives
+  goes as it is.
+- Bounds: depth 600 (parentheses, unary signs, NOT, subqueries; deeper is "not known", never a
+  stack overflow), each token read a fixed number of times (5000 columns in well under 5 s).
+- Still different (dialect 25): IF / CASE whose branches have different scales: MySQL writes each
+  row in its branch's form (`IF(c, 1, 2.5)` gives `1`), here in the column's scale (`1.0`). Some
+  integer columns' display length (21, MySQL 11).
+
+**DECIMAL values stored as MySQL stores them** (mysql/dates.rs, now `store_values`; mysqlfn.rs
+`store_decimal`, `phai_store_decimal`; dialect 25)
+- Why: 0.125 went into DECIMAL(10,2) as 0.125; MySQL keeps 0.13, so every sum and product after it
+  differed (`amt * 2` 0.25 against 0.26; AVG 100.062500 against 100.065000).
+- The date pass grew a kind for DECIMAL(p,s) (`Store::Dec`): a literal written already rounded
+  (`0.125` is `0.13`, `1.005e0` `1.01`, `0.5` in DECIMAL(4,0) `1`); anything else wrapped in
+  `phai_store_decimal(x, p, s, 'col', ignore)`. Past p - s digits after rounding: 1264; a text that
+  isn't a number: 1366 (session.rs maps both); INSERT IGNORE / UPDATE IGNORE: the column's end, a
+  text's leading number, as MySQL's warnings leave them.
+- Where: VALUES rows, INSERT ... SET, UPDATE's SET, ON DUPLICATE KEY UPDATE, and now INSERT ...
+  SELECT's list by place (dates too: before, a date from a SELECT was left to the CHECK). Not past
+  `*` or a UNION (said in dialect 25).
+
+**CAST, TRUNCATE, MOD as MySQL's** (dialect 4, 46)
+- `CAST(x AS SIGNED / UNSIGNED)` did nothing (SIGNED is no type in SQLite: 2.5 stayed 2.5). Now
+  `phai_signed(x, how, unsigned)`: MySQL rounds a DECIMAL half away from zero (2.5 is 3) but a
+  DOUBLE half to even (2.5e0 is 2) and reads a text's leading integer ('2.5' is 2), so x's type is
+  needed: types.rs `signed_casts` gives it from the tables (session.rs and import.rs); the translator
+  knows literals; not known and ending in .5: refused. A negative AS UNSIGNED: refused.
+- `CAST(x AS DECIMAL(p,s))`: `phai_store_decimal(x, p, s, '', 1)`. `CAST(amt AS CHAR)` writes the
+  column's scale (decimals.rs).
+- `TRUNCATE(x, n)` didn't exist: now mysqlfn.rs's `truncate`.
+- `%` and MOD: SQLite's `%` makes both sides integers (0.13 % 7 was 0): now `phai_mod`.
+- `a * b DIV c` was translated as `a * (b DIV c)`: the left side of DIV and `%` now runs back over
+  the operators of its level (`term_start`), and `operand_start` no longer takes a keyword before a
+  group for a function (`SELECT (a) % 24` read as a call `SELECT(...)`).
+- SHOW CREATE VIEW writes `CAST(... AS SIGNED)`, `CAST(... AS DECIMAL(p,s))` and `MOD(...)` back.
+
+**Tests**: types.rs (MySQL's types for 70 expressions, scopes, large and odd input, signed_casts);
+mysqlfn.rs (stores, CAST, TRUNCATE, MOD: MySQL's answers); dates.rs `decimals`; decimals.rs;
+showcreate.rs; mysql.rs translation; tests/server.rs `phai_erp_forms` gains an `expr` line equal to
+MySQL 8.0.27's output of the same PHP (text and prepared, sums, 1264, 1366, IGNORE, UPDATE).
+
+**The whole suite passes** (70 programs, 419 tests). `the_mysql_command`'s `7 / 2` is now `3.5000`, MySQL's own client's answer (it held phai-sql's old `3.5`). No soak needed (no file code changed). **sqllogictest not run** (translation and the server changed; the engine's own SQL didn't, but MySQL functions were added to mysqlfn.rs).
+
+### Next, in this order
+1. Phai ERP: run 05-15 again on this (stored DECIMALs now round: totals may move by a satang where
+   the ERP stored more digits than its columns hold), then the whole run on Apache (07's Thai URL,
+   10's .htaccess are the PHP web server's, not phai-sql's).
+2. Phai Database Studio: the PHP tunnel, then SSH (ask before downloading russh).
+3. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
+4. Push when the owner says. sqllogictest when the owner says.

@@ -11,7 +11,7 @@ use crate::value::Value;
 
 /// Whether `name` is one of these.
 pub(crate) fn is_mysql(name: &str) -> bool {
-    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second" | "phai_store_date" | "phai_text" | "phai_decimal")
+    matches!(name, "year" | "month" | "day" | "dayofmonth" | "datediff" | "date_format" | "last_day" | "phai_date_add" | "greatest" | "least" | "phai_tz_offset" | "hour" | "minute" | "second" | "phai_store_date" | "phai_text" | "phai_decimal" | "phai_store_decimal" | "phai_signed" | "truncate" | "phai_mod")
 }
 
 /// A date and time as MySQL reads one from a value.
@@ -435,7 +435,243 @@ pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
                 v => v.clone(),
             }
         }
+        // A value going into a DECIMAL(p,s) column (or CAST to one), as MySQL stores it
+        // ([`store_decimal`]): phai_store_decimal(x, p, s, column, ignore). The errors are MySQL's
+        // 1264 and 1366 (the server gives them their numbers).
+        "phai_store_decimal" => {
+            arity(name, a, a.len() == 5)?;
+            let p = amount(&a[1]).unwrap_or(10).clamp(1, 65) as u32;
+            let s = amount(&a[2]).unwrap_or(0).clamp(0, 30).min(i64::from(p)) as u8;
+            let col = super::convert::to_text(&a[3]).unwrap_or_default();
+            match store_decimal(&a[0], p, s, amount(&a[4]) == Some(1)) {
+                Ok(v) => v,
+                Err(true) => return Err(Error::Sql(format!("Out of range value for column '{col}' at row 1"))),
+                Err(false) => return Err(Error::Sql(format!("Incorrect decimal value: '{}' for column '{col}' at row 1", super::convert::to_text(&a[0]).unwrap_or_default()))),
+            }
+        }
+        // CAST(x AS SIGNED / UNSIGNED): phai_signed(x, how, unsigned), `how` saying what x is in
+        // MySQL, which rounds a DECIMAL half away from zero (2.5 is 3), a DOUBLE half to even
+        // (2.5e0 is 2), and reads a text's leading integer ('2.5' is 2, 'abc' 0): 1 a DECIMAL or
+        // an integer, 2 a DOUBLE, 0 a text, 3 not known (a number ending in .5 is then refused,
+        // never rounded the wrong way). A number past BIGINT's range is its nearest end, as
+        // MySQL's (with its warning).
+        "phai_signed" => {
+            arity(name, a, a.len() == 3)?;
+            let how = amount(&a[1]).unwrap_or(3);
+            let n = match &a[0] {
+                Value::Null => return Ok(Value::Null),
+                Value::Integer(i) => *i,
+                Value::Real(r) if r.is_nan() => 0,
+                Value::Real(r) => {
+                    let v = match how {
+                        2 => r.round_ties_even(),
+                        3 if r.fract().abs() == 0.5 => {
+                            return Err(Error::Unsupported(
+                                "CAST(... AS SIGNED) of a number ending in .5 whose MySQL type can't be told here (MySQL rounds a DECIMAL up, a DOUBLE to even): CAST it to DECIMAL first, or ROUND it".into(),
+                            ))
+                        }
+                        _ => r.round(),
+                    };
+                    v as i64 // saturates at BIGINT's ends
+                }
+                v => {
+                    let t = super::convert::to_text(v).unwrap_or_default();
+                    let t = t.trim_start();
+                    let (neg, digits) = match t.as_bytes().first() {
+                        Some(b'-') => (true, &t[1..]),
+                        Some(b'+') => (false, &t[1..]),
+                        _ => (false, t),
+                    };
+                    let end = digits.bytes().position(|b| !b.is_ascii_digit()).unwrap_or(digits.len());
+                    let v: i128 = digits[..end].parse().unwrap_or(if end > 0 { i128::MAX } else { 0 });
+                    let v = if neg { -v } else { v };
+                    v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+                }
+            };
+            if amount(&a[2]) == Some(1) && n < 0 {
+                return Err(Error::Unsupported("CAST of a negative number AS UNSIGNED (MySQL's answer, 2^64 less it, is past phai-sql's integers)".into()));
+            }
+            Value::Integer(n)
+        }
+        // MySQL's `a % b`, `a MOD b`, MOD(a, b): the remainder with a's sign, of integers an
+        // integer, else of the numbers as they are (0.13 % 7 is 0.13; SQLite's `%` takes both
+        // as integers first). NULL for a zero divisor or a NULL, as MySQL's.
+        "phai_mod" => {
+            arity(name, a, a.len() == 2)?;
+            let num = |v: &Value| match v {
+                Value::Null => None,
+                Value::Integer(_) | Value::Real(_) => Some(v.clone()),
+                v => number_in(&super::convert::to_text(v).unwrap_or_default(), true),
+            };
+            match (num(&a[0]), num(&a[1])) {
+                (Some(Value::Integer(x)), Some(Value::Integer(y))) if y != 0 => Value::Integer(x.wrapping_rem(y)),
+                (Some(x), Some(y)) => {
+                    let f = |v: Value| if let Value::Integer(i) = v { i as f64 } else if let Value::Real(r) = v { r } else { 0.0 };
+                    let (x, y) = (f(x), f(y));
+                    if y == 0.0 {
+                        Value::Null
+                    } else {
+                        Value::Real(x % y)
+                    }
+                }
+                _ => Value::Null,
+            }
+        }
+        // MySQL's TRUNCATE(x, n): x cut toward zero to n digits after the point (n < 0: whole
+        // tens, hundreds... cut too). An integer stays one; a text is read as a number.
+        "truncate" => {
+            arity(name, a, a.len() == 2)?;
+            let Some(n) = amount(&a[1]) else { return Ok(Value::Null) };
+            match &a[0] {
+                Value::Null => Value::Null,
+                Value::Integer(i) if n >= 0 => Value::Integer(*i),
+                Value::Integer(i) => match 10i64.checked_pow(n.unsigned_abs().min(30) as u32) {
+                    Some(m) => Value::Integer(i / m * m),
+                    None => Value::Integer(0),
+                },
+                v => {
+                    let r = match v {
+                        Value::Real(r) => *r,
+                        v => match number_in(&super::convert::to_text(v).unwrap_or_default(), true) {
+                            Some(Value::Integer(i)) => i as f64,
+                            Some(Value::Real(r)) => r,
+                            _ => 0.0,
+                        },
+                    };
+                    if !r.is_finite() {
+                        return Ok(Value::Real(r));
+                    }
+                    Value::Real(cut(&format!("{r}"), n).parse().unwrap_or(0.0))
+                }
+            }
+        }
         _ => return Err(Error::Sql(format!("no such function: {name}"))),
+    })
+}
+
+/// A number written out in full, cut toward zero to `n` digits after the point (n < 0: the
+/// last -n digits before it made 0).
+fn cut(t: &str, n: i64) -> String {
+    let (neg, t) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t),
+    };
+    let (int, frac) = t.split_once('.').unwrap_or((t, ""));
+    let body = if n >= 0 {
+        let f = &frac[..frac.len().min(n as usize)];
+        if f.is_empty() {
+            int.to_string()
+        } else {
+            format!("{int}.{f}")
+        }
+    } else {
+        let k = (n.unsigned_abs() as usize).min(int.len());
+        format!("{}{}", &int[..int.len() - k], "0".repeat(k))
+    };
+    let body = if body.is_empty() { "0".to_string() } else { body };
+    if neg && body.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+        format!("-{body}")
+    } else {
+        body
+    }
+}
+
+/// A number in a text as MySQL reads one into a number: spaces around it allowed, an optional
+/// sign, digits with an optional point, an optional exponent. Anything else (`''`, `1.5x`,
+/// `abc`) isn't one: None, or with `prefix` (INSERT IGNORE's way, and TRUNCATE's) the number its
+/// start holds, 0 when none.
+pub(crate) fn number_in(t: &str, prefix: bool) -> Option<Value> {
+    let t = t.trim_matches(|c: char| c.is_ascii_whitespace());
+    let b = t.as_bytes();
+    let mut i = 0;
+    if matches!(b.first(), Some(b'+' | b'-')) {
+        i = 1;
+    }
+    let start_digits = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    let mut digits = i - start_digits;
+    let mut whole = true;
+    if i < b.len() && b[i] == b'.' {
+        whole = false;
+        i += 1;
+        let f = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        digits += i - f;
+    }
+    if digits > 0 && i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+' | b'-')) {
+            j += 1;
+        }
+        let e = j;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > e {
+            whole = false;
+            i = j;
+        }
+    }
+    if digits == 0 {
+        return prefix.then_some(Value::Integer(0));
+    }
+    if i < b.len() && !prefix {
+        return None;
+    }
+    let num = &t[..i];
+    if whole {
+        if let Ok(n) = num.parse::<i64>() {
+            return Some(Value::Integer(n));
+        }
+    }
+    num.parse::<f64>().ok().map(Value::Real)
+}
+
+/// A value as MySQL stores it in a DECIMAL(p,s) column: rounded half away from zero to s digits
+/// from its shortest digits (0.125 is 0.13, 1.005e0 is 1.01, 0.5 in DECIMAL(4,0) is 1); a text
+/// read as a number (' 1.5 ' is 1.50). Err(true): past the column's p - s digits before the
+/// point after rounding (MySQL's 1264, 999.995 in DECIMAL(5,2)); Err(false): not a number
+/// (1366). With `ignore` (INSERT IGNORE, UPDATE IGNORE, CAST), MySQL's warning's value instead:
+/// the column's nearest end (999.99), a text's leading number (0 when none). An integer comes
+/// back for a whole number, a REAL otherwise.
+pub(crate) fn store_decimal(v: &Value, p: u32, s: u8, ignore: bool) -> std::result::Result<Value, bool> {
+    let n = match v {
+        Value::Null => return Ok(Value::Null),
+        Value::Integer(n) => Value::Integer(*n),
+        Value::Real(r) if r.is_finite() => Value::Real(*r),
+        Value::Real(r) if ignore && !r.is_nan() => Value::Real(if *r > 0.0 { f64::MAX } else { f64::MIN }),
+        Value::Real(_) if ignore => Value::Integer(0),
+        Value::Real(_) => return Err(true),
+        Value::Text(t) => number_in(t, ignore).ok_or(false)?,
+        Value::Blob(b) => number_in(&String::from_utf8_lossy(b), ignore).ok_or(false)?,
+    };
+    let text = decimal_text(&n, s);
+    let neg = text.starts_with('-');
+    let int_len = text.trim_start_matches('-').split('.').next().unwrap_or("").trim_start_matches('0').len();
+    let room = (p - u32::from(s)) as usize;
+    let text = if int_len > room {
+        if !ignore {
+            return Err(true);
+        }
+        let int = if room == 0 { "0".to_string() } else { "9".repeat(room) };
+        let end = if s > 0 { format!("{int}.{}", "9".repeat(usize::from(s))) } else { int };
+        if neg {
+            format!("-{end}")
+        } else {
+            end
+        }
+    } else {
+        text
+    };
+    // A whole number (`100.00`) as an integer, as SQLite keeps it in a NUMERIC column anyway.
+    let whole = text.split_once('.').map_or(text.as_str(), |(i, f)| if f.bytes().all(|b| b == b'0') { i } else { "" });
+    Ok(match whole.parse::<i64>() {
+        Ok(i) => Value::Integer(i),
+        Err(_) => Value::Real(text.parse::<f64>().unwrap_or(0.0)),
     })
 }
 
@@ -603,6 +839,104 @@ mod tests {
             assert_eq!(store(v, *fsp).as_deref(), *want, "{v:?} fsp {fsp}");
         }
         assert_eq!(q("phai_store_date", &[t("x"), n(0)]), "x");
+    }
+
+    /// Each stored value is MySQL 8.0.27's for the same INSERT into a DECIMAL(5,2) (or a
+    /// DECIMAL(4,0)) column, through mysqli (2026-12-07); Err(true) its 1264, Err(false) its 1366.
+    #[test]
+    fn decimals_stored_as_mysql_stores() {
+        let n = Value::Integer;
+        let r = Value::Real;
+        let cases: &[(Value, u32, u8, std::result::Result<Value, bool>)] = &[
+            (r(0.125), 5, 2, Ok(r(0.13))),
+            (t("0.125"), 5, 2, Ok(r(0.13))),
+            (r(1.005), 5, 2, Ok(r(1.01))),
+            (r(-0.125), 5, 2, Ok(r(-0.13))),
+            (r(999.995), 5, 2, Err(true)),
+            (r(999.994), 5, 2, Ok(r(999.99))),
+            (t("abc"), 5, 2, Err(false)),
+            (t(""), 5, 2, Err(false)),
+            (t(" 1.5 "), 5, 2, Ok(r(1.5))),
+            (r(100.0), 5, 2, Ok(n(100))),
+            (Value::Null, 5, 2, Ok(Value::Null)),
+            (r(-999.99), 5, 2, Ok(r(-999.99))),
+            (t("1.5x"), 5, 2, Err(false)),
+            (r(0.5), 5, 2, Ok(r(0.5))),
+            (n(1), 5, 2, Ok(n(1))),
+            (r(0.5), 4, 0, Ok(n(1))),
+            (r(-0.5), 4, 0, Ok(n(-1))),
+            (r(1234.4), 4, 0, Ok(n(1234))),
+            (n(12345), 4, 0, Err(true)),
+            (t("7.5"), 4, 0, Ok(n(8))),
+            (r(1e10), 5, 2, Err(true)),
+            (r(f64::INFINITY), 5, 2, Err(true)),
+            (t("1e2"), 5, 2, Ok(n(100))),
+            (t("-.5"), 5, 2, Ok(r(-0.5))),
+            (t("0.001"), 5, 2, Ok(n(0))),
+            (t("-0.001"), 5, 2, Ok(n(0))),
+        ];
+        for (v, p, s, want) in cases {
+            assert_eq!(store_decimal(v, *p, *s, false), *want, "{v:?} in ({p},{s})");
+        }
+        // INSERT IGNORE's (and CAST's) way: the nearest end, a text's leading number.
+        assert_eq!(store_decimal(&r(999.995), 5, 2, true), Ok(r(999.99)));
+        assert_eq!(store_decimal(&r(-12345.0), 5, 2, true), Ok(r(-999.99)));
+        assert_eq!(store_decimal(&t("1.5x"), 5, 2, true), Ok(r(1.5)));
+        assert_eq!(store_decimal(&t("abc"), 5, 2, true), Ok(n(0)));
+        assert_eq!(store_decimal(&r(0.7), 2, 2, true), Ok(r(0.7)));
+        assert_eq!(store_decimal(&r(7.0), 2, 2, true), Ok(r(0.99)));
+        assert_eq!(q("phai_store_decimal", &[r(0.125), n(5), n(2), t("d"), n(0)]), "0.13");
+        assert_eq!(call("phai_store_decimal", &[r(999.995), n(5), n(2), t("d"), n(0)]).unwrap_err().to_string().contains("Out of range value for column 'd'"), true);
+        assert_eq!(call("phai_store_decimal", &[t("abc"), n(5), n(2), t("d"), n(0)]).unwrap_err().to_string().contains("Incorrect decimal value: 'abc' for column 'd'"), true);
+    }
+
+    /// MySQL 8.0.27's answers (SELECT through mysqli, 2026-12-07).
+    #[test]
+    fn signed_and_truncate_as_mysql() {
+        let n = Value::Integer;
+        let r = Value::Real;
+        // phai_signed(x, how, unsigned): how 1 DECIMAL, 2 DOUBLE, 0 text, 3 not known.
+        let cases: &[(Value, i64, &str)] = &[
+            (r(2.5), 1, "3"),
+            (r(-2.5), 1, "-3"),
+            (r(2.5), 2, "2"),
+            (r(-2.5), 2, "-2"),
+            (t("2.5"), 0, "2"),
+            (r(1.4999), 1, "1"),
+            (t("abc"), 0, "0"),
+            (Value::Null, 1, "NULL"),
+            (n(3), 1, "3"),
+            (r(1e30), 2, "9223372036854775807"),
+            (t("  -12x"), 0, "-12"),
+            (r(2.4), 3, "2"),
+        ];
+        for (v, how, want) in cases {
+            assert_eq!(q("phai_signed", &[v.clone(), n(*how), n(0)]), *want, "{v:?} {how}");
+        }
+        assert_eq!(q("phai_signed", &[r(2.5), n(1), n(1)]), "3");
+        assert!(call("phai_signed", &[r(2.5), n(3), n(0)]).is_err());
+        assert!(call("phai_signed", &[n(-1), n(1), n(1)]).is_err());
+        let cases: &[(Value, Value, &str)] = &[
+            (r(1.999), n(2), "1.99"),
+            (r(-1.999), n(2), "-1.99"),
+            (r(123.4), n(-1), "120.0"),
+            (n(5), n(2), "5"),
+            (n(-129), n(-1), "-120"),
+            (Value::Null, n(1), "NULL"),
+            (r(1.5), Value::Null, "NULL"),
+            (t("1.789"), n(1), "1.7"),
+            (r(1.25), n(1), "1.2"),
+            (r(-0.05), n(1), "0.0"),
+            (n(i64::MAX), n(-40), "0"),
+        ];
+        for (x, d, want) in cases {
+            assert_eq!(q("truncate", &[x.clone(), d.clone()]), *want, "{x:?} {d:?}");
+        }
+        // MOD: MySQL's 0.13 % 7, -7 % 2, 7 % 0, 7.5 MOD 2, '7' % 4.
+        let cases: &[(Value, Value, &str)] = &[(r(0.13), n(7), "0.13"), (n(-7), n(2), "-1"), (n(7), n(0), "NULL"), (r(7.5), n(2), "1.5"), (t("7"), n(4), "3"), (n(i64::MIN), n(-1), "0"), (Value::Null, n(1), "NULL"), (r(-7.5), r(2.0), "-1.5")];
+        for (x, y, want) in cases {
+            assert_eq!(q("phai_mod", &[x.clone(), y.clone()]), *want, "{x:?} {y:?}");
+        }
     }
 
     /// Each answer is MySQL 8.0.27's to the same call (SELECT through mysqli, 2026-12-06).

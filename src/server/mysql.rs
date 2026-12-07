@@ -386,10 +386,12 @@ fn compound_parts(t: &mut Vec<Tok>) -> Result<()> {
 mod dates;
 mod decimals;
 mod limits;
+mod types;
 mod updates;
-pub(crate) use dates::{kind as date_kind, store_dates};
+pub(crate) use dates::{kind as store_kind, store_values, Store};
 pub(crate) use limits::{info_of as limit_info, order_limit};
 pub(crate) use decimals::concat_decimals;
+pub(crate) use types::{result_types, signed_casts, Ty};
 
 /// The DECIMAL scale of the column `col` (named with `q`, a table, or alone) among the tables a
 /// statement names: None when it isn't a DECIMAL, or the tables named disagree.
@@ -659,8 +661,29 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
         }
         // a DIV b: MySQL's integer division, truncating toward zero (NULL for a zero divisor), as
         // CAST(a / b AS INTEGER) does with the real division above.
+        // a % b, a MOD b: MySQL's remainder, of fractions too (phai_mod, src/sql/mysqlfn.rs);
+        // SQLite's % takes both sides as integers (0.13 % 7 would be 0).
+        if (t[i].k == K::Punct && t[i].t == "%") || (t[i].is("MOD") && !next_solid(&t, i + 1).is_some_and(|j| t[j].t == "(")) {
+            let ls = term_start(&t, i).ok_or_else(|| unsupported("% whose left side can't be told"))?;
+            let re = operand_end(&t, i + 1)?.ok_or_else(|| unsupported("% whose right side can't be told"))?;
+            let left: Vec<Tok> = t[ls..i].to_vec();
+            let right: Vec<Tok> = t[i + 1..re].to_vec();
+            let mut r = vec![word("phai_mod"), punct("(")];
+            let n = left.len();
+            r.extend(left);
+            r.push(punct(","));
+            r.extend(right);
+            r.push(punct(")"));
+            t.splice(ls..re, r);
+            // The right side is looked at next (it may hold more to rewrite; the left one was).
+            i = ls + 2 + n + 1;
+            continue;
+        }
+        if t[i].is("MOD") {
+            t[i] = word("phai_mod");
+        }
         if t[i].is("DIV") {
-            let ls = operand_start(&t, i).ok_or_else(|| unsupported("DIV whose left side can't be told"))?;
+            let ls = term_start(&t, i).ok_or_else(|| unsupported("DIV whose left side can't be told"))?;
             let re = operand_end(&t, i + 1)?.ok_or_else(|| unsupported("DIV whose right side can't be told"))?;
             let left: Vec<Tok> = t[ls..i].to_vec();
             let right: Vec<Tok> = t[i + 1..re].to_vec();
@@ -877,14 +900,68 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
                         r.extend([punct(","), sp(), lit(&unit), punct(")")]);
                         Some(r)
                     }
+                    // CAST(x AS SIGNED / UNSIGNED): MySQL rounds a number (a DECIMAL half away from
+                    // zero, a DOUBLE half to even) and reads a text's leading integer; SQLite would
+                    // keep 2.5 as it is (SIGNED is no type of its own there). phai_signed does
+                    // MySQL's, told what x is (mysqlfn.rs): the server's pass with the tables
+                    // (mysql/types.rs `signed_casts`) has already written those whose x it could
+                    // type; here x is a literal, or not known. CAST(x AS DECIMAL(p,s)): rounded to s
+                    // digits as MySQL's, past p its nearest end (MySQL's warning's value).
+                    "CAST" if !empty => {
+                        let mut d = 0i32;
+                        let at = (open + 1..close).find(|&k| {
+                            match (&t[k].k, t[k].t.as_str()) {
+                                (K::Punct, "(") => d += 1,
+                                (K::Punct, ")") => d -= 1,
+                                _ => {}
+                            }
+                            d == 0 && t[k].is("AS")
+                        });
+                        let ty: Vec<&Tok> = at.map(|a| t[a + 1..close].iter().filter(|x| x.k != K::Space).collect()).unwrap_or_default();
+                        let inner: Vec<Tok> = at.map(|a| t[open + 1..a].to_vec()).unwrap_or_default();
+                        match (at, ty.first()) {
+                            (Some(_), Some(w)) if w.is("SIGNED") || w.is("UNSIGNED") => {
+                                let solid: Vec<&Tok> = inner.iter().filter(|x| x.k != K::Space).collect();
+                                let how = match solid.as_slice() {
+                                    [x] | [_, x] if x.k == K::Num && (solid.len() == 1 || solid[0].t == "-") => {
+                                        if x.t.contains(['e', 'E']) && !x.t.starts_with("0x") {
+                                            2
+                                        } else {
+                                            1
+                                        }
+                                    }
+                                    [x] if x.k == K::Str => 0,
+                                    [x] if x.is("NULL") => 1,
+                                    _ => 3,
+                                };
+                                let mut r = vec![word("phai_signed"), punct("(")];
+                                r.extend(inner);
+                                r.extend([punct(","), Tok { k: K::Num, t: how.to_string() }, punct(","), Tok { k: K::Num, t: u8::from(w.is("UNSIGNED")).to_string() }, punct(")")]);
+                                Some(r)
+                            }
+                            (Some(_), Some(w)) if w.is("DECIMAL") || w.is("DEC") || w.is("FIXED") => {
+                                let text: String = ty.iter().map(|x| x.t.as_str()).collect();
+                                let (p, s) = super::origin::decimal_of(&text).ok_or_else(|| unsupported(format!("CAST AS {text}: past DECIMAL(65,30), or not a DECIMAL MySQL reads")))?;
+                                let mut r = vec![word("phai_store_decimal"), punct("(")];
+                                r.extend(inner);
+                                for x in [p.to_string(), s.to_string(), "''".to_string(), "1".to_string()] {
+                                    r.push(punct(","));
+                                    r.push(Tok { k: if x == "''" { K::Str } else { K::Num }, t: x });
+                                }
+                                r.push(punct(")"));
+                                Some(r)
+                            }
+                            _ => None,
+                        }
+                    }
                     _ => None,
                 };
                 if let Some(r) = replace {
                     let n = r.len();
                     t.splice(i..=close, r);
-                    // CONCAT's, GROUP_CONCAT's and DATE_ADD's arguments are looked at again (they may hold more to
-                    // rewrite).
-                    if !matches!(up.as_str(), "CONCAT" | "CONCAT_WS" | "GROUP_CONCAT" | "DATE_ADD" | "DATE_SUB" | "ADDDATE" | "SUBDATE") {
+                    // CONCAT's, GROUP_CONCAT's, DATE_ADD's and CAST's arguments are looked at
+                    // again (they may hold more to rewrite).
+                    if !matches!(up.as_str(), "CONCAT" | "CONCAT_WS" | "GROUP_CONCAT" | "DATE_ADD" | "DATE_SUB" | "ADDDATE" | "SUBDATE" | "CAST") {
                         i += n;
                     } else {
                         i += 1;
@@ -898,6 +975,22 @@ fn expressions(toks: Vec<Tok>, cx: &Ctx) -> Result<Vec<Tok>> {
         i += 1;
     }
     Ok(t)
+}
+
+/// Where the left side of the `*`, `/`, `%`, DIV or MOD at `i` starts: MySQL's operators of one
+/// level, left to right (`a * b DIV c` is `(a * b) DIV c`), so it runs back over the operands and
+/// operators of that level before it.
+fn term_start(t: &[Tok], i: usize) -> Option<usize> {
+    let mut s = operand_start(t, i)?;
+    while let Some(p) = t[..s].iter().rposition(|x| x.k != K::Space) {
+        // (A `/` already rewritten is a word: `* 1.0 /`.)
+        let same_level = (t[p].k != K::Str && matches!(t[p].t.as_str(), "*" | "/" | "%")) || t[p].is("DIV") || t[p].is("MOD");
+        match operand_start(t, p).filter(|_| same_level) {
+            Some(n) => s = n,
+            None => break,
+        }
+    }
+    Some(s)
 }
 
 /// Where the operand ending just before `i` starts: a parenthesized group (and the function
@@ -917,7 +1010,12 @@ fn operand_start(t: &[Tok], i: usize) -> Option<usize> {
             }
             j = j.checked_sub(1)?;
         }
-        if let Some(f) = t[..j].iter().rposition(|x| x.k != K::Space).filter(|&f| t[f].k == K::Word) {
+        // The function the group belongs to; a keyword before it (`SELECT (a) DIV 2`, `WHERE
+        // (a) % 2`) is no function.
+        const NOT_CALLS: &[&str] = &[
+            "SELECT", "WHERE", "AND", "OR", "XOR", "NOT", "ON", "BY", "HAVING", "WHEN", "THEN", "ELSE", "CASE", "IN", "IS", "LIKE", "AS", "DISTINCT", "ALL", "BETWEEN", "SET", "FROM", "JOIN", "USING", "LIMIT", "OFFSET", "DIV", "MOD", "INTERVAL", "BINARY", "RETURN", "ESCAPE", "REGEXP", "RLIKE", "ANY", "SOME",
+        ];
+        if let Some(f) = t[..j].iter().rposition(|x| x.k != K::Space).filter(|&f| t[f].k == K::Word && !NOT_CALLS.iter().any(|w| t[f].is(w))) {
             j = f;
         }
         return Some(j);
@@ -1436,6 +1534,9 @@ y', "col`1" FROM "t""#]);
             assert!(translate(split(tokens(bad).unwrap()).remove(0), &cx).is_err(), "{bad}");
         }
         assert_eq!(tr("SELECT 7 / 2, a/b"), ["SELECT 7 * 1.0 / 2, a* 1.0 /b"]);
+        // One level, left to right: `a * b DIV c` is `(a * b) DIV c`; % and MOD keep fractions.
+        assert_eq!(tr("SELECT a * b DIV c, a % b, a / b MOD c * d, MOD(a, 2), x - a % CONCAT(b, 'c') FROM t"), ["SELECT CAST((a * b ) * 1.0 / ( c) AS INTEGER), phai_mod(a , b), phai_mod(a * 1.0 / b , c) * d, phai_mod(a, 2), x - phai_mod(a , phai_text(b) || 'c') FROM t"]);
+        assert_eq!(tr("SELECT (a + 1) % 24 = 7 FROM t WHERE (b) DIV 2 > 1"), ["SELECT phai_mod((a + 1) , 24) = 7 FROM t WHERE CAST(((b) ) * 1.0 / ( 2) AS INTEGER) > 1"]);
         assert_eq!(tr("SELECT (COUNT(x) DIV 100) * 100, -7 DIV 2, t.a DIV t.b FROM t"), ["SELECT (CAST((COUNT(x) ) * 1.0 / ( 100) AS INTEGER)) * 100, -CAST((7 ) * 1.0 / ( 2) AS INTEGER), CAST((t.a ) * 1.0 / ( t.b) AS INTEGER) FROM t"]);
         assert_eq!(tr("UPDATE t SET a = b / (c - 1), d = e / -f.g, h = 1 / sum(x)"), ["UPDATE t SET a = b * 1.0 / phai_nonzero((c - 1)), d = e * 1.0 / phai_nonzero(-f.g), h = 1 * 1.0 / phai_nonzero(sum(x))"]);
         let cx = Ctx { db: None, user: "u", conn_id: 1, last_id: 0, version: "v", write: false };

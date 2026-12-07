@@ -704,7 +704,7 @@ fn items(e: &[Tok], from: usize, to: usize) -> Vec<(usize, usize)> {
 }
 
 /// The alias token of a select-list item (`expr AS a`, `expr a`), if it has one.
-fn alias_of(e: &[Tok], a: usize, z: usize) -> Option<usize> {
+pub(super) fn alias_of(e: &[Tok], a: usize, z: usize) -> Option<usize> {
     let last = e[a..z].iter().rposition(|x| x.k != K::Space).map(|p| a + p)?;
     if !matches!(e[last].k, K::Word | K::Name) || e[last].k == K::Word && crate::sql::lexer::is_keyword(&e[last].t) {
         return None;

@@ -241,6 +241,8 @@ impl<S: Read + Write> Conn<S> {
             for (i, v) in vals.iter().enumerate() {
                 match (cols.get(i), v) {
                     (Some(c), Value::Integer(_) | Value::Real(_)) if c.ty == T_NEWDECIMAL && c.decimals <= 30 => lenenc_str(out, decimal_text(v, c.decimals).as_bytes()),
+                    // A whole REAL in an integer column (CEIL of a DECIMAL): as the integer.
+                    (Some(c), Value::Real(r)) if c.ty == T_LONGLONG && r.fract() == 0.0 && r.abs() < 9.2e18 => lenenc_str(out, (*r as i64).to_string().as_bytes()),
                     _ => write_text_val(out, v),
                 }
             }
@@ -269,6 +271,8 @@ impl<S: Read + Write> Conn<S> {
                 (T_BLOB, v) | (T_VAR_STRING, v) => write_text_val(&mut self.out, v),
                 (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) if c.decimals <= 30 => lenenc_str(&mut self.out, decimal_text(v, c.decimals).as_bytes()),
                 (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) => write_text_val(&mut self.out, v),
+                // Text a DECIMAL expression gave (MySQL sends a DECIMAL as its digits anyway).
+                (T_NEWDECIMAL, Value::Text(t)) => lenenc_str(&mut self.out, t.as_bytes()),
                 _ => {
                     self.out.truncate(hdr_at);
                     return Err(i);
@@ -618,6 +622,7 @@ pub(crate) fn binary_row(vals: &[Value], cols: &[ColDef]) -> std::result::Result
             (T_BLOB, v) | (T_VAR_STRING, v) => lenenc_str(&mut p, &text_value(v).unwrap_or_default()),
             (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) if c.decimals <= 30 => lenenc_str(&mut p, decimal_text(v, c.decimals).as_bytes()),
             (T_NEWDECIMAL, v @ (Value::Integer(_) | Value::Real(_))) => lenenc_str(&mut p, &text_value(v).unwrap_or_default()),
+            (T_NEWDECIMAL, Value::Text(t)) => lenenc_str(&mut p, t.as_bytes()),
             _ => return Err(i),
         }
     }

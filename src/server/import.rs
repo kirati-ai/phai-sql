@@ -187,14 +187,16 @@ impl Run<'_> {
             }
         }
         let db = self.db;
-        let kinds = |name: &str| -> Vec<(String, Option<i64>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::date_kind(&c.decl_type))).collect()).unwrap_or_default() };
-        let st = if st.iter().any(|x| x.k == mysql::K::Word && x.t.to_ascii_uppercase().contains("CONCAT")) {
+        let kinds = |name: &str| -> Vec<(String, Option<mysql::Store>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::store_kind(&c.decl_type))).collect()).unwrap_or_default() };
+        let st = if st.iter().any(|x| x.k == mysql::K::Word && (x.t.to_ascii_uppercase().contains("CONCAT") || x.t.eq_ignore_ascii_case("CAST"))) {
             let named = st.clone();
             mysql::concat_decimals(st, &|q, c| mysql::decimal_scale(db, &named, q, c))
         } else {
             st
         };
-        let st = mysql::store_dates(st, &kinds)?;
+        let st = mysql::store_values(st, &kinds)?;
+        let table = |name: &str| -> Option<Vec<(String, String)>> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), c.decl_type.clone())).collect()) };
+        let st = mysql::signed_casts(st, &table);
         let tcols = |name: &str| -> Option<Vec<String>> { db.table(name).map(|t| t.columns.iter().map(|c| c.name.clone()).collect()) };
         let st = mysql::left_to_right(st, &tcols)?;
         let cols = |name: &str| -> Vec<String> { db.table(name).map(|t| t.columns.iter().filter(|c| super::showcreate::on_update(c)).map(|c| c.name.clone()).collect()).unwrap_or_default() };

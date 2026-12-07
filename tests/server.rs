@@ -155,9 +155,10 @@ fn the_mysql_command() {
         let e = mysql(&bin, port, Some("shop"), "ลับ-123", sql).unwrap_err();
         assert!(e.contains(code), "{sql}: {e}");
     }
+    // 7 / 2 is DECIMAL with 4 digits in MySQL (`3.5000`, its own mysql client's answer).
     let out = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO typed VALUES (-5, 255, '2024-02-29', '2024-02-29 23:59:59', 'กขค'); SELECT n, u, d, at, s, 7 / 2 AS half FROM typed").unwrap();
     assert_eq!(out, "n	u	d	at	s	half
--5	255	2024-02-29	2024-02-29 23:59:59	กขค	3.5
+-5	255	2024-02-29	2024-02-29 23:59:59	กขค	3.5000
 ");
     let e = mysql(&bin, port, Some("shop"), "ลับ-123", "INSERT INTO items(id, name) VALUES (1, 'x')").unwrap_err();
     assert!(e.contains("1062"), "{e}");
@@ -396,7 +397,7 @@ fn phai_erp_forms() {
     assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         stdout,
-        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100.00 P x\nalias B1 150.00\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10.00|10.50\nstored 2026-12-09 07:05:00 2026-12-06 2026-12-06 10:00:00.123|2026-12-07 00:00:00 2026-12-07 2027-01-01 00:00:00.000|2026-12-08 00:00:00   1292\nltr 11 1 16|2 42 2|7 7 0\nlimit 1 b 10|3 b 30|4 a 5 1064\ndecimal '30.00000' '10.00' '7'|'5.50000' '0.00' '-3'|NULL '0.13' '0' / '30.00000' '10.00' '7'|'5.50000' '0.00' '-3'|NULL '0.13' '0'\nconcat O200.00 a:7 7/7.00000 200.00-2.50-7-7|P0.13 b:3 0.1/2.50000 0.13-2.50-7-0.1 200.00;0.13 O200.00,P0.13\n"
+        "tz ok 1235 +07:00\nthai 1\nmoved A1:1 A2:0 A3:0\njoin A1 100.00 P x\nalias B1 150.00\nhaving P2\ngroup 2026-11:1 2026-12:2\nlock 7\ndates 2026 5 2026-12 2027-01-05 2024-02-29 3\ndecimal 10.00|10.50\nstored 2026-12-09 07:05:00 2026-12-06 2026-12-06 10:00:00.123|2026-12-07 00:00:00 2026-12-07 2027-01-01 00:00:00.000|2026-12-08 00:00:00   1292\nltr 11 1 16|2 42 2|7 7 0\nlimit 1 b 10|3 b 30|4 a 5 1064\ndecimal '30.00000' '10.00' '7'|'5.50000' '0.00' '-3'|NULL '0.13' '0' / '30.00000' '10.00' '7'|'5.50000' '0.00' '-3'|NULL '0.13' '0'\nconcat O200.00 a:7 7/7.00000 200.00-2.50-7-7|P0.13 b:3 0.1/2.50000 0.13-2.50-7-0.1 200.00;0.13 O200.00,P0.13\nexpr '400.00' '66.666667' '15.0000' '200.0' '200.0' '4.00' 200 2 200 '200.00' '200.00' 201.5 '30.0' 4.0|'0.26' '0.043333' '2.0000' '0.1' '0.1' '0.13' 0 2 1 '0.13' '0.13' 2.63 '4.0' 1.0|NULL NULL NULL NULL NULL NULL NULL NULL NULL '0.00' NULL NULL NULL NULL / '400.00' '66.666667' '15.0000' '200.0' '200.0' '4.00' 200 2 200 '200.00' '200.00' 201.5 '30.0' 4.0|'0.26' '0.043333' '2.0000' '0.1' '0.1' '0.13' 0 2 1 '0.13' '0.13' 2.63 '4.0' 1.0|NULL NULL NULL NULL NULL NULL NULL NULL NULL '0.00' NULL NULL NULL NULL / '200.13' '100.065000' '34' 3 '400.26' 1264 1366 66.67 99999999.99\n"
     );
     common::integrity(&dir.join("erp.phdb"));
 }
@@ -583,6 +584,20 @@ $d->query("INSERT INTO cq VALUES ('a', 'O', 200, 7, 7), ('b', 'P', 0.125, 2.5, 0
 $cc = array_map(fn ($x) => implode(' ', $x), $d->query("SELECT CONCAT(st, amt), CONCAT(nbr, ':', ROUND(q)), CONCAT(r, '/', q), CONCAT_WS('-', amt, 2.50, 7, NULL, r) FROM cq ORDER BY nbr")->fetch_all());
 $d->query("CREATE VIEW cv AS SELECT CONCAT(st, amt) AS s FROM cq");
 echo "concat ", implode('|', $cc), " ", $d->query("SELECT GROUP_CONCAT(amt ORDER BY nbr SEPARATOR ';') FROM cq")->fetch_row()[0], " ", implode(',', array_column($d->query("SELECT s FROM cv ORDER BY s")->fetch_all(), 0)), "\n";
+// Expressions typed as MySQL types them (mysql/types.rs) and DECIMAL values stored as MySQL
+// stores them (0.125 into DECIMAL(10,2) is 0.13, and every sum after it adds 0.13).
+$d->query("CREATE TABLE eq (id INT PRIMARY KEY, i INT, amt DECIMAL(10,2), r DOUBLE, v VARCHAR(5))");
+$d->query("INSERT INTO eq VALUES (1, 30, 200, 1.5, '3'), (2, 4, 0.125, 2.5, 'x'), (3, NULL, NULL, NULL, NULL)");
+$sql = "SELECT amt * 2, amt / 3, i / 2, ROUND(amt, 1), TRUNCATE(amt, 1), amt % 7, CAST(amt AS SIGNED), CAST(r AS SIGNED), CEIL(amt), IFNULL(amt, 0), CAST(amt AS CHAR), amt + r, i * 1.0, v + 1 FROM eq ORDER BY id";
+$row = fn ($r) => implode(' ', array_map(fn ($x) => var_export($x, true), $r));
+$txt = array_map($row, $d->query($sql)->fetch_all());
+$st = $d->prepare($sql); $st->execute(); $bin = array_map($row, $st->get_result()->fetch_all());
+$sum = $row($d->query("SELECT SUM(amt), AVG(amt), SUM(i), COUNT(*), SUM(amt * 2) FROM eq")->fetch_row());
+$bad = [];
+foreach (["999999999.995", "'abc'"] as $v) { $bad[] = $d->query("INSERT INTO eq (id, amt) VALUES (9, $v)") ? 'ok' : $d->errno; }
+$d->query("INSERT IGNORE INTO eq (id, amt) VALUES (9, 99999999999)");
+$d->query("UPDATE eq SET amt = amt / 3 WHERE id = 1");
+echo "expr ", implode('|', $txt), " / ", implode('|', $bin), " / $sum ", implode(' ', $bad), " ", implode(' ', array_column($d->query("SELECT amt FROM eq WHERE id IN (1, 9) ORDER BY id")->fetch_all(), 0)), "\n";
 "#;
 
 /// What phpMyAdmin does: its own SQL export (tables made without keys, then ALTER TABLE adding the

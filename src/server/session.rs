@@ -161,6 +161,13 @@ fn mysql_error(e: &Error, db: Option<&str>) -> MyErr {
                 let col = c.rsplit('.').next().unwrap_or(&c).to_string();
                 return MyErr::new(1048, "23000", format!("Column '{col}' cannot be null"));
             }
+            // A value refused by a DECIMAL column (mysqlfn.rs phai_store_decimal).
+            if m.starts_with("Out of range value for column ") {
+                return MyErr::new(1264, "22003", m.clone());
+            }
+            if m.starts_with("Incorrect decimal value: ") {
+                return MyErr::new(1366, "HY000", m.clone());
+            }
             if m == "Division by 0" {
                 return MyErr::new(1365, "22012", "Division by 0");
             }
@@ -227,6 +234,8 @@ struct Prepared {
     /// On information_schema or `mysql`: run on their tables, made at each execute.
     info: bool,
     kind: PrepKind,
+    /// Its columns' types as MySQL gives them (mysql/types.rs).
+    result: Option<Vec<Option<mysql::Ty>>>,
 }
 
 struct Session<'a> {
@@ -265,6 +274,9 @@ struct Session<'a> {
     /// The time zone this connection works in (seconds east of UTC): its database's own
     /// (super::database_time_zone), else the server's.
     zone: i32,
+    /// The types MySQL gives the columns of the SELECT being run (mysql/types.rs), set just before
+    /// it runs and taken by `rows`.
+    types: std::cell::RefCell<Option<Vec<Option<mysql::Ty>>>>,
 }
 
 /// How many files the operating system lets this process open: Windows' limit on a process's
@@ -427,7 +439,7 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         c.write(&err_packet(1045, "28000", &format!("Access denied for user '{user}'@'{from}' (using password: {using})")))?;
         return c.flush();
     }
-    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, held: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default(), zone: 0 };
+    let mut s = Session { tls, local: auth::is_local_peer(peer) || socket, cfg, id, user, role, caps: caps & offered, db_name: None, db: None, held: None, db_gen: 0, autocommit: true, last_id: 0, vars: HashMap::new(), stmts: HashMap::new(), next_stmt: 1, scratch: None, uvars: HashMap::new(), open: None, depth: 0, origins: Default::default(), zone: 0, types: Default::default() };
     // This connection's thread works in the server's time zone ('now' as its local time), and
     // in its database's own once it has one (use_db).
     s.zone = s.cfg.time_zone;
@@ -1086,9 +1098,50 @@ impl Session<'_> {
             }
         }
         let st = self.prepare_tokens(st)?;
+        let types = self.result_types(&st);
         let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
         let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
-        self.engine(c, &sqls, more, binary)
+        *self.types.borrow_mut() = types;
+        let r = self.engine(c, &sqls, more, binary);
+        self.types.borrow_mut().take();
+        r
+    }
+
+    /// The types MySQL gives a SELECT's columns, from the tables of the database in use.
+    fn result_types(&self, st: &[mysql::Tok]) -> Option<Vec<Option<mysql::Ty>>> {
+        let table = |name: &str| -> Option<Vec<(String, String)>> { self.db.as_ref()?.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), c.decl_type.clone())).collect()) };
+        mysql::result_types(st, &table)
+    }
+
+    /// Column definitions given the types MySQL gives them (`types`, from mysql/types.rs), where
+    /// those are known: so every row of an expression column goes in one type, and a DECIMAL's
+    /// with its scale, whatever the first row held. A declared DECIMAL column keeps its own.
+    fn typed(defs: &mut [ColDef], types: Option<&[Option<mysql::Ty>]>) {
+        let Some(types) = types.filter(|t| t.len() == defs.len()) else { return };
+        for (d, t) in defs.iter_mut().zip(types) {
+            if d.ty == T_NEWDECIMAL && !d.org_name.is_empty() {
+                continue;
+            }
+            let ty = match t {
+                Some(mysql::Ty::Int(_)) => T_LONGLONG,
+                Some(mysql::Ty::Dec(..)) => T_NEWDECIMAL,
+                Some(mysql::Ty::Double) => T_DOUBLE,
+                Some(mysql::Ty::Text) if matches!(d.ty, T_LONGLONG | T_DOUBLE) => T_VAR_STRING,
+                _ => continue,
+            };
+            let n = ColDef::new(&d.name, ty);
+            (d.ty, d.charset, d.length, d.flags, d.decimals) = (n.ty, n.charset, n.length, n.flags | (d.flags & !128), n.decimals);
+            // MySQL's lengths for an expression's BIGINT and DOUBLE.
+            match ty {
+                T_LONGLONG => d.length = 21,
+                T_DOUBLE => d.length = 23,
+                _ => {}
+            }
+            if let Some(mysql::Ty::Dec(p, s)) = t {
+                d.decimals = *s;
+                d.length = p + 1 + u32::from(*s > 0);
+            }
+        }
     }
 
     /// MySQL's tokens made ready to translate: a locking read's words taken off (and the write
@@ -1108,14 +1161,20 @@ impl Session<'_> {
         } else {
             st
         };
-        let st = if st.iter().any(|x| x.k == mysql::K::Word && x.t.to_ascii_uppercase().contains("CONCAT")) {
+        let st = if st.iter().any(|x| x.k == mysql::K::Word && (x.t.to_ascii_uppercase().contains("CONCAT") || x.t.eq_ignore_ascii_case("CAST"))) {
             let named = st.clone();
             mysql::concat_decimals(st, &|q, c| mysql::decimal_scale(db, &named, q, c))
         } else {
             st
         };
-        let kinds = |name: &str| -> Vec<(String, Option<i64>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::date_kind(&c.decl_type))).collect()).unwrap_or_default() };
-        let st = mysql::store_dates(st, &kinds).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        let kinds = |name: &str| -> Vec<(String, Option<mysql::Store>)> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), mysql::store_kind(&c.decl_type))).collect()).unwrap_or_default() };
+        let st = mysql::store_values(st, &kinds).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
+        let st = if st.iter().any(|x| x.k == mysql::K::Word && x.t.eq_ignore_ascii_case("CAST")) {
+            let table = |name: &str| -> Option<Vec<(String, String)>> { db.table(name).map(|t| t.columns.iter().map(|c| (c.name.clone(), c.decl_type.clone())).collect()) };
+            mysql::signed_casts(st, &table)
+        } else {
+            st
+        };
         let tcols = |name: &str| -> Option<Vec<String>> { db.table(name).map(|t| t.columns.iter().map(|c| c.name.clone()).collect()) };
         let st = mysql::left_to_right(st, &tcols).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
         let cols = |name: &str| -> Vec<String> { db.table(name).map(|t| t.columns.iter().filter(|c| super::showcreate::on_update(c)).map(|c| c.name.clone()).collect()).unwrap_or_default() };
@@ -1235,6 +1294,8 @@ impl Session<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn rows(&self, c: &mut C, db: &Database, sql: &str, params: &[Value], more: bool, binary: bool, dbname: Option<&str>) -> R<()> {
+        let types = self.types.borrow_mut().take();
+        let types = types.as_deref();
         let described = db.describe_reading(sql).map_err(|e| mysql_error(&e, dbname))?;
         // A SELECT runs inside the read its columns were described under.
         let Some((cols, _read)) = described else {
@@ -1252,7 +1313,9 @@ impl Session<'_> {
         // expression, a DECIMAL's NUMERIC) may hold integers in some rows and reals in others:
         // then all the rows first, and each such column's type from all of them.
         let fixed = |a: &Option<Affinity>| matches!(a, Some(Affinity::Integer | Affinity::Real | Affinity::Text));
-        if binary && cols.iter().any(|(_, a)| !fixed(a)) {
+        // A column whose type MySQL's rules gave (mysql/types.rs) is one type in every row.
+        let known = |i: usize| types.is_some_and(|t| t.len() == cols.len() && matches!(t[i], Some(mysql::Ty::Int(_) | mysql::Ty::Dec(..) | mysql::Ty::Double | mysql::Ty::Text)));
+        if binary && cols.iter().enumerate().any(|(i, (_, a))| !fixed(a) && !known(i)) {
             let mut all: Vec<Vec<Value>> = Vec::new();
             db.query_each(sql, params, &mut |row| {
                 all.push(row.to_vec());
@@ -1260,8 +1323,10 @@ impl Session<'_> {
             })
             .map_err(|e| mysql_error(&e, dbname))?;
             let mut defs = self.with_origins(db, sql, self.defs(&cols, all.first().map(|x| x.as_slice())));
-            // A declared DECIMAL(p,s) keeps its type (with_origins); the others from their values.
-            for (i, d) in defs.iter_mut().enumerate().filter(|(i, d)| !fixed(&cols[*i].1) && !(d.ty == T_NEWDECIMAL && d.decimals != 31)) {
+            Self::typed(&mut defs, types);
+            // A declared DECIMAL(p,s) keeps its type (with_origins), a typed column its own; the
+            // others from their values.
+            for (i, d) in defs.iter_mut().enumerate().filter(|(i, d)| !fixed(&cols[*i].1) && !known(*i) && !(d.ty == T_NEWDECIMAL && d.decimals != 31)) {
                 let (mut int, mut real, mut text, mut blob) = (false, false, false, false);
                 for row in &all {
                     match row.get(i) {
@@ -1300,7 +1365,8 @@ impl Session<'_> {
         let mut failed: Option<MyErr> = None;
         let r = db.query_each(sql, params, &mut |row| {
             if defs.is_none() {
-                let d = self.with_origins(db, sql, self.defs(&cols, Some(row)));
+                let mut d = self.with_origins(db, sql, self.defs(&cols, Some(row)));
+                Self::typed(&mut d, types);
                 if let Err(e) = self.header(c, &d) {
                     failed = Some(io_err(e));
                     return false;
@@ -1323,7 +1389,9 @@ impl Session<'_> {
             return Err(mysql_error(&e, dbname));
         }
         if defs.is_none() {
-            self.header(c, &self.with_origins(db, sql, self.defs(&cols, None))).map_err(io_err)?;
+            let mut d = self.with_origins(db, sql, self.defs(&cols, None));
+            Self::typed(&mut d, types);
+            self.header(c, &d).map_err(io_err)?;
         }
         self.end_rows(c, more).map_err(io_err)
     }
@@ -2156,6 +2224,7 @@ impl Session<'_> {
         // On information_schema or `mysql`: described, and later run, on their tables.
         let virt = self.virtual_sql(&st)?;
         let info_stmt = virt.is_some();
+        let mut result = None;
         let (sqls, cols) = match virt {
             Some(sql) => {
                 let info = infoschema::build(&self.cfg.dir, &self.user, self.role == auth::UserRole::Owner).map_err(|e| mysql_error(&e, None))?;
@@ -2165,6 +2234,7 @@ impl Session<'_> {
             }
             None => {
                 let st = self.prepare_tokens(st)?;
+                result = self.result_types(&st);
                 let cx = mysql::Ctx { db: self.db_name.as_deref(), user: &self.user, conn_id: self.id, last_id: self.last_id, version: VERSION, write: false };
                 let sqls = mysql::translate(st, &cx).map_err(|e| mysql_error(&e, self.db_name.as_deref()))?;
                 let db = self.need_db()?;
@@ -2197,7 +2267,9 @@ impl Session<'_> {
             }
         }
         if let Some(cols) = &cols {
-            for d in self.defs(cols, None) {
+            let mut defs = self.defs(cols, None);
+            Self::typed(&mut defs, result.as_deref());
+            for d in defs {
                 c.write_col_def(&d).map_err(io_err)?;
             }
             if !self.deprecate_eof() {
@@ -2226,7 +2298,8 @@ impl Session<'_> {
                                     && cs.iter().all(|(_, aff)| matches!(aff, Some(Affinity::Integer | Affinity::Real | Affinity::Text))) =>
                             {
                                 let cookie = db.schema_cookie();
-                                let d = self.with_origins(db, s0, self.defs(cs, None));
+                                let mut d = self.with_origins(db, s0, self.defs(cs, None));
+                                Self::typed(&mut d, result.as_deref());
                                 Some((self.db_gen, cookie, d))
                             }
                             _ => None,
@@ -2252,6 +2325,7 @@ impl Session<'_> {
                 too_long: false,
                 info: info_stmt,
                 kind,
+                result,
             },
         );
         Ok(())
@@ -2443,7 +2517,10 @@ impl Session<'_> {
                 drop(read);
                 let sql = p.sqls[0].clone();
                 let values = p.values.clone();
-                self.rows(c, db, &sql, &values, false, true, dbname)
+                *self.types.borrow_mut() = p.result.clone();
+                let r = self.rows(c, db, &sql, &values, false, true, dbname);
+                self.types.borrow_mut().take();
+                r
             }
             _ => {
                 let sqls = p.sqls.clone();
@@ -2453,7 +2530,10 @@ impl Session<'_> {
                     self.limit_role(&info);
                     return self.rows(c, &info, &sqls[0], &values, false, true, Some("information_schema"));
                 }
-                self.engine(c, &sqls, false, Some(&values))
+                *self.types.borrow_mut() = p.result.clone();
+                let r = self.engine(c, &sqls, false, Some(&values));
+                self.types.borrow_mut().take();
+                r
             }
         }
     }
