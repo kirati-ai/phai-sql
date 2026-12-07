@@ -107,23 +107,38 @@ fn value(v: &[Tok], kind: Store, col: &str, ignore: bool) -> Vec<Tok> {
 fn decimal_value(v: &[Tok], p: u32, s: u8, col: &str, ignore: bool) -> Vec<Tok> {
     let lead = v.iter().take_while(|x| x.k == K::Space).count();
     let solid: Vec<&Tok> = v.iter().filter(|x| x.k != K::Space).collect();
+    // A number's digits as written (a text to store_decimal), so 12345678901234567.89 is not
+    // first read as the REAL 12345678901234568.
+    let number = match solid.as_slice() {
+        [x] if x.k == K::Num => Some(x.t.clone()),
+        [m, x] if m.k == K::Punct && m.t == "-" && x.k == K::Num => Some(format!("-{}", x.t)),
+        _ => None,
+    };
     let lit = match solid.as_slice() {
         [] => return v.to_vec(),
         [x] if x.is("DEFAULT") || x.is("NULL") => return v.to_vec(),
-        [x] if x.k == K::Num => crate::sql::mysqlfn::number_in(&x.t, false),
-        [m, x] if m.k == K::Punct && m.t == "-" && x.k == K::Num => crate::sql::mysqlfn::number_in(&format!("-{}", x.t), false),
+        _ if number.is_some() => number.clone().map(Value::Text),
         [x] if x.k == K::Str => literal(x),
         _ => None,
     };
     let mut out: Vec<Tok> = v[..lead].to_vec();
     if let Some(stored) = lit.and_then(|l| crate::sql::mysqlfn::store_decimal(&l, p, s, ignore).ok()) {
-        out.push(Tok { k: K::Num, t: crate::sql::mysqlfn::decimal_text(&stored, s) });
+        // A whole number as an integer: `12345678901234567.00` would be read as a REAL, and lose
+        // its last digit.
+        let t = match stored {
+            Value::Integer(i) => i.to_string(),
+            _ => crate::sql::mysqlfn::decimal_text(&stored, s),
+        };
+        out.push(Tok { k: K::Num, t });
         return out;
     }
     // Worked out as the statement runs (a literal that is refused, too: the error then comes
-    // with MySQL's number).
+    // with MySQL's number). A number goes as its text, so its digits still arrive as written.
     out.extend([word("phai_store_decimal"), punct("(")]);
-    out.extend(v[lead..].iter().cloned());
+    match number {
+        Some(n) => out.push(Tok { k: K::Str, t: format!("'{n}'") }),
+        None => out.extend(v[lead..].iter().cloned()),
+    }
     for x in [Tok { k: K::Num, t: p.to_string() }, Tok { k: K::Num, t: s.to_string() }, Tok { k: K::Str, t: format!("'{}'", col.replace('\'', "''")) }, Tok { k: K::Num, t: u8::from(ignore).to_string() }] {
         out.push(punct(","));
         out.push(x);
@@ -393,7 +408,7 @@ mod tests {
     fn decimals() {
         // Literals stored already rounded; anything else through phai_store_decimal.
         assert_eq!(st("INSERT INTO m VALUES (1, 0.125, 0.5, '0.125'), (2, -0.125, '7.5', 1)"), "INSERT INTO m VALUES (1, 0.13, 1, '0.125'), (2, -0.13, 8, 1)");
-        assert_eq!(st("INSERT INTO m (amt) VALUES (?), (1.005e0), (NULL), (DEFAULT), (999.995), ('abc')"), "INSERT INTO m (amt) VALUES (phai_store_decimal(?,5,2,'amt',0)), (1.01), (NULL), (DEFAULT), (phai_store_decimal(999.995,5,2,'amt',0)), (phai_store_decimal('abc',5,2,'amt',0))");
+        assert_eq!(st("INSERT INTO m (amt) VALUES (?), (1.005e0), (NULL), (DEFAULT), (999.995), ('abc')"), "INSERT INTO m (amt) VALUES (phai_store_decimal(?,5,2,'amt',0)), (1.01), (NULL), (DEFAULT), (phai_store_decimal('999.995',5,2,'amt',0)), (phai_store_decimal('abc',5,2,'amt',0))");
         assert_eq!(st("INSERT IGNORE INTO m (amt) VALUES (999.995), (?)"), "INSERT IGNORE INTO m (amt) VALUES (999.99), (phai_store_decimal(?,5,2,'amt',1))");
         assert_eq!(st("UPDATE m SET amt = amt / 3, note = 0.125 WHERE id = 1"), "UPDATE m SET amt = phai_store_decimal(amt / 3,5,2,'amt',0), note = 0.125 WHERE id = 1");
         assert_eq!(st("UPDATE IGNORE m SET amt = 2.555"), "UPDATE IGNORE m SET amt = 2.56");

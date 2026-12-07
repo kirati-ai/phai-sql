@@ -445,8 +445,14 @@ pub(crate) fn call(name: &str, a: &[Value]) -> Result<Value> {
             let col = super::convert::to_text(&a[3]).unwrap_or_default();
             match store_decimal(&a[0], p, s, amount(&a[4]) == Some(1)) {
                 Ok(v) => v,
-                Err(true) => return Err(Error::Sql(format!("Out of range value for column '{col}' at row 1"))),
-                Err(false) => return Err(Error::Sql(format!("Incorrect decimal value: '{}' for column '{col}' at row 1", super::convert::to_text(&a[0]).unwrap_or_default()))),
+                Err(DecErr::Range) => return Err(Error::Sql(format!("Out of range value for column '{col}' at row 1"))),
+                Err(DecErr::NotNumber) => return Err(Error::Sql(format!("Incorrect decimal value: '{}' for column '{col}' at row 1", super::convert::to_text(&a[0]).unwrap_or_default()))),
+                Err(DecErr::Inexact(digits)) => {
+                    let into = if col.is_empty() { format!("CAST(... AS DECIMAL({p},{s}))") } else { format!("column '{col}'") };
+                    return Err(Error::Unsupported(format!(
+                        "{digits} for {into}: a DECIMAL is kept as SQLite's REAL here, exact to about 15 significant digits, and this value has more (it would read back changed); a whole number up to 9223372036854775807 is kept exactly"
+                    )));
+                }
             }
         }
         // CAST(x AS SIGNED / UNSIGNED): phai_signed(x, how, unsigned), `how` saying what x is in
@@ -581,6 +587,21 @@ fn cut(t: &str, n: i64) -> String {
 /// `abc`) isn't one: None, or with `prefix` (INSERT IGNORE's way, and TRUNCATE's) the number its
 /// start holds, 0 when none.
 pub(crate) fn number_in(t: &str, prefix: bool) -> Option<Value> {
+    let (num, whole) = number_span(t, prefix)?;
+    if num.is_empty() {
+        return Some(Value::Integer(0));
+    }
+    if whole {
+        if let Ok(n) = num.parse::<i64>() {
+            return Some(Value::Integer(n));
+        }
+    }
+    num.parse::<f64>().ok().map(Value::Real)
+}
+
+/// The number [`number_in`] reads, as written (`""` when `prefix` finds none), and whether it is
+/// whole (no point, no exponent).
+fn number_span(t: &str, prefix: bool) -> Option<(&str, bool)> {
     let t = t.trim_matches(|c: char| c.is_ascii_whitespace());
     let b = t.as_bytes();
     let mut i = 0;
@@ -617,18 +638,66 @@ pub(crate) fn number_in(t: &str, prefix: bool) -> Option<Value> {
         }
     }
     if digits == 0 {
-        return prefix.then_some(Value::Integer(0));
+        return prefix.then_some(("", true));
     }
     if i < b.len() && !prefix {
         return None;
     }
-    let num = &t[..i];
-    if whole {
-        if let Ok(n) = num.parse::<i64>() {
-            return Some(Value::Integer(n));
-        }
+    Some((&t[..i], whole))
+}
+
+/// A number as written (`-1.5e3`, `+.25`, `007`) in plain digits, exactly (`-1500`, `0.25`,
+/// `7`): no binary rounding on the way. None past an exponent of 200 either way (no DECIMAL
+/// holds such a number; the REAL it reads as says what it is), so `1e999999999` makes no
+/// billion zeros.
+fn plain_digits(num: &str) -> Option<String> {
+    let (neg, rest) = match num.as_bytes().first() {
+        Some(b'-') => (true, &num[1..]),
+        Some(b'+') => (false, &num[1..]),
+        _ => (false, num),
+    };
+    let (mant, exp) = match rest.find(['e', 'E']) {
+        Some(k) => (&rest[..k], rest[k + 1..].parse::<i64>().ok()?),
+        None => (rest, 0),
+    };
+    if exp.abs() > 200 {
+        return None;
     }
-    num.parse::<f64>().ok().map(Value::Real)
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    let digits: String = int.chars().chain(frac.chars()).collect();
+    // The point's place among the digits, moved by the exponent.
+    let point = int.len() as i64 + exp;
+    let (int, frac) = if point <= 0 {
+        (String::new(), "0".repeat(point.unsigned_abs() as usize) + &digits)
+    } else if point as usize >= digits.len() {
+        (digits.clone() + &"0".repeat(point as usize - digits.len()), String::new())
+    } else {
+        (digits[..point as usize].to_string(), digits[point as usize..].to_string())
+    };
+    let int = int.trim_start_matches('0');
+    let frac = frac.trim_end_matches('0');
+    let mut out = String::with_capacity(int.len() + frac.len() + 3);
+    if neg {
+        out.push('-');
+    }
+    out.push_str(if int.is_empty() { "0" } else { int });
+    if !frac.is_empty() {
+        out.push('.');
+        out.push_str(frac);
+    }
+    Some(out)
+}
+
+/// Why a value can't go into a DECIMAL column ([`store_decimal`]).
+#[derive(Debug, PartialEq)]
+pub(crate) enum DecErr {
+    /// Past the column's p - s digits before the point: MySQL's 1264.
+    Range,
+    /// Not a number: MySQL's 1366.
+    NotNumber,
+    /// Kept as SQLite's REAL, it would not read back as these digits (more than about 15
+    /// significant ones): refused, never stored changed. The digits it should have been.
+    Inexact(String),
 }
 
 /// A value as MySQL stores it in a DECIMAL(p,s) column: rounded half away from zero to s digits
@@ -638,24 +707,41 @@ pub(crate) fn number_in(t: &str, prefix: bool) -> Option<Value> {
 /// (1366). With `ignore` (INSERT IGNORE, UPDATE IGNORE, CAST), MySQL's warning's value instead:
 /// the column's nearest end (999.99), a text's leading number (0 when none). An integer comes
 /// back for a whole number, a REAL otherwise.
-pub(crate) fn store_decimal(v: &Value, p: u32, s: u8, ignore: bool) -> std::result::Result<Value, bool> {
-    let n = match v {
-        Value::Null => return Ok(Value::Null),
-        Value::Integer(n) => Value::Integer(*n),
-        Value::Real(r) if r.is_finite() => Value::Real(*r),
-        Value::Real(r) if ignore && !r.is_nan() => Value::Real(if *r > 0.0 { f64::MAX } else { f64::MIN }),
-        Value::Real(_) if ignore => Value::Integer(0),
-        Value::Real(_) => return Err(true),
-        Value::Text(t) => number_in(t, ignore).ok_or(false)?,
-        Value::Blob(b) => number_in(&String::from_utf8_lossy(b), ignore).ok_or(false)?,
+pub(crate) fn store_decimal(v: &Value, p: u32, s: u8, ignore: bool) -> std::result::Result<Value, DecErr> {
+    // A text's digits as written, rounded from those (a REAL would have rounded them already:
+    // '12345678901234567.89' is not 12345678901234568).
+    let from_text = |t: &str| -> std::result::Result<(Value, Option<String>), DecErr> {
+        let (num, _) = number_span(t, ignore).ok_or(DecErr::NotNumber)?;
+        let n = number_in(t, ignore).ok_or(DecErr::NotNumber)?;
+        let exact = if num.is_empty() { None } else { plain_digits(num).filter(|_| !matches!(n, Value::Real(r) if !r.is_finite())) };
+        // Past any REAL ('1e999999999'): past every DECIMAL too, never stored as infinity.
+        let n = match n {
+            Value::Real(r) if r.is_infinite() && !ignore => return Err(DecErr::Range),
+            Value::Real(r) if r.is_infinite() => Value::Real(if r > 0.0 { f64::MAX } else { f64::MIN }),
+            n => n,
+        };
+        Ok((n, exact))
     };
-    let text = decimal_text(&n, s);
+    let (n, exact) = match v {
+        Value::Null => return Ok(Value::Null),
+        Value::Integer(n) => (Value::Integer(*n), None),
+        Value::Real(r) if r.is_finite() => (Value::Real(*r), None),
+        Value::Real(r) if ignore && !r.is_nan() => (Value::Real(if *r > 0.0 { f64::MAX } else { f64::MIN }), None),
+        Value::Real(_) if ignore => (Value::Integer(0), None),
+        Value::Real(_) => return Err(DecErr::Range),
+        Value::Text(t) => from_text(t)?,
+        Value::Blob(b) => from_text(&String::from_utf8_lossy(b))?,
+    };
+    let text = match &exact {
+        Some(x) => round_half_away(x, usize::from(s)),
+        None => decimal_text(&n, s),
+    };
     let neg = text.starts_with('-');
     let int_len = text.trim_start_matches('-').split('.').next().unwrap_or("").trim_start_matches('0').len();
     let room = (p - u32::from(s)) as usize;
     let text = if int_len > room {
         if !ignore {
-            return Err(true);
+            return Err(DecErr::Range);
         }
         let int = if room == 0 { "0".to_string() } else { "9".repeat(room) };
         let end = if s > 0 { format!("{int}.{}", "9".repeat(usize::from(s))) } else { int };
@@ -667,12 +753,25 @@ pub(crate) fn store_decimal(v: &Value, p: u32, s: u8, ignore: bool) -> std::resu
     } else {
         text
     };
+    // A REAL worked out (`0.1 + 0.2`, a client's DOUBLE) holds binary noise past about 15
+    // significant digits, where MySQL's exact DECIMAL arithmetic would have other digits: those
+    // are refused too (0.1 + 0.2 in DECIMAL(30,20) is not 0.30000000000000004000).
+    if exact.is_none() && matches!(n, Value::Real(_)) && text.trim_start_matches('-').replace('.', "").trim_start_matches('0').trim_end_matches('0').len() > 15 {
+        return Err(DecErr::Inexact(text));
+    }
     // A whole number (`100.00`) as an integer, as SQLite keeps it in a NUMERIC column anyway.
     let whole = text.split_once('.').map_or(text.as_str(), |(i, f)| if f.bytes().all(|b| b == b'0') { i } else { "" });
-    Ok(match whole.parse::<i64>() {
+    let stored = match whole.parse::<i64>() {
         Ok(i) => Value::Integer(i),
         Err(_) => Value::Real(text.parse::<f64>().unwrap_or(0.0)),
-    })
+    };
+    // What the column will give back (the server sends it with s digits): the same digits, or
+    // refused. A REAL holds about 15 significant digits; a whole number in BIGINT's range all
+    // of them.
+    if decimal_text(&stored, s) != text {
+        return Err(DecErr::Inexact(text));
+    }
+    Ok(stored)
 }
 
 /// A number as MySQL sends a DECIMAL with `scale` digits after the point: `30` as `30.00000`,
@@ -847,29 +946,29 @@ mod tests {
     fn decimals_stored_as_mysql_stores() {
         let n = Value::Integer;
         let r = Value::Real;
-        let cases: &[(Value, u32, u8, std::result::Result<Value, bool>)] = &[
+        let cases: &[(Value, u32, u8, std::result::Result<Value, DecErr>)] = &[
             (r(0.125), 5, 2, Ok(r(0.13))),
             (t("0.125"), 5, 2, Ok(r(0.13))),
             (r(1.005), 5, 2, Ok(r(1.01))),
             (r(-0.125), 5, 2, Ok(r(-0.13))),
-            (r(999.995), 5, 2, Err(true)),
+            (r(999.995), 5, 2, Err(DecErr::Range)),
             (r(999.994), 5, 2, Ok(r(999.99))),
-            (t("abc"), 5, 2, Err(false)),
-            (t(""), 5, 2, Err(false)),
+            (t("abc"), 5, 2, Err(DecErr::NotNumber)),
+            (t(""), 5, 2, Err(DecErr::NotNumber)),
             (t(" 1.5 "), 5, 2, Ok(r(1.5))),
             (r(100.0), 5, 2, Ok(n(100))),
             (Value::Null, 5, 2, Ok(Value::Null)),
             (r(-999.99), 5, 2, Ok(r(-999.99))),
-            (t("1.5x"), 5, 2, Err(false)),
+            (t("1.5x"), 5, 2, Err(DecErr::NotNumber)),
             (r(0.5), 5, 2, Ok(r(0.5))),
             (n(1), 5, 2, Ok(n(1))),
             (r(0.5), 4, 0, Ok(n(1))),
             (r(-0.5), 4, 0, Ok(n(-1))),
             (r(1234.4), 4, 0, Ok(n(1234))),
-            (n(12345), 4, 0, Err(true)),
+            (n(12345), 4, 0, Err(DecErr::Range)),
             (t("7.5"), 4, 0, Ok(n(8))),
-            (r(1e10), 5, 2, Err(true)),
-            (r(f64::INFINITY), 5, 2, Err(true)),
+            (r(1e10), 5, 2, Err(DecErr::Range)),
+            (r(f64::INFINITY), 5, 2, Err(DecErr::Range)),
             (t("1e2"), 5, 2, Ok(n(100))),
             (t("-.5"), 5, 2, Ok(r(-0.5))),
             (t("0.001"), 5, 2, Ok(n(0))),
@@ -888,6 +987,46 @@ mod tests {
         assert_eq!(q("phai_store_decimal", &[r(0.125), n(5), n(2), t("d"), n(0)]), "0.13");
         assert_eq!(call("phai_store_decimal", &[r(999.995), n(5), n(2), t("d"), n(0)]).unwrap_err().to_string().contains("Out of range value for column 'd'"), true);
         assert_eq!(call("phai_store_decimal", &[t("abc"), n(5), n(2), t("d"), n(0)]).unwrap_err().to_string().contains("Incorrect decimal value: 'abc' for column 'd'"), true);
+        // Past about 15 significant digits a REAL can't keep them: refused, never stored changed
+        // (2026-12-07, the owner: refuse the value, not the column). A text's digits are read as
+        // written, not through a REAL first.
+        let inexact = |d: &str| Err(DecErr::Inexact(d.into()));
+        let more: &[(Value, u32, u8, std::result::Result<Value, DecErr>)] = &[
+            (t("12345678901234567.89"), 20, 2, inexact("12345678901234567.89")),
+            (t("1234567890123.45"), 18, 2, Ok(r(1234567890123.45))),
+            (t("9999999999999.99"), 15, 2, Ok(r(9999999999999.99))),
+            (t("0.1234567890123456789"), 30, 20, inexact("0.12345678901234567890")),
+            (t("0.123456789012345"), 30, 20, Ok(r(0.123456789012345))),
+            (t("12345678901234567"), 20, 0, Ok(n(12345678901234567))),
+            (t("12345678901234567.00"), 20, 2, Ok(n(12345678901234567))),
+            (t("9223372036854775807"), 20, 0, Ok(n(i64::MAX))),
+            (t("9223372036854775808"), 20, 0, inexact("9223372036854775808")),
+            (t("-12345678901234567.5"), 20, 0, Ok(n(-12345678901234568))),
+            (t("1.2345678901234567e3"), 20, 4, Ok(r(1234.5679))),
+            (t("1.234567890123456789e3"), 30, 15, inexact("1234.567890123456789")),
+            (t("+007.50"), 5, 2, Ok(r(7.5))),
+            (t("1e-300"), 5, 2, Ok(n(0))),
+            (t("1e999999999"), 5, 2, Err(DecErr::Range)),
+            (r(0.1 + 0.2), 30, 20, inexact("0.30000000000000004000")),
+            (r(0.1 + 0.2), 30, 15, Ok(r(0.3))),
+            (r(0.1), 30, 20, Ok(r(0.1))),
+            (r(9007199254740993.0), 20, 0, inexact("9007199254740992")),
+            (r(123456789012345.0), 20, 0, Ok(n(123456789012345))),
+            (r(1e300), 65, 0, Err(DecErr::Range)),
+        ];
+        for (v, p, s, want) in more {
+            assert_eq!(store_decimal(v, *p, *s, false), *want, "{v:?} in ({p},{s})");
+        }
+        assert_eq!(store_decimal(&t("12345678901234567.89x"), 20, 2, true), inexact("12345678901234567.89"));
+        let e = call("phai_store_decimal", &[t("12345678901234567.89"), n(20), n(2), t("amt"), n(0)]).unwrap_err().to_string();
+        assert!(e.contains("12345678901234567.89 for column 'amt'") && e.contains("15 significant digits"), "{e}");
+        let e = call("phai_store_decimal", &[t("0.1234567890123456789"), n(30), n(20), t(""), n(1)]).unwrap_err().to_string();
+        assert!(e.contains("CAST(... AS DECIMAL(30,20))"), "{e}");
+        assert_eq!(plain_digits("-1.5e3").as_deref(), Some("-1500"));
+        assert_eq!(plain_digits("+.25").as_deref(), Some("0.25"));
+        assert_eq!(plain_digits("007").as_deref(), Some("7"));
+        assert_eq!(plain_digits("12.5e-3").as_deref(), Some("0.0125"));
+        assert_eq!(plain_digits("1e201"), None);
     }
 
     /// MySQL 8.0.27's answers (SELECT through mysqli, 2026-12-07).

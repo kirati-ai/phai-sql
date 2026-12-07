@@ -6680,3 +6680,52 @@ phai-data's `Connection::execute` prepares every statement.
 1. The owner's word on dialect 25's last question: DECIMAL past 15 digits (say so, or refuse p > 15).
 2. Push when the owner says (phai-sql, phai-studio, phai-dbstudio, phai-os). sqllogictest when the
    owner says.
+
+## 2026-12-07, night: DECIMAL past 15 digits, refused as a value (dialect 25's last question)
+
+The owner, on the proposal "refuse the value, not the column": "Yes, do it". A DECIMAL column of any
+size is made (DECIMAL(18,2), (20,4) are common in schemas and dumps). A value that the file keeps
+exactly goes in and comes back with the same digits. A value it can't keep exactly is refused with
+1235 and never stored changed: "phai-sql doesn't support this yet: 12345678901234567.89 for column
+'big': a DECIMAL is kept as SQLite's REAL here, exact to about 15 significant digits...". A CAST
+names `CAST(... AS DECIMAL(p,s))`.
+
+- **Where:** `store_decimal` (src/sql/mysqlfn.rs) answers with a `DecErr` (Range 1264, NotNumber 1366,
+  Inexact). After rounding to the scale, the value has to read back as the same digits the server
+  will send (`decimal_text`).
+  - A whole number in BIGINT's range is kept as an integer, exact to its last digit.
+  - A text is read as written (`number_span`, `plain_digits`), not through a REAL first:
+    `'12345678901234567.89'` is not 12345678901234568.
+  - A REAL worked out by an expression, or a client's DOUBLE, is refused past 15 significant
+    digits. Its digits there are binary noise where MySQL's exact arithmetic has others:
+    `0.1 + 0.2` in DECIMAL(30,20) is refused; in DECIMAL(30,15) it is 0.300000000000000.
+- **Two gaps found on the way, fixed in the same change:**
+  - **Literals:** a number literal in INSERT / UPDATE went through a REAL at translate time, and was
+    written back as `12345678901234567.00`, which the engine read as a REAL (the last digit lost).
+    Now its digits go as written, and a whole number as an integer (src/server/mysql/dates.rs).
+  - **Infinity:** the text `'1e999999999'` was stored as infinity. Now it gets 1264, or the column's
+    end under IGNORE.
+  - An exponent past 200 makes no huge string; the REAL it reads as decides.
+- **Tests:**
+  - `decimals_stored_as_mysql_stores` has 21 new cases (and plain_digits' own): whole numbers up to i64::MAX, 2^63 refused
+    (it reads back as ...776000), exponents, `+007.50`, noise from REALs.
+  - tests/server.rs **`decimals_past_fifteen_digits`** (PHP mysqli), each refused with 1235:
+    - a literal, a prepared string, a bound DOUBLE;
+    - an UPDATE that works one out;
+    - a CAST.
+
+    The rows keep their exact digits (`12345678901234567.00`, `0.12345678901234500000`), and the
+    file passes integrity_check.
+  - The dates translation test now expects a literal that is worked out later to go as its text.
+  - docs/dialect.md row 25 records the decision.
+- **Not run:**
+  - sqllogictest (the owner's word). The change is in the MySQL layer's DECIMAL storage
+    (mysqlfn.rs, the server's translation), not in SQLite's SQL.
+  - Phai ERP's 14 suites. Its amounts are DECIMAL(15,2)-like and well inside 15 digits; worth
+    running once before a release.
+
+### Next, in this order
+1. Push when the owner says (phai-sql, phai-studio, phai-dbstudio, phai-os). sqllogictest before
+   it (the DECIMAL, CAST and UPDATE ... ORDER BY work of these days touches results).
+2. The owner's questions in docs/positioning.md section 4 (who first; in-program database,
+   company server, or both): they set the next big piece of work.

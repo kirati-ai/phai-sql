@@ -439,6 +439,65 @@ echo "pdo again ", $s->execute() ? $s->rowCount() : $s->errorInfo()[1], "\n";
 echo "still serving ", $a->query('SELECT 7')->fetch_row()[0], "\n";
 "#;
 
+/// DECIMAL past about 15 significant digits (dialect 25; the owner, 2026-12-07: refuse the value,
+/// not the column): a column of any size is made; a value it can keep exactly goes in and comes
+/// back with the same digits; one it can't is refused (1235), never stored changed, whether it
+/// comes as a literal, a prepared string, a client's DOUBLE, worked out by an UPDATE, or a CAST.
+/// The row is left as it was.
+#[test]
+fn decimals_past_fifteen_digits() {
+    let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {
+        eprintln!("no php here: skipped");
+        return;
+    };
+    let (dir, port) = start("dec15");
+    let script = dir.join("t.php");
+    std::fs::write(&script, DECIMALS_15).unwrap();
+    let out = Command::new(&php).arg(&script).arg(port.to_string()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "php failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        stdout,
+        "table 0\nfits 1\nbig whole 1\nliteral 1235\nprepared 1235\ndouble 1235\nupdate 1235\ncast 1235\nfine cast 0.10000000000000000000\nrows 1234567890123.45|0.12345678901234500000 / 12345678901234567.00|0.10000000000000000000\nmessage phai-sql doesn't support this yet: 12345678901234567.89 for column 'big'\n"
+    );
+    common::integrity(&dir.join("shop.phdb"));
+}
+
+const DECIMALS_15: &str = r#"<?php
+mysqli_report(MYSQLI_REPORT_OFF);
+$port = (int)$argv[1];
+$a = new mysqli('127.0.0.1', 'phai', 'ลับ-123', '', $port);
+$a->query('CREATE DATABASE shop');
+$a->select_db('shop');
+$a->query('CREATE TABLE m (id INT PRIMARY KEY, big DECIMAL(20,2), fine DECIMAL(30,20))');
+echo "table ", $a->errno, "\n";
+$a->query("INSERT INTO m VALUES (1, 1234567890123.45, 0.123456789012345)");
+echo "fits ", $a->errno ?: $a->affected_rows, "\n";
+$a->query("INSERT INTO m VALUES (2, '12345678901234567', 0.1)");
+echo "big whole ", $a->errno ?: $a->affected_rows, "\n";
+$a->query("INSERT INTO m VALUES (3, 12345678901234567.89, 0)");
+echo "literal ", $a->errno, "\n";
+$message = $a->error;
+$st = $a->prepare('INSERT INTO m VALUES (4, ?, 0)');
+$v = '12345678901234567.89';
+$st->bind_param('s', $v);
+echo "prepared ", $st->execute() ? 'stored' : $st->errno, "\n";
+$st = $a->prepare('UPDATE m SET fine = ? WHERE id = 2');
+$d = 0.1 + 0.2;
+$st->bind_param('d', $d);
+echo "double ", $st->execute() ? 'stored' : $st->errno, "\n";
+$a->query('UPDATE m SET big = 99, fine = fine + 0.2 WHERE id = 2');
+echo "update ", $a->errno, "\n";
+$r = $a->query('SELECT CAST(0.1 + 0.2 AS DECIMAL(30,20))');
+echo "cast ", $r ? 'answered' : $a->errno, "\n";
+echo "fine cast ", $a->query('SELECT CAST(0.1 AS DECIMAL(30,20))')->fetch_row()[0], "\n";
+// Row 2 keeps its digits through the refused statements.
+$rows = [];
+foreach ($a->query('SELECT big, fine FROM m ORDER BY id')->fetch_all() as $row) $rows[] = implode('|', $row);
+echo "rows ", implode(' / ', $rows), "\n";
+echo "message ", substr($message, 0, strpos($message, ': a DECIMAL')), "\n";
+"#;
+
 /// What Phai ERP needs of the server (blueprint ก8), through PHP mysqli with prepared
 /// statements, as the ERP sends them: the server's time zone (`SET time_zone` naming it, another
 /// refused; NOW() in it), ON UPDATE CURRENT_TIMESTAMP (moved only when another column changes,
