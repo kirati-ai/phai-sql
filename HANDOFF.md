@@ -6746,3 +6746,24 @@ clean**, 210,786 statements and 5,729,093 queries, none failed (1,466,249 skippe
    - next: measure writers waiting on each other with ~20 ERP users, and run 2-3 free PHP
      programs (WordPress...) on phai-sql-server; downloading them needs asking.
 2. Phai ERP's 14 suites once before a release (not run since the DECIMAL change).
+
+## 2026-12-08: Phai ERP's 14 suites after the DECIMAL change
+
+The owner: "รันเลย". Phai ERP's e2e suites (the scratch clone of 31bca1d, the same ERP as before, its
+repository not touched) on **Apache** (a second instance of D:\DesktopServer\apache24 on 8792 from the
+copied config, the ERP at /phaierp, PHP 8.4; the machine's own Apache on 80/443 untouched) against
+**phai-sql-server built from main cab68e0** (release, on 127.0.0.1:3312 over a fresh data folder with
+only the test users, the computer's +07:00 for new databases).
+
+- **All 14 suites pass**, 903 checks, 712 s: 02 39, 03 78, 04 98, 05 99, 06 97, 07 81, 08 182, 09 36,
+  10 41, 11 12, 12 39, 13 36, 14 64, 15 1. The same counts as the run of 2026-12-07 morning (its
+  section wrote "781 checks"; the suites' own lines add up to 903: that number was a slip).
+- So the DECIMAL change (refused past 15 significant digits, literals no longer through a REAL)
+  changed nothing the ERP sees: its amounts are well inside 15 digits.
+- The server's log had nothing but its start line. Both servers were stopped after.
+- Nothing in the code changed; sqllogictest not run (nothing to run it for).
+
+### Next, in this order
+1. The owner's word on the positioning proposal (docs/positioning.md section 4; the proposal is in
+   the section "sqllogictest before the push" above).
+2. Push when the owner says (cab68e0, Studio's AGENTS.md commit, is not pushed yet).
