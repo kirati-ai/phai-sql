@@ -27,6 +27,15 @@ phai-sql, part of the Phai family by Monrak Net. Read this first, then:
   still a gap: never leave a known one as "rare".
 - **Phai's own engines are written from specifications**, phase by phase, each with a test that
   checks it against the spec or a reference program. Not wrappers. Never copy GPL code into Phai's code.
+- **No screen is written in a project's code: everything comes out of Phai Studio** (the owner, 2026-12-08:
+  "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). Every window, screen, bar, panel, dock, dialog and icon of a
+  Phai program is designed in Studio (a `.phf` form, Studio's icons and themes) and drawn by Studio's
+  crates (phai-ui, phai-surface); a project's own code gives the data and answers the events, it never
+  lays out or paints a screen itself (no places, sizes and colours of a screen written in its code).
+  When Studio cannot make what is wanted, make Studio able to (children change the mother), then use
+  it: never write it in the project "for now". Screens already written in a project's code
+  (phai-display's `shell.rs`: the top bar, the dock, the program panel, the login and setup screens...)
+  are moved into Studio one by one, and no new one is added.
 - **Fix gaps in the shared layer.** When a product needs something its foundation lacks (Phai
   Studio's crates, phai-sql), fix it there with tests, so every project gains. Work across Phai
   repositories is normal.
