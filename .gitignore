@@ -9,3 +9,6 @@
 /fuzz/corpus-run
 /dist
 /slt-failures.txt
+
+# CLAUDE.md is kept on this computer only; AGENTS.md is the shared guide
+CLAUDE.md

@@ -1,70 +1,182 @@
-# Instructions for AI assistants (any assistant, not only Claude)
+# phai-sql: a guide for AI agents and contributors
 
-phai-sql, part of the Phai family by Monrak Net. Read this first, then:
+This file is for any AI agent (any assistant, not only one) and any person who works in this
+repository. Read it first, then HANDOFF.md's last section and docs/positioning.md.
 
-1. **CLAUDE.md**: what the project is, its rules (never read MySQL or MariaDB code; behaviour matches SQLite 3.54.1), how to build and test. It applies to every assistant.
-2. **HANDOFF.md**, its last section, and **docs/positioning.md**.
+phai-sql is part of the Phai family, made by Monrak Net. It is a database engine in Rust that reads
+and writes SQLite files, compatible both ways, and encrypts them as SQLCipher 4 does. It doesn't
+wrap SQLite's code: SQLite (through `rusqlite`, bundled 3.54.1) is only the referee in the tests.
+It also speaks the MySQL protocol (stage 5, the server). Thai is the project's first language;
+English is welcome.
 
-## The owner
+## Before any work
 
-- Kirati Kittikhun (รุ่ง), Monrak Net, writes in Thai. **Answer in Thai, and address them as
-  เจ้านาย, never คุณ.**
-- They lead; the assistant builds. Work through the next item without asking at each step, but
-  decisions about direction are theirs.
+1. Read **HANDOFF.md's last section**, "2026-11-29, night, end of the day: where the whole
+   project stands" (or a newer end-of-day section, if there is one). It says where each stage is
+   and what comes next, in order. Every stage of the blueprint is done; UPDATE's speed has its
+   own notes in docs/update-speed.md.
+2. Read **docs/positioning.md**: what phai-sql competes on, who would use it, and the questions
+   still open. Their answers may change the order of the work.
+3. **docs/blueprint.md** is the plan, with its stages. **docs/facts.md** holds the measured facts
+   and numbers for the website (phai-sql.monrak.net). Keep it true: every number with its
+   source and its limits.
 
-## Standing rules (every Phai repository)
+When told to carry on ("ทำต่อ"), take the next item of HANDOFF's "Next, in this order" and work
+through it without stopping at each step. Write a HANDOFF section for each finished item, and
+commit.
 
-- **Commit locally. Push only when the owner says so.**
-- **Ask before downloading** anything from outside (crates, toolchains, packages, models, data).
-- **Claims need evidence.** "Works" means run where it will run, with the numbers written down.
-- **Think ahead: "what if..."** (the owner, 2026-12-06: "เราจะรอให้เกิดขึ้นก่อนไม่ได้ เราจะต้องสมมติฐานก่อนว่า ถ้า...").
-  And 2026-12-06: "ต้องสมมติฐาน เหตุการณ์ที่จะเกิดขึ้น มีได้กี่ทาง รับได้มากน้อยแค่ไหน และเขียน code ออกมารองรับ".
-  Before writing, list every way it can go (a script or a late stylesheet changes it, it is removed,
-  nested, zoomed, off screen, right-to-left, in an iframe, under fast or odd input) and how much it
-  must bear (thousands of items, huge pages, long sessions that only add, fast repeats): no work that
-  grows as the square of the count, nothing that keeps growing without being cleared. Write the code
-  for each, in the same change, and test those that can be tested. A gap nobody has seen yet is
-  still a gap: never leave a known one as "rare".
+## Rules of this repository
+
+- **Never read MySQL or MariaDB code** (GPL). SQLite's source is public domain and may be read.
+- **Cryptography from RustCrypto only.**
+- **Every file phai-sql writes must pass SQLite's `PRAGMA integrity_check`.**
+- **After changing `src/file/wal.rs`, `src/file/pager.rs` or the B-tree writer
+  (`src/file/write.rs`, `src/file/autovac.rs`):** run the 10-minute soak (below) before
+  committing.
+- **What phai-sql can't do exactly as SQLite does, it refuses with a clear error**
+  (`Error::Unsupported`). It never does it differently without a word.
+- **Behaviour matches SQLite 3.54.1:** results, error messages, the file. A test runs the same
+  statements on both (`tests/common/mod.rs`, `Pair`).
+- **Stage 5, the MySQL server**, was started on 2026-11-28 (`src/server/`,
+  `src/bin/phai-sql-server.rs`). Its SQL follows docs/dialect.md, whose rows are still proposals
+  waiting for the maintainers to confirm.
+- **Claims are never made without evidence.** "Works" means run where it will run, with the
+  numbers written down. When a number looks too good (as the "3 times faster writes" did), find
+  out why before writing it down.
+
+## Building and testing
+
+- `cargo test --offline --release`: the whole suite, about 10 minutes. Run it in the background.
+- **sqllogictest** (all 622 files pass; keep it so). It is run only when the maintainers ask for
+  it; when a change touches what decides a query's result (parser, exec, dml, func, convert,
+  schema), say it wasn't run. The corpus (SQLite's sqllogictest files) is outside the repo, in the
+  sibling folder `../sqllogictest-dl`:
+  `cargo run --release --example slt -- ../sqllogictest-dl/src/sqllogictest-master/test`
+- **The soak:** copy `target/release/examples/soak.exe` (from `cargo build --release --example soak`)
+  to a scratch folder, then run `SOAK_DIR=<folder> ./soak.exe 10` there. It fails when the disk is
+  slow, so don't run heavy disk work beside it.
+- **Fuzzing** (nightly toolchain; the MSVC ASan DLL on PATH):
+  `cargo +nightly fuzz run --release file fuzz/corpus-run/file fuzz/corpus/file -- -max_total_time=600 -timeout=10 -rss_limit_mb=2048`.
+  HANDOFF's "cargo-fuzz, and what it found" has the PATH and how to make the starting corpus.
+- **The server against real MySQL clients:** `tests/server.rs` runs a local MySQL 8.0
+  `mysql` / `mysqldump` and PHP 8.2 (mysqli, PDO), at the paths written in that file; it is
+  skipped with a note when they aren't there.
+- **One query asked of both SQLite and phai-sql:**
+  `cargo run --release --example ask -- "<setup sql>" "<query>"`
+- **The SQL guide** (docs/learn, "เรียน SQL กับ Phai", Thai and English):
+  `cargo run --release --example learn` builds it from docs/learn/src; every example runs on
+  phai-sql and SQLite and the build fails when they disagree. How to write a chapter:
+  docs/learn/src/WRITING.md.
+- **Benchmarks:** `examples/bench_db.rs` (reads) and `examples/bench_write.rs` (writes; use
+  `--only sqlite|ours` so each side's peak memory is its own). docs/facts.md has the commands.
+
+## Phai Database Studio and Phai Studio
+
+- **Phai Database Studio** is its own repository (github kirati-ai/phai-dbstudio, the sibling
+  folder `../phai-database-studio`; its HANDOFF.md and ENGINE-NEEDS.md say what it wants from this
+  engine). It builds on this folder by path, so a change to the engine's public API shows there;
+  `cargo test` there checks it still builds and runs.
+- phai-sql has no windows of its own. Every Phai program with windows (Phai Database Studio
+  among them) is made through Phai Studio, and phai-sql is the database under them.
+
+## Editing tips that saved time
+
+- Some source files use CRLF line endings, and `src/sql/func.rs` holds NUL characters. For
+  edits spanning several lines, a small Python script that normalises the line endings, replaces
+  and restores them is safer than shell quoting.
+- Write a HANDOFF section in the style of the ones before it: what was done, as SQLite does it,
+  what is not done yet, and the tests.
+
+## Rules in every Phai repository
+
+- **Commit locally.** Pushing and releasing are decided by the maintainers.
+- **Downloading anything from outside** (crates, toolchains, packages, test corpora, models, data)
+  is agreed with the maintainers before it happens.
+- **Other people may be working in this and sibling repositories at the same time:** `git add`
+  files by name, never `-A`; leave alone files someone else has changed and not committed; keep
+  heavy disk work (scanning or copying whole folders) for when nothing else is running.
+- **Think ahead: "what if..."** Before writing, list every way it can go (a script or a late
+  stylesheet changes it, it is removed, nested, zoomed, off screen, right-to-left, in an iframe,
+  under fast or odd input) and how much it must bear (thousands of items, huge pages, long
+  sessions that only add, fast repeats): no work that grows as the square of the count, nothing
+  that keeps growing without being cleared. Write the code for each, in the same change, and test
+  those that can be tested. A gap nobody has seen yet is still a gap: never leave a known one as
+  "rare".
 - **Phai's own engines are written from specifications**, phase by phase, each with a test that
-  checks it against the spec or a reference program. Not wrappers. Never copy GPL code into Phai's code.
-- **No screen is written in a project's code: everything comes out of Phai Studio** (the owner, 2026-12-08:
-  "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด"). Every window, screen, bar, panel, dock, dialog and icon of a
-  Phai program is designed in Studio (a `.phf` form, Studio's icons and themes) and drawn by Studio's
-  crates (phai-ui, phai-surface); a project's own code gives the data and answers the events, it never
-  lays out or paints a screen itself (no places, sizes and colours of a screen written in its code).
-  When Studio cannot make what is wanted, make Studio able to (children change the mother), then use
-  it: never write it in the project "for now". Screens already written in a project's code
-  (phai-display's `shell.rs`: the top bar, the dock, the program panel, the login and setup screens...)
-  are moved into Studio one by one, and no new one is added.
+  checks it against the spec or a reference program. Not wrappers. Never copy GPL code into
+  Phai's code.
+- **No screen is written in a project's code: everything comes out of Phai Studio.** Every
+  window, screen, bar, panel, dock, dialog and icon of a Phai program is designed in Studio (a
+  `.phf` form, Studio's icons and themes) and drawn by Studio's crates (phai-ui, phai-surface); a
+  project's own code gives the data and answers the events, it never lays out or paints a screen
+  itself. When Studio cannot make what is wanted, make Studio able to, then use it: never write
+  it in the project "for now". Screens already written in a project's code are moved into Studio
+  one by one, and no new one is added.
 - **Fix gaps in the shared layer.** When a product needs something its foundation lacks (Phai
   Studio's crates, phai-sql), fix it there with tests, so every project gains. Work across Phai
   repositories is normal.
-- **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is English.
+- **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is
+  English.
 - **Free software only** as targets and parts; skip paid-only things.
-- **Phai Studio's licence is PolyForm Perimeter 1.0.1** (its runtime libraries are MIT): never call
-  Studio "open source". Website copy never names other products to compare.
-- **Back the owner's vision.** Don't answer each idea with "but". Raise a risk once, briefly, only
-  when it changes a decision in front of you. What looks "too big" is judged by the world before AI.
-- Write down what you did, as the repository's handoff does, so the next person or AI can carry on.
+- **Phai Studio's licence is PolyForm Perimeter 1.0.1** (its runtime libraries are MIT): never
+  call Studio "open source". Website copy never names other products to compare.
+- **Back the vision.** Don't answer each idea with "but". Raise a risk once, briefly, only when
+  it changes a decision in front of you. What looks "too big" is judged by the world after AI: a
+  small team with AI builds what once took large companies.
+- **Write down what you did**, as the repository's HANDOFF does, so the next person or AI can
+  carry on.
+
+## Phai Studio is the heart, and the eldest
+
+Phai Studio is a project of its own and the heart of every Phai project. Every Phai program with
+windows is developed through it: its windows, forms and screens are designed in Studio and built
+on Studio's crates (phai-ui, phai-form, phai-data...). Each project is therefore also a test of
+Studio.
+
+- A project with windows is a Phai Studio project: `Cargo.toml` (Studio's settings under
+  `[package.metadata.phai]`), the forms `*.phf`, and beside each form its `*_ui.rs`, which Studio
+  writes: **never edit `*_ui.rs` by hand**; change the `.phf` in Studio and write the program's
+  code in the form's own `.rs`. Every Rust project has its project file `<name>.phj` beside
+  Cargo.toml, and the workspace `Phai.phw` lists them all.
+- **The garden check.** At the start of work and before committing, run Studio's check of the
+  whole workspace: `phai-studio check Phai.phw` (Studio's `apps/studio/src/watch.rs`). It ends
+  with 1 when it finds a project missing from the workspace or without its `.phj`, a form whose
+  `_ui.rs` is not what this Studio writes (fix it by saving the form in Studio or running
+  `phai-studio --gen <folder>`), or requests still waiting in phai-studio's docs/requests.md.
+- **Children may improve Studio.** A project that needs what Studio lacks makes Studio able to
+  do it, in the phai-studio repository with Studio's tests passing, instead of working around it.
+  Lift the project's own code into Studio's crate and modify it; do not write it anew. A request
+  in docs/requests.md is written only for what cannot be done there. Studio's side may likewise
+  change a project built through it when its work needs it there.
+- **Grow existing controls; make no look-alikes.** What a control already does is not made again:
+  read its page first, use what is there, add only what is missing.
+- **A control's properties and methods are the same everywhere; its look is each project's CSS.**
+  What changes what a program does (Text, Enabled, Checked, Click) is a property or method; what
+  only changes how it looks (colour, corners, shadow; a Class names a look) belongs in the theme.
+  Every theme speaks the same names (kinds, classes, variables), so any theme fits any program.
+- Phai Studio stays its own repository; projects depend on it, it does not depend on them.
 
 ## Why Phai exists
 
 Phai (ไผ่, bamboo) is digital bamboo, given as วิทยาทาน: free to use, to learn from and to build
-on, Thai first. The owner looks ten years ahead and prepares now, so that when people look for a
-way out (of Windows, of paid lock-in, of cloud AI) Phai is ready: it works offline, keeps data on
-the owner's machine, runs on old hardware, and depends on no one's service that could vanish.
-That includes AI: Phai AI is to be a local AI, so the work never depends on any one AI provider.
+on, Thai first. It looks ten years ahead, so that when people look for a way out (of Windows, of
+paid lock-in, of cloud AI) Phai is ready: it works offline, keeps data on the user's machine, runs
+on old hardware, and depends on no one's service that could vanish. That includes AI: Phai AI is
+to be a local AI. Phai is building its own operating system, database engine, tools to make
+programs, and the programs themselves; apart from the Linux kernel, its parts are Rust, written
+from specifications, as clean as possible, and made through Phai Studio.
 
-## The garden
+## The garden: public Phai repositories
 
 | Repository | What it is |
 |---|---|
-| D:\Project.NET\phai-studio | Phai Studio: design Windows programs in Rust (phai-ui, phai-form, phai-data, phai-editor...) |
-| D:\Project.Rust\phai-sql | phai-sql: Phai's database engine (SQLite files, SQLCipher encryption, a MySQL server) |
-| D:\Project.Rust\phai-database-studio | Phai Database Studio: design and look into phai-sql files and MySQL / PostgreSQL servers, as SSMS does (made with Studio) |
-| D:\Project.Rust\phai-os | Phai OS (Alpine + Rust), two editions: server/ (later home of Phai AI and Phai Security) and desktop/ (one install, everything, in Thai: "anything") |
-| D:\Project.Rust\phai-desk | Phai Desk: remote support and IT assets (Rust agent, console made with Studio) |
-| D:\Project.NET\phai-suite | Phai Suite: a server plus all Phai programs, installed in one go |
+| Phai Studio | Design programs in Rust (phai-ui, phai-form, phai-data, phai-editor...) |
+| phai-sql (github kirati-ai/phai-sql) | Phai's database engine (SQLite files, SQLCipher encryption, a MySQL server) |
+| Phai Database Studio (github kirati-ai/phai-dbstudio) | Design and look into phai-sql files and MySQL / PostgreSQL servers (made with Studio) |
+| Phai OS (github kirati-ai/phai-os) | Alpine + Rust: `server/` Phai Server, `desktop/` Phai Desktop |
+| Phai Desk (github kirati-ai/phai-desk) | Remote support and IT assets (Rust agent; console made with Studio) |
+| Phai Browser | Phai's web browser, a Rust shell designed in Studio |
 | Phai ERP (phai-erp.monrak.net) | Thai ERP on the web (PHP), MIT |
 
-This section and the ones above are the same in every Phai repository; keep them alike.
+Phai Studio makes the programs; phai-sql is the database under them; Phai OS is the system they
+run on.
