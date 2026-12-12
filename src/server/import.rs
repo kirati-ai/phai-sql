@@ -70,7 +70,8 @@ fn statements(script: &str) -> crate::Result<Vec<Vec<mysql::Tok>>> {
     };
     for line in script.lines() {
         let trimmed = line.trim_start();
-        if trimmed.len() >= 10 && trimmed[..10].eq_ignore_ascii_case("DELIMITER ") {
+        // Byte 10 may fall inside a Thai letter (a column named in Thai at the start of a line).
+        if trimmed.get(..10).is_some_and(|w| w.eq_ignore_ascii_case("DELIMITER ")) {
             flush(&mut chunk, &delim, &mut out)?;
             delim = trimmed[10..].trim().to_string();
             if delim.is_empty() {
@@ -345,6 +346,18 @@ DELIMITER ;
         assert!(super::super::showcreate::on_update(&t.columns[3]));
         assert_eq!(db.query("SELECT count(*) FROM sqlite_schema WHERE type = 'trigger'", &[]).unwrap().rows[0][0], Value::Integer(1));
         assert_eq!(db.query("PRAGMA integrity_check", &[]).unwrap().rows[0][0], Value::Text("ok".into()));
+    }
+
+    /// A line starting with Thai (a column named in Thai, a Thai value): byte 10 falls inside a
+    /// letter, which once stopped the importer (2026-12-12, the owner's sample shop).
+    #[test]
+    fn thai_at_the_start_of_a_line() {
+        let db = Database::in_memory().unwrap();
+        let script = "CREATE TABLE สินค้า (\n  id INT AUTO_INCREMENT PRIMARY KEY,\n  ชื่อ VARCHAR(100) NOT NULL\n);\nINSERT INTO สินค้า (ชื่อ) VALUES\n('ชาไทยเย็น'),\n('ข้าวเหนียวมะม่วง');\n";
+        let r = import_mysql(&db, script, 0).unwrap();
+        assert_eq!(r.statements, 2);
+        let rows = db.query("SELECT ชื่อ FROM สินค้า ORDER BY id", &[]).unwrap().rows;
+        assert_eq!(rows, [[Value::Text("ชาไทยเย็น".into())], [Value::Text("ข้าวเหนียวมะม่วง".into())]]);
     }
 
     #[test]

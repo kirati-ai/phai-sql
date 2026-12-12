@@ -6767,3 +6767,22 @@ only the test users, the computer's +07:00 for new databases).
 1. The owner's word on the positioning proposal (docs/positioning.md section 4; the proposal is in
    the section "sqllogictest before the push" above).
 2. Push when the owner says (cab68e0, Studio's AGENTS.md commit, is not pushed yet).
+
+## 2026-12-12: the importer stopped on a line starting with Thai
+
+The owner: "ติดตั้ง phai sql และเปิด phai dbstudio มาให้ฉันลองเล่นดูซิ". Installing on this computer
+(D:\PhaiSQL, 127.0.0.1:3307 beside the owner's MySQL on 3306; a Thai sample shop), `--import`
+panicked on its first CREATE TABLE: `trimmed[..10]` (looking for `DELIMITER `) cut inside a Thai
+letter when an indented line began with a Thai column name (`  ชื่อ VARCHAR(100)`).
+- import.rs: `trimmed.get(..10)`. The other fixed slices in src/server and src/bin were read:
+  each follows ASCII already matched (a sign, `SELECT`, a protocol header), so safe.
+- A panic in `--import` also leaves the new .phdb behind (the clean-up runs only on an error):
+  seen here as an empty ร้านค้า.phdb; not fixed yet.
+- Test: import.rs `thai_at_the_start_of_a_line`. The import tests pass (4); the whole suite was not
+  run (one line); no soak; sqllogictest not run.
+- Seen while trying the sample (not fixed): SUM over DECIMAL(10,2) * INT shows `375` where MySQL
+  shows `375.00`.
+- On the machine: D:\PhaiSQL (phai-sql-server.exe of 1bd334f + this fix not yet built in,
+  start-phai-sql.cmd, รหัสผ่าน-admin.txt, data). phpMyAdmin's config.inc.php (D:\DesktopServer\www\
+  phpmyadmin) has a second server, "Phai SQL (3307)", cookie login; the file before is
+  D:\PhaiSQL\config.inc.php.ก่อนแก้.
