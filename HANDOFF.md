@@ -6786,3 +6786,19 @@ letter when an indented line began with a Thai column name (`  ชื่อ VARC
   start-phai-sql.cmd, รหัสผ่าน-admin.txt, data). phpMyAdmin's config.inc.php (D:\DesktopServer\www\
   phpmyadmin) has a second server, "Phai SQL (3307)", cookie login; the file before is
   D:\PhaiSQL\config.inc.php.ก่อนแก้.
+
+## 2026-12-12: phai-sql-server says where it runs (for Phai DB Studio), NOT committed
+
+Stopped on the owner's word (the weekly limit). Uncommitted: `src/server/running.rs` (new), `src/server/mod.rs`
+(`pub mod running; pub use running::{announce, running, Running}`), `src/bin/phai-sql-server.rs` (announces after bind).
+- Once listening, the server writes `%ProgramData%\PhaiSQL\running\<port>.txt` (address, data folder, pid; elsewhere
+  `$XDG_RUNTIME_DIR/phai-sql` or temp's `phai-sql-running`), written whole then renamed, removed when the server ends.
+  `running()` reads at most 64 notes, connects to each (400 ms) and keeps only those whose greeting says PhaiSQL; a
+  note with nothing behind it, or another program's greeting, is deleted; 0.0.0.0/[::] reached at loopback.
+  Tests `notes_found_and_stale_ones_gone`, `everywhere_is_reached_at_loopback` pass. The whole suite was not run.
+- D:\PhaiSQL\phai-sql-server.exe was replaced with this build (started from start-phai-sql.cmd, 127.0.0.1:3307) and
+  its note is there. A private MySQL 8.0 (scratchpad datadir, port 3310) served Phai DB Studio's test and was
+  stopped at the end (start it again for that test).
+- Phai DB Studio uses it (its HANDOFF, same day). Still open from before: the port-default proposal (installer picks a
+  free port, the server refuses clearly when 3306 is taken) waits for the owner; --import leaves a .phdb after a
+  panic; SUM of DECIMAL(10,2)*INT shows 375 where MySQL shows 375.00.
