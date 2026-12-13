@@ -6833,3 +6833,29 @@ fixed here at the owner's word ("ถ้าเจอปัญหาใดๆ ใ�
   running.rs) was left as it was.
 - phai-phs's `phs convert-db` now uses `import_mysql` to make a phai-sql file from a MySQL server or a dump: Phai
   ERP's 125 tables and seeds (8,957 rows) came through both ways with every value equal to MySQL's.
+
+## 2026-12-14: a DEFAULT worked out inside an INSERT kept the write (Phai Studio's session, for phai-phs)
+
+- A file in WAL mode with a table whose column has `DEFAULT CURRENT_TIMESTAMP` (or any DEFAULT the engine
+  works out, `DEFAULT (1 + 2)`): `INSERT` panicked in a debug build at wal.rs `assertion failed: self.writing`,
+  and a release build went on writing without the -shm's WRITE lock. `dml.rs` `default_of` runs
+  `SELECT <expr>` through `Database::query`; its `ReadGuard`'s drop called `unlock_if_idle`, which, with no
+  page changed yet (the first row), ended the INSERT's WAL write (in the rollback modes it lowered RESERVED
+  to SHARED the same way). Found by phai-phs: Phai ERP converted to ภาษาไผ่ has `created_at ... DEFAULT
+  CURRENT_TIMESTAMP` in every table.
+- Fix: `Database::inside()` gives a guard (`Inside`) for the engine's own query inside a statement in
+  progress; while one is held `unlock_if_idle` lowers nothing and ends no WAL write; the statement's own end
+  does that as before. `default_of` takes it around its query (the only query the engine runs inside a
+  statement today: `grep "\.query(" src/sql`).
+- tests/nested_defaults.rs: an INSERT with such defaults in wal, delete, truncate, persist and memory modes
+  (one row, several, with `?`, inside BEGIN ... COMMIT and a ROLLBACK, integrity_check, read again by a new
+  connection), and a second connection refused while the first's transaction holds the write. Both failed
+  before the fix (the panic), pass after.
+- Only database.rs, dml.rs, this file and the new test were touched: the uncommitted phai-sql-server work
+  (bin, mod.rs, running.rs) was left as it was.
+- Whole suite (`cargo test --no-fail-fast`): 426 passed, 3 failed, none about this change.
+  - `deep_sql::refused_not_overflowed_on_a_small_stack` fails the same with this change taken out (`plus(200)` on a
+    1 MB thread is refused as "nested too deeply" in a debug build): it is so since 5c91d55, left for phai-sql's
+    session.
+  - `server::decimals_past_fifteen_digits` and `server::the_mysql_command` (the real mysql.exe, under the full run's
+    load) passed alone 2 of 2.

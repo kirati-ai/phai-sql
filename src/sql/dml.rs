@@ -2689,7 +2689,11 @@ impl<'d> W<'d> {
             return Ok(c.default.clone().unwrap_or(Value::Null));
         }
         let expr = default_sql(&t.sql, &c.name).ok_or_else(|| Error::Unsupported(format!("the DEFAULT of {}.{}", t.name, c.name)))?;
-        let r = self.db.query(&format!("SELECT {expr}"), &[])?;
+        // Inside the INSERT's write: the query's end must not let go of it (tests/nested_defaults.rs).
+        let r = {
+            let _inside = self.db.inside();
+            self.db.query(&format!("SELECT {expr}"), &[])?
+        };
         Ok(apply_affinity(r.rows.first().and_then(|r| r.first()).cloned().unwrap_or(Value::Null), c.affinity))
     }
 

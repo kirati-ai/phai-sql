@@ -222,6 +222,9 @@ pub struct Database {
     busy_ms: Cell<u64>,
     /// Locks are kept once taken (SQLite's locking_mode = EXCLUSIVE).
     keep_locks: Cell<bool>,
+    /// The engine's own queries inside a statement in progress (a DEFAULT worked out inside an
+    /// INSERT): their end lowers no lock and ends no WAL write, which the statement still holds.
+    inside: Cell<u32>,
     /// WAL frames that start a checkpoint after a commit.
     autocheckpoint: Cell<u32>,
     /// Bytes 24..44 of the header when this connection last read the file: the change counter,
@@ -835,6 +838,7 @@ impl Database {
             readers: Cell::new(0),
             busy_ms: Cell::new(DEFAULT_BUSY_TIMEOUT_MS),
             keep_locks: Cell::new(false),
+            inside: Cell::new(0),
             autocheckpoint: Cell::new(1000),
             seen: Cell::new(h[24..44].try_into().expect("20 bytes")),
             stale: Cell::new(false),
@@ -1253,7 +1257,7 @@ impl Database {
     /// open, as SQLite's connections keep it (so the last one closing knows it is the last), and
     /// the read lock in the -shm goes when no read is in progress.
     pub(crate) fn unlock_if_idle(&self) {
-        if self.explicit.get() || self.keep_locks.get() {
+        if self.explicit.get() || self.keep_locks.get() || self.inside.get() > 0 {
             return;
         }
         if !self.pager.has_changes() {
@@ -2686,6 +2690,26 @@ impl Database {
             return Err(e);
         }
         Ok(())
+    }
+}
+
+/// A query of the engine's own inside a statement in progress (`Database::inside`): until it is
+/// dropped, no lock is lowered and no WAL write ended. Dropped on every way out, an error too.
+pub(crate) struct Inside<'a> {
+    db: &'a Database,
+}
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        self.db.inside.set(self.db.inside.get() - 1);
+    }
+}
+
+impl Database {
+    /// Starts a query of the engine's own inside the statement in progress (see `Inside`).
+    pub(crate) fn inside(&self) -> Inside<'_> {
+        self.inside.set(self.inside.get() + 1);
+        Inside { db: self }
     }
 }
 
