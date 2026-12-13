@@ -6802,3 +6802,23 @@ Stopped on the owner's word (the weekly limit). Uncommitted: `src/server/running
 - Phai DB Studio uses it (its HANDOFF, same day). Still open from before: the port-default proposal (installer picks a
   free port, the server refuses clearly when 3306 is taken) waits for the owner; --import leaves a .phdb after a
   panic; SUM of DECIMAL(10,2)*INT shows 375 where MySQL shows 375.00.
+
+## 2026-12-13: a commit with no journal on disk puts the file back when a write fails (phai-phs's session)
+
+Found by phai-phs's tests of a site's database on a full disk (phai-phs `manual/examples/shop-db/src/site_tests.rs`),
+fixed here at the owner's word ("ถ้าเจอปัญหาใดๆ ใน phai sql เราก็แก้ไข แล้ว commit เลย").
+- Before: a commit with no journal on disk (a storage given to `Database::from_storage`, or journal_mode MEMORY/OFF)
+  whose write failed part way (a full disk) left the file half written: the next read said "the header says 29
+  pages, the file holds 25". A file with its journal on disk was already safe (the hot journal puts it back).
+- Now `commit` (src/database.rs) keeps the originals of the pages it overwrites in memory first, and when a write,
+  the resize or the flush fails it writes them back and cuts the file to its old size before giving the storage's own
+  error, as SQLite's in-memory journal does. A crash (power cut) mid-commit can still damage such a file, as in SQLite.
+  The journal-on-disk path is unchanged (no copy kept).
+- Tests: `tests/full_disk.rs` (a storage that fills, writing the part that fits, as a disk may): inserts until full,
+  then more once there is room; an UPDATE of old pages that fails (alone, and as the COMMIT of an explicit
+  transaction); a VACUUM on a nearly full disk. Two of the three fail without the fix. The whole suite
+  (`cargo test --offline --release`, every test file) passed: 423 tests, 0 failed (in two runs; one earlier run
+  lost `speed_fast_clone::server_strict_checks_and_errors_over_mysql_protocol` once when the real mysql.exe dropped
+  its login under load, and it passed alone 4 of 4 and in the full run after). No soak (pager.rs, wal.rs, write.rs not changed);
+  sqllogictest not run (nothing that decides a query's result changed).
+- The uncommitted phai-sql-server work of 2026-12-12 (running.rs and its two lines) was left as it was.

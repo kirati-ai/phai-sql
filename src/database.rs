@@ -2088,18 +2088,47 @@ impl Database {
                 }
             }
         }
-        if self.pager.codec().is_some() {
-            for (n, data) in &dirty {
-                db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
-            }
+        // No journal on disk (journal_mode MEMORY or OFF, or a storage with no file beside it): the
+        // originals are kept in memory, so a write that fails part way (a full disk, a storage
+        // that refuses) is put back before the error is given, as SQLite's in-memory journal
+        // does, and the file stays as it was. A crash, as in SQLite, can still leave it damaged.
+        let undo = if on_disk && self.journal.is_some() {
+            None
         } else {
-            crate::file::pager::write_runs(db, ps, &dirty)?;
+            let mut pages = Vec::new();
+            for (n, _) in dirty.iter().filter(|(n, _)| *n <= orig) {
+                let mut buf = vec![0u8; ps];
+                self.pager.original_page_into(*n, &mut buf)?;
+                pages.push((*n, buf));
+            }
+            Some((pages, db.len()?))
+        };
+        let written = (|| -> Result<()> {
+            if self.pager.codec().is_some() {
+                for (n, data) in &dirty {
+                    db.write_at(u64::from(n - 1) * ps as u64, &self.pager.to_disk(*n, data)?)?;
+                }
+            } else {
+                crate::file::pager::write_runs(db, ps, &dirty)?;
+            }
+            let want = u64::from(self.pager.page_count()) * ps as u64;
+            if db.len()? != want {
+                db.set_len(want)?;
+            }
+            db.sync()?;
+            Ok(())
+        })();
+        if let Err(e) = written {
+            if let Some((pages, len)) = undo {
+                // Best effort: the error that stopped the commit is the one given.
+                for (n, buf) in &pages {
+                    let _ = db.write_at(u64::from(n - 1) * ps as u64, buf);
+                }
+                let _ = db.set_len(len);
+                let _ = db.sync();
+            }
+            return Err(e);
         }
-        let want = u64::from(self.pager.page_count()) * ps as u64;
-        if db.len()? != want {
-            db.set_len(want)?;
-        }
-        db.sync()?;
         if let Some(jpath) = self.journal.as_ref().filter(|_| on_disk) {
             crate::testing::before_other()?;
             // The moment the transaction counts as done: the journal no longer hot.
