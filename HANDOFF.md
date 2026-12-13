@@ -6822,3 +6822,14 @@ fixed here at the owner's word ("ถ้าเจอปัญหาใดๆ ใ�
   its login under load, and it passed alone 4 of 4 and in the full run after). No soak (pager.rs, wal.rs, write.rs not changed);
   sqllogictest not run (nothing that decides a query's result changed).
 - The uncommitted phai-sql-server work of 2026-12-12 (running.rs and its two lines) was left as it was.
+
+## 2026-12-13: `b'0101'` (Phai Studio's session, for phai-phs's `phs convert-db`)
+
+- MySQL's bit-value literals `b'0101'` / `B'0'` / `0b11` were a syntax error; MySQL 8's SHOW CREATE TABLE writes
+  `DEFAULT b'0'` for a BIT column, so a table with one could not be made from a server or a dump. The tokenizer
+  (src/server/mysql.rs) makes them a decimal number (`bits`, up to 64 digits; more, or another letter, refused).
+  docs/dialect.md row 47; test in mysql.rs (`SELECT b'101', B'0', b'', 0b11, 0bz`). `cargo test --lib server::`:
+  45 passed. Only mysql.rs and these docs were touched: the uncommitted phai-sql-server work (bin, mod.rs,
+  running.rs) was left as it was.
+- phai-phs's `phs convert-db` now uses `import_mysql` to make a phai-sql file from a MySQL server or a dump: Phai
+  ERP's 125 tables and seeds (8,957 rows) came through both ways with every value equal to MySQL's.

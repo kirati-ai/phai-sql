@@ -81,6 +81,14 @@ fn string_literal(raw: &str) -> String {
     out
 }
 
+/// The digits of b'...' as a decimal number: up to 64 of them (BIT(64)), none read as 0.
+fn bits(d: &str) -> Result<String> {
+    if d.len() > 64 || !d.bytes().all(|x| x == b'0' || x == b'1') {
+        return Err(syntax("b'...' takes up to 64 digits 0 and 1"));
+    }
+    Ok(d.bytes().fold(0u64, |n, x| (n << 1) | u64::from(x - b'0')).to_string())
+}
+
 /// The tokens of MySQL text. Comments go; `/*!NNNNN ... */` keeps its contents.
 pub(crate) fn tokens(sql: &str) -> Result<Vec<Tok>> {
     let b = sql.as_bytes();
@@ -115,6 +123,11 @@ pub(crate) fn tokens(sql: &str) -> Result<Vec<Tok>> {
                 push(&mut out, K::Space, " ");
             }
             i = end + 2;
+        } else if (c == b'b' || c == b'B') && b.get(i + 1) == Some(&b'\'') {
+            // b'0101': a bit-value literal (BIT columns' defaults, mysqldump's rows), a number here
+            let end = sql[i + 2..].find('\'').map(|e| i + 2 + e).ok_or_else(|| syntax("unterminated b'...'"))?;
+            push(&mut out, K::Num, &bits(&sql[i + 2..end])?);
+            i = end + 1;
         } else if c == b'\'' || c == b'"' {
             let q = c;
             let mut j = i + 1;
@@ -161,7 +174,13 @@ pub(crate) fn tokens(sql: &str) -> Result<Vec<Tok>> {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || ((b[i] == b'+' || b[i] == b'-') && matches!(b[i - 1], b'e' | b'E'))) {
                 i += 1;
             }
-            push(&mut out, K::Num, &sql[s..i]);
+            let n = &sql[s..i];
+            // 0b0101, as b'0101'
+            if let Some(d) = n.strip_prefix("0b").filter(|d| !d.is_empty() && d.bytes().all(|x| x == b'0' || x == b'1')) {
+                push(&mut out, K::Num, &bits(d)?);
+            } else {
+                push(&mut out, K::Num, n);
+            }
         } else if c.is_ascii_alphabetic() || c == b'_' || c == b'@' || c == b'$' || c >= 0x80 {
             let s = i;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'@' || b[i] == b'$' || b[i] == b'.' && s < i && b[s] == b'@' || b[i] >= 0x80) {
@@ -1510,6 +1529,7 @@ mod tests {
 
     #[test]
     fn strings_and_names() {
+        assert_eq!(tr("SELECT b'101', B'0', b'', 0b11, 0bz"), ["SELECT 5, 0, 0, 3, 0bz"], "bit-value literals as numbers");
         assert_eq!(tr(r#"SELECT "a""b", 'it\'s', 'x\ny', `col``1` FROM `t`"#), [r#"SELECT 'a"b', 'it''s', 'x
 y', "col`1" FROM "t""#]);
         assert_eq!(tr("SELECT 1 # comment\n, 2 -- more\n"), ["SELECT 1  \n, 2"]);
