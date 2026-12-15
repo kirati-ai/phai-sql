@@ -6996,7 +6996,7 @@ Busy: it was still opening (open and reads take SHARED with the back-off of `DEL
 the line), and in rollback mode a stream of writers handing over at once leaves few moments without
 PENDING/EXCLUSIVE. A second run was fair. Next: let a reader or an opener of this program that has
 waited take a place in the line too (or writers yield to a waiting reader of the same file), then
-busy_load again. (A second short run, 2 s a level, rows 16:2x in the CSV, showed it once more at 8
+busy_load again. (A second short run, 2 s a level, rows 16:16 in the CSV, showed it once more at 8
 writers: `[129, 129, 80, 71, 128, 129, 8, 128]`; 4 and 16 fair, longest 27 ms and 504 ms; WAL 1/4/16:
 7091/3091/3312 tx/s, longest 10/20/122 ms.) The readers_beside_1_writer row with 1 reader read slower in
 the 3 s run (1748 reads/s, longest 1440 ms) but not in the 2 s run (5252, 11 ms): noise, readers take
