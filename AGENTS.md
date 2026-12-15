@@ -132,6 +132,13 @@ commit.
   that lost.
 - **Write down what you did**, as the repository's HANDOFF does, so the next person or AI can
   carry on.
+- **Found it, fix it** (2026-12-15). What is wrong and met while
+  working (a test behind the code, a broken link, words that disagree, a bug, a hole) is fixed in the same work, with its
+  test, and told after: what was found and how it was fixed. Not asked first. Ask first only for: (1) direction the
+  blueprint or docs/decisions.md does not answer, or two blueprints that disagree; (2) what cannot be undone or goes
+  outside (push, delete, download, send); (3) another session's uncommitted files; (4) choices that truly differ in
+  result. Even then, write the proposal for the owner to correct, not a bare question, and go on with what does not
+  wait on the answer.
 
 ## Phai Studio is the heart, and the eldest
 
