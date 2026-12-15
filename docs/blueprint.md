@@ -611,7 +611,7 @@ All of this works with no error on any page.
 - Full-text search that splits Thai words
 - The bytecode executor, if the iterators are too slow
 
-### Stage 7: search and AI retrieval (proposed 2026-12-02, the owner's order)
+### Stage 7: search (full-text, vectors, hybrid)
 
 1. FTS5 as SQLite's, the trigram tokenizer first: Thai is found without splitting words, and
    the tables stay SQLite's both ways (reading and querying SQLite's FTS5 tables first; writing
@@ -624,17 +624,9 @@ All of this works with no error on any page.
    what is handed to a model.
 4. A Thai word-splitting tokenizer (a dictionary; SQLite can't query such a table, so it is
    Phai's own).
-5. **Phai AI inside SQL** (the owner, 2026-12-02: phai-sql and Phai AI work as one). The models
-   (embedding, answering) and running them live in Phai AI's Rust crate `phai-ai`; phai-sql
-   calls it in the same process, no network, no cloud:
-   - `ai_embed(text)`: the vector of a text, as a BLOB of f32 (for UPDATE or a trigger);
-   - `rag_search(collection, query_vector, query_text, k)`: the k chunks nearest, by the hybrid
-     search of 3, only what the reader may see;
-   - `ai_answer(question, collection)`: rag_search, then Phai AI answers from what was found.
-   Built with the cargo feature `ai`; without it these give a clear error and phai-sql stays the
-   small database. Vectors stay ordinary BLOBs, so the file stays SQLite's; `ai_embed()` belongs
-   in triggers or UPDATEs rather than in a generated column (another SQLite couldn't write that
-   table). The models to download were approved on 2026-12-02.
+5. **No AI inside phai-sql:** no model, no `ai_*` functions, no cargo feature that brings one.
+   Vectors are ordinary BLOBs and the searches above are plain SQL. Phai AI, a program of its own
+   that people choose to install, may use these searches as any program does.
 
 ## Inside Studio and phai-data
 
