@@ -6897,3 +6897,34 @@ The blueprint is now the design only (D:\Project.Rust\CLAUDE.md, "A blueprint is
 > ### Stage 4.5: encryption (2026-11-27: the page codec checked against SQLCipher 4.6.1 both ways, key slots, re-key; encrypting an existing file and the encrypted crash test done 2026-11-28, see HANDOFF.md)
 
 Also changed in the blueprint, by blueprint-conflicts.md 4, 4ข, 15, 20: stage 5 now names the server's door certificate (phai-os docs/cert/README.md), not yet written for phai-sql-server; RustCrypto and rustls give way to phai-os's phai-crypto / phai-tls once certified; Phai-only parts (an index on COLLATE THAI, the Thai tokenizer table) are opt-in and rebuilt from the plain tables.
+
+## 2026-12-15: when does phai-sql get busy (Studio's session, at the owner's word)
+
+`examples/busy_load.rs` (`cargo run --release --example busy_load -- 3 [--wal]`): N threads, each its own
+connection to one `.phdb`, small transactions (BEGIN + 5 INSERT + COMMIT) for 3 s; then (WAL) 1 writer
+beside R readers. Every run appends its rows to `docs/load-history.csv` (date, commit, machine, numbers,
+build), never overwriting. `tests/busy_load.rs` (0.2 s): a held write lock gives `Error::Busy`
+("database is locked: ...") after the busy timeout (150 ms set), nothing hangs, WAL readers still read.
+
+Measured on this PC (Windows 11, MONRAK-NOTEBOOK, 22 threads, release, busy timeout 5000 ms, 3 s per step,
+second run; the first run's rows are in the CSV too):
+
+| writers | rollback tx/s | p50 / p99 / max ms | WAL tx/s | p50 / p99 / max ms |
+|---|---|---|---|---|
+| 1 | 618 | 1.2 / 3.2 / 115 | 3,935 | 0.1 / 1.6 / 35 |
+| 2 | 605 | 1.3 / 3.2 / 1,925 | 6,883 | 0.1 / 0.4 / 2,997 |
+| 4 | 616 | 1.1 / 3.5 / 3,168 | 5,296 | 0.2 / 0.5 / 3,001 |
+| 8 | 494 | 1.1 / 4.7 / 3,878 | 4,299 | 0.2 / 0.6 / 3,003 |
+| 16 | 448 | 1.6 / 951 / 3,279 | 2,966 | 0.2 / 1.6 / 3,222 |
+
+WAL, 1 writer beside readers: 1 / 4 / 8 readers read 13,316 / 31,711 / 73,659 times a second (count(*) +
+a point lookup), longest read 13 / 34 / 20 ms, writer still 3,268 / 2,931 / 1,928 tx/s, no Busy anywhere.
+
+What it shows: no `Error::Busy` in 3 s at any N, and the file always ok (integrity_check, rows = committed).
+But **writers are not served fairly**: from 2 writers on, some connections commit 1 transaction in the
+whole 3 s while one or two commit thousands (per thread, WAL 16: `[1, 1, 1, 1, 958, 1, 581, ...]`). The
+"max" column is that starved wait. The waiter sleeps on a growing back-off (`DELAYS` in
+src/database.rs) while the one that just committed takes the lock again at once, so a run longer than
+the 5 s timeout would give the starved ones Busy. Total throughput falls only a little with N; the cost is
+the starved connection's wait. Next (a gap to mend): a fair turn for waiting writers (e.g. a short
+first delay, or a ticket in the -shm / a named lock), then run busy_load again and compare in the CSV.
