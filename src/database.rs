@@ -222,6 +222,10 @@ pub struct Database {
     busy_ms: Cell<u64>,
     /// Locks are kept once taken (SQLite's locking_mode = EXCLUSIVE).
     keep_locks: Cell<bool>,
+    /// This program's line of writers for the file (crate::turns): the key (the canonical path,
+    /// found at the first write) and the turn this connection holds while it writes.
+    turn_key: std::cell::OnceCell<Option<PathBuf>>,
+    turn: RefCell<Option<crate::turns::Turn>>,
     /// The engine's own queries inside a statement in progress (a DEFAULT worked out inside an
     /// INSERT): their end lowers no lock and ends no WAL write, which the statement still holds.
     inside: Cell<u32>,
@@ -838,6 +842,8 @@ impl Database {
             readers: Cell::new(0),
             busy_ms: Cell::new(DEFAULT_BUSY_TIMEOUT_MS),
             keep_locks: Cell::new(false),
+            turn_key: std::cell::OnceCell::new(),
+            turn: RefCell::new(None),
             inside: Cell::new(0),
             autocheckpoint: Cell::new(1000),
             seen: Cell::new(h[24..44].try_into().expect("20 bytes")),
@@ -1192,17 +1198,25 @@ impl Database {
             Lock::Shared => {
                 // Already reading in this transaction. Waiting here could wait forever on a writer
                 // that waits for this read to end, so (as SQLite does) it fails at once.
+                let in_use = || Error::Busy("another program is writing; end this transaction and try again".into());
+                if !self.take_turn(Instant::now(), false) {
+                    return Err(in_use());
+                }
                 if s.lock(Lock::Reserved)? {
                     self.held.set(Lock::Reserved);
                     return Ok(());
                 }
-                return Err(Error::Busy("another program is writing; end this transaction and try again".into()));
+                self.release_turn();
+                return Err(in_use());
             }
             Lock::None => {}
         }
         let start = Instant::now();
+        if !self.take_turn(start, true) {
+            return Err(busy());
+        }
         let mut tries = 0;
-        loop {
+        let r = (|| loop {
             self.take_shared(true)?;
             if s.lock(Lock::Reserved)? {
                 self.held.set(Lock::Reserved);
@@ -1213,6 +1227,36 @@ impl Database {
             if !wait_more(start, &mut tries, self.busy_ms.get()) {
                 return Err(busy());
             }
+        })();
+        if r.is_err() {
+            self.release_turn();
+        }
+        r
+    }
+
+    /// Takes this connection's turn among the program's writers of the file (crate::turns),
+    /// waiting what is left of the busy timeout since `start` if `wait`. False: not in time.
+    /// Storage that isn't a file has no line.
+    fn take_turn(&self, start: Instant, wait: bool) -> bool {
+        if self.turn.borrow().is_some() {
+            return true;
+        }
+        let key = self.turn_key.get_or_init(|| self.path.as_ref().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
+        let Some(key) = key else { return true };
+        let left = if wait { Duration::from_millis(self.busy_ms.get()).saturating_sub(start.elapsed()) } else { Duration::ZERO };
+        match crate::turns::take(key, left, || crate::counters::add(&crate::counters::LOCK_WAITS, 1)) {
+            Some(t) => {
+                *self.turn.borrow_mut() = Some(t);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Hands the turn to the next writer once this connection holds no write lock.
+    fn release_turn(&self) {
+        if self.turn.borrow().is_some() && !self.pager.wal_writing() && self.held.get() < Lock::Reserved {
+            self.turn.borrow_mut().take();
         }
     }
 
@@ -1221,11 +1265,23 @@ impl Database {
     /// between; one that an earlier statement of this transaction began fails at once (SQLite's
     /// BUSY_SNAPSHOT), since what it read may be out of date.
     fn begin_wal_write(&self) -> Result<()> {
-        use crate::file::wal::Start;
         if self.pager.wal_writing() {
             return Ok(());
         }
         let start = Instant::now();
+        if !self.take_turn(start, !self.reading()) {
+            return Err(if self.reading() { Error::Busy("another program is writing; end this transaction and try again".into()) } else { busy() });
+        }
+        let r = self.wal_write_lock(start);
+        if r.is_err() {
+            self.release_turn();
+        }
+        r
+    }
+
+    /// begin_wal_write's tries for the -shm's WRITE lock, this connection's turn held.
+    fn wal_write_lock(&self, start: Instant) -> Result<()> {
+        use crate::file::wal::Start;
         let mut tries = 0;
         loop {
             let fresh = !self.reading();
@@ -1271,6 +1327,7 @@ impl Database {
             let _ = self.pager.storage().unlock(to);
             self.held.set(to);
         }
+        self.release_turn();
     }
 
     /// Runs a SELECT (or MySQL's SHOW TABLES / SHOW COLUMNS / DESCRIBE) and gives all its rows.

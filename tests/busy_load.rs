@@ -65,3 +65,60 @@ fn a_held_write_lock_gives_busy_in_time_rollback() {
 fn a_held_write_lock_gives_busy_in_time_wal() {
     held_writer_gives_busy(true);
 }
+
+/// Writers of one program take fair turns (src/turns.rs): 8 connections writing one file for about
+/// a second each commit a fair share, none is starved and none gets Busy.
+fn writers_take_fair_turns(wal: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let p = temp(if wal { "fair-wal" } else { "fair-rollback" });
+    {
+        let a = Database::create(&p).unwrap();
+        if wal {
+            a.execute("PRAGMA journal_mode = WAL", &[]).unwrap();
+        }
+        a.execute("CREATE TABLE t(w, n)", &[]).unwrap();
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let hs: Vec<_> = (0..8i64)
+        .map(|w| {
+            let (p, stop) = (p.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let db = Database::open_writable(&p).unwrap();
+                let (mut ok, mut longest) = (0u64, Duration::ZERO);
+                while !stop.load(Ordering::Relaxed) {
+                    let t0 = Instant::now();
+                    db.execute("BEGIN", &[]).unwrap();
+                    db.execute("INSERT INTO t VALUES (?, ?)", &[w.into(), (ok as i64).into()]).unwrap();
+                    db.execute("COMMIT", &[]).unwrap();
+                    ok += 1;
+                    longest = longest.max(t0.elapsed());
+                }
+                (ok, longest)
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(1000));
+    stop.store(true, Ordering::Relaxed);
+    let got: Vec<(u64, Duration)> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    let counts: Vec<u64> = got.iter().map(|g| g.0).collect();
+    let total: u64 = counts.iter().sum();
+    let least = *counts.iter().min().unwrap();
+    let longest = got.iter().map(|g| g.1).max().unwrap();
+    // A fair share each: at least a quarter of an even split (before the turns: 1 against thousands).
+    assert!(least * 8 * 4 >= total, "starved: {counts:?}");
+    assert!(longest < Duration::from_millis(500), "a writer waited {longest:?}: {counts:?}");
+    let db = Database::open_writable(&p).unwrap();
+    let r = db.query("SELECT count(*) FROM t", &[]).unwrap();
+    assert_eq!(r.rows[0][0], phai_sql::Value::Integer(total as i64));
+}
+
+#[test]
+fn writers_take_fair_turns_rollback() {
+    writers_take_fair_turns(false);
+}
+
+#[test]
+fn writers_take_fair_turns_wal() {
+    writers_take_fair_turns(true);
+}

@@ -6958,3 +6958,55 @@ Left:
    counts like `[1, 1, 1, 1, 958, 1, 581, ...]`).
 4. The whole suite once, then commit by file name.
 Not measured yet: no "after" rows exist in docs/load-history.csv.
+
+## 2026-12-15: fair turns for writers, finished (Studio's session, at the owner's word)
+
+The section above, carried to the end. `src/turns.rs`, the wiring in `src/database.rs`, `mod turns`
+in `src/lib.rs`. Every place that lowers a write lock was looked at: the RESERVED/EXCLUSIVE of a
+rollback journal and the WAL's write end only come down in `unlock_if_idle` (which now hands the turn
+on), on the failed tries of `take_write_lock` / `begin_wal_write` (which hand it on too), and in
+`Drop` (the turn field drops with the connection). The other unlocks (`take_shared`'s error path,
+open, `to_rollback`'s error path) lower only SHARED, which holds no turn.
+
+Tests: `turns::tests` (2, 0.13 s), tests/busy_load.rs gains `writers_take_fair_turns_{rollback,wal}`
+(8 writers for 1 s: the fewest commits at least a quarter of an even split, no transaction over
+500 ms; 4 tests 1.05 s). With the turns switched off for a try they fail as they should:
+`starved: [1, 1, 1, 1, 1, 1, 23, 560]` (rollback), `[926, 15, 1, 1, 1, 2, 922, 1]` (WAL).
+
+busy_load, release, 3 s a level, rows of 2026-12-15 16:01 (commit 6423c7c + this change) in
+docs/load-history.csv against the rows of 15:42-15:43 (before):
+
+| mode | writers | tx/s before | tx/s after | longest tx before (ms) | after (ms) | per thread after |
+|---|---|---|---|---|---|---|
+| rollback | 1 | 831 / 618 | 595 | 130 / 115 | 147 | [1843] |
+| rollback | 4 | 803 / 616 | 476 | 3077 / 3168 | 329 | [217, 0, 1012, 217] (see below); again: [256, 257, 251, 251] |
+| rollback | 16 | 760 / 448 | 519 | 3176 / 3279 | 455 | 111-112 each, a few 64-73 |
+| wal | 1 | 3935 | 4856 | 35 | 7 | [14587] |
+| wal | 4 | 5296 | 2499 | 3001 | 22 | [1872, 1877, 1876, 1885] |
+| wal | 16 | 2966 | 2226 | 3222 | 132 | 418-420 each |
+
+The longest wait fell from about 3 s (5 s timeout in reach) to 0.1-0.5 s, and every writer gets
+its share. The price: total WAL throughput with several writers is lower (4 writers 5296 -> 2499
+tx/s), since each hand-over wakes another thread instead of the same one going on; the rows are the
+same work done fairly. No Busy, no other error, integrity_check ok and every committed row in the
+file in every level.
+
+Left (a gap seen, not mended): in the first rollback run one of 4 threads committed 0 and had no
+Busy: it was still opening (open and reads take SHARED with the back-off of `DELAYS` and are not in
+the line), and in rollback mode a stream of writers handing over at once leaves few moments without
+PENDING/EXCLUSIVE. A second run was fair. Next: let a reader or an opener of this program that has
+waited take a place in the line too (or writers yield to a waiting reader of the same file), then
+busy_load again. (A second short run, 2 s a level, rows 16:2x in the CSV, showed it once more at 8
+writers: `[129, 129, 80, 71, 128, 129, 8, 128]`; 4 and 16 fair, longest 27 ms and 504 ms; WAL 1/4/16:
+7091/3091/3312 tx/s, longest 10/20/122 ms.) The readers_beside_1_writer row with 1 reader read slower in
+the 3 s run (1748 reads/s, longest 1440 ms) but not in the 2 s run (5252, 11 ms): noise, readers take
+no turn.
+
+Tests run for this change (the rule "test what was changed"): lib (81, 21-25 s, turns' 2 among them),
+tests/busy_load.rs (4, 1.05 s), concurrency (5, 6.2 s), journal_modes (4, 3.2 s), journal_sqlite (4),
+savepoint (4): all pass. The whole suite was not run to its end (stopped at the owner's word: too
+long). What it showed before it was stopped: **over the 1-minute rule: tests/crash_encrypted.rs
+(222-248 s)**; under it but slow: ai_safety (32-36 s), lib (21-25 s), auto_vacuum (9-10 s).
+**tests/deep_sql.rs `refused_not_overflowed_on_a_small_stack` fails, before this change too** (checked
+on 6423c7c with the change stashed): a debug build overflows the 1 MiB thread at line 64 (`parens(20)`
+or `plus(200)` after the deep ones); not mended here, next for phai-sql's session.
