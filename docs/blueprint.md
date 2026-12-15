@@ -478,7 +478,7 @@ The SQLCipher 4 page codec, in `crypt.rs`:
 The journal, the WAL and temporary files are encrypted the same way. All primitives come from
 RustCrypto (`aes`, `cbc`, `hmac`, `sha2`, `pbkdf2`; MIT / Apache-2.0) today. They move to
 phai-os's `phai-crypto`, Phai's one set written from the specifications, once its certificate is
-whole (Wycheproof, an outside reader).
+whole (phai-os docs/cert: Wycheproof, constant time, limits, fuzz).
 
 People get:
 - **A password**, or a key kept by Windows' DPAPI for the Windows user (phai-data already uses
