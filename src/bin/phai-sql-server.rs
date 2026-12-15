@@ -151,6 +151,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // Where it listens, written down for the programs on this computer that connect to it
+    // (phai_sql::server::running); taken away again when the server ends.
+    let _announced = server.local_addr().ok().map(|a| phai_sql::server::announce(a, std::path::Path::new(dir)));
     let also = socket.map(|p| format!(" and {}", p.display())).unwrap_or_default();
     println!("{} {} serving {} on {}{also}; new databases kept in {}", phai_sql::server::PRODUCT, phai_sql::server::PRODUCT_VERSION, dir, server.local_addr().map(|a| a.to_string()).unwrap_or_default(), phai_sql::server::time_zone_text(zone));
     if let Err(e) = server.run() {

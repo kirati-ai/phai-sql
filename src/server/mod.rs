@@ -31,6 +31,7 @@ mod showcreate;
 mod mysql;
 mod origin;
 mod proto;
+pub mod running;
 mod session;
 
 use std::net::{SocketAddr, TcpListener};
@@ -41,6 +42,7 @@ use std::time::Duration;
 
 pub use auth::{grant, set_password, set_user, UserRole};
 pub use import::{convert_mysql, import_mysql, ImportError, ImportReport};
+pub use running::{announce, running, Running};
 
 /// What SHOW GLOBAL STATUS reports, counted by the server since it started.
 pub(crate) mod stats {
