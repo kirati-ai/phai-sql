@@ -21,7 +21,7 @@ its "Data and AI" rule.
 - **It understands the SQL people know.** SQLite's dialect, plus the MySQL forms Thai PHP
   programmers write: `` `name` ``, `AUTO_INCREMENT`, `LIMIT 10, 20`, `VARCHAR(50)`, `DATETIME` and
   `SHOW TABLES`.
-- **Later, a server.** It speaks MySQL's wire protocol, so HeidiSQL, DBeaver, PHP `mysqli` and in
+- **A server.** It speaks MySQL's wire protocol, so HeidiSQL, DBeaver, PHP `mysqli` and in
   the end phpMyAdmin connect to it.
 - **Optionally encrypted**, in SQLCipher 4's page format, so DB Browser opens it with the password.
 - **The same engine in a web page.** It compiles to WebAssembly with phai-web, and the file lives
@@ -58,7 +58,7 @@ protocol documents only.
 
 ## How it is built
 
-A new crate, `crates/phai-sql`, MIT like the other runtime libraries. It has no C, and its
+The crate `phai-sql`, in its own repository, MIT like the other runtime libraries. It has no C, and its
 only dependencies are RustCrypto for the encryption.
 
 ```
@@ -90,7 +90,7 @@ phai-sql/src/
     func.rs       core, aggregate and date/time functions
     collate.rs    BINARY, NOCASE, RTRIM
   crypt.rs        the SQLCipher 4 page codec
-  server/         (stage 5) the MySQL protocol server; apps/phai-sql-server runs it
+  server/         (stage 5) the MySQL protocol server; src/bin/phai-sql-server.rs runs it
 ```
 
 The executor is a tree of iterators, not SQLite's bytecode machine. In Rust it is simpler to write
@@ -106,7 +106,7 @@ iterators are too slow.
    spec gives: journal, flush, database, flush, delete the journal.
 3. **After every test that writes, SQLite's `PRAGMA integrity_check` must answer `ok`.**
 4. **Stage gates.** A stage is not given to people until its "safe when" list passes. Until stage 3
-   passes, Studio keeps using rusqlite for writing.
+   passes, a program keeps using rusqlite for writing.
 5. **A copy before the first write.** The first time phai-sql writes to a file made by
    another program, it keeps `shop.phdb.bak` beside it.
 
@@ -306,8 +306,8 @@ binds the stages below.
 a team's year, and the MySQL server, phpMyAdmin and WebAssembly come after them.
 - **The core is now stages 1 to 4.5.** They are largely built and checked, each against SQLite
   or SQLCipher themselves (see HANDOFF.md).
-- **Stages 5 and 6 and the WebAssembly build are later work.** They start only when someone
-  asks for them, and each needs its own "done when" first. Nothing in the core waits on them.
+- **The WebAssembly build is later work.** It starts only when someone
+  asks for it, and each needs its own "done when" first. Nothing in the core waits on them.
 
 **2. Two holes in the design.**
 - **Masking leaked through expressions.** The rule only kept labelled columns out of `WHERE`,
@@ -476,7 +476,9 @@ The SQLCipher 4 page codec, in `crypt.rs`:
 - 80 reserved bytes per page
 
 The journal, the WAL and temporary files are encrypted the same way. All primitives come from
-RustCrypto (`aes`, `cbc`, `hmac`, `sha2`, `pbkdf2`; MIT / Apache-2.0). None are written by us.
+RustCrypto (`aes`, `cbc`, `hmac`, `sha2`, `pbkdf2`; MIT / Apache-2.0) today. They move to
+phai-os's `phai-crypto`, Phai's one set written from the specifications, once its certificate is
+whole (Wycheproof, an outside reader).
 
 People get:
 - **A password**, or a key kept by Windows' DPAPI for the Windows user (phai-data already uses
