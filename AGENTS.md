@@ -144,7 +144,10 @@ commit.
   write the result down; the whole workspace only when a crate others use was changed. Run once and keep the output in
   a file to read again, never run again to see another part of the same result. One profile through the work (debug;
   release only for long fuzz rounds or measuring speed). Slow tests are short by default and long by a variable (as
-  phai-http's fuzz: 20,000 rounds, 1,000,000 with PHAI_FUZZ_ROUNDS). Anything over 2 minutes runs in the background.
+  phai-http's fuzz: 20,000 rounds, 1,000,000 with PHAI_FUZZ_ROUNDS). How long is right: the tests of the part changed
+  within 10 seconds, or that test is too slow and is a gap to fix (fewer rounds, split it); a crate's whole suite within
+  1 minute, or it runs in the background while other work goes on and the crate is written down to be made faster;
+  long fuzz rounds and tests across machines only for a certificate or a release.
 
 ## Phai Studio is the heart, and the eldest
 
