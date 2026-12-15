@@ -6928,3 +6928,33 @@ src/database.rs) while the one that just committed takes the lock again at once,
 the 5 s timeout would give the starved ones Busy. Total throughput falls only a little with N; the cost is
 the starved connection's wait. Next (a gap to mend): a fair turn for waiting writers (e.g. a short
 first delay, or a ticket in the -shm / a named lock), then run busy_load again and compare in the CSV.
+
+## 2026-12-15: fair turns for writers, started, not finished (Studio's session, at the owner's word)
+
+Stopped partway at the owner's word. **Nothing of it is committed**: the code below is in the working
+tree only (`src/turns.rs` new, `src/database.rs` and `src/lib.rs` changed). It builds (release,
+`cargo build --release --example busy_load`, no errors), but **no test has been run on it yet**.
+
+Done (uncommitted):
+- `src/turns.rs`: a process-wide line per file (key: the canonical path), first come first served.
+  Each waiter has its own Condvar and only the new front is woken (hand-over O(log n), no back-off
+  sleep); a `Turn` guard leaves the line on drop (panic, dropped connection, busy timeout ran out);
+  a file's entry is removed when its line is empty. Two unit tests inside (order of service and
+  removal of empty lines; a panic holding a turn hands it on).
+- `src/database.rs`: fields `turn_key` (canonical path, found at the first write) and `turn`.
+  `take_write_lock` (rollback) and `begin_wal_write` (WAL, its loop moved to `wal_write_lock`) take
+  the turn first, waiting what is left of the busy timeout; a connection already reading in its
+  transaction only tries (no wait, Busy at once, as before). The file locks are taken exactly as
+  before, so other programs see the same protocol. `release_turn` hands the turn on once no write
+  lock is held: at the end of `unlock_if_idle` and on every failed try.
+
+Left:
+1. Run the unit tests (`cargo test --lib turns`) and tests/busy_load.rs, tests/concurrency.rs,
+   tests/journal_modes.rs; check that no path lowers the write lock without `unlock_if_idle`
+   following (a stale turn would make this program's other writers wait their busy timeout).
+2. A short fairness test (8 writers ~1 s: every writer commits a fair share, none starved).
+3. `cargo run --release --example busy_load -- 3` and `-- 3 --wal`, compare with the rows of
+   2026-12-15 15:42-15:43 in docs/load-history.csv (before: max wait ~3 s from 2 writers up, per-thread
+   counts like `[1, 1, 1, 1, 958, 1, 581, ...]`).
+4. The whole suite once, then commit by file name.
+Not measured yet: no "after" rows exist in docs/load-history.csv.
