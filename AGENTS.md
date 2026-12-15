@@ -139,6 +139,12 @@ commit.
   outside (push, delete, download, send); (3) another session's uncommitted files; (4) choices that truly differ in
   result. Even then, write the proposal for the owner to correct, not a bare question, and go on with what does not
   wait on the answer.
+- **Test what was changed** (2026-12-15). While working, run only the tests of what
+  was changed (`cargo test -p CRATE --test FILE NAME`); before the commit, run the changed crates' whole suites once and
+  write the result down; the whole workspace only when a crate others use was changed. Run once and keep the output in
+  a file to read again, never run again to see another part of the same result. One profile through the work (debug;
+  release only for long fuzz rounds or measuring speed). Slow tests are short by default and long by a variable (as
+  phai-http's fuzz: 20,000 rounds, 1,000,000 with PHAI_FUZZ_ROUNDS). Anything over 2 minutes runs in the background.
 
 ## Phai Studio is the heart, and the eldest
 
