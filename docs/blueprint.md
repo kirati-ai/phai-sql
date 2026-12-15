@@ -1,9 +1,8 @@
 # Blueprint: phai-sql, Phai's own database engine
 
-Written 2026-11-26 at the owner's word, in Phai Studio's repository, where it replaced a plan
-that put redb and GlueSQL under Phai. On 2026-11-27 it moved here, into the engine's own project
-(D:\Project.Rust\phai-sql). This is Phai's own engine, written in Rust from published specs.
-What is built so far is in HANDOFF.md.
+phai-sql is Phai's own database engine, written in Rust from published specs, in its own
+repository (D:\Project.Rust\phai-sql). What is built so far is in HANDOFF.md; the orders that
+shaped this design are in docs/decisions.md.
 
 "docs/standards.md" below means Phai Studio's docs/standards.md: the standards Phai implements, and
 its "Data and AI" rule.
@@ -34,6 +33,11 @@ put in it would also be locked in. With SQLite's format, real SQLite (already in
 through rusqlite) is the referee at every stage. Phai's own part is the engine: the code, the
 SQL, the encryption, the server and Studio around it.
 
+A `.phdb` is always a plain SQLite file. Anything that only phai-sql understands (an index on
+`COLLATE THAI`, a Thai word-splitting search table) is chosen on purpose, never made by default,
+and is always rebuilt from the file's ordinary tables: dropping it leaves a file every SQLite
+tool reads and writes in full.
+
 ## The blueprints
 
 | Layer | Spec | Where |
@@ -58,8 +62,11 @@ protocol documents only.
 
 ## How it is built
 
-The crate `phai-sql`, in its own repository, MIT like the other runtime libraries. It has no C, and its
-only dependencies are RustCrypto for the encryption.
+The crate `phai-sql`, in its own repository, MIT like the other runtime libraries. It has no C.
+Its dependencies are RustCrypto for the encryption, and rustls over RustCrypto for the server's
+TLS from PEM files, until phai-os's `phai-crypto` and `phai-tls` take their place (stage 4.5).
+rusqlite (SQLite and SQLCipher) is a dev-dependency only: the referee in the tests, never
+shipped.
 
 ```
 phai-sql/src/
@@ -105,8 +112,8 @@ iterators are too slow.
 2. **Every commit goes through the journal or the WAL**, with the order of writes and flushes the
    spec gives: journal, flush, database, flush, delete the journal.
 3. **After every test that writes, SQLite's `PRAGMA integrity_check` must answer `ok`.**
-4. **Stage gates.** A stage is not given to people until its "safe when" list passes. Until stage 3
-   passes, a program keeps using rusqlite for writing.
+4. **Stage gates.** A stage is not given to people until its "safe when" list passes. A program
+   writes through phai-sql only once stage 3's list has passed.
 5. **A copy before the first write.** The first time phai-sql writes to a file made by
    another program, it keeps `shop.phdb.bak` beside it.
 
@@ -124,7 +131,7 @@ plain text.
 | Audit log | The table `_phai_audit` (time, user, statement, rows touched), appended in the same transaction as the change, so a rolled-back change leaves no false line | 3 |
 | A backup first | `db.backup_to(path)` (an online copy, page by page) before an AI session that may write | 3 |
 | Column labels | The table `_phai_columns` (table, column, label: `personal` / `secret`, mask), plus masks for a national ID, phone, e-mail and address, and a custom pattern | 3 |
-| Masking | Only the rule is stored, in `_phai_columns`; a masked copy is never stored. The real value stays in the file, under the file's encryption, and the mask is applied as each answer is made, for a connection opened with the role `ai` or `guest`. Such a connection may not use a labelled column in `WHERE`, `ORDER BY`, `GROUP BY` or a join either. Otherwise `WHERE phone = '0812345678'` answering "one row" or "none" would let it test guesses until it learns the real value. The owner can allow exact-match search per column, with a limit on lookups per minute | 3 |
+| Masking | Only the rule is stored, in `_phai_columns`; a masked copy is never stored. The real value stays in the file, under the file's encryption, and the mask is applied as each answer is made, for a connection opened with the role `ai` or `guest`. Such a connection may not use a labelled column in `WHERE`, `ORDER BY`, `GROUP BY` or a join either. Otherwise `WHERE phone = '0812345678'` answering "one row" or "none" would let it test guesses until it learns the real value. Exact-match search can be allowed per column (`lookups_per_minute` in `_phai_columns`), with that limit on lookups per minute per connection | 3 |
 | Column encryption | `secret` columns are stored as AES-256-GCM BLOBs. **Later**: the key is held by the user, not the engine; see "Field encryption with the user's key" below | later |
 | Key slots | The key stays with people: one slot per person in `-keys`, never one for an AI; re-key when someone leaves | 4.5 |
 | Users and roles | `_users.phdb`; the role `ai` has no slot and, by default, `SELECT` on the tables chosen, no `secret` columns, 1,000 rows and 5 seconds, and no DDL | 5 |
@@ -149,9 +156,9 @@ Limits to state plainly in the guide:
 - **Prompt injection inside the data can't be stopped by the engine.** The read-only role and safe
   mode only limit what a fooled AI can do.
 
-### Field encryption with the user's key (written down 2026-11-26, set aside for later)
+### Field encryption with the user's key (later)
 
-The owner asked for this to be written down and kept for later. It is not in any stage yet.
+This part is designed and kept for later. It is in no stage yet.
 
 **Why.** Data is mostly stolen through the running system, not from the file:
 - a stolen staff or admin password
@@ -183,7 +190,7 @@ ordinary indexed lookup:
   the engine, and the program does them after decrypting. So only columns that need none of
   these should be secret: a national ID, a phone, a bank account, a salary.
 
-**Measured on 2026-11-26** (Intel Core Ultra 7 155H, AES from Windows CNG, one thread):
+**Measured** (Intel Core Ultra 7 155H, AES from Windows CNG, one thread):
 
 | What | Result |
 |---|---|
@@ -266,8 +273,8 @@ of 10 million rows belongs on a computer or behind the server (stage 5). The web
 
 ### Inside Studio, for big tables
 
-Today the data grid fills a ListView with every row, and phai-data stops at `MAX_ROWS = 1000`
-(`phai-data/src/lib.rs:100`). For big tables:
+A plain data grid fills a ListView with every row, and phai-data caps an answer at
+`MAX_ROWS = 1000`. For big tables:
 - **The grid gets a virtual mode** (`LVS_OWNERDATA`). It asks for only the rows on the screen,
   and a cursor fetches them by keyset paging, a page ahead and a page behind.
 - **Sorting a column** becomes `ORDER BY` in the engine, using an index when there is one, not a
@@ -282,7 +289,7 @@ Today the data grid fills a ListView with every row, and phai-data stops at `MAX
 
 A generated table of 10 million rows (and one run at 100 million), with
 `id INTEGER PRIMARY KEY`, a Thai name, a price, a date and an index on the name. Every result is
-measured against SQLite on the same computer and written down here:
+measured against SQLite on the same computer and written down in docs/facts.md:
 
 | What | Target |
 |---|---|
@@ -297,56 +304,45 @@ measured against SQLite on the same computer and written down here:
 | `COUNT(*)` | within 2× of SQLite |
 | Peak memory over the whole run | under the cache budget + 32 MB, at 10M and at 100M rows alike |
 
-## A review of this blueprint (2026-11-27) and what was decided
+## The core, masking and the dialect: rules that bind the stages
 
-An outside review marked the plan down on three points. Each is answered here, and each answer
-binds the stages below.
+**1. The core.** The core is stages 1 to 4.5, each checked against SQLite or SQLCipher
+themselves. The server and phpMyAdmin (stages 5 and 6) stand on it.
+- **The WebAssembly build is later work.** It starts only when someone asks for it, with its own
+  "done when" first. Nothing in the core waits on it.
 
-**1. The scope is too big.** True of the plan as written: stages 1 to 4.5 alone are the size of
-a team's year, and the MySQL server, phpMyAdmin and WebAssembly come after them.
-- **The core is now stages 1 to 4.5.** They are largely built and checked, each against SQLite
-  or SQLCipher themselves (see HANDOFF.md).
-- **The WebAssembly build is later work.** It starts only when someone
-  asks for it, and each needs its own "done when" first. Nothing in the core waits on them.
-
-**2. Two holes in the design.**
-- **Masking leaked through expressions.** The rule only kept labelled columns out of `WHERE`,
-  `ORDER BY`, `GROUP BY` and joins. But `substr(phone, 1, 3)`, `length(phone)`,
-  `phone || ''`, `CASE WHEN phone LIKE '081%' …`, or an aggregate over the column, would show
-  the real value piece by piece.
-- **The rule now:** for a connection with the role `ai` or `guest`, a labelled column may
+**2. Masking holds against expressions, and nothing is written differently.**
+- **Keeping labelled columns out of `WHERE`, `ORDER BY`, `GROUP BY` and joins is not enough.**
+  `substr(phone, 1, 3)`, `length(phone)`, `phone || ''`, `CASE WHEN phone LIKE '081%' …`, or an
+  aggregate over the column, would show the real value piece by piece.
+- **The rule:** for a connection with the role `ai` or `guest`, a labelled column may
   appear **only bare in the select list**, where its masked value is what comes back.
   - It may not appear inside any expression, function, cast, aggregate, `CASE`, subquery,
     `WHERE`, `HAVING`, `ORDER BY`, `GROUP BY`, `JOIN … ON`, `DISTINCT` or set operation.
   - The planner checks this when the statement is compiled, and refuses the whole statement,
     naming the column.
-  - The owner's per-column exact-match exception stays, with its rate limit.
+  - The per-column exact-match exception (`lookups_per_minute`, above) stays, with its rate
+    limit.
   - The test: every function and operator in the engine applied to a labelled column must be
     refused for `ai`.
-- **Writing to a table with triggers would have left data wrong without a word.** In the code
-  this was already refused from stage 3: a table with triggers couldn't be written, and
-  `export_to` refused a database with triggers.
-  - The review found the same class of hole elsewhere: **tables with generated columns** were
-    written without computing those columns. They were then refused too.
-  - **Both are done now (2026-11-28):** triggers run as SQLite runs them, and generated columns
-    are worked out on every write (tests/trigger.rs, tests/more_dml.rs; tests/write.rs
-    `tables_with_triggers_and_generated_columns`). What is still refused: triggers on WITHOUT
-    ROWID tables, ALTER TABLE on a table with triggers.
+- **Triggers and generated columns are kept exactly.** Triggers run as SQLite runs them, and
+  generated columns are worked out on every write (tests/trigger.rs, tests/more_dml.rs;
+  tests/write.rs `tables_with_triggers_and_generated_columns`). Triggers on WITHOUT ROWID tables
+  and ALTER TABLE on a table with triggers are refused.
 - **The rule:** whatever phai-sql can't keep exactly as SQLite would, it refuses, and says
   why. It never writes it differently.
-- **Foreign keys (done 2026-11-28):** enforced as SQLite does while a connection has
+- **Foreign keys** are enforced as SQLite does while a connection has
   `PRAGMA foreign_keys` on, off by default as in SQLite. That covers immediate and deferred
   keys, and ON DELETE / ON UPDATE CASCADE, SET NULL, SET DEFAULT and RESTRICT. A connection
   with them off doesn't enforce them, in phai-sql as in SQLite.
 
-**3. MySQL's SQL over SQLite's behaviour.** The plan didn't say how the differences are
-handled. Before stage 5 starts, a **dialect contract** is written: one table, with each
-difference and its decision.
+**3. MySQL's SQL over SQLite's behaviour.** A **dialect contract** (docs/dialect.md) says how
+each difference is handled: one table, with each difference and its decision.
 - **The decisions:**
   - **emulate:** behave as MySQL does;
   - **refuse:** error with the reason;
   - **SQLite's way, documented:** the server says so in its guide and in a warning.
-- **The cases known so far:**
+- **The cases:**
 
 | Difference | MySQL | SQLite / phai-sql | Decision to make |
 |---|---|---|---|
@@ -364,35 +360,15 @@ difference and its decision.
 
 ## Stages
 
-### Where each stage stands (2026-12-02)
-
-Every stage of this blueprint is done; what is left in each is in the last column. The details
-are in HANDOFF.md (its sections of the same dates), the measured numbers in docs/facts.md. Since
-2026-11-29 Fable 5.2 has reviewed the code in four steps (1 Gemini's fast paths, 2 the storage
-code, 3 the server, 4 the SQL layer) and every confirmed finding was fixed or refused clearly;
-what each step left is in its HANDOFF section.
-
-| Stage | State | Left |
-|---|---|---|
-| 1 Read any SQLite file | Done | nothing |
-| 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong (2026-12-02, after the day's changes); reads 0.3-0.6x SQLite's time at 10M rows (2026-11-30). 2026-12-02: review step 4's silent differences fixed; ANALYZE (stat1, stat4) and PRAGMA optimize; rows in SQLite's order for one-table scans (covering indexes) and window queries; JSON5; timediff(); keywords as names | Phai Studio browsing a .phdb (outside this repo); row order of joins and IN on an index (SQLite's join planner); PRAGMA optimize where SQLite's answer hangs on its planner |
-| 3 Writing, rollback journal | Done; spilling, the 100M-row insert within 35 MB; at 10M rows insert 0.85x SQLite's time, update a tenth 0.39x, delete a tenth 0.26x (2026-11-30, one run: not for the website yet) | peak memory 51 MB against SQLite's 15 MB |
-| 4 WAL, more than one user | Done on Windows; on Linux the server runs in an Alpine VM (fdatasync, folder sync, a unix socket) | Unix: two connections in one process can take the -shm's DMS lock (fcntl locks are a process's) and clear a live -shm; the hour-long test and the crash tests not run on Linux |
-| 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too; the ORDER BY sorter's runs sealed (AES-256-GCM, a key per sort) since 2026-12-02 | nothing |
-| AI agents and private data | Done: limits, safe mode, the audit log, backup_to, private columns masked, roles, the tables chosen per AI, Share a copy; review step 4 closed leaks of the masking (views of `SELECT *`, result aliases, GROUP BY by position) | field encryption with the user's key (set aside by the owner) |
-| 5 The server (MySQL's protocol) | Done: phai-sql-server (PhaiSQL Server) with a version; handshake, caching_sha2 (fast and full, the password a slow salted hash on disk), TLS by SChannel and by rustls with RustCrypto (PEM, every system), COM_QUERY, prepared statements; mysqldump round trip; runs on Linux (review step 3 fixed its security findings) | TLS on unix (a crate: a download); client certificates; MySQL functions clients send (REPEAT...); other clients (HeidiSQL, DBeaver); still called a preview |
-| 6 phpMyAdmin | Done (2026-11-29): every page, user accounts included; 5.2.3 from `D:\DesktopServer` (Docker not needed, the owner's word) | its Tracking page needs phpMyAdmin's own configuration storage (the same on MySQL) |
-| After that, when people ask | Window functions, triggers, WITH RECURSIVE, COLLATE THAI (in queries) done | stage 7 below (2026-12-02): FTS5 (trigram first), vectors and RAG that keeps to each user's rights, Thai word splitting (the word list's download approved 2026-12-02); an index on COLLATE THAI (the owner's call: proposed as an opt-in, Phai-only file); a bytecode executor only when a benchmark asks for it |
-
-The order after this depends on docs/positioning.md's open questions (who first, which picture
-of phai-sql).
+The order of the work after stage 6 follows docs/positioning.md's open questions (who first,
+which picture of phai-sql).
 
 Each stage works on its own and is used before the next starts. The rules for large tables
 apply from the stage that brings each part: streaming and the cache budget from stage 1; spilling
 sorts, the planner's indexes and keyset paging from stage 2; fast loading and bottom-up
 `CREATE INDEX` from stage 3; WAL limits from stage 4.
 
-### Stage 1: read any SQLite file (written 2026-11-27)
+### Stage 1: read any SQLite file
 
 Header, pager, B-tree cursors, records, overflow, the schema. Tables and indexes are read through
 a Rust API (`db.table("customers").rows()`), with no SQL yet.
@@ -407,7 +383,7 @@ Done when:
 Safe when: `cargo-fuzz` feeds broken pages for hours and gets only errors, never a panic and never
 unbounded memory. Reading all of a 10-million-row file stays under the cache budget.
 
-### Stage 2: SQL that reads (written 2026-11-27; what is left is in HANDOFF.md)
+### Stage 2: SQL that reads
 
 Lexer, parser (both dialects), resolver, planner, executor:
 - `SELECT` with `WHERE`, `ORDER BY`, `GROUP BY`, `HAVING`, `LIMIT`
@@ -430,7 +406,7 @@ Done when:
 
 Safe when: the parser is fuzzed as the pages were, and a query plan never reads past a page.
 
-### Stage 3: writing, with the rollback journal (written 2026-11-27; what is left is in HANDOFF.md)
+### Stage 3: writing, with the rollback journal
 
 - `CREATE TABLE`, `CREATE INDEX`, `DROP`, `ALTER TABLE ADD COLUMN` / `RENAME`
 - `INSERT` (with `AUTO_INCREMENT` / `AUTOINCREMENT` and `sqlite_sequence`), `UPDATE`, `DELETE`
@@ -453,7 +429,7 @@ Safe when:
   transaction, and `integrity_check` answers `ok`.
 - Thai text, empty strings, NULL and BLOBs come back exactly as written.
 
-### Stage 4: WAL and more than one user (written 2026-11-27: locks, WAL reading and writing, checkpoints in all four modes, the crash test in WAL mode, and the hour of random work with SQLite passed on Windows; unix locks written but not yet run; see HANDOFF.md)
+### Stage 4: WAL and more than one user
 
 - WAL frames and checksums, the `-shm` index, checkpoints (passive, full, restart, truncate)
 - readers that don't wait for the writer
@@ -466,7 +442,7 @@ Done when:
 
 Safe when: the crash test of stage 3 passes in WAL mode, with stops during checkpoints too.
 
-### Stage 4.5: encryption (2026-11-27: the page codec checked against SQLCipher 4.6.1 both ways, key slots, re-key; encrypting an existing file and the encrypted crash test done 2026-11-28, see HANDOFF.md)
+### Stage 4.5: encryption
 
 The SQLCipher 4 page codec, in `crypt.rs`:
 - AES-256-CBC for each page, with a random IV
@@ -475,10 +451,11 @@ The SQLCipher 4 page codec, in `crypt.rs`:
 - the salt in the file's first 16 bytes
 - 80 reserved bytes per page
 
-The journal, the WAL and temporary files are encrypted the same way. All primitives come from
-RustCrypto (`aes`, `cbc`, `hmac`, `sha2`, `pbkdf2`; MIT / Apache-2.0) today. They move to
-phai-os's `phai-crypto`, Phai's one set written from the specifications, once its certificate is
-whole (phai-os docs/cert: Wycheproof, constant time, limits, fuzz).
+The journal, the WAL and temporary files are encrypted the same way. The primitives come from
+RustCrypto (`aes`, `cbc`, `hmac`, `sha2`, `pbkdf2`; MIT / Apache-2.0) until phai-os's
+`phai-crypto`, Phai's one set written from the specifications, has a whole certificate (phai-os
+docs/cert/README.md: the specification's tests with Wycheproof, constant time, limits, fuzz);
+then they come from it. phai-sql keeps no crypto of its own beside it.
 
 People get:
 - **A password**, or a key kept by Windows' DPAPI for the Windows user (phai-data already uses
@@ -540,7 +517,8 @@ Safe when:
 
 ### Stage 5: the server, speaking MySQL's protocol
 
-`apps/phai-sql-server`, which also runs inside Studio. A folder of `.phdb` files is served, and each
+`phai-sql-server` (src/bin/phai-sql-server.rs, the code in src/server/), which also runs
+inside Studio. A folder of `.phdb` files is served, and each
 file is one database (`USE shop` opens `shop.phdb`). Users and their rights live in
 `_users.phdb`, with passwords stored as `caching_sha2_password` verifiers.
 
@@ -563,7 +541,7 @@ What it does:
 - the handshake v10
 - auth with `caching_sha2_password` (fast and full; full only over TLS)
 - TLS by SChannel (`--tls-pfx`, Windows), and from PEM files on every system (`--tls-cert`,
-  `--tls-key`: rustls with RustCrypto, 2026-12-04)
+  `--tls-key`: rustls with RustCrypto, then phai-os's `phai-tls` once its certificate is whole)
 - `COM_QUERY`, `COM_STMT_PREPARE` / `EXECUTE` / `CLOSE`, `COM_INIT_DB`, `COM_PING` and `COM_QUIT`
 - text and binary result sets
 
@@ -578,6 +556,20 @@ Done when:
 - HeidiSQL, DBeaver, PHP `mysqli` / PDO and phai-data's own `wire.rs` connect, list, query and edit.
 - A MySQL client test (connection, prepared statements, every type) passes against it.
 
+The server is a door (it faces the network and holds secrets), so it carries a certificate as
+every door does, by phai-os docs/cert/README.md:
+- **Specification:** every part of the MySQL Client/Server Protocol it speaks, one row each, with
+  a test for each; what it leaves out says why.
+- **Constant time:** password checks and every comparison of a secret take the same time for
+  every value.
+- **Limits:** everything a client sends has a cap (sizes, counts, time), each with a test that
+  goes past it; no memory grows by what a client says before the cap is checked.
+- **Fuzz:** every packet reader is fuzzed without a crash or a hang, the runs written down.
+- The clients people really use (the MySQL client, PHP `mysqli` / PDO, phpMyAdmin) connect.
+
+Until its certificate is whole, phai-sql-server is no machine's main way in: it listens on
+`127.0.0.1` or behind a VPN only.
+
 ### Stage 6: phpMyAdmin
 
 What MySQL tools expect to find:
@@ -591,7 +583,7 @@ What MySQL tools expect to find:
 The version string names the engine (`8.0.27-phai-sql-0.1`: clients choose their syntax by the number, and 8.0.27 is the MySQL whose clients the tests use), and the guide never calls it
 MySQL.
 
-Done when: phpMyAdmin 5.2 (the owner, 2026-11-29: the 5.2.3 in `D:\DesktopServer` is enough, Docker not needed), logged in to phai-sql-server, can:
+Done when: phpMyAdmin 5.2 (the 5.2.3 in `D:\DesktopServer`, without Docker), logged in to phai-sql-server, can:
 - list databases and tables
 - browse, search, insert, edit and delete rows
 - create a table with its designer
@@ -603,14 +595,15 @@ All of this works with no error on any page.
 
 ### After that, when people ask
 
-- Window functions (done 2026-11-28, tests/window.rs)
-- Triggers (done 2026-11-28, tests/trigger.rs)
-- `WITH RECURSIVE` (done 2026-11-28)
-- A Thai collation (`THAI`, dictionary order with leading vowels). Files whose indexes use it
-  can't be written by other SQLite tools, so it is only ever used when asked for, and the reason
-  is shown when it is chosen. (Done 2026-11-29 for queries, `COLLATE THAI`; refused in a stored
-  table or index until the owner decides.)
-- Full-text search that splits Thai words
+- Window functions (tests/window.rs)
+- Triggers (tests/trigger.rs)
+- `WITH RECURSIVE`
+- A Thai collation (`THAI`, dictionary order with leading vowels), in queries as
+  `COLLATE THAI`. Files whose indexes use it can't be written by other SQLite tools, so in a
+  stored table or index it is refused. An index on it, when one is made, is chosen on purpose,
+  the reason shown when it is chosen, and rebuilt from the table (as "Why not a format of our
+  own" says).
+- Full-text search that splits Thai words (stage 7)
 - The bytecode executor, if the iterators are too slow
 
 ### Stage 7: search (full-text, vectors, hybrid)
@@ -625,15 +618,15 @@ All of this works with no error on any page.
    rights: the roles, masked columns and audit log of "AI agents and private data" apply to
    what is handed to a model.
 4. A Thai word-splitting tokenizer (a dictionary; SQLite can't query such a table, so it is
-   Phai's own).
+   Phai's own, chosen on purpose and rebuilt from the table it indexes).
 5. **No AI inside phai-sql:** no model, no `ai_*` functions, no cargo feature that brings one.
    Vectors are ordinary BLOBs and the searches above are plain SQL. Phai AI, a program of its own
    that people choose to install, may use these searches as any program does.
 
 ## Inside Studio and phai-data
 
-- `phai_data::open("shop.phdb")` (and `.db` / `.sqlite`) uses phai-sql. Until stage 3 passes,
-  writing still goes through rusqlite, after that only when the preview switch is off.
+- `phai_data::open("shop.phdb")` (and `.db` / `.sqlite`) uses phai-sql, for reading and
+  writing.
 - File > New > Database creates a `.phdb`. The Server Explorer opens it, and its tables drag onto
   forms and data grids as SQLite tables do today.
 - Database > Encrypt / Change Password / Recovery Key (stage 4.5).

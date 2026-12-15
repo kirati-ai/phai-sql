@@ -6859,3 +6859,41 @@ fixed here at the owner's word ("ถ้าเจอปัญหาใดๆ ใ�
     session.
   - `server::decimals_past_fifteen_digits` and `server::the_mysql_command` (the real mysql.exe, under the full run's
     load) passed alone 2 of 2.
+
+## 2026-12-15: status moved out of the blueprint (Studio's session)
+
+The blueprint is now the design only (D:\Project.Rust\CLAUDE.md, "A blueprint is the design only"); the orders it held are in docs/decisions.md. The status text it held, word for word:
+
+> ### Where each stage stands (2026-12-02)
+>
+> Every stage of this blueprint is done; what is left in each is in the last column. The details
+> are in HANDOFF.md (its sections of the same dates), the measured numbers in docs/facts.md. Since
+> 2026-11-29 Fable 5.2 has reviewed the code in four steps (1 Gemini's fast paths, 2 the storage
+> code, 3 the server, 4 the SQL layer) and every confirmed finding was fixed or refused clearly;
+> what each step left is in its HANDOFF section.
+>
+> | Stage | State | Left |
+> |---|---|---|
+> | 1 Read any SQLite file | Done | nothing |
+> | 2 SQL that reads | Done; sqllogictest 622 of 622 files, 0 wrong (2026-12-02, after the day's changes); reads 0.3-0.6x SQLite's time at 10M rows (2026-11-30). 2026-12-02: review step 4's silent differences fixed; ANALYZE (stat1, stat4) and PRAGMA optimize; rows in SQLite's order for one-table scans (covering indexes) and window queries; JSON5; timediff(); keywords as names | Phai Studio browsing a .phdb (outside this repo); row order of joins and IN on an index (SQLite's join planner); PRAGMA optimize where SQLite's answer hangs on its planner |
+> | 3 Writing, rollback journal | Done; spilling, the 100M-row insert within 35 MB; at 10M rows insert 0.85x SQLite's time, update a tenth 0.39x, delete a tenth 0.26x (2026-11-30, one run: not for the website yet) | peak memory 51 MB against SQLite's 15 MB |
+> | 4 WAL, more than one user | Done on Windows; on Linux the server runs in an Alpine VM (fdatasync, folder sync, a unix socket) | Unix: two connections in one process can take the -shm's DMS lock (fcntl locks are a process's) and clear a live -shm; the hour-long test and the crash tests not run on Linux |
+> | 4.5 Encryption (SQLCipher 4) | Done, the encrypted crash test too; the ORDER BY sorter's runs sealed (AES-256-GCM, a key per sort) since 2026-12-02 | nothing |
+> | AI agents and private data | Done: limits, safe mode, the audit log, backup_to, private columns masked, roles, the tables chosen per AI, Share a copy; review step 4 closed leaks of the masking (views of `SELECT *`, result aliases, GROUP BY by position) | field encryption with the user's key (set aside by the owner) |
+> | 5 The server (MySQL's protocol) | Done: phai-sql-server (PhaiSQL Server) with a version; handshake, caching_sha2 (fast and full, the password a slow salted hash on disk), TLS by SChannel and by rustls with RustCrypto (PEM, every system), COM_QUERY, prepared statements; mysqldump round trip; runs on Linux (review step 3 fixed its security findings) | TLS on unix (a crate: a download); client certificates; MySQL functions clients send (REPEAT...); other clients (HeidiSQL, DBeaver); still called a preview |
+> | 6 phpMyAdmin | Done (2026-11-29): every page, user accounts included; 5.2.3 from `D:\DesktopServer` (Docker not needed, the owner's word) | its Tracking page needs phpMyAdmin's own configuration storage (the same on MySQL) |
+> | After that, when people ask | Window functions, triggers, WITH RECURSIVE, COLLATE THAI (in queries) done | stage 7 below (2026-12-02): FTS5 (trigram first), vectors and RAG that keeps to each user's rights, Thai word splitting (the word list's download approved 2026-12-02); an index on COLLATE THAI (the owner's call: proposed as an opt-in, Phai-only file); a bytecode executor only when a benchmark asks for it |
+>
+>
+>
+> ### Stage 1: read any SQLite file (written 2026-11-27)
+>
+> ### Stage 2: SQL that reads (written 2026-11-27; what is left is in HANDOFF.md)
+>
+> ### Stage 3: writing, with the rollback journal (written 2026-11-27; what is left is in HANDOFF.md)
+>
+> ### Stage 4: WAL and more than one user (written 2026-11-27: locks, WAL reading and writing, checkpoints in all four modes, the crash test in WAL mode, and the hour of random work with SQLite passed on Windows; unix locks written but not yet run; see HANDOFF.md)
+>
+> ### Stage 4.5: encryption (2026-11-27: the page codec checked against SQLCipher 4.6.1 both ways, key slots, re-key; encrypting an existing file and the encrypted crash test done 2026-11-28, see HANDOFF.md)
+
+Also changed in the blueprint, by blueprint-conflicts.md 4, 4ข, 15, 20: stage 5 now names the server's door certificate (phai-os docs/cert/README.md), not yet written for phai-sql-server; RustCrypto and rustls give way to phai-os's phai-crypto / phai-tls once certified; Phai-only parts (an index on COLLATE THAI, the Thai tokenizer table) are opt-in and rebuilt from the plain tables.
