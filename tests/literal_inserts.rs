@@ -140,7 +140,7 @@ fn random_values_one_shape() {
         }
     }
     let mut r = Rng(0x9e37_79b9_7f4a_7c15);
-    let mut value = |r: &mut Rng| -> String {
+    let value = |r: &mut Rng| -> String {
         let digits = |r: &mut Rng, n: u64| (0..1 + r.n(n)).map(|_| char::from(b'0' + r.n(10) as u8)).collect::<String>();
         let sign = |r: &mut Rng| if r.n(3) == 0 { "-" } else { "" };
         match r.n(12) {

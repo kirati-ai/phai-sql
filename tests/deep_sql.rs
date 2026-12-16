@@ -68,3 +68,51 @@ fn refused_not_overflowed_on_a_small_stack() {
         .join()
         .unwrap();
 }
+
+/// Every depth on a small stack - 1 MiB, a Windows program's main thread - gives an answer or a
+/// clear refusal, never an overflow (which would end the whole program): the walks over a tree
+/// that don't check the stack themselves rely on the height limit the stack allows, so the
+/// depths around that limit are tried too, for every shape of tree. Debug builds matter most:
+/// their frames are several times a release build's.
+#[test]
+fn every_depth_answers_or_refuses_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let db = phai_sql::Database::in_memory().unwrap();
+            db.execute("CREATE TABLE t (x, y)", &[]).unwrap();
+            db.execute("INSERT INTO t VALUES (1, 2)", &[]).unwrap();
+            let shapes: [(&str, fn(usize) -> String); 12] = [
+                ("parentheses", parens),
+                ("a + 1 + ...", plus),
+                ("~ ~ ...", tilde),
+                ("abs(abs(...))", abs),
+                ("NOT NOT ...", |n| format!("SELECT {}1", "NOT ".repeat(n))),
+                ("- - ...", |n| format!("SELECT {}1", "- ".repeat(n))),
+                ("'a' || 'a' || ...", |n| format!("SELECT 'a'{}", " || 'a'".repeat(n))),
+                ("CASE in CASE", |n| format!("SELECT {}1{}", "CASE WHEN 1 THEN ".repeat(n), " END".repeat(n))),
+                ("x = 0 OR x = 1 OR ...", |n| format!("SELECT * FROM t WHERE x = 0{}", " OR x = 1".repeat(n))),
+                ("GROUP BY x + 1 + ...", |n| format!("SELECT count(*) FROM t GROUP BY x{} ORDER BY 1", " + 1".repeat(n))),
+                ("subqueries", |n| format!("SELECT {}1{}", "(SELECT ".repeat(n), ")".repeat(n))),
+                ("x IN (x IN (...))", |n| format!("SELECT {}1{} FROM t", "x IN (".repeat(n), ")".repeat(n))),
+            ];
+            for (name, make) in shapes {
+                let mut answered = 0;
+                for n in [1, 2, 5, 10, 20, 30, 50, 75, 100, 150, 200, 250, 300, 350, 400, 500, 700, 1000] {
+                    match db.query(&make(n), &[]) {
+                        Ok(_) => answered = n,
+                        Err(e) => {
+                            let e = e.to_string();
+                            assert!(e.contains("too deeply") || e.contains("levels deep") || e.contains("too large") || e.contains("Recursion limit"), "{name}, {n} levels: {e}");
+                        }
+                    }
+                }
+                eprintln!("{name}: up to {answered} levels answered");
+                // What programs write still runs (a few levels of every shape).
+                assert!(answered >= 5, "{name}: only {answered} levels answered");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

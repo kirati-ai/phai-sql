@@ -14,6 +14,11 @@ const RESERVE: usize = 64 * 1024;
 
 /// What one level of an expression tree may cost the walks over it (compiling, evaluating, the
 /// flat VM's compiler, dropping it), measured at well under 2 KB; with room kept for the rest.
+/// The walks that check the stack themselves (the parser, `window::resolve_named`, compiling,
+/// evaluating) refuse what doesn't fit whatever they cost; the others (`height`, `has_window`,
+/// `has_agg`...) rely on this: in a debug build, whose frames are several times larger, they were
+/// measured at up to 1.1 KB a level (2026-12-16). tests/deep_sql.rs tries every depth of a dozen
+/// shapes of tree on a 1 MiB stack.
 const PER_LEVEL: usize = 2560;
 const KEPT: usize = 256 * 1024;
 

@@ -29,6 +29,10 @@ pub struct Token {
 const OPS: &[&str] = &["<=>", "->>", "||", "->", "<<", ">>", "<=", ">=", "==", "!=", "<>", "<", ">", "=", "+", "-", "*", "/", "%", "&", "|", "~", "(", ")", ",", ".", ";"];
 
 pub fn tokenize(sql: &str) -> Result<Vec<Token>> {
+    // SQLITE_MAX_SQL_LENGTH: SQL of more bytes is refused before it is read (sqlite3Prepare).
+    if sql.len() > 1_000_000_000 {
+        return Err(Error::Sql("statement too long".into()));
+    }
     let b = sql.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

@@ -361,10 +361,15 @@ impl W<'_> {
 
     /// A statement run inside this one (an action), with SQLite's limit on how deep they go.
     fn nested(&self, sql: &str, params: &[Value]) -> Result<()> {
+        // SQLITE_MAX_TRIGGER_DEPTH (1000 frames), in SQLite 3.54.1's words. SQLite's frames count
+        // the action of the last row too, which has no rows below it and runs nothing here: so
+        // one level fewer here. Each level holds a statement on the stack (about 16 KB in a debug
+        // build): what this thread's stack can't hold is refused, clearly, before the limit.
         let d = self.depth.get();
-        if d >= 1000 {
-            return Err(sql_err("too many levels of trigger recursion"));
+        if d >= 999 {
+            return Err(sql_err("triggers nested too deep"));
         }
+        crate::stack::check()?;
         self.depth.set(d + 1);
         // An action's statement runs as OR ABORT (sqlite3CodeRowTriggerDirect's OE_Abort).
         let r = parsed(self.db, sql).and_then(|stmts| {

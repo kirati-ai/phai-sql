@@ -76,8 +76,20 @@ fn first_window(e: &Expr) -> Option<String> {
     }
 }
 
+/// A window's spec with its name and its base put in place.
+fn spec_of(over: &WindowOver, defs: &[(String, WindowSpec)]) -> Result<Box<WindowSpec>> {
+    let spec = match over {
+        WindowOver::Named(n) => named(defs, n)?,
+        WindowOver::Spec(s) => (**s).clone(),
+    };
+    Ok(Box::new(based(spec, defs)?))
+}
+
 /// Named windows (WINDOW w AS (...)) put in place of the names, each spec built on its base.
+/// It walks every expression a statement has, windows or not, so it checks the stack as it goes
+/// down (as the parser does) and keeps its frame small (the spec is built apart, in `spec_of`).
 pub(crate) fn resolve_named(e: &mut Expr, defs: &[(String, WindowSpec)]) -> Result<()> {
+    crate::stack::check()?;
     let each = |x: &mut Expr| resolve_named(x, defs);
     match e {
         Expr::Window { over, func, filter } => {
@@ -85,11 +97,7 @@ pub(crate) fn resolve_named(e: &mut Expr, defs: &[(String, WindowSpec)]) -> Resu
             if let Some(f) = filter {
                 each(f)?;
             }
-            let spec = match over {
-                WindowOver::Named(n) => named(defs, n)?,
-                WindowOver::Spec(s) => (**s).clone(),
-            };
-            *over = WindowOver::Spec(Box::new(based(spec, defs)?));
+            *over = WindowOver::Spec(spec_of(over, defs)?);
         }
         Expr::Unary(_, a) | Expr::Cast(a, _) | Expr::Collate(a, _) => each(a)?,
         Expr::Bin(_, a, b) | Expr::Is { l: a, r: b, .. } => {

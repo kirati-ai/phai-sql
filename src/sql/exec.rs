@@ -872,6 +872,10 @@ impl<'d> Compiler<'d> {
         let expanding = RefCell::new(Vec::new());
         let (distinct, cols, from, filter, group, having) = match c {
             Core::Values(rows) => {
+                // A VALUES as a query (not an INSERT's own row) is a result set.
+                if rows.first().is_some_and(|r| r.len() > super::parser::MAX_COLUMN) {
+                    return Err(sql_err("too many columns in result set"));
+                }
                 let scope = Scope { srcs: Vec::new(), parent, outer_used: Cell::new(false) };
                 let cx = Cx { scope: &scope, aggs: None, aliases: &no_aliases, expanding: &expanding };
                 let mut out = Vec::new();
@@ -924,6 +928,16 @@ impl<'d> Compiler<'d> {
         let mut width = 0;
         if let Some(f) = from {
             let all: Vec<(&Source, Option<&Join>)> = std::iter::once((&f.first, None)).chain(f.joins.iter().map(|j| (&j.src, Some(j)))).collect();
+            // SQLITE_MAX_SRCLIST (a FROM of more than 200 terms: SQLite's list of them grows 1, 3,
+            // 7 ... 127, 200 and refuses to grow past 200 as it is parsed) and BMS (more than 64
+            // tables in one join, refused as it is planned). Counted here per FROM, before any
+            // flattening.
+            if all.len() > 200 {
+                return Err(sql_err("too many FROM clause terms, max: 200"));
+            }
+            if all.len() > 64 {
+                return Err(sql_err("at most 64 tables in a join"));
+            }
             for (src, join) in all {
                 let alias_col = match src {
                     Source::Table { name, .. } => self.db.table_rc(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
@@ -1085,6 +1099,12 @@ impl<'d> Compiler<'d> {
                 }
                 ResultCol::Expr(e, alias, text) => items.push((e.clone(), alias.clone(), text.clone())),
             }
+        }
+        // SQLITE_MAX_COLUMN, counted after `*` is expanded (sqlite3SelectPrep). The queries the
+        // engine makes for itself (an UPDATE's or a DELETE's rows: the rowid, then every column)
+        // write no text for their columns and are not counted.
+        if items.len() > super::parser::MAX_COLUMN && items.iter().all(|(.., text)| !text.is_empty()) {
+            return Err(sql_err("too many columns in result set"));
         }
         let aliases: Vec<(String, Expr)> = items.iter().filter_map(|(e, a, _)| a.as_ref().map(|a| (a.clone(), e.clone()))).collect();
         // An aggregate query: GROUP BY, or an aggregate among the results (resolveSelectStep;
@@ -1695,288 +1715,375 @@ impl<'d> Compiler<'d> {
 
     fn expr(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
         crate::stack::check()?;
-        Ok(match e {
-            Expr::Row(_) => return Err(sql_err("row value misused")),
-            Expr::Raise(k, m) => {
-                if self.db.in_trigger.get() == 0 {
-                    return Err(sql_err("RAISE() may only be used within a trigger-program"));
-                }
-                let m = match m {
-                    Some(m) => Some(Box::new(self.expr(m, cx)?.e)),
-                    None => None,
-                };
-                typed(CE::Raise(*k, m))
-            }
-            Expr::Window { func, .. } => {
-                let name = if let Expr::Func { name, .. } = &**func { name.as_str() } else { "" };
-                return Err(sql_err(format!("misuse of window function {name}()")));
-            }
-            Expr::Lit(v) => typed(CE::Lit(v.clone())),
-            Expr::Param(n) => typed(CE::Param(*n)),
-            Expr::Col { table, name, dq } => match self.resolve(table.as_deref(), name, cx)? {
-                Res::Found(t) => t,
-                Res::Alias(a, ae) => {
-                    cx.expanding.borrow_mut().push(a);
-                    let r = self.expr(&ae, cx);
-                    cx.expanding.borrow_mut().pop();
-                    r?
-                }
-                // A bare "name" that names no column is a string (SQLite's lookupName, with
-                // double-quoted strings on, as they are by default).
-                Res::Missing if *dq && table.is_none() => typed(CE::Lit(Value::Text(name.clone()))),
-                Res::Missing => return Err(sql_err(format!("no such column: {}", table.as_ref().map_or(name.clone(), |t| format!("{t}.{name}"))))),
-            },
-            Expr::Unary(op, a) => {
-                let t = self.expr(a, cx)?;
-                // A unary + keeps its operand's collation but not its affinity (datatype3.html:
-                // "+a" has no affinity), so `+a = b` compares as the values are.
-                let aff = None;
-                let coll = if *op == UnOp::Pos { t.coll } else { explicit(&t).map(|c| (c, true)) };
-                Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll, name: None }
-            }
-            Expr::Bin(op, a, b) => {
-                // A subquery of several columns compared with one value is a misused row value.
-                let cmp_op = matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
-                let misused = |x: &Expr, e: Error| if cmp_op && matches!(x, Expr::Subquery(_)) && e.to_string().contains("sub-select returns") { sql_err("row value misused") } else { e };
-                let ta = self.expr(a, cx).map_err(|e| misused(a, e))?;
-                let tb = self.expr(b, cx).map_err(|e| misused(b, e))?;
-                let coll = pick_coll(&ta, &tb);
-                let mut cmp = cmp_for(ta.aff, tb.aff, coll);
-                // A written COLLATE in either operand carries through (left first); a column's
-                // own collation does not.
+        match e {
+            Expr::Row(_) => Err(sql_err("row value misused")),
+            Expr::Raise(..) => self.expr_raise(e, cx),
+            Expr::Window { .. } => self.expr_window(e, cx),
+            Expr::Lit(v) => Ok(typed(CE::Lit(v.clone()))),
+            Expr::Param(n) => Ok(typed(CE::Param(*n))),
+            Expr::Col { .. } => self.expr_col(e, cx),
+            Expr::Unary(..) => self.expr_unary(e, cx),
+            Expr::Bin(..) => self.expr_bin(e, cx),
+            Expr::Is { .. } => self.expr_is(e, cx),
+            Expr::Between { .. } => self.expr_between(e, cx),
+            Expr::InList { .. } => self.expr_in_list(e, cx),
+            Expr::InSelect { e: inner, .. } if matches!(&**inner, Expr::Row(_)) => self.expr_in_row(e, cx),
+            Expr::InSelect { .. } => self.expr_in_select(e, cx),
+            Expr::Like { .. } => self.expr_like(e, cx),
+            Expr::Case { .. } => self.expr_case(e, cx),
+            Expr::Cast(..) => self.expr_cast(e, cx),
+            Expr::Collate(..) => self.expr_collate(e, cx),
+            Expr::Func { .. } => self.expr_func(e, cx),
+            Expr::Exists(..) => self.expr_exists(e, cx),
+            Expr::Subquery(..) => self.expr_subquery(e, cx),
+        }
+    }
 
-                let carried = explicit(&ta).or(explicit(&tb)).map(|c| (c, true));
-                let (mut ea, mut eb) = (ta.e, tb.e);
-                // A literal compared with a column takes the column's affinity once, here, instead
-                // of on every row (`price > 2000` against a REAL column compares with 2000.0).
-                if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
-                    for (e, side) in [(&mut ea, &mut cmp.l), (&mut eb, &mut cmp.r)] {
-                        if let (CE::Lit(v), Some(a)) = (&*e, *side) {
-                            *e = CE::Lit(apply_affinity(v.clone(), a));
-                            *side = None;
-                        }
-                    }
-                }
-                Typed { e: CE::Bin(*op, Box::new(ea), Box::new(eb), cmp), aff: None, coll: carried, name: None }
+    fn expr_col(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Col { table, name, dq } = e else { unreachable!() };
+        Ok(match self.resolve(table.as_deref(), name, cx)? {
+            Res::Found(t) => t,
+            Res::Alias(a, ae) => {
+                cx.expanding.borrow_mut().push(a);
+                let r = self.expr(&ae, cx);
+                cx.expanding.borrow_mut().pop();
+                r?
             }
-            Expr::Is { l, r, not } => {
-                let ta = self.expr(l, cx)?;
-                let tb = self.expr(r, cx)?;
-                let cmp = cmp_for(ta.aff, tb.aff, pick_coll(&ta, &tb));
-                typed(CE::Is(Box::new(ta.e), Box::new(tb.e), *not, cmp))
+            // A bare "name" that names no column is a string (SQLite's lookupName, with
+            // double-quoted strings on, as they are by default).
+            Res::Missing if *dq && table.is_none() => typed(CE::Lit(Value::Text(name.clone()))),
+            Res::Missing => return Err(sql_err(format!("no such column: {}", table.as_ref().map_or(name.clone(), |t| format!("{t}.{name}"))))),
+        })
+    }
+
+    fn expr_in_select(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::InSelect { e, sel, not } = e else { unreachable!() };
+        Ok({
+            let te = self.expr(e, cx)?;
+            let plan = self.select(sel, Some(cx.scope))?;
+            if plan.names.len() != 1 {
+                return Err(sql_err(format!("sub-select returns {} columns - expected 1", plan.names.len())));
             }
-            Expr::Between { e, lo, hi, not } => {
-                let te = self.expr(e, cx)?;
-                let tl = self.expr(lo, cx)?;
-                let th = self.expr(hi, cx)?;
-                let c1 = cmp_for(te.aff, tl.aff, pick_coll(&te, &tl));
-                let c2 = cmp_for(te.aff, th.aff, pick_coll(&te, &th));
-                typed(CE::Between(Box::new(te.e), Box::new(tl.e), Box::new(th.e), *not, c1, c2))
-            }
-            Expr::InList { e, list, not } => {
-                let te = self.expr(e, cx)?;
-                let mut items = Vec::new();
-                for x in list {
-                    let tx = self.expr(x, cx)?;
-                    let coll = te.coll.map_or(Coll::Binary, |c| c.0);
-                    // The left side's affinity alone, for both (comparisonAffinity of a list).
-                    let _ = tx.aff;
-                    let cmp = cmp_for(te.aff, None, coll);
-                    items.push((tx.e, cmp));
-                }
-                typed(CE::InList(Box::new(te.e), items, *not))
-            }
-            Expr::InSelect { e, sel, not } if matches!(&**e, Expr::Row(_)) => {
-                let Expr::Row(parts) = &**e else { unreachable!("matched") };
-                let tparts = parts.iter().map(|p| self.expr(p, cx)).collect::<Result<Vec<_>>>()?;
-                let plan = self.select(sel, Some(cx.scope))?;
-                if plan.names.len() != parts.len() {
-                    return Err(sql_err(format!("sub-select returns {} columns - expected {}", plan.names.len(), parts.len())));
-                }
-                // Each part with its column of the compound's last SELECT (exprINAffinity,
-                // sqlite3BinaryCompareCollSeq).
-                let cmps = tparts.iter().enumerate().map(|(i, t)| cmp_for(t.aff, plan.last_affs[i], t.coll.map(|c| c.0).or(plan.last_colls[i]).unwrap_or(Coll::Binary))).collect();
-                typed(CE::InRow(tparts.into_iter().map(|t| t.e).collect(), plan, *not, cmps, RefCell::new(None)))
-            }
-            Expr::InSelect { e, sel, not } => {
-                let te = self.expr(e, cx)?;
-                let plan = self.select(sel, Some(cx.scope))?;
-                if plan.names.len() != 1 {
-                    return Err(sql_err(format!("sub-select returns {} columns - expected 1", plan.names.len())));
-                }
-                // Against the compound's last SELECT, as sqlite3CodeRhsOfIN reads it.
-                let coll = te.coll.map(|c| c.0).or(plan.last_colls[0]).unwrap_or(Coll::Binary);
-                let cmp = cmp_for(te.aff, plan.last_affs[0], coll);
-                typed(CE::InSub(Box::new(te.e), plan, *not, cmp, RefCell::new(None)))
-            }
-            Expr::Like { e, pat, esc, not, glob } => {
-                let te = self.expr(e, cx)?;
-                let tp = self.expr(pat, cx)?;
-                let esc = match esc {
-                    Some(x) => Some(Box::new(self.expr(x, cx)?.e)),
-                    None => None,
+            // Against the compound's last SELECT, as sqlite3CodeRhsOfIN reads it.
+            let coll = te.coll.map(|c| c.0).or(plan.last_colls[0]).unwrap_or(Coll::Binary);
+            let cmp = cmp_for(te.aff, plan.last_affs[0], coll);
+            typed(CE::InSub(Box::new(te.e), plan, *not, cmp, RefCell::new(None)))
+        })
+    }
+
+    fn expr_like(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Like { e, pat, esc, not, glob } = e else { unreachable!() };
+        Ok({
+            let te = self.expr(e, cx)?;
+            let tp = self.expr(pat, cx)?;
+            let esc = match esc {
+                Some(x) => Some(Box::new(self.expr(x, cx)?.e)),
+                None => None,
+            };
+            typed(CE::Like { e: Box::new(te.e), pat: Box::new(tp.e), esc, not: *not, glob: *glob })
+        })
+    }
+
+    fn expr_case(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Case { base, whens, otherwise } = e else { unreachable!() };
+        Ok({
+            let tb = match base {
+                Some(b) => Some(self.expr(b, cx)?),
+                None => None,
+            };
+            let mut ws = Vec::new();
+            for (w, t) in whens {
+                let tw = self.expr(w, cx)?;
+                let cmp = match &tb {
+                    Some(b) => cmp_for(b.aff, tw.aff, pick_coll(b, &tw)),
+                    None => cmp_for(None, None, Coll::Binary),
                 };
-                typed(CE::Like { e: Box::new(te.e), pat: Box::new(tp.e), esc, not: *not, glob: *glob })
+                ws.push((tw.e, self.expr(t, cx)?.e, cmp));
             }
-            Expr::Case { base, whens, otherwise } => {
-                let tb = match base {
-                    Some(b) => Some(self.expr(b, cx)?),
-                    None => None,
+            let otherwise = match otherwise {
+                Some(o) => Some(Box::new(self.expr(o, cx)?.e)),
+                None => None,
+            };
+            typed(CE::Case { base: tb.map(|b| Box::new(b.e)), whens: ws, otherwise })
+        })
+    }
+
+    fn expr_cast(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Cast(a, ty) = e else { unreachable!() };
+        Ok({
+            let t = self.expr(a, cx)?;
+            Typed { e: CE::Cast(Box::new(t.e), ty.clone()), aff: Some(affinity_of(ty)), coll: t.coll, name: None }
+        })
+    }
+
+    fn expr_collate(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Collate(a, c) = e else { unreachable!() };
+        Ok({
+            let mut t = self.expr(a, cx)?;
+            t.coll = Some((coll_of(&Some(c.clone()))?.expect("named"), true));
+            t
+        })
+    }
+
+    fn expr_func(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Func { name, args, star, distinct, order, filter } = e else { unreachable!() };
+        Ok({
+            let name = match name.as_str() {
+                // string_agg(X, SEP) is group_concat(X, SEP); with another count it is neither.
+                "string_agg" if args.len() == 2 => "group_concat".to_string(),
+                n => n.to_string(),
+            };
+            if func::is_aggregate(&name, args.len(), *star) {
+                let inner = Cx { scope: cx.scope, aggs: None, aliases: cx.aliases, expanding: cx.expanding };
+                // An aggregate whose arguments read only an outer query's columns is that
+                // query's (SQLite's analyzeAggregate): not done here, so refused.
+                if !args.is_empty() && !args.iter().any(has_agg) {
+                    let mut least: Option<usize> = None;
+                    for a in args {
+                        if let Some(d) = least_depth(&self.expr(a, &inner)?.e) {
+                            least = Some(least.map_or(d, |l: usize| l.min(d)));
+                        }
+                    }
+                    if least.is_some_and(|d| d >= 1) {
+                        return Err(Error::Unsupported(format!("{name}() of an outer query's columns inside a subquery (an aggregate of the outer query)")));
+                    }
+                }
+                let Some(slots) = cx.aggs else {
+                    return Err(sql_err(format!("misuse of aggregate: {name}()")));
                 };
-                let mut ws = Vec::new();
-                for (w, t) in whens {
-                    let tw = self.expr(w, cx)?;
-                    let cmp = match &tb {
-                        Some(b) => cmp_for(b.aff, tw.aff, pick_coll(b, &tw)),
-                        None => cmp_for(None, None, Coll::Binary),
-                    };
-                    ws.push((tw.e, self.expr(t, cx)?.e, cmp));
-                }
-                let otherwise = match otherwise {
-                    Some(o) => Some(Box::new(self.expr(o, cx)?.e)),
-                    None => None,
-                };
-                typed(CE::Case { base: tb.map(|b| Box::new(b.e)), whens: ws, otherwise })
-            }
-            Expr::Cast(a, ty) => {
-                let t = self.expr(a, cx)?;
-                Typed { e: CE::Cast(Box::new(t.e), ty.clone()), aff: Some(affinity_of(ty)), coll: t.coll, name: None }
-            }
-            Expr::Collate(a, c) => {
-                let mut t = self.expr(a, cx)?;
-                t.coll = Some((coll_of(&Some(c.clone()))?.expect("named"), true));
-                t
-            }
-            Expr::Func { name, args, star, distinct, order, filter } => {
-                let name = match name.as_str() {
-                    // string_agg(X, SEP) is group_concat(X, SEP); with another count it is neither.
-                    "string_agg" if args.len() == 2 => "group_concat".to_string(),
-                    n => n.to_string(),
-                };
-                if func::is_aggregate(&name, args.len(), *star) {
-                    let inner = Cx { scope: cx.scope, aggs: None, aliases: cx.aliases, expanding: cx.expanding };
-                    // An aggregate whose arguments read only an outer query's columns is that
-                    // query's (SQLite's analyzeAggregate): not done here, so refused.
-                    if !args.is_empty() && !args.iter().any(has_agg) {
-                        let mut least: Option<usize> = None;
-                        for a in args {
-                            if let Some(d) = least_depth(&self.expr(a, &inner)?.e) {
-                                least = Some(least.map_or(d, |l: usize| l.min(d)));
-                            }
-                        }
-                        if least.is_some_and(|d| d >= 1) {
-                            return Err(Error::Unsupported(format!("{name}() of an outer query's columns inside a subquery (an aggregate of the outer query)")));
-                        }
-                    }
-                    let Some(slots) = cx.aggs else {
-                        return Err(sql_err(format!("misuse of aggregate: {name}()")));
-                    };
-                    let mut ce_args = Vec::new();
-                    let mut coll = Coll::Binary;
-                    let mut aff = None;
-                    for (i, a) in args.iter().enumerate() {
-                        if has_agg(a) {
-                            return Err(sql_err(format!("misuse of aggregate function {name}()")));
-                        }
-                        let t = self.expr(a, &inner)?;
-                        if i == 0 {
-                            coll = t.coll.map_or(Coll::Binary, |c| c.0);
-                            aff = t.aff;
-                        }
-                        ce_args.push(json_arg(&name, a, t.e));
-                    }
-                    if *distinct && ce_args.len() != 1 {
-                        return Err(sql_err(format!("DISTINCT aggregates must have exactly one argument")));
-                    }
-                    let mut ob = Vec::new();
-                    let mut ob_spec = Vec::new();
-                    for t in order {
-                        if has_agg(&t.e) {
-                            return Err(sql_err(format!("misuse of aggregate function {}()", agg_name(&t.e))));
-                        }
-                        let k = self.expr(&t.e, &inner)?;
-                        ob_spec.push(SortSpec { desc: t.desc, nulls_first: t.nulls_first.unwrap_or(!t.desc), coll: k.coll.map_or(Coll::Binary, |c| c.0) });
-                        ob.push(k.e);
-                    }
-                    // min() and max() take no notice of it (SQLITE_FUNC_NEEDCOLL).
-                    if matches!(name.as_str(), "min" | "max") {
-                        ob.clear();
-                        ob_spec.clear();
-                    }
-                    let ob_unique = *distinct && !ob.is_empty() && order.len() == 1 && args.len() == 1 && format!("{:?}", order[0].e) == format!("{:?}", args[0]);
-                    let filter = match filter {
-                        Some(f) => {
-                            if has_agg(f) {
-                                return Err(sql_err(format!("misuse of aggregate function {}()", agg_name(f))));
-                            }
-                            Some(self.expr(f, &inner)?.e)
-                        }
-                        None => None,
-                    };
-                    let mut v = slots.borrow_mut();
-                    v.push(AggSpec { name: name.clone(), args: ce_args, distinct: *distinct, coll, order: ob, order_spec: ob_spec, ob_unique, filter });
-                    // An aggregate's value has no affinity, min() and max() too (sqlite3ExprAffinity
-                    // of TK_AGG_FUNCTION).
-                    let _ = aff;
-                    return Ok(Typed { e: CE::Agg(v.len() - 1), aff: None, coll: None, name: None });
-                }
-                if *star || *distinct {
-                    return Err(sql_err(format!("wrong number of arguments to function {name}()")));
-                }
-                // An aggregate's name with a count of arguments it doesn't take: SQLite's own message
-                // (count(1, 2), sum(), string_agg(x)), not "no such function".
-                if matches!(name.as_str(), "count" | "sum" | "total" | "avg" | "group_concat" | "string_agg" | "json_group_array" | "json_group_object") {
-                    return Err(sql_err(format!("wrong number of arguments to function {name}()")));
-                }
-                if !func::exists(&name) {
-                    return Err(sql_err(format!("no such function: {name}")));
-                }
                 let mut ce_args = Vec::new();
-                let mut first_coll = None;
-                let mut explicit_coll = None;
-                for a in args.iter() {
-                    let t = self.expr(a, cx)?;
-                    if first_coll.is_none() {
-                        first_coll = t.coll;
+                let mut coll = Coll::Binary;
+                let mut aff = None;
+                for (i, a) in args.iter().enumerate() {
+                    if has_agg(a) {
+                        return Err(sql_err(format!("misuse of aggregate function {name}()")));
                     }
-                    if explicit_coll.is_none() {
-                        explicit_coll = explicit(&t);
+                    let t = self.expr(a, &inner)?;
+                    if i == 0 {
+                        coll = t.coll.map_or(Coll::Binary, |c| c.0);
+                        aff = t.aff;
                     }
                     ce_args.push(json_arg(&name, a, t.e));
                 }
-                let name = match name.as_str() {
-                    "if" => "iif".to_string(),
-                    n => n.to_string(),
-                };
-                // Check arity now, as SQLite does when preparing.
-                if let Err(e) = probe_arity(&name, ce_args.len()) {
-                    return Err(e);
+                if *distinct && ce_args.len() != 1 {
+                    return Err(sql_err(format!("DISTINCT aggregates must have exactly one argument")));
                 }
-                // min(), max() and nullif() compare by the first argument's collation that has one
-                // (SQLITE_FUNC_NEEDCOLL); the name carries it.
-                let name = match first_coll {
-                    Some((c, _)) if c != Coll::Binary && (matches!(name.as_str(), "nullif") || (matches!(name.as_str(), "min" | "max") && ce_args.len() >= 2)) => format!("{name}:{}", coll_name(c)),
-                    _ => name,
-                };
-                let coll = explicit_coll.map(|c| (c, true));
-                Typed { e: CE::Func(name, ce_args), aff: None, coll, name: None }
-            }
-            Expr::Exists(sel) => {
-                let plan = self.select(sel, Some(cx.scope))?;
-                typed(CE::Exists(plan, RefCell::new(None)))
-            }
-            Expr::Subquery(sel) => {
-                let plan = self.select(sel, Some(cx.scope))?;
-                // A row value of several columns where one value goes (comparisons of rows were
-                // taken apart by the parser).
-                if plan.names.len() != 1 {
-                    return Err(sql_err(format!("sub-select returns {} columns - expected 1", plan.names.len())));
+                let mut ob = Vec::new();
+                let mut ob_spec = Vec::new();
+                for t in order {
+                    if has_agg(&t.e) {
+                        return Err(sql_err(format!("misuse of aggregate function {}()", agg_name(&t.e))));
+                    }
+                    let k = self.expr(&t.e, &inner)?;
+                    ob_spec.push(SortSpec { desc: t.desc, nulls_first: t.nulls_first.unwrap_or(!t.desc), coll: k.coll.map_or(Coll::Binary, |c| c.0) });
+                    ob.push(k.e);
                 }
-                // Its affinity is its (last arm's) column's; a collation it has none
-                // (sqlite3ExprCollSeq stops at TK_SELECT).
-                let aff = plan.last_affs.first().copied().flatten();
-                Typed { e: CE::Scalar(plan, RefCell::new(None)), aff, coll: None, name: None }
+                // min() and max() take no notice of it (SQLITE_FUNC_NEEDCOLL).
+                if matches!(name.as_str(), "min" | "max") {
+                    ob.clear();
+                    ob_spec.clear();
+                }
+                let ob_unique = *distinct && !ob.is_empty() && order.len() == 1 && args.len() == 1 && format!("{:?}", order[0].e) == format!("{:?}", args[0]);
+                let filter = match filter {
+                    Some(f) => {
+                        if has_agg(f) {
+                            return Err(sql_err(format!("misuse of aggregate function {}()", agg_name(f))));
+                        }
+                        Some(self.expr(f, &inner)?.e)
+                    }
+                    None => None,
+                };
+                let mut v = slots.borrow_mut();
+                v.push(AggSpec { name: name.clone(), args: ce_args, distinct: *distinct, coll, order: ob, order_spec: ob_spec, ob_unique, filter });
+                // An aggregate's value has no affinity, min() and max() too (sqlite3ExprAffinity
+                // of TK_AGG_FUNCTION).
+                let _ = aff;
+                return Ok(Typed { e: CE::Agg(v.len() - 1), aff: None, coll: None, name: None });
             }
+            if *star || *distinct {
+                return Err(sql_err(format!("wrong number of arguments to function {name}()")));
+            }
+            // An aggregate's name with a count of arguments it doesn't take: SQLite's own message
+            // (count(1, 2), sum(), string_agg(x)), not "no such function".
+            if matches!(name.as_str(), "count" | "sum" | "total" | "avg" | "group_concat" | "string_agg" | "json_group_array" | "json_group_object") {
+                return Err(sql_err(format!("wrong number of arguments to function {name}()")));
+            }
+            if !func::exists(&name) {
+                return Err(sql_err(format!("no such function: {name}")));
+            }
+            let mut ce_args = Vec::new();
+            let mut first_coll = None;
+            let mut explicit_coll = None;
+            for a in args.iter() {
+                let t = self.expr(a, cx)?;
+                if first_coll.is_none() {
+                    first_coll = t.coll;
+                }
+                if explicit_coll.is_none() {
+                    explicit_coll = explicit(&t);
+                }
+                ce_args.push(json_arg(&name, a, t.e));
+            }
+            let name = match name.as_str() {
+                "if" => "iif".to_string(),
+                n => n.to_string(),
+            };
+            // Check arity now, as SQLite does when preparing.
+            if let Err(e) = probe_arity(&name, ce_args.len()) {
+                return Err(e);
+            }
+            // min(), max() and nullif() compare by the first argument's collation that has one
+            // (SQLITE_FUNC_NEEDCOLL); the name carries it.
+            let name = match first_coll {
+                Some((c, _)) if c != Coll::Binary && (matches!(name.as_str(), "nullif") || (matches!(name.as_str(), "min" | "max") && ce_args.len() >= 2)) => format!("{name}:{}", coll_name(c)),
+                _ => name,
+            };
+            let coll = explicit_coll.map(|c| (c, true));
+            Typed { e: CE::Func(name, ce_args), aff: None, coll, name: None }
+        })
+    }
+
+    fn expr_exists(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Exists(sel) = e else { unreachable!() };
+        Ok({
+            let plan = self.select(sel, Some(cx.scope))?;
+            typed(CE::Exists(plan, RefCell::new(None)))
+        })
+    }
+
+    fn expr_subquery(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Subquery(sel) = e else { unreachable!() };
+        Ok({
+            let plan = self.select(sel, Some(cx.scope))?;
+            // A row value of several columns where one value goes (comparisons of rows were
+            // taken apart by the parser).
+            if plan.names.len() != 1 {
+                return Err(sql_err(format!("sub-select returns {} columns - expected 1", plan.names.len())));
+            }
+            // Its affinity is its (last arm's) column's; a collation it has none
+            // (sqlite3ExprCollSeq stops at TK_SELECT).
+            let aff = plan.last_affs.first().copied().flatten();
+            Typed { e: CE::Scalar(plan, RefCell::new(None)), aff, coll: None, name: None }
+        })
+    }
+
+    fn expr_window(&mut self, e: &Expr, _cx: &Cx) -> Result<Typed> {
+        let Expr::Window { func, .. } = e else { unreachable!() };
+        let name = if let Expr::Func { name, .. } = &**func { name.as_str() } else { "" };
+        return Err(sql_err(format!("misuse of window function {name}()")));
+    }
+
+    fn expr_unary(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Unary(op, a) = e else { unreachable!() };
+        Ok({
+            let t = self.expr(a, cx)?;
+            // A unary + keeps its operand's collation but not its affinity (datatype3.html:
+            // "+a" has no affinity), so `+a = b` compares as the values are.
+            let aff = None;
+            let coll = if *op == UnOp::Pos { t.coll } else { explicit(&t).map(|c| (c, true)) };
+            Typed { e: CE::Unary(*op, Box::new(t.e)), aff, coll, name: None }
+        })
+    }
+
+    fn expr_bin(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Bin(op, a, b) = e else { unreachable!() };
+        // A subquery of several columns compared with one value is a misused row value.
+        let cmp_op = matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
+        let misused = |x: &Expr, e: Error| if cmp_op && matches!(x, Expr::Subquery(_)) && e.to_string().contains("sub-select returns") { sql_err("row value misused") } else { e };
+        let ta = self.expr(a, cx).map_err(|e| misused(a, e))?;
+        let tb = self.expr(b, cx).map_err(|e| misused(b, e))?;
+        Ok(Self::bin_typed(*op, ta, tb))
+    }
+
+    /// A binary operator's compiled form from its two compiled sides: apart from `expr_bin`, so
+    /// the frame that stays on the stack while the sides compile holds only what they need.
+    fn bin_typed(op: BinOp, ta: Typed, tb: Typed) -> Typed {
+        let coll = pick_coll(&ta, &tb);
+        let mut cmp = cmp_for(ta.aff, tb.aff, coll);
+        // A written COLLATE in either operand carries through (left first); a column's
+        // own collation does not.
+
+        let carried = explicit(&ta).or(explicit(&tb)).map(|c| (c, true));
+        let (mut ea, mut eb) = (ta.e, tb.e);
+        // A literal compared with a column takes the column's affinity once, here, instead
+        // of on every row (`price > 2000` against a REAL column compares with 2000.0).
+        if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+            for (e, side) in [(&mut ea, &mut cmp.l), (&mut eb, &mut cmp.r)] {
+                if let (CE::Lit(v), Some(a)) = (&*e, *side) {
+                    *e = CE::Lit(apply_affinity(v.clone(), a));
+                    *side = None;
+                }
+            }
+        }
+        Typed { e: CE::Bin(op, Box::new(ea), Box::new(eb), cmp), aff: None, coll: carried, name: None }
+    }
+
+    fn expr_is(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Is { l, r, not } = e else { unreachable!() };
+        Ok({
+            let ta = self.expr(l, cx)?;
+            let tb = self.expr(r, cx)?;
+            let cmp = cmp_for(ta.aff, tb.aff, pick_coll(&ta, &tb));
+            typed(CE::Is(Box::new(ta.e), Box::new(tb.e), *not, cmp))
+        })
+    }
+
+    fn expr_between(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Between { e, lo, hi, not } = e else { unreachable!() };
+        Ok({
+            let te = self.expr(e, cx)?;
+            let tl = self.expr(lo, cx)?;
+            let th = self.expr(hi, cx)?;
+            let c1 = cmp_for(te.aff, tl.aff, pick_coll(&te, &tl));
+            let c2 = cmp_for(te.aff, th.aff, pick_coll(&te, &th));
+            typed(CE::Between(Box::new(te.e), Box::new(tl.e), Box::new(th.e), *not, c1, c2))
+        })
+    }
+
+    fn expr_in_list(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::InList { e, list, not } = e else { unreachable!() };
+        Ok({
+            let te = self.expr(e, cx)?;
+            let mut items = Vec::new();
+            for x in list {
+                let tx = self.expr(x, cx)?;
+                let coll = te.coll.map_or(Coll::Binary, |c| c.0);
+                // The left side's affinity alone, for both (comparisonAffinity of a list).
+                let _ = tx.aff;
+                let cmp = cmp_for(te.aff, None, coll);
+                items.push((tx.e, cmp));
+            }
+            typed(CE::InList(Box::new(te.e), items, *not))
+        })
+    }
+
+    fn expr_in_row(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::InSelect { e, sel, not } = e else { unreachable!() };
+        Ok({
+            let Expr::Row(parts) = &**e else { unreachable!("matched") };
+            let tparts = parts.iter().map(|p| self.expr(p, cx)).collect::<Result<Vec<_>>>()?;
+            let plan = self.select(sel, Some(cx.scope))?;
+            if plan.names.len() != parts.len() {
+                return Err(sql_err(format!("sub-select returns {} columns - expected {}", plan.names.len(), parts.len())));
+            }
+            // Each part with its column of the compound's last SELECT (exprINAffinity,
+            // sqlite3BinaryCompareCollSeq).
+            let cmps = tparts.iter().enumerate().map(|(i, t)| cmp_for(t.aff, plan.last_affs[i], t.coll.map(|c| c.0).or(plan.last_colls[i]).unwrap_or(Coll::Binary))).collect();
+            typed(CE::InRow(tparts.into_iter().map(|t| t.e).collect(), plan, *not, cmps, RefCell::new(None)))
+        })
+    }
+
+    fn expr_raise(&mut self, e: &Expr, cx: &Cx) -> Result<Typed> {
+        let Expr::Raise(k, m) = e else { unreachable!() };
+        Ok({
+            if self.db.in_trigger.get() == 0 {
+                return Err(sql_err("RAISE() may only be used within a trigger-program"));
+            }
+            let m = match m {
+                Some(m) => Some(Box::new(self.expr(m, cx)?.e)),
+                None => None,
+            };
+            typed(CE::Raise(*k, m))
         })
     }
 }
@@ -2277,366 +2384,428 @@ impl<'d> Runner<'d> {
 
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
         crate::stack::check()?;
-        Ok(match e {
-            CE::Lit(v) => v.clone(),
-            CE::Raise(k, m) => {
-                use super::trigger::{FAIL, IGNORE, ROLLBACK};
-                // OP_Halt's message: the expression's value as text (NULL: none).
-                let m = match m {
-                    Some(m) => super::convert::to_text(&self.eval(m, env)?).unwrap_or_default(),
-                    None => String::new(),
-                };
-                return Err(Error::Sql(match k {
-                    RaiseKind::Ignore => IGNORE.to_string(),
-                    RaiseKind::Rollback => format!("{ROLLBACK}{m}"),
-                    RaiseKind::Abort => m,
-                    RaiseKind::Fail => format!("{FAIL}{m}"),
-                }));
-            }
-            CE::Param(n) => env.params.get(*n).cloned().unwrap_or(Value::Null),
+        match e {
+            CE::Lit(v) => Ok(v.clone()),
+            CE::Raise(..) => self.eval_raise(e, env),
+            CE::Param(n) => Ok(env.params.get(*n).cloned().unwrap_or(Value::Null)),
             CE::Col { depth, idx } => {
                 let mut en = env;
                 for _ in 0..*depth {
                     en = en.outer.expect("resolved against an outer query");
                 }
-                en.row.get(*idx).cloned().unwrap_or(Value::Null)
+                Ok(en.row.get(*idx).cloned().unwrap_or(Value::Null))
             }
-            CE::Agg(i) => env.aggs.get(*i).cloned().unwrap_or(Value::Null),
-            CE::Unary(op, a) => {
-                let v = self.eval(a, env)?;
-                match op {
-                    UnOp::Pos => v,
-                    UnOp::Neg => match numeric(&v) {
-                        Value::Integer(i) => i.checked_neg().map_or(Value::Real(-(i as f64)), Value::Integer),
-                        Value::Real(r) => Value::Real(-r),
-                        _ => Value::Null,
-                    },
-                    UnOp::Not => match truth(&v) {
-                        None => Value::Null,
-                        Some(b) => Value::Integer(!b as i64),
-                    },
-                    UnOp::BitNot => to_int(&v).map_or(Value::Null, |i| Value::Integer(!i)),
-                }
-            }
-            CE::Bin(op, a, b, cmp) => return self.binary(*op, a, b, cmp, env),
-            CE::Is(a, b, not, cmp) => {
-                let (x, y) = (conv_cow(self.eval_cow(a, env)?, cmp.l), conv_cow(self.eval_cow(b, env)?, cmp.r));
-                let (x, y) = (&*x, &*y);
-                let same = match (&x, &y) {
-                    (Value::Null, Value::Null) => true,
-                    (Value::Null, _) | (_, Value::Null) => false,
-                    _ => compare(x, y, cmp.coll) == Ordering::Equal,
-                };
-                Value::Integer((same != *not) as i64)
-            }
-            CE::Between(x, lo, hi, not, c1, c2) => {
-                let v = self.eval_cow(x, env)?;
-                let l = self.eval_cow(lo, env)?;
-                let h = self.eval_cow(hi, env)?;
-                let ge = cmp_op(BinOp::Ge, &conv_cow(Cow::Borrowed(&*v), c1.l), &conv_cow(l, c1.r), c1.coll);
-                let le = cmp_op(BinOp::Le, &conv_cow(Cow::Borrowed(&*v), c2.l), &conv_cow(h, c2.r), c2.coll);
-                let r = and3(ge, le);
-                if *not {
-                    r.map(|b| !b)
-                } else {
-                    r
-                }
-                .map_or(Value::Null, |b| Value::Integer(b as i64))
-            }
-            CE::InList(x, list, not) => {
-                let v = self.eval_cow(x, env)?;
-                if list.is_empty() {
-                    return Ok(Value::Integer(*not as i64));
-                }
-                if matches!(*v, Value::Null) {
-                    return Ok(Value::Null);
-                }
-                let mut saw_null = false;
-                for (item, cmp) in list {
-                    let iv = self.eval_cow(item, env)?;
-                    let (a, b) = (conv_cow(Cow::Borrowed(&*v), cmp.l), conv_cow(iv, cmp.r));
-                    if matches!(*b, Value::Null) {
-                        saw_null = true;
-                    } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
-                        return Ok(Value::Integer(!*not as i64));
-                    }
-                }
-                if saw_null {
-                    Value::Null
-                } else {
-                    Value::Integer(*not as i64)
-                }
-            }
-            CE::InSub(x, plan, not, cmp, cache) => {
-                let v = self.eval(x, env)?;
-                let cached = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, c)| c.clone());
-                let vals = match cached {
-                    Some(c) => c,
-                    None => {
-                        let mut out = Vec::new();
-                        self.run_select(plan, Some(env), env.params, &mut |r| {
-                            out.push(r.into_iter().next().unwrap_or(Value::Null));
-                            Ok(true)
-                        })?;
-                        let out = Rc::new(out);
-                        if !plan.correlated {
-                            *cache.borrow_mut() = Some((self.run, out.clone()));
-                        }
-                        out
-                    }
-                };
-                if vals.is_empty() {
-                    return Ok(Value::Integer(*not as i64));
-                }
-                if matches!(v, Value::Null) {
-                    return Ok(Value::Null);
-                }
-                let mut saw_null = false;
-                for iv in vals.iter() {
-                    let (a, b) = (conv_cow(Cow::Borrowed(&v), cmp.l), conv_cow(Cow::Borrowed(iv), cmp.r));
-                    if matches!(*b, Value::Null) {
-                        saw_null = true;
-                    } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
-                        return Ok(Value::Integer(!*not as i64));
-                    }
-                }
-                if saw_null {
-                    Value::Null
-                } else {
-                    Value::Integer(*not as i64)
-                }
-            }
-            CE::InRow(parts, plan, not, cmps, cache) => {
-                let cached = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, c)| c.clone());
-                let rows = match cached {
-                    Some(c) => c,
-                    None => {
-                        let mut out = Vec::new();
-                        self.run_select(plan, Some(env), env.params, &mut |r| {
-                            out.push(r);
-                            Ok(true)
-                        })?;
-                        let out = Rc::new(out);
-                        if !plan.correlated {
-                            *cache.borrow_mut() = Some((self.run, out.clone()));
-                        }
-                        out
-                    }
-                };
-                if rows.is_empty() {
-                    return Ok(Value::Integer(*not as i64));
-                }
-                let lhs = parts.iter().map(|p| self.eval(p, env)).collect::<Result<Vec<_>>>()?;
-                // Any row equal: true; else any row that might be (a NULL where no part
-                // differs): NULL; else false.
-                let mut saw_null = false;
-                for r in rows.iter() {
-                    let mut eq = Some(true);
-                    for (i, cmp) in cmps.iter().enumerate() {
-                        let (a, b) = (conv(lhs[i].clone(), cmp.l), conv(r.get(i).cloned().unwrap_or(Value::Null), cmp.r));
-                        if matches!(a, Value::Null) || matches!(b, Value::Null) {
-                            eq = None;
-                        } else if compare(&a, &b, cmp.coll) != Ordering::Equal {
-                            eq = Some(false);
-                            break;
-                        }
-                    }
-                    match eq {
-                        Some(true) => return Ok(Value::Integer(!*not as i64)),
-                        None => saw_null = true,
-                        Some(false) => {}
-                    }
-                }
-                if saw_null {
-                    Value::Null
-                } else {
-                    Value::Integer(*not as i64)
-                }
-            }
-            CE::Like { e, pat, esc, not, glob } => {
-                let s = self.eval_cow(e, env)?;
-                let p = self.eval_cow(pat, env)?;
-                let esc_v = match esc {
-                    Some(x) => Some(self.eval(x, env)?),
-                    None => None,
-                };
-                if matches!(*s, Value::Null) || matches!(*p, Value::Null) || matches!(esc_v, Some(Value::Null)) {
-                    return Ok(Value::Null);
-                }
-                let esc_c = match &esc_v {
-                    Some(v) => {
-                        let t = to_text(v).unwrap_or_default();
-                        let mut cs = t.chars();
-                        match (cs.next(), cs.next()) {
-                            (Some(c), None) => Some(c),
-                            _ => return Err(sql_err("ESCAPE expression must be a single character")),
-                        }
-                    }
-                    None => None,
-                };
-                let (s, p) = (text_cow(&s), text_cow(&p));
-                let m = if *glob { func::glob(&p, &s) } else { func::like(&p, &s, esc_c) };
-                Value::Integer((m != *not) as i64)
-            }
-            CE::Case { base, whens, otherwise } => {
-                let b = match base {
-                    Some(b) => Some(self.eval(b, env)?),
-                    None => None,
-                };
-                for (w, t, cmp) in whens {
-                    let wv = self.eval(w, env)?;
-                    let hit = match &b {
-                        Some(bv) => {
-                            let (x, y) = (conv(bv.clone(), cmp.l), conv(wv, cmp.r));
-                            !matches!(x, Value::Null) && !matches!(y, Value::Null) && compare(&x, &y, cmp.coll) == Ordering::Equal
-                        }
-                        None => truth(&wv) == Some(true),
-                    };
-                    if hit {
-                        return self.eval(t, env);
-                    }
-                }
-                match otherwise {
-                    Some(o) => self.eval(o, env)?,
+            CE::Agg(i) => Ok(env.aggs.get(*i).cloned().unwrap_or(Value::Null)),
+            CE::Unary(..) => self.eval_unary(e, env),
+            CE::Bin(op, a, b, cmp) => self.binary(*op, a, b, cmp, env),
+            CE::Is(..) => self.eval_is(e, env),
+            CE::Between(..) => self.eval_between(e, env),
+            CE::InList(..) => self.eval_in_list(e, env),
+            CE::InSub(..) => self.eval_in_sub(e, env),
+            CE::InRow(..) => self.eval_in_row(e, env),
+            CE::Like { .. } => self.eval_like(e, env),
+            CE::Case { .. } => self.eval_case(e, env),
+            CE::Cast(a, ty) => Ok(cast(&self.eval(a, env)?, ty)),
+            CE::Func(..) => self.eval_func(e, env),
+            CE::Exists(..) => self.eval_exists(e, env),
+            CE::Scalar(..) => self.eval_scalar(e, env),
+        }
+    }
+
+    fn eval_raise<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Raise(k, m) = e else { unreachable!() };
+        use super::trigger::{FAIL, IGNORE, ROLLBACK};
+        // OP_Halt's message: the expression's value as text (NULL: none).
+        let m = match m {
+            Some(m) => super::convert::to_text(&self.eval(m, env)?).unwrap_or_default(),
+            None => String::new(),
+        };
+        return Err(Error::Sql(match k {
+            RaiseKind::Ignore => IGNORE.to_string(),
+            RaiseKind::Rollback => format!("{ROLLBACK}{m}"),
+            RaiseKind::Abort => m,
+            RaiseKind::Fail => format!("{FAIL}{m}"),
+        }));
+    }
+
+    fn eval_unary<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Unary(op, a) = e else { unreachable!() };
+        Ok({
+            let v = self.eval(a, env)?;
+            match op {
+                UnOp::Pos => v,
+                UnOp::Neg => match numeric(&v) {
+                    Value::Integer(i) => i.checked_neg().map_or(Value::Real(-(i as f64)), Value::Integer),
+                    Value::Real(r) => Value::Real(-r),
+                    _ => Value::Null,
+                },
+                UnOp::Not => match truth(&v) {
                     None => Value::Null,
+                    Some(b) => Value::Integer(!b as i64),
+                },
+                UnOp::BitNot => to_int(&v).map_or(Value::Null, |i| Value::Integer(!i)),
+            }
+        })
+    }
+
+    fn eval_is<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Is(a, b, not, cmp) = e else { unreachable!() };
+        Ok({
+            let (x, y) = (conv_cow(self.eval_cow(a, env)?, cmp.l), conv_cow(self.eval_cow(b, env)?, cmp.r));
+            let (x, y) = (&*x, &*y);
+            let same = match (&x, &y) {
+                (Value::Null, Value::Null) => true,
+                (Value::Null, _) | (_, Value::Null) => false,
+                _ => compare(x, y, cmp.coll) == Ordering::Equal,
+            };
+            Value::Integer((same != *not) as i64)
+        })
+    }
+
+    fn eval_between<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Between(x, lo, hi, not, c1, c2) = e else { unreachable!() };
+        Ok({
+            let v = self.eval_cow(x, env)?;
+            let l = self.eval_cow(lo, env)?;
+            let h = self.eval_cow(hi, env)?;
+            let ge = cmp_op(BinOp::Ge, &conv_cow(Cow::Borrowed(&*v), c1.l), &conv_cow(l, c1.r), c1.coll);
+            let le = cmp_op(BinOp::Le, &conv_cow(Cow::Borrowed(&*v), c2.l), &conv_cow(h, c2.r), c2.coll);
+            let r = and3(ge, le);
+            if *not {
+                r.map(|b| !b)
+            } else {
+                r
+            }
+            .map_or(Value::Null, |b| Value::Integer(b as i64))
+        })
+    }
+
+    fn eval_in_list<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::InList(x, list, not) = e else { unreachable!() };
+        Ok({
+            let v = self.eval_cow(x, env)?;
+            if list.is_empty() {
+                return Ok(Value::Integer(*not as i64));
+            }
+            if matches!(*v, Value::Null) {
+                return Ok(Value::Null);
+            }
+            let mut saw_null = false;
+            for (item, cmp) in list {
+                let iv = self.eval_cow(item, env)?;
+                let (a, b) = (conv_cow(Cow::Borrowed(&*v), cmp.l), conv_cow(iv, cmp.r));
+                if matches!(*b, Value::Null) {
+                    saw_null = true;
+                } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
+                    return Ok(Value::Integer(!*not as i64));
                 }
             }
-            CE::Cast(a, ty) => cast(&self.eval(a, env)?, ty),
-            CE::Func(name, args) => {
-                // min(), max() and nullif() with a collation (see `expr`).
-                if let Some((base, cn)) = name.split_once(':') {
-                    let coll = Coll::from_name(cn).unwrap_or(Coll::Binary);
-                    let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
-                    if base == "nullif" {
-                        return Ok(if compare(&vals[0], &vals[1], coll) == Ordering::Equal { Value::Null } else { vals[0].clone() });
+            if saw_null {
+                Value::Null
+            } else {
+                Value::Integer(*not as i64)
+            }
+        })
+    }
+
+    fn eval_in_sub<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::InSub(x, plan, not, cmp, cache) = e else { unreachable!() };
+        Ok({
+            let v = self.eval(x, env)?;
+            let cached = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, c)| c.clone());
+            let vals = match cached {
+                Some(c) => c,
+                None => {
+                    let mut out = Vec::new();
+                    self.run_select(plan, Some(env), env.params, &mut |r| {
+                        out.push(r.into_iter().next().unwrap_or(Value::Null));
+                        Ok(true)
+                    })?;
+                    let out = Rc::new(out);
+                    if !plan.correlated {
+                        *cache.borrow_mut() = Some((self.run, out.clone()));
                     }
-                    if vals.iter().any(|v| matches!(v, Value::Null)) {
-                        return Ok(Value::Null);
-                    }
-                    let mut best = &vals[0];
-                    for v in &vals[1..] {
-                        // minmaxFunc: min() takes the last of equal values, max() the first.
-                        let o = compare(v, best, coll);
-                        if (base == "max" && o == Ordering::Greater) || (base == "min" && o != Ordering::Greater) {
-                            best = v;
-                        }
-                    }
-                    return Ok(best.clone());
+                    out
                 }
-                // Short-circuit the ones that choose.
-                match name.as_str() {
-                    // The connection's counters (sqlite3_changes, _total_changes,
-                    // _last_insert_rowid).
-                    "changes" if args.is_empty() => return Ok(Value::Integer(self.db.changes.get())),
-                    "total_changes" if args.is_empty() => return Ok(Value::Integer(self.db.total_changes.get())),
-                    "last_insert_rowid" if args.is_empty() => return Ok(Value::Integer(self.db.last_rowid.get())),
-                    "coalesce" | "ifnull" => {
-                        for a in args {
-                            let v = self.eval(a, env)?;
-                            if !matches!(v, Value::Null) {
-                                return Ok(v);
-                            }
-                        }
-                        return Ok(Value::Null);
+            };
+            if vals.is_empty() {
+                return Ok(Value::Integer(*not as i64));
+            }
+            if matches!(v, Value::Null) {
+                return Ok(Value::Null);
+            }
+            let mut saw_null = false;
+            for iv in vals.iter() {
+                let (a, b) = (conv_cow(Cow::Borrowed(&v), cmp.l), conv_cow(Cow::Borrowed(iv), cmp.r));
+                if matches!(*b, Value::Null) {
+                    saw_null = true;
+                } else if compare(&a, &b, cmp.coll) == Ordering::Equal {
+                    return Ok(Value::Integer(!*not as i64));
+                }
+            }
+            if saw_null {
+                Value::Null
+            } else {
+                Value::Integer(*not as i64)
+            }
+        })
+    }
+
+    fn eval_in_row<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::InRow(parts, plan, not, cmps, cache) = e else { unreachable!() };
+        Ok({
+            let cached = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, c)| c.clone());
+            let rows = match cached {
+                Some(c) => c,
+                None => {
+                    let mut out = Vec::new();
+                    self.run_select(plan, Some(env), env.params, &mut |r| {
+                        out.push(r);
+                        Ok(true)
+                    })?;
+                    let out = Rc::new(out);
+                    if !plan.correlated {
+                        *cache.borrow_mut() = Some((self.run, out.clone()));
                     }
-                    "iif" if args.len() >= 2 => {
-                        // Condition and value pairs, then what is left (an ELSE) or NULL.
-                        let mut i = 0;
-                        while i + 1 < args.len() {
-                            if truth(&self.eval(&args[i], env)?) == Some(true) {
-                                return self.eval(&args[i + 1], env);
-                            }
-                            i += 2;
+                    out
+                }
+            };
+            if rows.is_empty() {
+                return Ok(Value::Integer(*not as i64));
+            }
+            let lhs = parts.iter().map(|p| self.eval(p, env)).collect::<Result<Vec<_>>>()?;
+            // Any row equal: true; else any row that might be (a NULL where no part
+            // differs): NULL; else false.
+            let mut saw_null = false;
+            for r in rows.iter() {
+                let mut eq = Some(true);
+                for (i, cmp) in cmps.iter().enumerate() {
+                    let (a, b) = (conv(lhs[i].clone(), cmp.l), conv(r.get(i).cloned().unwrap_or(Value::Null), cmp.r));
+                    if matches!(a, Value::Null) || matches!(b, Value::Null) {
+                        eq = None;
+                    } else if compare(&a, &b, cmp.coll) != Ordering::Equal {
+                        eq = Some(false);
+                        break;
+                    }
+                }
+                match eq {
+                    Some(true) => return Ok(Value::Integer(!*not as i64)),
+                    None => saw_null = true,
+                    Some(false) => {}
+                }
+            }
+            if saw_null {
+                Value::Null
+            } else {
+                Value::Integer(*not as i64)
+            }
+        })
+    }
+
+    fn eval_like<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Like { e, pat, esc, not, glob } = e else { unreachable!() };
+        Ok({
+            let s = self.eval_cow(e, env)?;
+            let p = self.eval_cow(pat, env)?;
+            // The pattern's length first, as likeFunc checks it (a NULL counts 0 bytes).
+            if !matches!(*p, Value::Null) {
+                func::pattern_ok(&text_cow(&p))?;
+            }
+            let esc_v = match esc {
+                Some(x) => Some(self.eval(x, env)?),
+                None => None,
+            };
+            if matches!(*s, Value::Null) || matches!(*p, Value::Null) || matches!(esc_v, Some(Value::Null)) {
+                return Ok(Value::Null);
+            }
+            let esc_c = match &esc_v {
+                Some(v) => {
+                    let t = to_text(v).unwrap_or_default();
+                    let mut cs = t.chars();
+                    match (cs.next(), cs.next()) {
+                        (Some(c), None) => Some(c),
+                        _ => return Err(sql_err("ESCAPE expression must be a single character")),
+                    }
+                }
+                None => None,
+            };
+            let (s, p) = (text_cow(&s), text_cow(&p));
+            let m = if *glob { func::glob(&p, &s) } else { func::like(&p, &s, esc_c) };
+            Value::Integer((m != *not) as i64)
+        })
+    }
+
+    fn eval_case<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Case { base, whens, otherwise } = e else { unreachable!() };
+        Ok({
+            let b = match base {
+                Some(b) => Some(self.eval(b, env)?),
+                None => None,
+            };
+            for (w, t, cmp) in whens {
+                let wv = self.eval(w, env)?;
+                let hit = match &b {
+                    Some(bv) => {
+                        let (x, y) = (conv(bv.clone(), cmp.l), conv(wv, cmp.r));
+                        !matches!(x, Value::Null) && !matches!(y, Value::Null) && compare(&x, &y, cmp.coll) == Ordering::Equal
+                    }
+                    None => truth(&wv) == Some(true),
+                };
+                if hit {
+                    return self.eval(t, env);
+                }
+            }
+            match otherwise {
+                Some(o) => self.eval(o, env)?,
+                None => Value::Null,
+            }
+        })
+    }
+
+    fn eval_func<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Func(name, args) = e else { unreachable!() };
+        Ok({
+            // min(), max() and nullif() with a collation (see `expr`).
+            if let Some((base, cn)) = name.split_once(':') {
+                let coll = Coll::from_name(cn).unwrap_or(Coll::Binary);
+                let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
+                if base == "nullif" {
+                    return Ok(if compare(&vals[0], &vals[1], coll) == Ordering::Equal { Value::Null } else { vals[0].clone() });
+                }
+                if vals.iter().any(|v| matches!(v, Value::Null)) {
+                    return Ok(Value::Null);
+                }
+                let mut best = &vals[0];
+                for v in &vals[1..] {
+                    // minmaxFunc: min() takes the last of equal values, max() the first.
+                    let o = compare(v, best, coll);
+                    if (base == "max" && o == Ordering::Greater) || (base == "min" && o != Ordering::Greater) {
+                        best = v;
+                    }
+                }
+                return Ok(best.clone());
+            }
+            // Short-circuit the ones that choose.
+            match name.as_str() {
+                // The connection's counters (sqlite3_changes, _total_changes,
+                // _last_insert_rowid).
+                "changes" if args.is_empty() => return Ok(Value::Integer(self.db.changes.get())),
+                "total_changes" if args.is_empty() => return Ok(Value::Integer(self.db.total_changes.get())),
+                "last_insert_rowid" if args.is_empty() => return Ok(Value::Integer(self.db.last_rowid.get())),
+                "coalesce" | "ifnull" => {
+                    for a in args {
+                        let v = self.eval(a, env)?;
+                        if !matches!(v, Value::Null) {
+                            return Ok(v);
                         }
-                        return if i < args.len() { self.eval(&args[i], env) } else { Ok(Value::Null) };
+                    }
+                    return Ok(Value::Null);
+                }
+                "iif" if args.len() >= 2 => {
+                    // Condition and value pairs, then what is left (an ELSE) or NULL.
+                    let mut i = 0;
+                    while i + 1 < args.len() {
+                        if truth(&self.eval(&args[i], env)?) == Some(true) {
+                            return self.eval(&args[i + 1], env);
+                        }
+                        i += 2;
+                    }
+                    return if i < args.len() { self.eval(&args[i], env) } else { Ok(Value::Null) };
+                }
+                _ => {}
+            }
+            // The everyday text functions read their arguments in place; up to 3 arguments stay
+            // on the stack so hot loops (typeof, length, substr, lower, upper) never touch the heap.
+            if func::has_ref(name) {
+                match args.as_slice() {
+                    [] => {
+                        if let Some(r) = func::call_ref(name, &[]) {
+                            return r;
+                        }
+                        return func::call(name, &[]);
+                    }
+                    [a] => {
+                        let c0 = self.eval_cow(a, env)?;
+                        if let Some(r) = func::call_ref(name, &[&*c0]) {
+                            return r;
+                        }
+                        return func::call(name, &[c0.into_owned()]);
+                    }
+                    [a, b] => {
+                        let c0 = self.eval_cow(a, env)?;
+                        let c1 = self.eval_cow(b, env)?;
+                        if let Some(r) = func::call_ref(name, &[&*c0, &*c1]) {
+                            return r;
+                        }
+                        return func::call(name, &[c0.into_owned(), c1.into_owned()]);
+                    }
+                    [a, b, c] => {
+                        let c0 = self.eval_cow(a, env)?;
+                        let c1 = self.eval_cow(b, env)?;
+                        let c2 = self.eval_cow(c, env)?;
+                        if let Some(r) = func::call_ref(name, &[&*c0, &*c1, &*c2]) {
+                            return r;
+                        }
+                        return func::call(name, &[c0.into_owned(), c1.into_owned(), c2.into_owned()]);
                     }
                     _ => {}
                 }
-                // The everyday text functions read their arguments in place; up to 3 arguments stay
-                // on the stack so hot loops (typeof, length, substr, lower, upper) never touch the heap.
-                if func::has_ref(name) {
-                    match args.as_slice() {
-                        [] => {
-                            if let Some(r) = func::call_ref(name, &[]) {
-                                return r;
-                            }
-                            return func::call(name, &[]);
-                        }
-                        [a] => {
-                            let c0 = self.eval_cow(a, env)?;
-                            if let Some(r) = func::call_ref(name, &[&*c0]) {
-                                return r;
-                            }
-                            return func::call(name, &[c0.into_owned()]);
-                        }
-                        [a, b] => {
-                            let c0 = self.eval_cow(a, env)?;
-                            let c1 = self.eval_cow(b, env)?;
-                            if let Some(r) = func::call_ref(name, &[&*c0, &*c1]) {
-                                return r;
-                            }
-                            return func::call(name, &[c0.into_owned(), c1.into_owned()]);
-                        }
-                        [a, b, c] => {
-                            let c0 = self.eval_cow(a, env)?;
-                            let c1 = self.eval_cow(b, env)?;
-                            let c2 = self.eval_cow(c, env)?;
-                            if let Some(r) = func::call_ref(name, &[&*c0, &*c1, &*c2]) {
-                                return r;
-                            }
-                            return func::call(name, &[c0.into_owned(), c1.into_owned(), c2.into_owned()]);
-                        }
-                        _ => {}
-                    }
-                    let cows = args.iter().map(|a| self.eval_cow(a, env)).collect::<Result<Vec<_>>>()?;
-                    let refs: Vec<&Value> = cows.iter().map(|c| &**c).collect();
-                    if let Some(r) = func::call_ref(name, &refs) {
-                        return r;
-                    }
-                    let vals: Vec<Value> = cows.into_iter().map(Cow::into_owned).collect();
-                    return func::call(name, &vals);
+                let cows = args.iter().map(|a| self.eval_cow(a, env)).collect::<Result<Vec<_>>>()?;
+                let refs: Vec<&Value> = cows.iter().map(|c| &**c).collect();
+                if let Some(r) = func::call_ref(name, &refs) {
+                    return r;
                 }
-                match args.as_slice() {
-                    [] => func::call(name, &[])?,
-                    [a] => func::call(name, &[self.eval(a, env)?])?,
-                    [a, b] => func::call(name, &[self.eval(a, env)?, self.eval(b, env)?])?,
-                    [a, b, c] => func::call(name, &[self.eval(a, env)?, self.eval(b, env)?, self.eval(c, env)?])?,
-                    _ => {
-                        let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
-                        func::call(name, &vals)?
-                    }
+                let vals: Vec<Value> = cows.into_iter().map(Cow::into_owned).collect();
+                return func::call(name, &vals);
+            }
+            match args.as_slice() {
+                [] => func::call(name, &[])?,
+                [a] => func::call(name, &[self.eval(a, env)?])?,
+                [a, b] => func::call(name, &[self.eval(a, env)?, self.eval(b, env)?])?,
+                [a, b, c] => func::call(name, &[self.eval(a, env)?, self.eval(b, env)?, self.eval(c, env)?])?,
+                _ => {
+                    let vals = args.iter().map(|a| self.eval(a, env)).collect::<Result<Vec<_>>>()?;
+                    func::call(name, &vals)?
                 }
             }
-            CE::Exists(plan, cache) => {
-                if let Some((run, b)) = *cache.borrow() {
-                    if run == self.run {
-                        return Ok(Value::Integer(b as i64));
-                    }
+        })
+    }
+
+    fn eval_exists<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Exists(plan, cache) = e else { unreachable!() };
+        Ok({
+            if let Some((run, b)) = *cache.borrow() {
+                if run == self.run {
+                    return Ok(Value::Integer(b as i64));
                 }
-                let mut any = false;
-                self.run_select(plan, Some(env), env.params, &mut |_| {
-                    any = true;
-                    Ok(false)
-                })?;
-                if !plan.correlated {
-                    *cache.borrow_mut() = Some((self.run, any));
-                }
-                Value::Integer(any as i64)
             }
-            CE::Scalar(plan, cache) => {
-                if let Some(v) = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, v)| v.clone()) {
-                    return Ok(v);
-                }
-                let mut first = Value::Null;
-                self.run_select(plan, Some(env), env.params, &mut |r| {
-                    first = r.into_iter().next().unwrap_or(Value::Null);
-                    Ok(false)
-                })?;
-                if !plan.correlated {
-                    *cache.borrow_mut() = Some((self.run, first.clone()));
-                }
-                first
+            let mut any = false;
+            self.run_select(plan, Some(env), env.params, &mut |_| {
+                any = true;
+                Ok(false)
+            })?;
+            if !plan.correlated {
+                *cache.borrow_mut() = Some((self.run, any));
             }
+            Value::Integer(any as i64)
+        })
+    }
+
+    fn eval_scalar<'a>(&self, e: &'a CE, env: &Env<'a>) -> Result<Value> {
+        let CE::Scalar(plan, cache) = e else { unreachable!() };
+        Ok({
+            if let Some(v) = cache.borrow().as_ref().filter(|(run, _)| *run == self.run).map(|(_, v)| v.clone()) {
+                return Ok(v);
+            }
+            let mut first = Value::Null;
+            self.run_select(plan, Some(env), env.params, &mut |r| {
+                first = r.into_iter().next().unwrap_or(Value::Null);
+                Ok(false)
+            })?;
+            if !plan.correlated {
+                *cache.borrow_mut() = Some((self.run, first.clone()));
+            }
+            first
         })
     }
 
@@ -2683,6 +2852,13 @@ impl<'d> Runner<'d> {
         }
         let x = self.eval_cow(a, env)?;
         let y = self.eval_cow(b, env)?;
+        Self::binary_values(op, x, y, cmp)
+    }
+
+    /// A binary operator (not AND / OR) on its two values: apart from `binary`, so the frame that
+    /// stays on the stack while the sides are worked out holds only what they need.
+    fn binary_values(op: BinOp, x: Cow<'_, Value>, y: Cow<'_, Value>, cmp: &Cmp) -> Result<Value> {
+        let bool_v = |b: Option<bool>| b.map_or(Value::Null, |b| Value::Integer(b as i64));
         if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
             // Most comparisons need no affinity (a literal's was applied when compiled).
             if cmp.l.is_none() && cmp.r.is_none() {
@@ -2703,6 +2879,10 @@ impl<'d> Runner<'d> {
                     }
                 }
                 let (l, r) = (side(&x), side(&y));
+                // SQLITE_MAX_LENGTH, before the joined text is made.
+                if l.len() + r.len() > func::MAX_LENGTH {
+                    return Err(sql_err("string or blob too big"));
+                }
                 let mut out = String::with_capacity(l.len() + r.len());
                 out.push_str(&l);
                 out.push_str(&r);
@@ -3705,6 +3885,8 @@ impl<'d> Runner<'d> {
         if i == c.levels.len() {
             return f(row);
         }
+        // A level of the nested loop: about 13 KB of stack in a debug build (at most 64 levels).
+        crate::stack::check()?;
         self.join_at(c, i, &c.levels[i], row, subs, outer, params, f)
     }
 
@@ -4714,8 +4896,9 @@ enum LikeShape<'a> {
 
 impl<'a> LikeShape<'a> {
     fn from_pat(pat: &'a str) -> Option<LikeShape<'a>> {
-        // A NUL ends the pattern for SQLite: left to func::like.
-        if pat.contains('_') || pat.contains(' ') {
+        // A NUL ends the pattern for SQLite: left to func::like. A pattern past SQLite's limit
+        // too, where it is refused when a row is matched (likeFunc).
+        if pat.contains('_') || pat.contains(' ') || pat.len() > func::LIKE_PATTERN_MAX {
             return None;
         }
         let p = pat.as_bytes();

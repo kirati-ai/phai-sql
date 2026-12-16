@@ -45,6 +45,15 @@ rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 # sqllogictest's results are kept as MD5 hashes (examples/slt.rs); RustCrypto's MD5.
 md-5 = "0.10"
 
+# The server's RSA key (3072 bits, made when it starts) takes 8 s or more unoptimized: under load a
+# client gave up waiting ("Error while receiving public key"). Debug builds optimize its math.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.crypto-primes]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = true

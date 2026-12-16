@@ -160,10 +160,13 @@ impl W<'_> {
     }
 
     fn run_trigger(&self, d: &TriggerDef, cols: &[String], params: &[Value]) -> Result<()> {
+        // SQLITE_MAX_TRIGGER_DEPTH, in SQLite 3.54.1's words; and this thread's stack, as `fkey`'s
+        // actions check it.
         let depth = self.depth.get();
         if depth >= 1000 {
-            return Err(sql_err("too many levels of trigger recursion"));
+            return Err(sql_err("triggers nested too deep"));
         }
+        crate::stack::check()?;
         self.depth.set(depth + 1);
         self.firing.borrow_mut().push(d.name.clone());
         self.db.in_trigger.set(self.db.in_trigger.get() + 1);

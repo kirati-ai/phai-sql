@@ -16,6 +16,17 @@ const RESERVED: &[&str] = &[
     "RETURNING",
 ];
 
+/// SQLite's limits that the parser checks (sqliteLimit.h of SQLite 3.54.1; tests/limits.rs).
+/// SQLITE_MAX_COLUMN: columns of a table, an index, a result, an UPDATE's SET list; terms of an
+/// ORDER BY or a GROUP BY.
+pub(crate) const MAX_COLUMN: usize = 2000;
+/// SQLITE_MAX_COMPOUND_SELECT: the SELECTs joined by UNION, INTERSECT and EXCEPT.
+const MAX_COMPOUND_SELECT: usize = 500;
+/// SQLITE_MAX_FUNCTION_ARG: a function call's arguments.
+const MAX_FUNCTION_ARG: usize = 1000;
+/// SQLITE_MAX_VARIABLE_NUMBER: the highest parameter number.
+pub(crate) const MAX_VARIABLE_NUMBER: usize = 32766;
+
 pub fn parse(sql: &str) -> Result<Stmt> {
     let mut p = Parser { sql, toks: tokenize(sql)?, pos: 0, params: 0, named: Vec::new(), windows: Vec::new(), nest: 0, depth: 0, qualified: Vec::new() };
     let stmt = p.statement()?;
@@ -452,6 +463,32 @@ impl<'a> Parser<'a> {
     }
 
     /// `SET a = x, b = y` (after SET).
+    /// At an index's `(`: how many columns its list names (the commas outside any parentheses),
+    /// the place left as it was.
+    fn index_columns(&self) -> usize {
+        let (mut depth, mut n) = (0usize, 0usize);
+        for t in &self.toks[self.pos..] {
+            match (&t.k, t.text.as_str()) {
+                (K::End, _) => break,
+                (K::Op, "(") => {
+                    depth += 1;
+                    if depth == 1 {
+                        n = 1;
+                    }
+                }
+                (K::Op, ")") => {
+                    if depth <= 1 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                (K::Op, ",") if depth == 1 => n += 1,
+                _ => {}
+            }
+        }
+        n
+    }
+
     fn sets(&mut self) -> Result<Vec<(String, Expr)>> {
         let mut sets = Vec::new();
         loop {
@@ -479,6 +516,9 @@ impl<'a> Parser<'a> {
                 sets.push((col, self.expr()?));
             }
             if !self.eat_op(",") {
+                if sets.len() > MAX_COLUMN {
+                    return Err(Error::Sql("too many columns in set list".into()));
+                }
                 return Ok(sets);
             }
         }
@@ -625,6 +665,9 @@ impl<'a> Parser<'a> {
             "INDEX" => {
                 self.expect_kw("ON")?;
                 let table = self.table_name()?;
+                if self.index_columns() > MAX_COLUMN {
+                    return Err(Error::Sql("too many columns in index".into()));
+                }
                 let end = self.skip_statement();
                 let u = if unique { "UNIQUE " } else { "" };
                 Ok(Stmt::CreateIndex { name, table, unique, if_not_exists, sql: format!("CREATE {u}INDEX {}", &self.sql[start..end]) })
@@ -922,6 +965,9 @@ impl<'a> Parser<'a> {
                 break;
             };
             rest.push((op, self.core()?));
+            if rest.len() + 1 > MAX_COMPOUND_SELECT {
+                return Err(Error::Sql("too many terms in compound SELECT".into()));
+            }
         }
         // ORDER BY and LIMIT belong to a SELECT: after VALUES they are a syntax error (parse.y).
         if matches!(rest.last().map_or(&first, |r| &r.1), Core::Values(_)) && (self.is_kw("ORDER") || self.is_kw("LIMIT")) {
@@ -978,6 +1024,9 @@ impl<'a> Parser<'a> {
             }
             terms.push(OrderTerm { e, desc, nulls_first });
             if !self.eat_op(",") {
+                if terms.len() > MAX_COLUMN {
+                    return Err(Error::Sql("too many terms in ORDER BY clause".into()));
+                }
                 return Ok(terms);
             }
         }
@@ -1038,6 +1087,9 @@ impl<'a> Parser<'a> {
         if self.eat_kw("GROUP") {
             self.expect_kw("BY")?;
             group = self.expr_list()?;
+            if group.len() > MAX_COLUMN {
+                return Err(Error::Sql("too many terms in GROUP BY clause".into()));
+            }
         }
         if self.eat_kw("HAVING") {
             having = Some(self.expr()?);
@@ -1399,34 +1451,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self.eat_kw("IS") {
-                let mut not = self.eat_kw("NOT");
-                if self.eat_kw("DISTINCT") {
-                    self.expect_kw("FROM")?;
-                    not = !not;
-                }
-                let at = self.pos;
-                let r = self.comparison()?;
-                // `x IS [NOT] TRUE / FALSE`, the keyword alone on the right: x's truth, as SQLite's
-                // resolver makes it (TK_TRUTH): 2 IS TRUE is 1, NULL IS TRUE is 0, never NULL.
-                if self.pos == at + 1 && (self.toks[at].text.eq_ignore_ascii_case("TRUE") || self.toks[at].text.eq_ignore_ascii_case("FALSE")) && self.toks[at].k == K::Word {
-                    let want_true = self.toks[at].text.eq_ignore_ascii_case("TRUE");
-                    let lit = |n: i64| Expr::Lit(Value::Integer(n));
-                    let x = Box::new(l);
-                    // CASE WHEN x IS NULL THEN <null case> WHEN x THEN <true case> ELSE <false case> END
-                    let (if_null, if_true, if_false) = match (want_true, not) {
-                        (true, false) => (0, 1, 0),
-                        (true, true) => (1, 0, 1),
-                        (false, false) => (0, 0, 1),
-                        (false, true) => (1, 1, 0),
-                    };
-                    l = Expr::Case {
-                        base: None,
-                        whens: vec![(Expr::Is { l: x.clone(), r: Box::new(Expr::Lit(Value::Null)), not: false }, lit(if_null)), (*x, lit(if_true))],
-                        otherwise: Some(Box::new(lit(if_false))),
-                    };
-                    continue;
-                }
-                l = is_rows(l, r, not)?;
+                l = self.is_tail(l)?;
                 continue;
             }
             if self.eat_kw("ISNULL") {
@@ -1446,75 +1471,16 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
             if self.eat_kw("IN") {
-                if self.eat_op("(") {
-                    if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
-                        let sel = self.select()?;
-                        self.expect_op(")")?;
-                        l = match l {
-                            // (a, b) IN (SELECT x, y ...): compared row by row when it runs.
-                            l @ Expr::Row(_) => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
-                            l => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
-                        };
-                    } else {
-                        let list = if self.is_op(")") { Vec::new() } else { self.expr_list()? };
-                        self.expect_op(")")?;
-                        l = match l {
-                            Expr::Row(parts) => {
-                                // (a, b) IN ((1, 2), (3, 4)): any of the rows equal.
-                                let mut any: Option<Expr> = None;
-                                for item in list {
-                                    let eq = compare_rows(BinOp::Eq, Expr::Row(parts.clone()), item)?;
-                                    any = Some(match any {
-                                        None => eq,
-                                        Some(a) => Expr::Bin(BinOp::Or, Box::new(a), Box::new(eq)),
-                                    });
-                                }
-                                let any = any.unwrap_or(Expr::Lit(Value::Integer(0)));
-                                if not { Expr::Unary(UnOp::Not, Box::new(any)) } else { any }
-                            }
-                            l => Expr::InList { e: Box::new(l), list, not },
-                        };
-                    }
-                } else {
-                    // IN table-name
-                    let name = self.name()?;
-                    let sel = Select {
-                        with: Vec::new(),
-                        first: Core::Select {
-                            distinct: false,
-                            cols: vec![ResultCol::Star],
-                            from: Some(From { first: Source::Table { name, alias: None, indexed: None }, joins: Vec::new() }),
-                            filter: None,
-                            group: Vec::new(),
-                            having: None,
-                        },
-                        rest: Vec::new(),
-                        order: Vec::new(),
-                        limit: None,
-                        offset: None,
-                    };
-                    l = Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not };
-                }
+                l = self.in_tail(l, not)?;
                 continue;
             }
             let glob = self.is_kw("GLOB");
             if self.eat_kw("LIKE") || self.eat_kw("GLOB") {
-                let pat = self.comparison()?;
-                let esc = if self.eat_kw("ESCAPE") { Some(Box::new(self.comparison()?)) } else { None };
-                l = Expr::Like { e: Box::new(l), pat: Box::new(pat), esc, not, glob };
+                l = self.like_tail(l, not, glob)?;
                 continue;
             }
             if self.eat_kw("BETWEEN") {
-                let lo = self.comparison()?;
-                self.expect_kw("AND")?;
-                let hi = self.comparison()?;
-                if [&l, &lo, &hi].iter().any(|x| matches!(x, Expr::Row(_))) {
-                    // Row values: x >= lo AND x <= hi, each compared as rows (exprCodeBetween).
-                    let both = and(compare_rows(BinOp::Ge, l.clone(), lo)?, compare_rows(BinOp::Le, l, hi)?);
-                    l = if not { Expr::Unary(UnOp::Not, Box::new(both)) } else { both };
-                    continue;
-                }
-                l = Expr::Between { e: Box::new(l), lo: Box::new(lo), hi: Box::new(hi), not };
+                l = self.between_tail(l, not)?;
                 continue;
             }
             if not {
@@ -1522,6 +1488,110 @@ impl<'a> Parser<'a> {
             }
             return Ok(l);
         }
+    }
+
+    /// After `l IS`: [NOT] [DISTINCT FROM] and the right side.
+    fn is_tail(&mut self, l: Expr) -> Result<Expr> {
+        let mut not = self.eat_kw("NOT");
+        if self.eat_kw("DISTINCT") {
+            self.expect_kw("FROM")?;
+            not = !not;
+        }
+        let at = self.pos;
+        let r = self.comparison()?;
+        // `x IS [NOT] TRUE / FALSE`, the keyword alone on the right: x's truth, as SQLite's
+        // resolver makes it (TK_TRUTH): 2 IS TRUE is 1, NULL IS TRUE is 0, never NULL.
+        if self.pos == at + 1 && (self.toks[at].text.eq_ignore_ascii_case("TRUE") || self.toks[at].text.eq_ignore_ascii_case("FALSE")) && self.toks[at].k == K::Word {
+            let want_true = self.toks[at].text.eq_ignore_ascii_case("TRUE");
+            let lit = |n: i64| Expr::Lit(Value::Integer(n));
+            let x = Box::new(l);
+            // CASE WHEN x IS NULL THEN <null case> WHEN x THEN <true case> ELSE <false case> END
+            let (if_null, if_true, if_false) = match (want_true, not) {
+                (true, false) => (0, 1, 0),
+                (true, true) => (1, 0, 1),
+                (false, false) => (0, 0, 1),
+                (false, true) => (1, 1, 0),
+            };
+            return Ok(Expr::Case {
+                base: None,
+                whens: vec![(Expr::Is { l: x.clone(), r: Box::new(Expr::Lit(Value::Null)), not: false }, lit(if_null)), (*x, lit(if_true))],
+                otherwise: Some(Box::new(lit(if_false))),
+            });
+        }
+        is_rows(l, r, not)
+    }
+
+    /// After `l [NOT] IN`: a subquery, a list, or a table's name.
+    fn in_tail(&mut self, l: Expr, not: bool) -> Result<Expr> {
+        Ok(if self.eat_op("(") {
+            if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+                let sel = self.select()?;
+                self.expect_op(")")?;
+                match l {
+                    // (a, b) IN (SELECT x, y ...): compared row by row when it runs.
+                    l @ Expr::Row(_) => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
+                    l => Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not },
+                }
+            } else {
+                let list = if self.is_op(")") { Vec::new() } else { self.expr_list()? };
+                self.expect_op(")")?;
+                match l {
+                    Expr::Row(parts) => {
+                        // (a, b) IN ((1, 2), (3, 4)): any of the rows equal.
+                        let mut any: Option<Expr> = None;
+                        for item in list {
+                            let eq = compare_rows(BinOp::Eq, Expr::Row(parts.clone()), item)?;
+                            any = Some(match any {
+                                None => eq,
+                                Some(a) => Expr::Bin(BinOp::Or, Box::new(a), Box::new(eq)),
+                            });
+                        }
+                        let any = any.unwrap_or(Expr::Lit(Value::Integer(0)));
+                        if not { Expr::Unary(UnOp::Not, Box::new(any)) } else { any }
+                    }
+                    l => Expr::InList { e: Box::new(l), list, not },
+                }
+            }
+        } else {
+            // IN table-name
+            let name = self.name()?;
+            let sel = Select {
+                with: Vec::new(),
+                first: Core::Select {
+                    distinct: false,
+                    cols: vec![ResultCol::Star],
+                    from: Some(From { first: Source::Table { name, alias: None, indexed: None }, joins: Vec::new() }),
+                    filter: None,
+                    group: Vec::new(),
+                    having: None,
+                },
+                rest: Vec::new(),
+                order: Vec::new(),
+                limit: None,
+                offset: None,
+            };
+            Expr::InSelect { e: Box::new(l), sel: Box::new(sel), not }
+        })
+    }
+
+    /// After `l [NOT] LIKE` (or GLOB): the pattern and its ESCAPE.
+    fn like_tail(&mut self, l: Expr, not: bool, glob: bool) -> Result<Expr> {
+        let pat = self.comparison()?;
+        let esc = if self.eat_kw("ESCAPE") { Some(Box::new(self.comparison()?)) } else { None };
+        Ok(Expr::Like { e: Box::new(l), pat: Box::new(pat), esc, not, glob })
+    }
+
+    /// After `l [NOT] BETWEEN`: `lo AND hi`.
+    fn between_tail(&mut self, l: Expr, not: bool) -> Result<Expr> {
+        let lo = self.comparison()?;
+        self.expect_kw("AND")?;
+        let hi = self.comparison()?;
+        if [&l, &lo, &hi].iter().any(|x| matches!(x, Expr::Row(_))) {
+            // Row values: x >= lo AND x <= hi, each compared as rows (exprCodeBetween).
+            let both = and(compare_rows(BinOp::Ge, l.clone(), lo)?, compare_rows(BinOp::Le, l, hi)?);
+            return Ok(if not { Expr::Unary(UnOp::Not, Box::new(both)) } else { both });
+        }
+        Ok(Expr::Between { e: Box::new(l), lo: Box::new(lo), hi: Box::new(hi), not })
     }
 
     fn comparison(&mut self) -> Result<Expr> {
@@ -1652,44 +1722,8 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 Ok(Expr::Lit(Value::Blob(b.clone())))
             }
-            K::Param => {
-                self.pos += 1;
-                let n = if t.text == "?" {
-                    self.params += 1;
-                    self.params - 1
-                } else if let Some(num) = t.text.strip_prefix('?') {
-                    let n: usize = num.parse().map_err(|_| self.syntax())?;
-                    if n == 0 {
-                        return Err(Error::Sql("parameters are numbered from 1".into()));
-                    }
-                    self.params = self.params.max(n);
-                    n - 1
-                } else if let Some(&(_, n)) = self.named.iter().find(|(name, _)| *name == t.text) {
-                    n
-                } else {
-                    self.params += 1;
-                    self.named.push((t.text.clone(), self.params - 1));
-                    self.params - 1
-                };
-                Ok(Expr::Param(n))
-            }
-            K::Op if t.text == "(" => {
-                self.pos += 1;
-                if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
-                    let sel = self.select()?;
-                    self.expect_op(")")?;
-                    return Ok(Expr::Subquery(Box::new(sel)));
-                }
-                let e = self.expr()?;
-                if self.eat_op(",") {
-                    let mut parts = vec![e];
-                    parts.extend(self.expr_list()?);
-                    self.expect_op(")")?;
-                    return Ok(Expr::Row(parts));
-                }
-                self.expect_op(")")?;
-                Ok(e)
-            }
+            K::Param => self.param(&t),
+            K::Op if t.text == "(" => self.paren_primary(),
             K::Word => {
                 let w = t.text.to_ascii_uppercase();
                 match w.as_str() {
@@ -1714,142 +1748,19 @@ impl<'a> Parser<'a> {
                         };
                         return Ok(Expr::Func { name: f.into(), args: vec![Expr::Lit(Value::Text("now".into()))], star: false, distinct: false, order: Vec::new(), filter: None });
                     }
-                    "CASE" => {
-                        self.pos += 1;
-                        let base = if self.is_kw("WHEN") { None } else { Some(Box::new(self.expr()?)) };
-                        let mut whens = Vec::new();
-                        while self.eat_kw("WHEN") {
-                            let w = self.expr()?;
-                            self.expect_kw("THEN")?;
-                            whens.push((w, self.expr()?));
-                        }
-                        if whens.is_empty() {
-                            return Err(self.syntax());
-                        }
-                        let otherwise = if self.eat_kw("ELSE") { Some(Box::new(self.expr()?)) } else { None };
-                        self.expect_kw("END")?;
-                        // CASE (a, b) WHEN (1, 2): each WHEN a comparison of rows.
-                        if let Some(b) = base.as_deref().filter(|b| matches!(b, Expr::Row(_)) || whens.iter().any(|(w, _)| matches!(w, Expr::Row(_)))) {
-                            let b = b.clone();
-                            let whens = whens.into_iter().map(|(w, t)| Ok((compare_rows(BinOp::Eq, b.clone(), w)?, t))).collect::<Result<Vec<_>>>()?;
-                            return Ok(Expr::Case { base: None, whens, otherwise });
-                        }
-                        return Ok(Expr::Case { base, whens, otherwise });
-                    }
-                    "CAST" => {
-                        self.pos += 1;
-                        self.expect_op("(")?;
-                        let e = self.expr()?;
-                        self.expect_kw("AS")?;
-                        let start = self.peek().start;
-                        let mut end = start;
-                        while !self.is_op(")") && self.peek().k != K::End {
-                            if self.eat_op("(") {
-                                while !self.eat_op(")") {
-                                    if self.next().k == K::End {
-                                        return Err(self.syntax());
-                                    }
-                                }
-                            } else {
-                                self.pos += 1;
-                            }
-                            end = self.toks[self.pos - 1].end;
-                        }
-                        let type_name = self.sql[start..end].to_string();
-                        self.expect_op(")")?;
-                        return Ok(Expr::Cast(Box::new(e), type_name));
-                    }
+                    "CASE" => return self.case_expr(),
+                    "CAST" => return self.cast_expr(),
                     "EXISTS" if self.peek_at(1).text == "(" => {
                         self.pos += 2;
                         let sel = self.select()?;
                         self.expect_op(")")?;
                         return Ok(Expr::Exists(Box::new(sel)));
                     }
-                    "RAISE" if self.peek_at(1).text == "(" => {
-                        self.pos += 2;
-                        let kind = if self.eat_kw("IGNORE") {
-                            RaiseKind::Ignore
-                        } else if self.eat_kw("ROLLBACK") {
-                            RaiseKind::Rollback
-                        } else if self.eat_kw("ABORT") {
-                            RaiseKind::Abort
-                        } else {
-                            self.expect_kw("FAIL")?;
-                            RaiseKind::Fail
-                        };
-                        // RAISE(kind, expr): the message any expression (parse.y since 3.47).
-                        let mut msg = None;
-                        if kind != RaiseKind::Ignore {
-                            self.expect_op(",")?;
-                            msg = Some(Box::new(self.expr()?));
-                        }
-                        self.expect_op(")")?;
-                        return Ok(Expr::Raise(kind, msg));
-                    }
+                    "RAISE" if self.peek_at(1).text == "(" => return self.raise_expr(),
                     _ => {}
                 }
                 if self.peek_at(1).k == K::Op && self.peek_at(1).text == "(" {
-                    self.pos += 2;
-                    let mut args = Vec::new();
-                    let mut star = false;
-                    let distinct = self.eat_kw("DISTINCT");
-                    // f(ALL x): the same as f(x).
-                    if !distinct && !self.is_op_at(1, ")") && !self.is_op_at(1, ",") {
-                        self.eat_kw("ALL");
-                    }
-                    if self.eat_op("*") {
-                        star = true;
-                    } else if !self.is_op(")") && !self.is_kw("ORDER") {
-                        args = self.expr_list()?;
-                    }
-                    // f(args ORDER BY ...): parse.y's aggregate ORDER BY (not after *).
-                    let mut order = Vec::new();
-                    if !star && self.eat_kw("ORDER") {
-                        self.expect_kw("BY")?;
-                        order = self.order_terms()?;
-                    }
-                    self.expect_op(")")?;
-                    let name = t.text.to_ascii_lowercase();
-                    if !order.is_empty() {
-                        if args.is_empty() {
-                            // sqlite3ExprAddFunctionOrderBy: ignored on a call with no arguments.
-                            order.clear();
-                        } else if !super::func::is_aggregate(&name, args.len(), false) || self.is_kw_at(0, "OVER") || (self.is_kw("FILTER") && self.filter_then_over()) {
-                            // resolve.c, as it says it of a call that isn't an aggregate's (a
-                            // window function's included).
-                            let known = super::func::exists(&name) || super::func::is_aggregate(&name, args.len(), false) || super::window::window_only(&name);
-                            return Err(Error::Sql(if known { format!("ORDER BY may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
-                        }
-                    }
-                    let mut filter = None;
-                    if self.eat_kw("FILTER") {
-                        self.expect_op("(")?;
-                        self.expect_kw("WHERE")?;
-                        filter = Some(Box::new(self.expr()?));
-                        self.expect_op(")")?;
-                    }
-                    let func = Expr::Func { name: name.clone(), args, star, distinct, order, filter: None };
-                    if self.eat_kw("OVER") {
-                        // sqlite3WindowAttach: FILTER on a window function that is not an aggregate.
-                        if filter.is_some() && super::window::window_only(&name) {
-                            return Err(Error::Sql("FILTER clause may only be used with aggregate window functions".into()));
-                        }
-                        let over = if self.eat_op("(") { WindowOver::Spec(Box::new(self.window_spec()?)) } else { WindowOver::Named(self.name()?) };
-                        return Ok(Expr::Window { func: Box::new(func), filter, over });
-                    }
-                    if super::window::window_only(&name) {
-                        return Err(Error::Sql(format!("misuse of window function {name}()")));
-                    }
-                    if let Some(f) = filter {
-                        // An aggregate's FILTER: only the rows it lets through are given to it.
-                        let Expr::Func { name, args, star, distinct, order, .. } = func else { unreachable!() };
-                        // As SQLite's resolver says it of a function that isn't an aggregate.
-                        if !super::func::is_aggregate(&name, 1, true) && !super::func::is_aggregate(&name, 2, false) {
-                            return Err(Error::Sql(if super::func::exists(&name) { format!("FILTER may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
-                        }
-                        return Ok(Expr::Func { name, args, star, distinct, order, filter: Some(f) });
-                    }
-                    return Ok(func);
+                    return self.func_call(&t);
                 }
                 if self.reserved() {
                     return Err(self.syntax());
@@ -1859,6 +1770,193 @@ impl<'a> Parser<'a> {
             K::Quoted => self.column(),
             _ => Err(self.syntax()),
         }
+    }
+
+    /// A parameter: `?`, `?NNN` or a named one.
+    fn param(&mut self, t: &Token) -> Result<Expr> {
+        self.pos += 1;
+        let n = if t.text == "?" {
+            self.params += 1;
+            self.params - 1
+        } else if let Some(num) = t.text.strip_prefix('?') {
+            // sqlite3ExprAssignVarNumber: ?0, and a number past the limit, refused alike.
+            let n: usize = match num.parse() {
+                Ok(n) if (1..=MAX_VARIABLE_NUMBER).contains(&n) => n,
+                _ => return Err(Error::Sql(format!("variable number must be between ?1 and ?{MAX_VARIABLE_NUMBER}"))),
+            };
+            self.params = self.params.max(n);
+            n - 1
+        } else if let Some(&(_, n)) = self.named.iter().find(|(name, _)| *name == t.text) {
+            n
+        } else {
+            self.params += 1;
+            self.named.push((t.text.clone(), self.params - 1));
+            self.params - 1
+        };
+        if self.params > MAX_VARIABLE_NUMBER {
+            return Err(Error::Sql("too many SQL variables".into()));
+        }
+        Ok(Expr::Param(n))
+    }
+
+    /// After `(`: a subquery, a row value, or an expression in parentheses.
+    fn paren_primary(&mut self) -> Result<Expr> {
+        self.pos += 1;
+        if self.is_kw("SELECT") || self.is_kw("VALUES") || self.is_kw("WITH") {
+            let sel = self.select()?;
+            self.expect_op(")")?;
+            return Ok(Expr::Subquery(Box::new(sel)));
+        }
+        let e = self.expr()?;
+        if self.eat_op(",") {
+            let mut parts = vec![e];
+            parts.extend(self.expr_list()?);
+            self.expect_op(")")?;
+            return Ok(Expr::Row(parts));
+        }
+        self.expect_op(")")?;
+        Ok(e)
+    }
+
+    /// CASE ... END, from its first keyword.
+    fn case_expr(&mut self) -> Result<Expr> {
+        self.pos += 1;
+        let base = if self.is_kw("WHEN") { None } else { Some(Box::new(self.expr()?)) };
+        let mut whens = Vec::new();
+        while self.eat_kw("WHEN") {
+            let w = self.expr()?;
+            self.expect_kw("THEN")?;
+            whens.push((w, self.expr()?));
+        }
+        if whens.is_empty() {
+            return Err(self.syntax());
+        }
+        let otherwise = if self.eat_kw("ELSE") { Some(Box::new(self.expr()?)) } else { None };
+        self.expect_kw("END")?;
+        // CASE (a, b) WHEN (1, 2): each WHEN a comparison of rows.
+        if let Some(b) = base.as_deref().filter(|b| matches!(b, Expr::Row(_)) || whens.iter().any(|(w, _)| matches!(w, Expr::Row(_)))) {
+            let b = b.clone();
+            let whens = whens.into_iter().map(|(w, t)| Ok((compare_rows(BinOp::Eq, b.clone(), w)?, t))).collect::<Result<Vec<_>>>()?;
+            return Ok(Expr::Case { base: None, whens, otherwise });
+        }
+        Ok(Expr::Case { base, whens, otherwise })
+    }
+
+    /// CAST(e AS type), from its keyword.
+    fn cast_expr(&mut self) -> Result<Expr> {
+        self.pos += 1;
+        self.expect_op("(")?;
+        let e = self.expr()?;
+        self.expect_kw("AS")?;
+        let start = self.peek().start;
+        let mut end = start;
+        while !self.is_op(")") && self.peek().k != K::End {
+            if self.eat_op("(") {
+                while !self.eat_op(")") {
+                    if self.next().k == K::End {
+                        return Err(self.syntax());
+                    }
+                }
+            } else {
+                self.pos += 1;
+            }
+            end = self.toks[self.pos - 1].end;
+        }
+        let type_name = self.sql[start..end].to_string();
+        self.expect_op(")")?;
+        Ok(Expr::Cast(Box::new(e), type_name))
+    }
+
+    /// RAISE(kind[, message]), from its keyword.
+    fn raise_expr(&mut self) -> Result<Expr> {
+        self.pos += 2;
+        let kind = if self.eat_kw("IGNORE") {
+            RaiseKind::Ignore
+        } else if self.eat_kw("ROLLBACK") {
+            RaiseKind::Rollback
+        } else if self.eat_kw("ABORT") {
+            RaiseKind::Abort
+        } else {
+            self.expect_kw("FAIL")?;
+            RaiseKind::Fail
+        };
+        // RAISE(kind, expr): the message any expression (parse.y since 3.47).
+        let mut msg = None;
+        if kind != RaiseKind::Ignore {
+            self.expect_op(",")?;
+            msg = Some(Box::new(self.expr()?));
+        }
+        self.expect_op(")")?;
+        Ok(Expr::Raise(kind, msg))
+    }
+
+    /// A function's call, from its name: its arguments, ORDER BY, FILTER and OVER.
+    fn func_call(&mut self, t: &Token) -> Result<Expr> {
+        self.pos += 2;
+        let mut args = Vec::new();
+        let mut star = false;
+        let distinct = self.eat_kw("DISTINCT");
+        // f(ALL x): the same as f(x).
+        if !distinct && !self.is_op_at(1, ")") && !self.is_op_at(1, ",") {
+            self.eat_kw("ALL");
+        }
+        if self.eat_op("*") {
+            star = true;
+        } else if !self.is_op(")") && !self.is_kw("ORDER") {
+            args = self.expr_list()?;
+            // sqlite3ExprFunction, as the call is parsed: the name as it is written.
+            if args.len() > MAX_FUNCTION_ARG {
+                return Err(Error::Sql(format!("too many arguments on function {}", t.text)));
+            }
+        }
+        // f(args ORDER BY ...): parse.y's aggregate ORDER BY (not after *).
+        let mut order = Vec::new();
+        if !star && self.eat_kw("ORDER") {
+            self.expect_kw("BY")?;
+            order = self.order_terms()?;
+        }
+        self.expect_op(")")?;
+        let name = t.text.to_ascii_lowercase();
+        if !order.is_empty() {
+            if args.is_empty() {
+                // sqlite3ExprAddFunctionOrderBy: ignored on a call with no arguments.
+                order.clear();
+            } else if !super::func::is_aggregate(&name, args.len(), false) || self.is_kw_at(0, "OVER") || (self.is_kw("FILTER") && self.filter_then_over()) {
+                // resolve.c, as it says it of a call that isn't an aggregate's (a
+                // window function's included).
+                let known = super::func::exists(&name) || super::func::is_aggregate(&name, args.len(), false) || super::window::window_only(&name);
+                return Err(Error::Sql(if known { format!("ORDER BY may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
+            }
+        }
+        let mut filter = None;
+        if self.eat_kw("FILTER") {
+            self.expect_op("(")?;
+            self.expect_kw("WHERE")?;
+            filter = Some(Box::new(self.expr()?));
+            self.expect_op(")")?;
+        }
+        let func = Expr::Func { name: name.clone(), args, star, distinct, order, filter: None };
+        if self.eat_kw("OVER") {
+            // sqlite3WindowAttach: FILTER on a window function that is not an aggregate.
+            if filter.is_some() && super::window::window_only(&name) {
+                return Err(Error::Sql("FILTER clause may only be used with aggregate window functions".into()));
+            }
+            let over = if self.eat_op("(") { WindowOver::Spec(Box::new(self.window_spec()?)) } else { WindowOver::Named(self.name()?) };
+            return Ok(Expr::Window { func: Box::new(func), filter, over });
+        }
+        if super::window::window_only(&name) {
+            return Err(Error::Sql(format!("misuse of window function {name}()")));
+        }
+        if let Some(f) = filter {
+            // An aggregate's FILTER: only the rows it lets through are given to it.
+            let Expr::Func { name, args, star, distinct, order, .. } = func else { unreachable!() };
+            // As SQLite's resolver says it of a function that isn't an aggregate.
+            if !super::func::is_aggregate(&name, 1, true) && !super::func::is_aggregate(&name, 2, false) {
+                return Err(Error::Sql(if super::func::exists(&name) { format!("FILTER may not be used with non-aggregate {}()", t.text) } else { format!("no such function: {}", t.text) }));
+            }
+            return Ok(Expr::Func { name, args, star, distinct, order, filter: Some(f) });
+        }
+        Ok(func)
     }
 
     /// At FILTER (WHERE ...): whether OVER follows its closing parenthesis.
@@ -1929,6 +2027,9 @@ pub(crate) fn table_def(sql: &str) -> Result<TableDef> {
             break;
         }
         let col = p.column_def()?;
+        if def.columns.len() + 1 > MAX_COLUMN {
+            return Err(Error::Sql(format!("too many columns on {}", def.name)));
+        }
         def.columns.push(col);
         if !p.eat_op(",") {
             break;

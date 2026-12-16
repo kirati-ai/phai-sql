@@ -7010,3 +7010,107 @@ long). What it showed before it was stopped: **over the 1-minute rule: tests/cra
 **tests/deep_sql.rs `refused_not_overflowed_on_a_small_stack` fails, before this change too** (checked
 on 6423c7c with the change stashed): a debug build overflows the 1 MiB thread at line 64 (`parens(20)`
 or `plus(200)` after the deep ones); not mended here, next for phai-sql's session.
+
+## 2026-12-16: deep statements on a small stack, a debug build's crash mended (phai-sql's session)
+
+`tests/deep_sql.rs` `refused_not_overflowed_on_a_small_stack` failed in a debug build (the last
+section's finding): on a 1 MiB thread `SELECT ((((...1))))`, 20 levels, was refused as "nested too
+deeply". Looking into it found worse: **`SELECT 1+1+...` of 200 terms ended the whole process with
+STATUS_STACK_OVERFLOW** on that thread. `window::resolve_named`, which the parser runs over every
+result column (windows or not), recursed without checking the stack, about 6 KB a level in debug,
+and the height limit (`stack::expr_depth_limit`, 2560 B a level) let 201 levels through. A 1 MiB
+thread is what a Windows program's main thread has, so a debug build of a Phai program running a
+query there could crash on a long generated expression. Release builds were not tried on the old code.
+
+Why so deep in debug: the recursive functions were each one big `match`, and a debug build gives
+every local of every arm its own slot, so the frame was the sum of all arms. Measured per level
+(debug, the address of `stack::check` from call to call): the parser's chain `expr_any_height` ->
+`unary` 33.4 KB and `primary` 20.3 KB (one level of parentheses about 55 KB), the compiler
+`Compiler::expr` 30.3 KB, the evaluator `Runner::eval` 21.2 KB.
+
+What changed (no behaviour change; the arms moved, not rewritten):
+- `src/sql/window.rs`: `resolve_named` checks the stack (`stack::check()?`) and builds the spec
+  apart (`spec_of`), 3.6 KB a level now.
+- `src/sql/parser.rs`: `equality`'s IS / IN / LIKE / BETWEEN tails are methods of their own
+  (`is_tail`, `in_tail`, `like_tail`, `between_tail`); `primary`'s parameter, parentheses, CASE,
+  CAST, RAISE and function call too (`param`, `paren_primary`, `case_expr`, `cast_expr`,
+  `raise_expr`, `func_call`).
+- `src/sql/exec.rs`: `Compiler::expr` and `Runner::eval` are a short `match` that hands each kind of
+  node to its own method (`expr_bin`, `expr_func`, ... / `eval_func`, `eval_case`, ...);
+  `bin_typed` and `binary_values` hold what is done after a binary operator's two sides, so the
+  frame kept while the sides are worked out is small.
+- `src/stack.rs`: PER_LEVEL's comment says which walks check the stack and which rely on the height
+  limit; those (`height`, `has_window`, `has_agg`) measured at up to 1.1 KB a level in debug, under
+  the 2560 B the limit assumes.
+
+Debug, stack high-water (TEB StackBase - StackLimit) on a 64 MB thread, per level between 10 and 30
+levels: parentheses 29.7 KB (was about 55), `abs(abs(...))` 30.9 KB, CASE in CASE 27.9 KB,
+subqueries 58 KB; `1+1+...` 3.7 KB, NOT 3.7 KB, `||` 3.5 KB, unary minus 3.1 KB, OR in WHERE and
+GROUP BY x+1+... 2.7 KB. A plain `SELECT 1` 108 KB in all.
+
+New test `every_depth_answers_or_refuses_on_a_small_stack` (1 MiB thread, 12 shapes of tree, 1 to
+1000 levels): each depth gives an answer or a clear refusal, never an overflow, and every shape
+answers at least 5 levels. On the old code it ends the test process with STATUS_STACK_OVERFLOW;
+now it passes, debug 0.5 s, release 0.1 s. The deepest answered, debug / release: parentheses
+20 / 75, `+` `~` NOT `-` `||` 200 / 250, `abs()` 20 / 100, CASE 30 / 100, OR in WHERE and GROUP BY
+250 / 250, subqueries 10 / 50, `x IN (...)` 30 / 250. The two older tests pass in debug again.
+
+Not done: release speed after the split is not measured (the machine was busy with other sessions'
+builds and a QEMU VM): the moved arms are private methods called from one place each, which the
+release build may inline back, but `bench_db` should be run on a quiet machine before saying so.
+sqllogictest was not run (only at the owner's word), though the parser and the executor changed.
+Subqueries still cost about 58 KB a level in debug (the SELECT's parsing and planning).
+
+## 2026-12-16: the engine certificate, its limits part (phai-sql's session)
+
+The owner asked which standards users can be told phai-sql follows, then: start the certificate
+from the limits, write it into the blueprint, and check whether every item is done.
+`docs/cert/engine.md` (Thai, in the form of phai-os docs/cert/README.md) lists the standards
+(file format, SQL, SQLCipher 4, WAL), the 15 limits of sqliteLimit.h, robustness and outside
+suites, each row with its test and its result. The blueprint gained "The standards it follows,
+and its certificate"; docs/decisions.md the order.
+
+Limits brought to SQLite 3.54.1, each in SQLite's words (found by a test that runs every case on
+both engines, now `tests/limits.rs`, 11 tests):
+- SQLITE_MAX_LENGTH: randomblob(n > 1e9) refused (it made 1 GB before); every scalar function's
+  result checked (`func::within_length`); `||` checked before the text is joined; SQL text over
+  1e9 bytes refused by the lexer ("statement too long").
+- SQLITE_MAX_COLUMN 2000: table columns, ALTER ADD COLUMN on a full table ("too many columns on
+  sqlite_altertab_X", as SQLite says it), index columns, result sets after `*` (the queries the
+  engine makes for UPDATE/DELETE, columns without text, are not counted), VALUES as a query and
+  multi-row INSERT VALUES, ORDER BY, GROUP BY, UPDATE's SET list.
+- COMPOUND_SELECT 500, FUNCTION_ARG 1000 (refused while parsing, before "no such function"),
+  VARIABLE_NUMBER 32766 ("variable number must be between ?1 and ?32766" replaced "parameters are
+  numbered from 1"; "too many SQL variables"), LIKE_PATTERN_LENGTH 50000 (in LIKE/GLOB and like()/
+  glob(), only when a row is matched, as SQLite), 64 tables in a join, 200 FROM terms.
+- TRIGGER_DEPTH 1000: the message is now "triggers nested too deep"; an ON DELETE CASCADE chain
+  stops at the same row as SQLite (fkey counts one level fewer: SQLite's frames include the last
+  row's empty action); both trigger and FK nesting check the stack.
+
+Found and fixed on the way:
+- GLOB was a recursion per pattern character: `GLOB '*' x 50001` overflowed the stack, and many
+  stars were exponential. Rewritten as LIKE's loop (one star backtrack).
+- A join of 201 tables overflowed the stack (13 KB a level in debug): limits plus a stack check.
+- random() / randomblob() came from an xorshift seeded by the clock: one value told the next.
+  Now from the kernel (getrandom, 4 KB buffered per thread, each byte used once), as SQLite's own
+  ChaCha20 seeded by the system.
+
+Not whole (each refused clearly, nothing differs silently): PRAGMA max_page_count (Unsupported),
+ATTACH (Unsupported, so its limit of 10 is not reached), parser depth (refused around 480
+parentheses on an 8 MB stack, SQLite takes 2500).
+
+Tests: `tests/limits.rs` 11 pass in debug (20 s). The long test (`PHAI_LONG_LIMITS=1`, about 3 GB)
+passes in release (237 s); in debug it is too slow (making 600 MB strings by function).
+sqllogictest not run (the parser, exec and functions changed: it should be, at the owner's word).
+
+Also on the way: the server tests failed under load ("Error while receiving public key", "Lost
+connection to MySQL server during query"): the server's 3072-bit RSA key took 8.3 s in a debug
+build and the client stopped waiting. Cargo.toml now optimizes `rsa`, `crypto-primes` and
+`crypto-bigint` in debug builds (release unchanged): 0.3 s. A machine crash during a build left
+corrupt incremental objects (LNK1123); `CARGO_INCREMENTAL=0` builds past them.
+
+The whole suite (debug, `-j 4`, 4 test threads, CARGO_INCREMENTAL=0): 73 test binaries, 447 tests
+passed, 0 failed, doc-tests included. busy_load's `writers_take_fair_turns_rollback` passed this
+time; it failed in the run before ("starved: [20, 20, 21, 20, 19, 19, 0, 2]"): the known gap of
+2026-12-15 (a thread still opening the file is not in the turn line), not from this work.
+Studio's garden check: nothing about phai-sql.

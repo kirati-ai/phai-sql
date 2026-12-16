@@ -665,3 +665,27 @@ All of this works with no error on any page.
 | SQLCipher round trip; flipped bits | Encryption compatible; tampering caught | Stage 4.5 |
 | MySQL clients and phpMyAdmin | The server is what tools expect | Stages 5-6 |
 | `cargo-fuzz` (pages, SQL, packets) | Hostile input gives errors, not crashes | Every stage |
+| `tests/limits.rs` | Every SQLite limit: the same at it, refused in SQLite's words past it | Every stage |
+
+## The standards it follows, and its certificate
+
+phai-sql follows these standards, and tells people so only as far as a runnable test proves it:
+
+1. **SQLite's file format** (sqlite.org/fileformat2.html): every file written passes SQLite's
+   `PRAGMA integrity_check`, and each engine reads the other's files.
+2. **SQLite's SQL**, as SQLite 3.54.1 answers it: the same results and error messages, the whole
+   of sqllogictest clean; what it cannot do the same way it refuses (`Error::Unsupported`).
+3. **SQLCipher 4's encryption**, both ways, with RustCrypto's primitives.
+4. **SQLite's limits** (sqlite.org/limits.html): at each limit the same answer, past it SQLite's
+   refusal, and nothing a statement asks for grows before its limit is checked. No depth of a
+   statement overflows the stack: what the stack cannot hold is refused.
+5. **Robustness:** a power cut at any write loses only the uncommitted transaction; damaged or
+   hostile files, SQL and packets give errors, never crashes (fuzzing).
+
+It claims no "ISO SQL" (SQLite does not) and no outside body's certification.
+
+The evidence is one document, `docs/cert/engine.md`, in the form of Phai's door certificates
+(phai-os `docs/cert/README.md`): standards, limits, robustness and outside suites, each row with
+the test that proves it and **ผ่าน** only when that test runs and passes. A row not whole says what
+is missing. The MySQL server is a door and carries its own certificate besides. The engine's
+certificate is whole when every row passes on the current code.

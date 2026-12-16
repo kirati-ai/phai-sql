@@ -70,3 +70,13 @@ The owner, 2026-12-15, on the whole list: "ตามเสนอทั้งห�
   (rule 4 of "Rules that keep data safe", "Inside Studio and phai-data").
 - **"A blueprint is the design only"** (D:\Project.Rust\CLAUDE.md, 2026-12-15): the orders above
   moved here, the status of each stage to HANDOFF.md.
+
+## 2026-12-16: an engine certificate, starting with SQLite's limits
+- Section: "The standards it follows, and its certificate" (new); the tests table gained
+  `tests/limits.rs`.
+- The owner asked which standards users can be told phai-sql follows ("ในส่วนของ database เราพอจะหา
+  standard หรือ อะไรมารองรับได้ไหม ... ว่าเราทำตาม standard นี้ เพื่อความมั่นใจสำหรับ user"), then:
+  "เริ่มทำใบรับรองจากส่วนขีดจำกัดเลย และใส่ไว้ใน blueprint ด้วย ว่าเราได้ทำตามมาตรฐานแล้ว และตรวจสอบด้วย
+  หมดทุกข้อหรือยัง".
+- Why: users trust a claim they can check; each standard is named with the test that proves it,
+  in docs/cert/engine.md, in the form of the family's door certificates.

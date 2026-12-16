@@ -1888,6 +1888,10 @@ impl<'d> W<'d> {
     fn add_column(&self, table: &str, column: &str) -> Result<usize> {
         self.alter_refused(table, "add column")?;
         let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
+        // SQLITE_MAX_COLUMN, as SQLite's ALTER finds it adding the column to its copy of the table.
+        if t.columns.len() >= super::parser::MAX_COLUMN {
+            return Err(sql_err(format!("too many columns on sqlite_altertab_{}", t.name)));
+        }
         let toks = tokenize(&t.sql)?;
         let open = toks.iter().position(|x| x.k == K::Op && x.text == "(").ok_or_else(|| sql_err("the table's CREATE TABLE has no column list"))?;
         // Where SQLite puts the new column (sqlite3EndTable's addColOffset): at the comma before
@@ -2772,6 +2776,11 @@ impl<'d> W<'d> {
         let t = &info.t;
         let rows: Vec<Vec<Value>> = match source {
             InsertSource::Defaults => vec![Vec::new()],
+            // Several rows of VALUES are a SELECT to SQLite, so a result set past SQLITE_MAX_COLUMN
+            // (one row is not: its count is checked against the table's columns).
+            InsertSource::Select(s) if matches!(&s.first, super::ast::Core::Values(rows) if rows.len() > 1 && rows[0].len() > super::parser::MAX_COLUMN) => {
+                return Err(sql_err("too many columns in result set"));
+            }
             InsertSource::Select(s) => match plain_values(s, params) {
                 Some(rows) => rows,
                 None => super::exec::select_rows_in(self.db, &self.with.borrow(), s, params)?,
