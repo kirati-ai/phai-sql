@@ -1,7 +1,8 @@
 //! ATTACH and DETACH, phase 1 of docs/attach.md, against SQLite: files beside main read with
 //! `aux.t` and without the name, SQLite's errors for names and the limit of 10, `PRAGMA
-//! database_list`, `aux.sqlite_schema`, a read lock held only on the files a transaction read,
-//! and changes in an attached file refused clearly (phase 2).
+//! database_list`, `aux.sqlite_schema`, a read lock held only on the files a transaction read;
+//! phase 2: an attached file's tables and indexes changed, in transactions, and what is left to
+//! later stages refused clearly.
 
 mod common;
 use common::{temp, Pair};
@@ -146,7 +147,7 @@ fn detach_inside_a_transaction() {
     p.run("CREATE TABLE t(x)");
     let aux = aux_files("attach-txn", "CREATE TABLE a(y); INSERT INTO a VALUES (1);");
     attach(&p, &aux, "aux");
-    attach(&p, &aux_files("attach-txn2", "CREATE TABLE b(z);"), "aux2");
+    attach(&p, &aux_files("attach-txn-b", "CREATE TABLE b(z);"), "aux2");
     p.run("BEGIN");
     p.same("SELECT * FROM t");
     p.run("DETACH aux2");
@@ -159,40 +160,291 @@ fn detach_inside_a_transaction() {
 }
 
 /// Phase 1 reads only: a change in an attached file is refused before anything is done, with a
-/// clear word, and main's file is not touched.
+/// Phase 2: an attached file's tables and indexes changed as SQLite changes them, qualified and
+/// not, beside a main table of the same name; the files equal SQLite's afterwards.
 #[test]
-fn changes_in_an_attached_file_are_refused() {
+fn writing_an_attached_file() {
     let p = Pair::new("attach-write");
     p.run("CREATE TABLE t(x)");
-    p.run("INSERT INTO t VALUES (1)");
-    let aux = aux_files("attach-write", "CREATE TABLE a(y); CREATE INDEX a_y ON a(y); CREATE VIEW av AS SELECT * FROM a; INSERT INTO a VALUES (1);");
-    p.db.execute("ATTACH ?1 AS aux", &[Value::Text(aux.1.to_str().unwrap().into())]).unwrap();
+    p.run("INSERT INTO t VALUES (1), (2), (3)");
+    let aux = aux_files("attach-write", "CREATE TABLE a(y); CREATE INDEX a_y ON a(y); CREATE TABLE t(x, note); INSERT INTO a VALUES (1);");
+    attach(&p, &aux, "aux");
     for sql in [
         "INSERT INTO aux.a VALUES (2)",
-        "INSERT INTO a VALUES (2)",
-        "UPDATE a SET y = 3",
-        "DELETE FROM aux.a",
-        "CREATE TABLE aux.n(z)",
-        "CREATE INDEX aux.i ON a(y)",
-        "CREATE INDEX i2 ON a(y)",
-        "DROP TABLE aux.a",
-        "DROP TABLE a",
-        "DROP INDEX a_y",
-        "DROP VIEW av",
-        "ALTER TABLE a ADD COLUMN q",
-        "SELECT * FROM av",
-        "SELECT * FROM aux.av",
+        "INSERT INTO a VALUES (3), (4)",
+        "UPDATE a SET y = y * 10 WHERE y > 2",
+        "DELETE FROM aux.a WHERE y = 2",
+        // aux.t beside main.t: each written only where it is named.
+        "INSERT INTO aux.t SELECT x, 'from main' FROM main.t",
+        "INSERT INTO aux.t SELECT x + 10, 'unqualified' FROM t",
+        "UPDATE aux.t SET note = 'changed' WHERE x = 2",
+        "DELETE FROM aux.t WHERE x = 3",
+        "INSERT INTO t VALUES (4)",
+        "CREATE TABLE aux.n(id INTEGER PRIMARY KEY AUTOINCREMENT, z TEXT UNIQUE)",
+        "INSERT INTO n(z) VALUES ('a'), ('b')",
+        "INSERT INTO aux.n(z) VALUES ('a')",
+        "INSERT OR IGNORE INTO aux.n(z) VALUES ('a'), ('c')",
+        "INSERT OR REPLACE INTO aux.n(id, z) VALUES (1, 'b')",
+        "CREATE INDEX aux.n_z2 ON n(z, id)",
+        "CREATE UNIQUE INDEX aux.t_x ON t(x)",
+        "INSERT INTO aux.t VALUES (1, 'twice')",
+        "DROP INDEX aux.n_z2",
+        "CREATE TABLE aux.w(k TEXT PRIMARY KEY, v) WITHOUT ROWID",
+        "INSERT INTO aux.w VALUES ('k1', 1), ('k2', 2)",
+        "UPDATE aux.w SET v = v + 1",
+        "CREATE TABLE aux.big AS WITH RECURSIVE s(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM s WHERE v < 3000) SELECT v, printf('%0500d', v) AS pad FROM s",
+        "DELETE FROM aux.big WHERE v % 3 = 0",
+        "CREATE TABLE aux.gone(q)",
+        "DROP TABLE aux.gone",
+        "DROP TABLE IF EXISTS aux.gone",
+        "DROP TABLE aux.gone",
+        "DROP INDEX aux.nosuch",
+        "INSERT INTO aux.nosuch VALUES (1)",
     ] {
-        let e = p.db.execute(sql, &[]).unwrap_err().to_string();
-        assert!(e.contains("attached database") && e.contains("later stage"), "{sql}: {e}");
+        p.run(sql);
     }
-    // Reading still works, and the attached file is as it was.
-    let r = p.db.query("SELECT count(*) FROM aux.a", &[]).unwrap();
-    assert_eq!(r.rows[0][0], Value::Integer(1));
-    p.db.execute("DETACH aux", &[]).unwrap();
+    for sql in ["SELECT * FROM aux.a ORDER BY y", "SELECT * FROM aux.t ORDER BY x", "SELECT * FROM main.t ORDER BY x", "SELECT * FROM aux.n ORDER BY id", "SELECT * FROM aux.sqlite_sequence", "SELECT * FROM aux.w", "SELECT count(*), sum(v) FROM aux.big", "SELECT type, name, tbl_name, sql FROM aux.sqlite_schema ORDER BY name"] {
+        p.same(sql);
+    }
+    p.run("DETACH aux");
     common::integrity(&aux.1);
     assert_eq!(common::contents(&aux.0), common::contents(&aux.1));
     p.finish();
+}
+
+/// ALTER TABLE, REINDEX and ANALYZE in an attached file, beside main tables of the same names.
+#[test]
+fn altering_an_attached_file() {
+    let p = Pair::new("attach-alter");
+    p.run("CREATE TABLE t(x, y)");
+    p.run("CREATE INDEX t_x ON t(x)");
+    p.run("INSERT INTO t VALUES (1, 2)");
+    let aux = aux_files("attach-alter", "CREATE TABLE t(x, y, z); CREATE INDEX t_y ON t(y); CREATE TABLE u(k INTEGER PRIMARY KEY AUTOINCREMENT, v); INSERT INTO t VALUES (1, 2, 3), (4, 5, 6); INSERT INTO u(v) VALUES ('a');");
+    attach(&p, &aux, "aux");
+    for sql in [
+        "ALTER TABLE aux.t ADD COLUMN w DEFAULT 9",
+        "ALTER TABLE aux.t RENAME COLUMN y TO yy",
+        "ALTER TABLE aux.t DROP COLUMN z",
+        "ALTER TABLE aux.t RENAME TO t2",
+        "ALTER TABLE aux.u RENAME TO u2",
+        "INSERT INTO aux.u2(v) VALUES ('b')",
+        "ALTER TABLE aux.nosuch ADD COLUMN q",
+        "ALTER TABLE aux.t2 RENAME TO u2",
+        "REINDEX aux.t_y",
+        "REINDEX aux",
+        "REINDEX t_x",
+        "ANALYZE main",
+    ] {
+        p.run(sql);
+    }
+    for sql in ["SELECT * FROM aux.t2 ORDER BY x", "SELECT * FROM main.t", "SELECT * FROM aux.u2", "SELECT * FROM aux.sqlite_sequence", "SELECT type, name, tbl_name, sql FROM aux.sqlite_schema ORDER BY name", "SELECT type, name, tbl_name, sql FROM main.sqlite_schema ORDER BY name", "SELECT * FROM main.sqlite_stat1 ORDER BY tbl, idx"] {
+        p.same(sql);
+    }
+    p.run("DETACH aux");
+    common::integrity(&aux.1);
+    assert_eq!(common::contents(&aux.0), common::contents(&aux.1));
+    p.finish();
+}
+
+/// `PRAGMA aux.x`: the pragmas that read a file, asked of the attached one (and of temp), with
+/// SQLite's words for a database that isn't there; integrity_check of every database.
+#[test]
+fn pragmas_of_an_attached_file() {
+    let p = Pair::new("attach-pragma");
+    p.run("CREATE TABLE t(x)");
+    p.run("CREATE TEMP TABLE tt(q)");
+    let aux = aux_files("attach-pragma", "PRAGMA user_version = 7; PRAGMA application_id = 99; CREATE TABLE a(y INTEGER PRIMARY KEY, z TEXT NOT NULL DEFAULT 'd'); CREATE UNIQUE INDEX a_z ON a(z); CREATE TABLE c(k REFERENCES a(y)); INSERT INTO a VALUES (1, 'x');");
+    attach(&p, &aux, "aux");
+    for sql in [
+        "PRAGMA aux.table_info(a)",
+        "PRAGMA aux.table_xinfo(a)",
+        "PRAGMA aux.index_list(a)",
+        "PRAGMA aux.index_info(a_z)",
+        "PRAGMA aux.index_xinfo(a_z)",
+        "PRAGMA aux.foreign_key_list(c)",
+        "PRAGMA aux.page_count",
+        "PRAGMA aux.page_size",
+        "PRAGMA aux.user_version",
+        "PRAGMA aux.application_id",
+        "PRAGMA aux.schema_version",
+        "PRAGMA aux.freelist_count",
+        "PRAGMA aux.journal_mode",
+        "PRAGMA aux.integrity_check",
+        "PRAGMA aux.quick_check",
+        "PRAGMA aux.table_list",
+        "PRAGMA aux.table_info(t)",
+        "PRAGMA main.table_info(t)",
+        "PRAGMA temp.table_info(tt)",
+        "PRAGMA table_info(a)",
+        "PRAGMA integrity_check",
+        "PRAGMA quick_check",
+        "PRAGMA table_list",
+        "PRAGMA main.table_list",
+        "PRAGMA temp.table_list",
+    ] {
+        p.same(sql);
+    }
+    p.run("PRAGMA nosuch.user_version");
+    p.run("PRAGMA nosuch.table_info(a)");
+    let e = p.db.execute("PRAGMA aux.user_version = 8", &[]).unwrap_err().to_string();
+    assert!(e.contains("later stage"), "{e}");
+    p.run("DETACH aux");
+    p.finish();
+}
+
+/// `main.t` in a change means main's table even when a TEMP `t` hides it, and `temp.t` the TEMP
+/// one only (SQLite's words when there is none).
+#[test]
+fn main_and_temp_named_in_changes() {
+    let p = Pair::new("attach-main-temp");
+    for sql in [
+        "CREATE TABLE t(x)",
+        "CREATE INDEX t_x ON t(x)",
+        "INSERT INTO t VALUES (1)",
+        "INSERT INTO temp.t VALUES (1)",
+        "UPDATE temp.t SET x = 2",
+        "DELETE FROM temp.t",
+        "DROP TABLE temp.t",
+        "CREATE TEMP TABLE t(y, z)",
+        "INSERT INTO main.t VALUES (2)",
+        "INSERT INTO t VALUES (3, 3)",
+        "INSERT INTO temp.t VALUES (4, 4)",
+        "UPDATE main.t SET x = x * 10",
+        "DELETE FROM main.t WHERE x = 10",
+        "INSERT INTO main.t SELECT y FROM temp.t",
+        "ALTER TABLE main.t ADD COLUMN w DEFAULT 'w'",
+        "DROP INDEX main.t_x",
+        "DROP INDEX temp.t_x",
+        "DROP TABLE main.t",
+        "DROP TABLE main.t",
+        "INSERT INTO main.t VALUES (1)",
+        "CREATE TABLE t(x)",
+        "INSERT INTO main.t VALUES (5)",
+        "DROP TABLE temp.t",
+        "INSERT INTO main.t VALUES (6)",
+        "INSERT INTO t VALUES (7)",
+    ] {
+        p.run(sql);
+    }
+    p.same("SELECT * FROM main.t ORDER BY x");
+    p.finish();
+}
+
+/// An attached file's changes go with the transaction: ROLLBACK, a failed statement, SAVEPOINT,
+/// COMMIT; a DETACH of a file the transaction changed is refused.
+#[test]
+fn transactions_in_an_attached_file() {
+    let p = Pair::new("attach-txn2");
+    p.run("CREATE TABLE t(x)");
+    let aux = aux_files("attach-txn2", "CREATE TABLE a(y UNIQUE); INSERT INTO a VALUES (1);");
+    attach(&p, &aux, "aux");
+    for sql in [
+        "BEGIN",
+        "INSERT INTO aux.a VALUES (2)",
+        "CREATE TABLE aux.made(m)",
+        "ROLLBACK",
+        "BEGIN",
+        "INSERT INTO aux.a VALUES (3)",
+        "INSERT INTO aux.a VALUES (4), (1)",
+        "SAVEPOINT s",
+        "INSERT INTO aux.a VALUES (5)",
+        "CREATE TABLE aux.made(m)",
+        "ROLLBACK TO s",
+        "INSERT INTO aux.a VALUES (6)",
+        "DETACH aux",
+        "RELEASE s",
+        "COMMIT",
+        "INSERT INTO aux.a VALUES (7)",
+        "INSERT INTO aux.a SELECT y + 100 FROM aux.a",
+    ] {
+        p.run(sql);
+    }
+    p.same("SELECT * FROM aux.a ORDER BY y");
+    p.same("SELECT name FROM aux.sqlite_schema");
+    p.run("DETACH aux");
+    common::integrity(&aux.1);
+    assert_eq!(common::contents(&aux.0), common::contents(&aux.1));
+    p.finish();
+}
+
+/// What phase 2 leaves to later stages is refused before anything is written: a transaction
+/// changing two files, views and triggers of an attached file, its foreign keys while enforced.
+#[test]
+fn what_is_still_refused() {
+    let p = Pair::new("attach-refused");
+    p.run("CREATE TABLE t(x)");
+    let aux = aux_files("attach-refused", "CREATE TABLE a(y); CREATE INDEX a_y ON a(y); CREATE TABLE trg(z); CREATE TRIGGER tr AFTER INSERT ON trg BEGIN SELECT 1; END; CREATE VIEW av AS SELECT * FROM a; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(p REFERENCES parent(id)); INSERT INTO a VALUES (1);");
+    let other = aux_files("attach-refused2", "CREATE TABLE b(z);");
+    p.db.execute("ATTACH ?1 AS aux", &[Value::Text(aux.1.to_str().unwrap().into())]).unwrap();
+    p.db.execute("ATTACH ?1 AS other", &[Value::Text(other.1.to_str().unwrap().into())]).unwrap();
+    let refused = |sql: &str, what: &str| {
+        let e = p.db.execute(sql, &[]).unwrap_err().to_string();
+        assert!(e.contains(what) && e.contains("later stage"), "{sql}: {e}");
+    };
+    // Two files in one transaction: the second change is refused, the first stays.
+    p.db.execute("BEGIN", &[]).unwrap();
+    p.db.execute("INSERT INTO aux.a VALUES (2)", &[]).unwrap();
+    refused("INSERT INTO t VALUES (1)", "more than one file");
+    refused("INSERT INTO other.b VALUES (1)", "more than one file");
+    p.db.execute("INSERT INTO aux.a VALUES (3)", &[]).unwrap();
+    p.db.execute("COMMIT", &[]).unwrap();
+    p.db.execute("BEGIN", &[]).unwrap();
+    p.db.execute("INSERT INTO t VALUES (1)", &[]).unwrap();
+    refused("INSERT INTO aux.a VALUES (4)", "more than one file");
+    p.db.execute("ROLLBACK", &[]).unwrap();
+    for (sql, what) in [
+        ("CREATE VIEW aux.v AS SELECT 1", "view"),
+        ("CREATE TRIGGER aux.tr2 AFTER INSERT ON a BEGIN SELECT 1; END", "trigger"),
+        ("CREATE TRIGGER tr3 AFTER INSERT ON a BEGIN SELECT 1; END", "trigger"),
+        ("CREATE TEMP TRIGGER tr4 AFTER INSERT ON aux.a BEGIN SELECT 1; END", "trigger"),
+        ("INSERT INTO aux.trg VALUES (1)", "triggers"),
+        ("DROP VIEW aux.av", "view"),
+        ("DROP TRIGGER aux.tr", "trigger"),
+        ("SELECT * FROM aux.av", "view"),
+        ("ANALYZE", "ANALYZE"),
+        ("ANALYZE aux", "ANALYZE"),
+        ("ANALYZE aux.a", "ANALYZE"),
+        ("ANALYZE a", "ANALYZE"),
+        ("REINDEX", "indexes of every database"),
+    ] {
+        refused(sql, what);
+    }
+    p.db.execute("PRAGMA foreign_keys = ON", &[]).unwrap();
+    refused("INSERT INTO aux.child VALUES (1)", "foreign keys");
+    refused("DELETE FROM aux.parent", "foreign keys");
+    refused("CREATE TABLE aux.c2(q REFERENCES a(y))", "foreign keys");
+    p.db.execute("PRAGMA foreign_keys = OFF", &[]).unwrap();
+    p.db.execute("INSERT INTO aux.child VALUES (1)", &[]).unwrap();
+    let r = p.db.query("SELECT (SELECT count(*) FROM aux.a), (SELECT count(*) FROM main.t), (SELECT count(*) FROM other.b)", &[]).unwrap();
+    assert_eq!(r.rows[0], vec![Value::Integer(3), Value::Integer(0), Value::Integer(0)]);
+    p.db.execute("DETACH aux", &[]).unwrap();
+    p.db.execute("DETACH other", &[]).unwrap();
+    common::integrity(&aux.1);
+    common::integrity(&other.1);
+    p.finish();
+}
+
+/// Another connection sees an attached file's committed change, and is kept out while it is
+/// being written (the file's own write lock).
+#[test]
+fn another_connection_sees_the_change() {
+    let p = Pair::new("attach-other-conn");
+    let aux = aux_files("attach-other-conn", "CREATE TABLE a(y);");
+    p.db.execute("ATTACH ?1 AS aux", &[Value::Text(aux.1.to_str().unwrap().into())]).unwrap();
+    let other = Database::open_writable(&aux.1).unwrap();
+    other.execute("PRAGMA busy_timeout = 0", &[]).unwrap();
+    p.db.execute("BEGIN", &[]).unwrap();
+    p.db.execute("INSERT INTO aux.a VALUES (1)", &[]).unwrap();
+    assert!(other.execute("INSERT INTO a VALUES (2)", &[]).is_err(), "a second writer while aux is being written");
+    p.db.execute("COMMIT", &[]).unwrap();
+    let r = other.query("SELECT count(*) FROM a", &[]).unwrap();
+    assert_eq!(r.rows[0][0], Value::Integer(1));
+    other.execute("INSERT INTO a VALUES (2)", &[]).unwrap();
+    let r = p.db.query("SELECT count(*) FROM aux.a", &[]).unwrap();
+    assert_eq!(r.rows[0][0], Value::Integer(2));
+    drop(other);
+    p.db.execute("DETACH aux", &[]).unwrap();
+    common::integrity(&aux.1);
 }
 
 /// Writes naming a database that isn't attached: SQLite's words for each statement.

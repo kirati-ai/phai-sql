@@ -226,7 +226,7 @@ impl W<'_> {
     pub(super) fn create_trigger(&self, def: &TriggerDef, if_not_exists: bool, sql: &str) -> Result<usize> {
         let s = self.own_schema();
         let system = def.table.to_ascii_lowercase().starts_with("sqlite_");
-        let table = self.db.cached_table(&def.table);
+        let table = self.cached_table(&def.table);
         let view = self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)));
         // sqlite3BeginTrigger's order: the table, the trigger's name (sqlite3CheckObjectName),
         // a trigger of that name, a system table.

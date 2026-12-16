@@ -197,7 +197,7 @@ impl W<'_> {
         if !self.db.fk_on.get() {
             return Ok((Vec::new(), Vec::new()));
         }
-        let me = self.db.table_rc(&t.name).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
+        let me = self.table_rc(&t.name).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
         let mine = (0..me.foreign_keys.len()).map(|i| resolve(self.db, &me, i)).collect::<Result<Vec<_>>>()?;
         let theirs = children_of(self.db, &t.name).iter().map(|(c, i)| resolve(self.db, c, *i)).collect::<Result<Vec<_>>>()?;
         Ok((mine, theirs))
@@ -269,7 +269,7 @@ impl W<'_> {
         if !self.db.fk_on.get() {
             return Ok(());
         }
-        let me = self.db.table_rc(&t.name).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
+        let me = self.table_rc(&t.name).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
         for i in 0..me.foreign_keys.len() {
             self.child_added(&resolve(self.db, &me, i)?, new, None)?;
         }
@@ -395,7 +395,7 @@ impl W<'_> {
             return Ok(());
         }
         if children_of(self.db, table).is_empty() {
-            let deferred_child = self.db.table_rc(table).is_some_and(|t| t.foreign_keys.iter().any(|fk| fk.deferred));
+            let deferred_child = self.table_rc(table).is_some_and(|t| t.foreign_keys.iter().any(|fk| fk.deferred));
             if !deferred_child || self.db.fk_deferred.get() == 0 {
                 return Ok(());
             }

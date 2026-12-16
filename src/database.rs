@@ -183,7 +183,8 @@ pub(crate) struct Schema {
 
 /// A SAVEPOINT: its name, the file's pages then, the temporary database's, and the deferred
 /// foreign key count then.
-pub(crate) type Savepoint = (String, crate::file::pager::Snapshot, Option<crate::file::pager::Snapshot>, i64);
+/// The attached files' pages then come last, each with its database.
+pub(crate) type Savepoint = (String, crate::file::pager::Snapshot, Option<crate::file::pager::Snapshot>, i64, Vec<(Rc<Database>, crate::file::pager::Snapshot)>);
 
 pub struct Database {
     /// Bytes a sort may hold in memory before it writes runs to a temporary file.
@@ -1021,6 +1022,12 @@ impl Database {
     }
 
     /// The attached database in slot `k` (2 and on).
+    /// This database's slot in the connection that has it: 0 main (or a file on its own), 1 the
+    /// temporary one, 2 and on an attached one (whose tables carry it).
+    pub(crate) fn slot(&self) -> u8 {
+        self.slot.get()
+    }
+
     pub(crate) fn attached_at(&self, k: u8) -> Option<Rc<Database>> {
         self.attached.borrow().get((k as usize).checked_sub(2)?).map(|a| a.db.clone())
     }
@@ -1174,6 +1181,7 @@ impl Database {
         match t.db {
             0 => self.schema(),
             1 => self.temp_db().schema(),
+            k if k == self.slot() => self.schema(),
             k => self.attached_at(k).map_or_else(|| Rc::new(Schema::default()), |a| a.schema()),
         }
     }
@@ -1207,12 +1215,19 @@ impl Database {
         if let Some(t) = self.temp() {
             t.pager.begin_statement();
         }
+        // Every attached file: the statement may begin changing one it has not changed yet.
+        for a in self.attached.borrow().iter() {
+            a.db.pager.begin_statement();
+        }
     }
 
     pub(crate) fn end_statement(&self) {
         self.pager.end_statement();
         if let Some(t) = self.temp() {
             t.pager.end_statement();
+        }
+        for a in self.attached.borrow().iter() {
+            a.db.pager.end_statement();
         }
     }
 
@@ -1222,7 +1237,75 @@ impl Database {
             t.pager.undo_statement()?;
             t.reload_schema()?;
         }
+        for a in self.attached_dbs() {
+            a.pager.undo_statement()?;
+            if a.in_explicit() {
+                a.reload_schema()?;
+            }
+        }
         Ok(())
+    }
+
+    /// The write lock for a change in slot `k` (docs/attach.md): main's for main and for a TEMP
+    /// table (as before), unless an attached file is the one this transaction changes; an
+    /// attached file's own, its read begun first. One file is changed per transaction: a second
+    /// is refused clearly, before anything is written to it, until the super-journal (phase 3)
+    /// lets several commit together.
+    pub(crate) fn begin_write_in(&self, k: u8) -> Result<()> {
+        let two = || Error::Unsupported("a transaction that changes more than one file (main and an attached one, or two attached ones: a later stage, docs/attach.md)".into());
+        let changing = |me: Option<&Rc<Database>>| self.attached_dbs().into_iter().any(|a| a.pager.has_changes() && !me.is_some_and(|m| Rc::ptr_eq(m, &a)));
+        match k {
+            0 => {
+                if changing(None) {
+                    return Err(two());
+                }
+                self.begin_write()
+            }
+            1 => {
+                if changing(None) {
+                    return Ok(());
+                }
+                self.begin_write()
+            }
+            _ => {
+                let a = self.attached_at(k).ok_or_else(|| Error::Sql("the database was detached while the statement ran".into()))?;
+                if self.pager.has_changes() || changing(Some(&a)) {
+                    return Err(two());
+                }
+                a.check_writable()?;
+                self.read_attached(&a)?;
+                if !a.in_explicit() {
+                    a.busy_ms.set(self.busy_ms.get());
+                    a.begin_write()?;
+                    // Its locks stay until this connection's transaction ends (commit, rollback).
+                    a.set_explicit(true);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The attached files this transaction changed, committed (one at most: begin_write_in).
+    fn commit_attached(&self) -> Result<()> {
+        for a in self.attached_dbs() {
+            if a.in_explicit() {
+                a.set_explicit(false);
+                a.commit()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The attached files this transaction changed or locked, rolled back.
+    fn rollback_attached(&self) -> Result<()> {
+        let mut r = Ok(());
+        for a in self.attached_dbs() {
+            if a.in_explicit() || a.pager.has_changes() {
+                a.set_explicit(false);
+                r = r.and(a.rollback());
+            }
+        }
+        r
     }
 
     /// How many bytes a sort may hold in memory before it writes to a temporary file.
@@ -1816,9 +1899,9 @@ impl Database {
             }
             return Ok(r.columns);
         }
-        if let crate::sql::ast::Stmt::Pragma { name, value } = &stmt {
+        if let crate::sql::ast::Stmt::Pragma { schema, name, value } = &stmt {
             // A pragma may change how the file is opened (journal_mode): no read around it.
-            let r = self.pragma(name, value.as_deref())?;
+            let r = self.pragma_in(schema.as_deref(), name, value.as_deref())?;
             for row in &r.rows {
                 if !f(row) {
                     break;
@@ -2381,6 +2464,10 @@ impl Database {
                 t.commit()?;
             }
         }
+        // The attached file changed instead of main, if one was.
+        if self.has_attached() {
+            self.commit_attached()?;
+        }
         if !self.pager.has_changes() {
             self.unlock_if_idle();
             return Ok(());
@@ -2575,6 +2662,9 @@ impl Database {
                 t.rollback()?;
             }
         }
+        if self.has_attached() {
+            self.rollback_attached()?;
+        }
         // Pages spilled into the file: the journal puts every original back, as a hot journal's
         // playback would, and the file is cut to its old size.
         let mut undone = Ok(());
@@ -2687,6 +2777,67 @@ impl Database {
 
     /// The pragmas phai-sql knows: journal_mode, wal_checkpoint, wal_autocheckpoint,
     /// busy_timeout and locking_mode, each read (no value) or set, answering as SQLite does.
+    /// `PRAGMA schema.name`: main's, the temporary database's, or an attached file's, asked of
+    /// that database itself and given its name where it would say "main". An attached file's are
+    /// the ones that read it; one that sets something there is a later stage (docs/attach.md).
+    /// Without a schema, `integrity_check` and `quick_check` check every database, as SQLite's do.
+    pub(crate) fn pragma_in(&self, schema: Option<&str>, name: &str, value: Option<&str>) -> Result<QueryResult> {
+        let Some(s) = schema else {
+            let r = self.pragma(name, value)?;
+            if matches!(name, "integrity_check" | "quick_check") && self.has_attached() {
+                return self.check_every_database(r, name, value);
+            }
+            return Ok(r);
+        };
+        let k = self.slot_named(s).ok_or_else(|| Error::Sql(format!("unknown database {s}")))?;
+        let shown = self.slot_name(k).unwrap_or_else(|| s.to_string());
+        if name == "table_list" {
+            // That database's rows of the whole list.
+            let mut r = self.pragma(name, value)?;
+            r.rows.retain(|row| matches!(row.first(), Some(Value::Text(x)) if *x == shown));
+            return Ok(r);
+        }
+        if k == 0 {
+            return self.pragma(name, value);
+        }
+        const READS: [&str; 15] = ["table_info", "table_xinfo", "index_list", "index_info", "index_xinfo", "foreign_key_list", "integrity_check", "quick_check", "page_count", "page_size", "user_version", "application_id", "schema_version", "freelist_count", "journal_mode"];
+        let reads = READS.contains(&name) && (value.is_none() || matches!(name, "table_info" | "table_xinfo" | "index_list" | "index_info" | "index_xinfo" | "foreign_key_list" | "integrity_check" | "quick_check"));
+        if !reads {
+            return Err(Error::Unsupported(format!("PRAGMA {s}.{name}{} (a later stage: docs/attach.md)", value.map_or(String::new(), |v| format!(" = {v}")))));
+        }
+        let mut r = if k == 1 {
+            self.temp_db().pragma(name, value)?
+        } else {
+            let a = self.attached_at(k).ok_or_else(|| Error::Sql(format!("unknown database {s}")))?;
+            self.read_attached(&a)?;
+            a.pragma(name, value)?
+        };
+        rename_main(&mut r, name, &shown);
+        Ok(r)
+    }
+
+    /// integrity_check or quick_check of main (`r`), then of each attached file: their problems
+    /// together, "ok" when there are none, at most the limit given in all.
+    fn check_every_database(&self, r: QueryResult, name: &str, value: Option<&str>) -> Result<QueryResult> {
+        let limit = value.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0).unwrap_or(100);
+        let ok = |row: &Vec<Value>| matches!(row.first(), Some(Value::Text(t)) if t == "ok");
+        let mut rows: Vec<Vec<Value>> = r.rows.into_iter().filter(|row| !ok(row)).collect();
+        for (k, a) in (2u8..).zip(self.attached_dbs()) {
+            if rows.len() >= limit {
+                break;
+            }
+            self.read_attached(&a)?;
+            let mut ar = a.pragma(name, value)?;
+            rename_main(&mut ar, name, &self.slot_name(k).unwrap_or_default());
+            rows.extend(ar.rows.into_iter().filter(|row| !ok(row)));
+        }
+        rows.truncate(limit);
+        if rows.is_empty() {
+            rows.push(vec![Value::Text("ok".into())]);
+        }
+        Ok(QueryResult { columns: r.columns, rows })
+    }
+
     pub(crate) fn pragma(&self, name: &str, value: Option<&str>) -> Result<QueryResult> {
         let one = |col: &str, v: Value| QueryResult { columns: vec![col.to_string()], rows: vec![vec![v]] };
         // An AI's or a guest's connection reads: a pragma that sets something is refused, except
@@ -3212,4 +3363,31 @@ fn pragma_boolean(z: &str) -> bool {
         return atoi32(z) != 0;
     }
     ["on", "yes", "true"].iter().any(|w| w.eq_ignore_ascii_case(z))
+}
+
+/// A pragma's answer from an attached (or the temporary) database, which calls itself "main":
+/// its name instead, where SQLite's would show it (table_list's schema column; integrity_check's
+/// "*** in database main ***").
+fn rename_main(r: &mut QueryResult, name: &str, shown: &str) {
+    match name {
+        "table_list" => {
+            for row in &mut r.rows {
+                if let Some(Value::Text(s)) = row.first_mut() {
+                    if s == "main" {
+                        *s = shown.to_string();
+                    }
+                }
+            }
+        }
+        "integrity_check" | "quick_check" => {
+            for row in &mut r.rows {
+                if let Some(Value::Text(s)) = row.first_mut() {
+                    if s.contains("*** in database main ***") {
+                        *s = s.replace("*** in database main ***", &format!("*** in database {shown} ***"));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }

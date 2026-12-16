@@ -46,16 +46,40 @@ SQLite 3.54.1 (attach.c, read from SQLite's public-domain source) and tested aga
    While a file is attached, no SELECT or DML plan is kept: another program may change that
    file's schema, which the main file's cookie doesn't show.
 2. Writes in an attached file:
-   - INSERT, UPDATE and DELETE;
-   - CREATE and DROP of TABLE, INDEX, VIEW and TRIGGER, and ALTER;
-   - `PRAGMA aux.x` for the schema pragmas;
-   - views and triggers of an attached file (their names found in their own file);
-   - `main.t` naming main's table when a TEMP `t` exists, in changes too;
-   - plans kept again, each with the cookies of the files it read.
+   - INSERT, UPDATE and DELETE, written `aux.t` or found without the name, beside a main or
+     TEMP table of the same name; INSERT ... SELECT reading main and writing the attached file;
+   - CREATE and DROP of TABLE and INDEX (WITHOUT ROWID, AUTOINCREMENT and its sqlite_sequence,
+     CREATE TABLE ... AS), ALTER TABLE (ADD, RENAME TO, RENAME COLUMN, DROP COLUMN), REINDEX of
+     a named index or table; SQLite's words for an object the file doesn't have;
+   - the transaction: COMMIT, ROLLBACK, a failed statement undone, SAVEPOINT and ROLLBACK TO
+     (each attached file's pages kept with the savepoint); the attached file's own write lock,
+     held to the end of the transaction, so another program waits for it; DETACH of a file the
+     transaction wrote: "database aux is locked";
+   - `PRAGMA aux.x` for the pragmas that read a file (table_info, table_xinfo, index_list,
+     index_info, index_xinfo, foreign_key_list, integrity_check, quick_check, page_count,
+     page_size, user_version, application_id, schema_version, freelist_count, journal_mode,
+     table_list), asked of that file; `PRAGMA temp.x` and `PRAGMA main.x` too; integrity_check
+     and quick_check without a name check every database, as SQLite's do;
+   - `main.t` in a change means main's table when a TEMP `t` hides it, and `temp.t` the TEMP
+     one only ("no such table: temp.t" when there is none).
 
-   One transaction may change main and temp and one attached file. A transaction that changes
-   two files or more is refused clearly ("a transaction that changes more than one file (a later
-   stage)") until phase 3.
+   One transaction changes main (with temp), or one attached file (with temp). A change in a
+   second file is refused clearly ("a transaction that changes more than one file ... a later
+   stage"), before anything is written to it, until phase 3.
+
+   Still refused clearly, for the rest of this phase:
+   - views and triggers of an attached file: reading a view, CREATE or DROP of one, changing a
+     table that has triggers, a TEMP trigger on an attached table (their names must be found
+     in their own file);
+   - an attached file's foreign keys while they are enforced (PRAGMA foreign_keys = ON);
+   - ANALYZE of an attached file, and ANALYZE with no name while files are attached (every
+     database at once); REINDEX with no name (or a collation's) when an attached file has
+     indexes: both would change more than one file;
+   - `PRAGMA aux.x = v` and the pragmas not listed above.
+
+   While a file is attached, no SELECT or DML plan is kept: another program may change that
+   file's schema, which the main file's cookie doesn't show. Keeping them again, each with the
+   cookies of the files it read, is the speed work left in this phase.
 3. A transaction across several files:
    - Rollback journal: the super-journal, as SQLite writes it. All files commit, or none do,
      after a crash too. The crash test cuts power at every write.

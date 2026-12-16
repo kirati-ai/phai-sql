@@ -6,6 +6,7 @@
 //! the lexer (SQLite keeps those spans): `decimal(10, 2)`, `'abc'` with its quotes, `1 + 2` for
 //! `DEFAULT (1 + 2)`.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::ast::{Core, Expr, ResultCol, Select, Source};
@@ -410,26 +411,37 @@ pub(crate) fn index_info(db: &Database, name: &str, x: bool) -> Result<QueryResu
 
 /// PRAGMA table_list: every table and view, the schema tables too.
 pub(crate) fn table_list(db: &Database) -> Result<QueryResult> {
-    let mut rows = Vec::new();
-    let mut add = |schema: &str, s: &crate::database::Schema, master: &str| {
-        for t in &s.tables {
-            let ty = if t.virtual_module.is_some() { "virtual" } else { "table" };
-            rows.push(vec![Value::Text(schema.into()), Value::Text(t.name.clone()), Value::Text(ty.into()), Value::Integer(t.columns.len() as i64), Value::Integer(t.without_rowid as i64), Value::Integer(t.strict as i64)]);
+    let rows = RefCell::new(Vec::new());
+    // Each database's tables and views in the order of its schema hash, as pragma.c walks it.
+    let add = |schema: &str, d: &Database| -> Result<()> {
+        let mut rows = rows.borrow_mut();
+        let s = d.schema();
+        for name in super::dml::W::new(d).tbl_hash()?.names() {
+            let lower = name.to_ascii_lowercase();
+            if lower == "sqlite_master" || lower == "sqlite_temp_master" {
+                let master = if lower == "sqlite_master" { "sqlite_schema" } else { "sqlite_temp_schema" };
+                rows.push(vec![Value::Text(schema.into()), Value::Text(master.into()), Value::Text("table".into()), Value::Integer(5), Value::Integer(0), Value::Integer(0)]);
+            } else if let Some(t) = s.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&name)) {
+                let ty = if t.virtual_module.is_some() { "virtual" } else { "table" };
+                rows.push(vec![Value::Text(schema.into()), Value::Text(t.name.clone()), Value::Text(ty.into()), Value::Integer(t.columns.len() as i64), Value::Integer(t.without_rowid as i64), Value::Integer(t.strict as i64)]);
+            } else if let Some(v) = s.views.iter().find(|v| v.name.eq_ignore_ascii_case(&name)) {
+                let n = super::parser::parse_view(&v.sql).ok().and_then(|(cols, sel)| if cols.is_empty() { super::exec::compile_select(d, &sel).ok().map(|p| p.result_columns().0.len()) } else { Some(cols.len()) }).unwrap_or(0);
+                rows.push(vec![Value::Text(schema.into()), Value::Text(v.name.clone()), Value::Text("view".into()), Value::Integer(n as i64), Value::Integer(0), Value::Integer(0)]);
+            }
         }
-        for v in &s.views {
-            let n = super::parser::parse_view(&v.sql).ok().and_then(|(cols, sel)| if cols.is_empty() { super::exec::compile_select(db, &sel).ok().map(|p| p.result_columns().0.len()) } else { Some(cols.len()) }).unwrap_or(0);
-            rows.push(vec![Value::Text(schema.into()), Value::Text(v.name.clone()), Value::Text("view".into()), Value::Integer(n as i64), Value::Integer(0), Value::Integer(0)]);
-        }
-        rows.push(vec![Value::Text(schema.into()), Value::Text(master.into()), Value::Text("table".into()), Value::Integer(5), Value::Integer(0), Value::Integer(0)]);
+        Ok(())
     };
-    add("main", &db.schema(), "sqlite_schema");
-    if let Some(t) = db.temp() {
-        add("temp", &t.schema(), "sqlite_temp_schema");
+    add("main", db)?;
+    // The TEMP schema is always there in SQLite, its own table at least (not made here for it).
+    match db.temp() {
+        Some(t) => add("temp", t)?,
+        None => rows.borrow_mut().push(vec![Value::Text("temp".into()), Value::Text("sqlite_temp_schema".into()), Value::Text("table".into()), Value::Integer(5), Value::Integer(0), Value::Integer(0)]),
     }
-    for (k, (name, _)) in db.attached_names().into_iter().enumerate() {
-        if let Some(s) = db.schema_of(k as u8 + 2) {
-            add(&name, &s, "sqlite_schema");
+    for (name, _) in db.attached_names() {
+        if let Some(a) = db.attached_dbs().into_iter().find(|a| db.slot_name(a.slot()).is_some_and(|n| n == name)) {
+            db.read_attached(&a)?;
+            add(&name, &a)?;
         }
     }
-    Ok(result(columns_of("table_list").expect("known"), rows))
+    Ok(result(columns_of("table_list").expect("known"), rows.into_inner()))
 }

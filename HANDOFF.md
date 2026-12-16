@@ -7224,3 +7224,62 @@ now). The next run on a loaded machine shows which; then find why a writer in th
 turn.
 
 Next for ATTACH: phase 2 (docs/attach.md).
+
+## 2026-12-16: ATTACH, phase 2: writing attached files (phai-sql's session, at the owner's word)
+
+docs/attach.md, phase 2. What an attached file's tables and indexes take is done; its views and
+triggers, its foreign keys while enforced and kept plans stay for the rest of the phase, refused
+clearly.
+
+As SQLite does it (checked statement by statement against SQLite):
+- The writer (`dml::W`) has a slot: 0 main, 1 temp, 2 and on attached; `W::target()` is that
+  database, its pager, schema, page size and record format (`usable`, `small_ints` are cells now:
+  an attached file's page size may differ). `W::pin` holds the attached list as the statement
+  began, as a run's does. `target_slot` picks the database: the qualifier (`aux.t`), else where the
+  name is found (temp, main, attached). The writer looks names up in an attached database alone
+  (`W::table_rc`, `cached_table`, `cached_index`), and its own queries of the table name the
+  database (`W::src_schema`), so main's `t` is never written for aux's `t`.
+- INSERT (also ... SELECT from main), UPDATE, DELETE, OR IGNORE / OR REPLACE, UNIQUE failures;
+  CREATE TABLE (WITHOUT ROWID, AUTOINCREMENT with its own sqlite_sequence, ... AS), CREATE/DROP
+  INDEX, DROP TABLE (IF EXISTS); ALTER TABLE ADD / RENAME TO / RENAME COLUMN / DROP COLUMN;
+  REINDEX of a named index or table. The schema text stored is SQLite's (no `aux.`).
+- Transactions: `Database::begin_write_in(k)` takes the attached file's own write lock (its read
+  first) and keeps it, as its own explicit transaction, to the connection's COMMIT or ROLLBACK
+  (`commit_attached`, `rollback_attached`). Statements' undo records and savepoints cover every
+  attached file (`Savepoint` carries their snapshots). One transaction changes main (with temp)
+  or one attached file (with temp); a second file is refused before anything is written to it
+  (phase 3: the super-journal).
+- `PRAGMA schema.x`: the parser keeps the schema (`Stmt::Pragma::schema`), `Database::pragma_in`
+  answers: main's as before, temp's and an attached file's asked of that database for the pragmas
+  that read (table_info ... journal_mode), table_list filtered to it; integrity_check and
+  quick_check with no name check every database (SQLite's do).
+- `main.t` and `temp.t` in changes: the parser keeps them (`target_name`), `resolve_qualified`
+  takes the name off when the bare name finds the same table (so the kept plans still serve),
+  else the writer looks in that database alone (`W::named`).
+
+Found and mended on the way:
+- `INSERT INTO main.t` with a TEMP `t` beside it wrote the TEMP table (the parser dropped `main.`);
+  `INSERT INTO temp.t` with no TEMP `t` wrote main's. Both as SQLite now.
+- `PRAGMA table_list` listed tables in sqlite_schema's order and left out temp; SQLite walks each
+  schema's hash (and always shows temp's sqlite_temp_schema). It uses `TblHash` now, which each
+  database keeps for itself (TEMP's begins with sqlite_temp_master). `PRAGMA main.table_list`
+  lists main only.
+- ANALYZE with no name while files were attached analyzed main alone (SQLite analyzes every
+  database): refused clearly now, as ANALYZE of an attached file is.
+- ALTER TABLE's checks (a name taken, triggers, DROP COLUMN's indexes, AUTOINCREMENT's counter on
+  RENAME) read main's schema for a TEMP table too: they read the table's own database now.
+- An attached file asked something itself (`PRAGMA aux.integrity_check`) failed with "no such
+  table": its tables carry its slot; a database now knows its own slot (`Database::slot`).
+
+Tests: tests/attach.rs, 14 tests against SQLite (6 new: writing, ALTER/REINDEX, pragmas, main and
+temp named in changes, transactions, what is still refused, another connection kept out while the
+file is written and seeing the commit).
+- Not done, refused clearly: views and triggers of an attached file, its foreign keys while
+  enforced, ANALYZE of it, `PRAGMA aux.x = v`, REINDEX of every database when an attached file
+  has indexes; with the audit log on, a change in an attached file is refused too (the log's row
+  goes in main: two files). No plan is kept while a file is attached (the speed work left).
+
+The whole suite (debug, -j 4, 4 threads, --no-fail-fast): 75 binaries, 461 passed, 2 failed: two
+server tests whose PHP lost its connection at connect while other sessions built ("server has gone
+away"); tests/server.rs again with one thread: 13 of 13 pass. sqllogictest was not run (parser,
+exec, dml changed: at the owner's word). Studio's check: nothing about phai-sql.

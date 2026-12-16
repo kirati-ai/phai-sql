@@ -323,7 +323,7 @@ impl W<'_> {
         if matches!(n.as_str(), "sqlite_temp_master" | "sqlite_temp_schema") {
             return Err(sql_err("table sqlite_temp_master may not be altered"));
         }
-        if self.db.cached_table(name).is_some() {
+        if self.cached_table(name).is_some() {
             return Ok(());
         }
         let view = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)).map(|v| v.name.clone());
@@ -339,14 +339,14 @@ impl W<'_> {
     }
 
     fn table_for_alter(&self, name: &str) -> Result<Table> {
-        let t = self.db.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
+        let t = self.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
         if t.name.to_ascii_lowercase().starts_with("sqlite_") {
             return Err(sql_err(format!("table {} may not be altered", t.name)));
         }
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
-        if self.db.schema().triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&t.name)) {
+        if self.own_schema().triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&t.name)) {
             return Err(Error::Unsupported(format!("table {} has triggers, which ALTER TABLE would have to rewrite (a later stage)", t.name)));
         }
         Ok(t)
@@ -382,7 +382,7 @@ impl W<'_> {
         if new.to_ascii_lowercase().starts_with("sqlite_") {
             return Err(sql_err(format!("object name reserved for internal use: {new}")));
         }
-        let s = self.db.schema();
+        let s = self.own_schema();
         if !new.eq_ignore_ascii_case(&t.name) && (s.tables.iter().any(|x| x.name.eq_ignore_ascii_case(new)) || s.indexes.iter().any(|x| x.name.eq_ignore_ascii_case(new)) || s.views.iter().any(|x| x.name.eq_ignore_ascii_case(new))) {
             return Err(sql_err(format!("there is already another table or index with this name: {new}")));
         }
@@ -434,10 +434,10 @@ impl W<'_> {
             Ok(Some((name, tbl, Some(replace(sql, &toks, &at, new, false)))))
         })?;
         // AUTOINCREMENT's counter follows the table.
-        if let Some(seq) = self.db.schema_for(self.db.table_rc(&old).is_some_and(|t| t.temp)).tables.iter().find(|t| t.name.eq_ignore_ascii_case("sqlite_sequence")).map(|t| (**t).clone()) {
+        if let Some(seq) = self.own_schema().tables.iter().find(|t| t.name.eq_ignore_ascii_case("sqlite_sequence")).map(|t| (**t).clone()) {
             let st = self.tree(seq.root, false);
             let mut rows = Vec::new();
-            for e in Scan::new(self.pager(), self.usable, seq.root, false) {
+            for e in Scan::new(self.pager(), self.usable.get(), seq.root, false) {
                 let e = e?;
                 rows.push((e.rowid, record::decode(&e.payload, self.enc)?));
             }
@@ -516,7 +516,7 @@ impl W<'_> {
                     }
                 }
                 "view" if !view_table_refs(&toks, &tname).is_empty() => {
-                    let cols_of = |n: &str| self.db.table_rc(n).map(|t| t.columns.iter().map(|c| c.name.clone()).collect());
+                    let cols_of = |n: &str| self.table_rc(n).map(|t| t.columns.iter().map(|c| c.name.clone()).collect());
                     at.extend(view_column_refs(&toks, &tname, &old, &cols_of));
                 }
                 _ => {}
@@ -549,7 +549,7 @@ impl W<'_> {
         if t.columns.len() == 1 {
             return Err(sql_err(format!("cannot drop column \"{c}\": no other columns exist")));
         }
-        let s = self.db.schema();
+        let s = self.own_schema();
         for ix in s.indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name)) {
             let uses = match (&ix.columns, &ix.sql) {
                 (Some(cols), _) if !ix.partial => cols.iter().any(|x| x.name.eq_ignore_ascii_case(&c)),
@@ -602,7 +602,7 @@ impl W<'_> {
             return Err(Error::Unsupported(format!("DROP COLUMN {c}: the table's CREATE TABLE couldn't be rewritten")));
         }
         // Every row again, without the column's value.
-        let rowids: Vec<i64> = Scan::new(self.pager(), self.usable, t.root, false).map(|e| e.map(|e| e.rowid)).collect::<Result<_>>()?;
+        let rowids: Vec<i64> = Scan::new(self.pager(), self.usable.get(), t.root, false).map(|e| e.map(|e| e.rowid)).collect::<Result<_>>()?;
         let tree = self.tree(t.root, false);
         for rowid in rowids {
             let Some(mut vals) = self.read_row(&t, rowid)? else { continue };

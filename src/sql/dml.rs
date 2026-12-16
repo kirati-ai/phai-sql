@@ -233,6 +233,110 @@ fn attach_arg(db: &Database, e: &Expr, params: &[Value]) -> Result<String> {
     })
 }
 
+/// The database a change statement writes to, as `Table::db` numbers them: a TEMP CREATE (or a
+/// trigger on a TEMP table) the temporary one, otherwise the database of the table it names (or
+/// of the index, view or trigger a DROP names), else main.
+pub(super) fn target_slot(db: &Database, st: &Stmt) -> u8 {
+    if let Some(k) = qualifier_slot(db, st) {
+        return k;
+    }
+    let of_table = |name: &str| db.table_rc(name).map_or(0, |t| t.db);
+    // The first database, in the order names are looked up, whose schema has an index, view or
+    // trigger of this name.
+    let of_other = |name: &str| {
+        let has = |s: &crate::database::Schema| s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) || s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name));
+        if db.temp().is_some_and(|t| has(&t.schema())) {
+            return 1;
+        }
+        if has(&db.schema()) {
+            return 0;
+        }
+        db.attached_dbs().iter().position(|a| has(&a.schema())).map_or(0, |i| i as u8 + 2)
+    };
+    match st {
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::CreateIndex { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => of_table(table),
+        Stmt::CreateTable { temp: true, .. } | Stmt::CreateTableAs { temp: true, .. } | Stmt::CreateView { temp: true, .. } | Stmt::CreateTrigger { temp: true, .. } => 1,
+        // A trigger on a TEMP table is TEMP too.
+        Stmt::CreateTrigger { def, .. } if of_table(&def.table) == 1 => 1,
+        Stmt::Drop { kind: DropKind::Table, name, .. } => of_table(name),
+        Stmt::Drop { name, .. } => of_other(name),
+        // A table of that name first, then an index (sqlite3Reindex).
+        Stmt::Reindex(Some(n)) if db.table_rc(n).is_some() => of_table(n),
+        Stmt::Reindex(Some(n)) => of_other(n),
+        _ => 0,
+    }
+}
+
+/// The name a change statement is qualified by (`aux.t`), as the parser joins it: the object it
+/// creates, drops or changes.
+fn qualified_name(st: &Stmt) -> Option<&str> {
+    let n = match st {
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => table,
+        Stmt::CreateTable { name, .. } | Stmt::CreateTableAs { name, .. } | Stmt::CreateView { name, .. } | Stmt::CreateIndex { name, .. } | Stmt::Drop { name, .. } => name,
+        Stmt::CreateTrigger { def, .. } => &def.name,
+        Stmt::Reindex(Some(name)) => name,
+        _ => return None,
+    };
+    split_qualified(n).map(|_| n.as_str())
+}
+
+/// The attached database a statement's qualifier names (`aux.t`: aux's slot).
+fn qualifier_slot(db: &Database, st: &Stmt) -> Option<u8> {
+    let (schema, _) = split_qualified(qualified_name(st)?)?;
+    db.slot_named(schema)
+}
+
+/// `main.t` and `temp.t` in a change, as the parser keeps them: the bare name when it finds the
+/// same table (a TEMP one first, as SQLite looks), so the statement runs as before and may take
+/// the kept plans; kept qualified only when it means another (`main.t` with a TEMP `t` beside
+/// it, `temp.t` with none), for the writer to look in that database alone.
+pub(super) fn resolve_qualified<'s>(db: &Database, st: &'s Stmt) -> std::borrow::Cow<'s, Stmt> {
+    use std::borrow::Cow;
+    let Some((schema, n)) = qualified_name(st).and_then(split_qualified) else { return Cow::Borrowed(st) };
+    let k = match db.slot_named(schema) {
+        Some(k @ 0..=1) => k,
+        _ => return Cow::Borrowed(st),
+    };
+    let in_temp = db.temp().is_some_and(|t| {
+        let s = t.schema();
+        match st {
+            Stmt::Drop { kind: DropKind::Index, .. } => s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(n)),
+            Stmt::Drop { kind: DropKind::View, .. } => s.views.iter().any(|v| v.name.eq_ignore_ascii_case(n)),
+            Stmt::Drop { kind: DropKind::Trigger, .. } => s.triggers.iter().any(|t| t.0.eq_ignore_ascii_case(n)),
+            _ => s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(n)),
+        }
+    });
+    // main.x with no TEMP x, temp.x with one: the bare name finds it.
+    if (k == 0) != in_temp {
+        Cow::Owned(unqualified(st))
+    } else {
+        Cow::Borrowed(st)
+    }
+}
+
+/// `st` with its qualifier taken off (`aux.t` → `t`, and the table of `CREATE INDEX aux.i ON t`
+/// is aux's): the writer, set to the attached database, looks names up there.
+fn unqualified(st: &Stmt) -> Stmt {
+    let bare = |n: &mut String| {
+        if let Some((_, b)) = split_qualified(n) {
+            *n = b.to_string();
+        }
+    };
+    let mut st = st.clone();
+    match &mut st {
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => bare(table),
+        Stmt::CreateIndex { name, table, .. } => {
+            bare(name);
+            bare(table);
+        }
+        Stmt::CreateTable { name, .. } | Stmt::CreateTableAs { name, .. } | Stmt::CreateView { name, .. } | Stmt::Drop { name, .. } => bare(name),
+        Stmt::CreateTrigger { def, .. } => bare(&mut def.name),
+        Stmt::Reindex(Some(name)) => bare(name),
+        _ => {}
+    }
+    st
+}
+
 /// A statement whose object is named with a database other than main or temp (`x.t`): an
 /// attached database's is refused clearly (the next phase of docs/attach.md); one that names no
 /// database gets SQLite's error. Ok(false): nothing to do (DROP ... IF EXISTS of nothing).
@@ -251,51 +355,98 @@ fn qualified_target(db: &Database, st: &Stmt) -> Result<bool> {
         _ => return Ok(true),
     };
     let Some((schema, n)) = split_qualified(name) else { return Ok(true) };
-    if db.slot_named(schema).is_some_and(|k| k >= 2) {
-        return Err(attached_write(&format!("{schema}.{n}")));
+    if let Some(k) = db.slot_named(schema) {
+        // SQLite's words for an object the database doesn't have (TEMP's, when none is made:
+        // empty).
+        let s = match k {
+            1 => db.temp().map(|t| t.schema()).unwrap_or_default(),
+            _ => db.schema_of(k).ok_or_else(|| sql_err(format!("unknown database {schema}")))?,
+        };
+        let has = |kind: DropKind| match kind {
+            DropKind::Table => s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(n)),
+            DropKind::Index => s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(n)),
+            DropKind::View => s.views.iter().any(|v| v.name.eq_ignore_ascii_case(n)),
+            DropKind::Trigger => s.triggers.iter().any(|t| t.0.eq_ignore_ascii_case(n)),
+        };
+        return match what {
+            What::Create => Ok(true),
+            What::Table if has(DropKind::Table) => Ok(true),
+            What::Table => Err(sql_err(format!("no such table: {schema}.{n}"))),
+            What::Drop(kind, _) if has(kind) => Ok(true),
+            What::Drop(_, true) => Ok(false),
+            What::Drop(kind, false) => Err(sql_err(format!("no such {}: {schema}.{n}", drop_word(kind)))),
+        };
     }
     Err(sql_err(match what {
         What::Create => format!("unknown database {schema}"),
         What::Table => format!("no such table: {schema}.{n}"),
         What::Drop(_, true) => return Ok(false),
-        What::Drop(kind, false) => {
-            let k = match kind {
-                DropKind::Table => "table",
-                DropKind::Index => "index",
-                DropKind::View => "view",
-                DropKind::Trigger => "trigger",
-            };
-            format!("no such {k}: {schema}.{n}")
-        }
+        What::Drop(kind, false) => format!("no such {}: {schema}.{n}", drop_word(kind)),
     }))
 }
 
 /// A change to an attached database: the next phase of docs/attach.md.
+fn drop_word(kind: DropKind) -> &'static str {
+    match kind {
+        DropKind::Table => "table",
+        DropKind::Index => "index",
+        DropKind::View => "view",
+        DropKind::Trigger => "trigger",
+    }
+}
+
 fn attached_write(what: &str) -> Error {
     Error::Unsupported(format!("changing {what} in an attached database (a later stage: docs/attach.md)"))
 }
 
 /// A change a statement would make in an attached database, refused before anything is done.
+///
+/// Phase 2 changes an attached file's tables and indexes. Its views and triggers (made, or a
+/// table with triggers changed), foreign keys while they are enforced, and a TEMP trigger on
+/// one of its tables are later stages: refused here, before anything is written.
 fn no_attached_change(db: &Database, st: &Stmt) -> Result<()> {
     if !db.has_attached() {
         return Ok(());
     }
-    let in_attached = |name: &str| db.table_rc(name).is_some_and(|t| t.db >= 2);
-    // An index, view or trigger only an attached database has (none of main's or temp's).
-    let only_attached = |name: &str| {
-        let has = |s: &crate::database::Schema| s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) || s.triggers.iter().any(|t| t.0.eq_ignore_ascii_case(name));
-        !has(&db.schema()) && !db.temp().is_some_and(|t| has(&t.schema())) && db.attached_dbs().iter().any(|a| has(&a.schema()))
-    };
-    let refused = match st {
-        Stmt::CreateIndex { table, .. } => in_attached(table).then_some(table.as_str()),
-        Stmt::Drop { kind: DropKind::Table, name, .. } => in_attached(name).then_some(name.as_str()),
-        Stmt::Drop { name, .. } => only_attached(name).then_some(name.as_str()),
-        _ => target(st).filter(|n| in_attached(n)),
-    };
-    match refused {
-        Some(n) => Err(attached_write(n)),
-        None => Ok(()),
+    if let Stmt::CreateTrigger { def, .. } = st {
+        let on = split_qualified(&def.table).map_or(def.table.as_str(), |(_, n)| n);
+        if qualifier_slot(db, st).is_some() || split_qualified(&def.table).is_some_and(|(s, _)| db.slot_named(s).is_some_and(|k| k >= 2)) || db.table_rc(on).is_some_and(|t| t.db >= 2) {
+            return Err(attached_write(&format!("a trigger on {on}")));
+        }
+        return Ok(());
     }
+    if let Stmt::CreateView { name, .. } = st {
+        if qualifier_slot(db, st).is_some() {
+            return Err(attached_write(&format!("view {}", shown_qualified(name))));
+        }
+        return Ok(());
+    }
+    let k = target_slot(db, st);
+    if k < 2 || !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. } | Stmt::CreateTable { .. } | Stmt::CreateTableAs { .. } | Stmt::Drop { .. } | Stmt::AddColumn { .. } | Stmt::RenameTable { .. } | Stmt::RenameColumn { .. } | Stmt::DropColumn { .. }) {
+        return Ok(());
+    }
+    let Some(s) = db.schema_of(k) else { return Ok(()) };
+    let bare = qualified_name(st).and_then(split_qualified).map(|(_, n)| n.to_string()).or_else(|| target(st).map(str::to_string)).unwrap_or_default();
+    if let Stmt::Drop { kind, name, .. } = st {
+        let n = split_qualified(name).map_or(name.as_str(), |(_, n)| n);
+        if matches!(kind, DropKind::View | DropKind::Trigger) && (s.views.iter().any(|v| v.name.eq_ignore_ascii_case(n)) || s.triggers.iter().any(|t| t.0.eq_ignore_ascii_case(n))) {
+            return Err(attached_write(&format!("{} {n}", drop_word(*kind))));
+        }
+    }
+    let triggered = s.triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&bare)) || db.temp().is_some_and(|t| t.schema().triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&bare)));
+    if triggered {
+        return Err(attached_write(&format!("table {bare}, which has triggers,")));
+    }
+    if db.fk_on.get() {
+        let t = s.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&bare));
+        let child = t.is_some_and(|t| !t.foreign_keys.is_empty());
+        let parent = s.tables.iter().any(|c| c.foreign_keys.iter().any(|fk| fk.parent.eq_ignore_ascii_case(&bare)));
+        let made = matches!(st, Stmt::CreateTable { sql, .. } if has_word(sql, "REFERENCES"));
+        if child || parent || made {
+            return Err(attached_write(&format!("table {bare}, with foreign keys enforced,")));
+        }
+    }
+    Ok(())
 }
 
 /// The audit log's line for a change, in the same transaction as the change: a rolled-back
@@ -328,6 +479,7 @@ fn no_thai_in_schema(st: &Stmt) -> Result<()> {
 }
 
 fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usize> {
+    let st = &*resolve_qualified(db, st);
     if !qualified_target(db, st)? {
         return Ok(0);
     }
@@ -367,7 +519,11 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
                 db.set_explicit(true);
                 db.savepoint_began.set(true);
             }
-            db.savepoints.borrow_mut().push((name.clone(), db.pager().snapshot(), db.temp().map(|t| t.pager().snapshot()), db.fk_deferred.get()));
+            let attached = db.attached_dbs().into_iter().map(|a| {
+                let s = a.pager().snapshot();
+                (a, s)
+            });
+            db.savepoints.borrow_mut().push((name.clone(), db.pager().snapshot(), db.temp().map(|t| t.pager().snapshot()), db.fk_deferred.get(), attached.collect()));
             Ok(0)
         }
         Stmt::Release(name) => {
@@ -385,11 +541,16 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
             // Back to the savepoint, which stays (with any older ones): the transaction goes on.
             let mut sps = db.savepoints.borrow_mut();
             sps.truncate(at + 1);
-            let (_, snap, tsnap, fk) = &sps[at];
+            let (_, snap, tsnap, fk, att) = &sps[at];
             db.pager().restore(snap)?;
             if let (Some(t), Some(ts)) = (db.temp(), tsnap) {
                 t.pager().restore(ts)?;
                 t.reload_schema()?;
+            }
+            // Each attached file back as it was then (one attached since has nothing to undo).
+            for (a, s) in att {
+                a.pager().restore(s)?;
+                a.reload_schema()?;
             }
             db.fk_deferred.set(*fk);
             drop(sps);
@@ -404,8 +565,8 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
             db.rollback()?;
             Ok(0)
         }
-        Stmt::Pragma { name, value } => {
-            db.pragma(name, value.as_deref())?;
+        Stmt::Pragma { schema, name, value } => {
+            db.pragma_in(schema.as_deref(), name, value.as_deref())?;
             Ok(0)
         }
         Stmt::Attach { file, name, key } => {
@@ -425,7 +586,7 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
         Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
         change => {
             db.check_writable()?;
-            if let Err(e) = db.begin_write() {
+            if let Err(e) = db.begin_write_in(target_slot(db, change)) {
                 db.unlock_if_idle();
                 return Err(e);
             }
@@ -576,7 +737,7 @@ fn commit_explicit(db: &Database) -> Result<()> {
 
 /// The newest savepoint of that name (names compared as SQLite does, ignoring case).
 fn find_savepoint(db: &Database, name: &str) -> Result<usize> {
-    db.savepoints.borrow().iter().rposition(|(n, _, _, _)| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("no such savepoint: {name}")))
+    db.savepoints.borrow().iter().rposition(|(n, ..)| n.eq_ignore_ascii_case(name)).ok_or_else(|| sql_err(format!("no such savepoint: {name}")))
 }
 
 /// A CHECK expression with the table's columns as parameters (`?1` for the first column), so it
@@ -1079,13 +1240,22 @@ fn quote(name: &str) -> String {
 
 pub(super) struct W<'d> {
     pub(super) db: &'d Database,
-    pub(super) usable: usize,
+    /// The usable size of a page, and whether small integers have their own record types (schema
+    /// format 4), of the database being changed (an attached file's may differ from main's).
+    pub(super) usable: std::cell::Cell<usize>,
     pub(super) enc: TextEncoding,
-    small_ints: bool,
+    small_ints: std::cell::Cell<bool>,
     /// How deep foreign key actions have gone (statements run inside this one).
     pub(super) depth: std::cell::Cell<u32>,
-    /// The table being changed is TEMP: pages and schema rows are the temporary database's.
-    temp: std::cell::Cell<bool>,
+    /// The database being changed, as `Table::db` numbers them: 0 main, 1 temp (a TEMP table:
+    /// pages and schema rows are the temporary database's), 2 and on an attached one's.
+    pub(super) slot: std::cell::Cell<u8>,
+    /// The attached databases as the statement began (slots 2, 3, ...): the writer's trees borrow
+    /// their pagers from here (docs/attach.md).
+    pin: Vec<Rc<Database>>,
+    /// The statement named its database (`main.t` beside a TEMP `t`): names are looked up there
+    /// alone.
+    named: std::cell::Cell<bool>,
     /// The statement's RETURNING, and the rows it has given so far.
     pub(super) ret: RefCell<Option<Returning>>,
     /// The INSERT's ON CONFLICT clauses: its table, the clauses, the table's alias.
@@ -1177,7 +1347,7 @@ impl<'d> W<'d> {
 
     pub(super) fn new(db: &'d Database) -> W<'d> {
         let h = db.cached_header();
-        W { db, usable: h.usable_size() as usize, enc: h.text_encoding, small_ints: h.schema_format >= 4, depth: std::cell::Cell::new(0), temp: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()), with: RefCell::new(Vec::new()), progress: std::cell::Cell::new(0) }
+        W { db, usable: std::cell::Cell::new(h.usable_size() as usize), enc: h.text_encoding, small_ints: std::cell::Cell::new(h.schema_format >= 4), depth: std::cell::Cell::new(0), slot: std::cell::Cell::new(0), pin: db.attached_dbs(), named: std::cell::Cell::new(false), ret: RefCell::new(None), upsert: RefCell::new(None), firing: RefCell::new(Vec::new()), orconf: std::cell::Cell::new(Conflict::Default), multi_write: std::cell::Cell::new(true), check_plans: RefCell::new(std::collections::HashMap::new()), row_hint: std::cell::Cell::new(crate::file::write::Hint::default()), ix_buf: RefCell::new(Vec::new()), with: RefCell::new(Vec::new()), progress: std::cell::Cell::new(0) }
     }
 
     /// Readies RETURNING for the statement about to run on `table` (not for statements run
@@ -1346,12 +1516,12 @@ impl<'d> W<'d> {
         Ok(r? > 0)
     }
 
-    pub(super) fn tree(&self, root: u32, index: bool) -> Tree<'d> {
-        Tree::new(self.pager(), self.usable, root, index)
+    pub(super) fn tree(&self, root: u32, index: bool) -> Tree<'_> {
+        Tree::new(self.pager(), self.usable.get(), root, index)
     }
 
     pub(super) fn encode(&self, values: &[Value]) -> Vec<u8> {
-        record::encode(values, self.enc, self.small_ints)
+        record::encode(values, self.enc, self.small_ints.get())
     }
 
     /// Whether this is an INSERT of one row of plain values into a table without AUTOINCREMENT.
@@ -1373,9 +1543,67 @@ impl<'d> W<'d> {
         one_row && self.info(table).is_ok_and(|i| !i.autoinc)
     }
 
+    /// The database the table being changed is in: main, the temporary one, or an attached one.
+    pub(super) fn target(&self) -> &Database {
+        match self.slot.get() {
+            0 => self.db,
+            1 => self.db.temp_db(),
+            k => &self.pin[k as usize - 2],
+        }
+    }
+
+    /// The database a table is in (its `Table::db`).
+    pub(super) fn db_of(&self, t: &Table) -> &Database {
+        match t.db {
+            0 => self.db,
+            k if k == self.db.slot() => self.db,
+            1 => self.db.temp_db(),
+            k => self.pin.get(k as usize - 2).map_or(self.db, |a| &**a),
+        }
+    }
+
+    /// A table as the writer sees names: in an attached database being changed, that database's
+    /// own (SQLite resolves its objects' names there); else TEMP first, then main.
+    pub(super) fn table_rc(&self, name: &str) -> Option<Rc<Table>> {
+        match self.slot.get() {
+            k if k >= 2 || self.named.get() => self.db.table_in(k, name),
+            _ => self.db.table_rc(name),
+        }
+    }
+
+    pub(super) fn cached_table(&self, name: &str) -> Option<Table> {
+        self.table_rc(name).map(|t| (*t).clone())
+    }
+
+    pub(super) fn cached_index(&self, name: &str) -> Option<crate::schema::Index> {
+        match self.slot.get() {
+            k if k >= 2 || self.named.get() => self.own_schema().indexes.iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| (**i).clone()),
+            _ => self.db.cached_index(name),
+        }
+    }
+
+    /// The schema name for the writer's own queries of the table being changed: an attached
+    /// one's, so a table of main or TEMP with its name isn't read instead.
+    pub(super) fn src_schema(&self) -> Option<String> {
+        (self.slot.get() >= 2 || self.named.get()).then(|| self.db.slot_name(self.slot.get())).flatten()
+    }
+
     /// The pages of the database the table being changed is in.
-    pub(super) fn pager(&self) -> &'d crate::file::pager::Pager {
-        self.db.pager_for(self.temp.get())
+    pub(super) fn pager(&self) -> &crate::file::pager::Pager {
+        self.target().pager()
+    }
+
+    /// Changes the database being changed to slot `k` (its page size and record format with it);
+    /// gives the one before. An attached slot must be one this statement began with.
+    fn set_slot(&self, k: u8) -> Result<u8> {
+        if k >= 2 && self.pin.get(k as usize - 2).is_none() {
+            return Err(sql_err("the database was detached while the statement ran"));
+        }
+        let was = self.slot.replace(k);
+        let h = self.target().cached_header().clone();
+        self.usable.set(h.usable_size() as usize);
+        self.small_ints.set(h.schema_format >= 4);
+        Ok(was)
     }
 
     /// Roots a DROP freed, in an auto-vacuum file: the last root moved into each one's place
@@ -1409,29 +1637,27 @@ impl<'d> W<'d> {
 
     /// The schema of the database the table being changed is in.
     pub(super) fn own_schema(&self) -> Rc<crate::database::Schema> {
-        self.db.schema_for(self.temp.get())
+        self.target().schema()
     }
 
     /// `st` on the right database: the temporary one for a TEMP table (or a TEMP CREATE).
     pub(super) fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
-        let is_temp = |name: &str| self.db.table_rc(name).is_some_and(|t| t.temp);
-        let temp = match st {
-            Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::CreateIndex { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => is_temp(table),
-            Stmt::CreateTable { temp, .. } | Stmt::CreateTableAs { temp, .. } | Stmt::CreateView { temp, .. } => *temp,
-            // A trigger on a TEMP table is TEMP too.
-            Stmt::CreateTrigger { temp, def, .. } => *temp || is_temp(&def.table),
-            Stmt::Drop { kind, name, .. } => match kind {
-                DropKind::Table => is_temp(name),
-                _ => self.db.temp().is_some_and(|t| {
-                    let s = t.schema();
-                    s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) || s.triggers.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name))
-                }),
-            },
-            _ => false,
+        let k = target_slot(self.db, st);
+        let bare;
+        let named = qualifier_slot(self.db, st).is_some();
+        let st = if named {
+            bare = unqualified(st);
+            &bare
+        } else {
+            st
         };
-        let was = self.temp.replace(temp);
+        let was_named = self.named.replace(named);
+        // Its file's write lock (and, a second file in the transaction, the clear refusal).
+        self.db.begin_write_in(k)?;
+        let was = self.set_slot(k)?;
         let r = self.change_here(st, params);
-        self.temp.set(was);
+        self.set_slot(was)?;
+        self.named.set(was_named);
         r
     }
 
@@ -1474,7 +1700,7 @@ impl<'d> W<'d> {
             }
         }
         if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
-            if self.db.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
+            if self.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
                 return self.view_change(table, st, params);
             }
         }
@@ -1521,7 +1747,7 @@ impl<'d> W<'d> {
             Stmt::Drop { kind, name, if_exists } => {
                 // The hash as SQLite has it before the drop takes the name out of it.
                 let named = matches!(kind, DropKind::Table | DropKind::View);
-                if named && !self.temp.get() {
+                if named {
                     self.tbl_hash()?;
                 }
                 let r = self.drop(*kind, name, *if_exists)?;
@@ -1531,12 +1757,30 @@ impl<'d> W<'d> {
                 Ok(r)
             }
             Stmt::Analyze { schema, name } => self.analyze(schema.as_deref(), name.as_deref()),
-            Stmt::Reindex(name) => self.reindex(name.as_deref()),
+            Stmt::Reindex(name) => {
+                let every = name.as_deref().is_none_or(|n| ["binary", "nocase", "rtrim"].contains(&n.to_ascii_lowercase().as_str()));
+                if every && self.slot.get() == 0 {
+                    // Every database's indexes (reindexDatabases): the TEMP ones too. An attached
+                    // file's would be a second file changed in the transaction (phase 3).
+                    if self.db.attached_dbs().iter().any(|a| !a.schema().indexes.is_empty()) {
+                        return Err(attached_write("the indexes of every database (name the index or table, or REINDEX each attached one's after phase 3)"));
+                    }
+                    self.reindex(name.as_deref())?;
+                    if self.db.temp().is_some() {
+                        let was = self.set_slot(1)?;
+                        let r = self.reindex(name.as_deref());
+                        self.set_slot(was)?;
+                        r?;
+                    }
+                    return Ok(0);
+                }
+                self.reindex(name.as_deref())
+            }
             // ALTER TABLE: SQLite reads the whole schema again (renameReloadSchema).
-            Stmt::AddColumn { table, column } => self.add_column(table, column).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
-            Stmt::RenameTable { table, to } => self.rename_table(table, to).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
-            Stmt::RenameColumn { table, from, to, to_quoted } => self.rename_column(table, from, to, *to_quoted).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
-            Stmt::DropColumn { table, column } => self.drop_column(table, column).inspect(|_| *self.db.tbl_hash.borrow_mut() = None),
+            Stmt::AddColumn { table, column } => self.add_column(table, column).inspect(|_| *self.target().tbl_hash.borrow_mut() = None),
+            Stmt::RenameTable { table, to } => self.rename_table(table, to).inspect(|_| *self.target().tbl_hash.borrow_mut() = None),
+            Stmt::RenameColumn { table, from, to, to_quoted } => self.rename_column(table, from, to, *to_quoted).inspect(|_| *self.target().tbl_hash.borrow_mut() = None),
+            Stmt::DropColumn { table, column } => self.drop_column(table, column).inspect(|_| *self.target().tbl_hash.borrow_mut() = None),
             _ => unreachable!("handled by run_one"),
         }
     }
@@ -1574,11 +1818,13 @@ impl<'d> W<'d> {
     }
 
     pub(super) fn schema_changed(&self) -> Result<()> {
-        if self.temp.get() {
-            let t = self.db.temp_db();
+        if self.slot.get() != 0 {
+            let t = self.target();
             t.bump_schema_cookie()?;
+            // An attached file's rollback reads its schema again, as main's does.
+            t.schema_txn.set(self.slot.get() >= 2);
             t.reload_schema()?;
-            // Plans and what writing knows here may name the TEMP table.
+            // Plans and what writing knows here may name the TEMP or attached table.
             self.db.memo.borrow_mut().clear();
             self.db.clear_plans();
             return Ok(());
@@ -1599,7 +1845,7 @@ impl<'d> W<'d> {
     /// The rowid and values of each sqlite_schema row.
     pub(super) fn schema_rows(&self) -> Result<Vec<(i64, Vec<Value>)>> {
         let mut out = Vec::new();
-        for e in Scan::new(self.pager(), self.usable, 1, false) {
+        for e in Scan::new(self.pager(), self.usable.get(), 1, false) {
             let e = e?;
             out.push((e.rowid, record::decode(&e.payload, self.enc)?));
         }
@@ -1709,7 +1955,7 @@ impl<'d> W<'d> {
         if self.exists(name) {
             return if if_not_exists { Ok(0) } else { Err(sql_err(format!("index {name} already exists"))) };
         }
-        let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
+        let t = self.cached_table(table).ok_or_else(|| sql_err(format!("no such table: main.{table}")))?;
         // What resolve.c refuses in an index's terms and its WHERE.
         let (terms, filter) = index_parts(sql)?;
         let parsed = |text: &str| -> Result<Option<Expr>> {
@@ -1765,7 +2011,7 @@ impl<'d> W<'d> {
             let mut scratch_ix: Vec<u8> = Vec::with_capacity(128);
             let mut ix_bytes: Vec<u8> = Vec::new();
             let mut spans: Vec<(u32, u32, u32, bool)> = Vec::new();
-            let mut scan = Scan::new(self.pager(), self.usable, t.root, false);
+            let mut scan = Scan::new(self.pager(), self.usable.get(), t.root, false);
             while let Some((rowid, payload)) = scan.next_row()? {
                 for &ci in &ix.cols {
                     vals[ci] = Value::Null;
@@ -1803,7 +2049,7 @@ impl<'d> W<'d> {
                 let has_null = unique && ix.cols.iter().any(|&ci| matches!(vals[ci], Value::Null));
                 let r_val = Value::Integer(rowid);
                 let k = ix.cols.len();
-                let ea = record::encode_cell_buf(k + 1, |m| if m < k { &vals[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                let ea = record::encode_cell_buf(k + 1, |m| if m < k { &vals[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints.get(), None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                 let cs = ix_bytes.len() as u32;
                 ix_bytes.extend_from_slice(&scratch_ix);
                 spans.push((cs, cs + ea as u32, ix_bytes.len() as u32, has_null));
@@ -1827,7 +2073,7 @@ impl<'d> W<'d> {
         } else {
             let rows: Vec<(i64, Vec<Value>)> = {
                 let mut v = Vec::new();
-                for e in Scan::new(self.pager(), self.usable, t.root, false) {
+                for e in Scan::new(self.pager(), self.usable.get(), t.root, false) {
                     let e = e?;
                     v.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
                 }
@@ -1878,7 +2124,7 @@ impl<'d> W<'d> {
             let Some(ix) = ixs.iter().find(|i| i.name.eq_ignore_ascii_case(&ix_name)) else { continue };
             self.tree(ix.root, true).clear()?;
             let mut rows = Vec::new();
-            for e in Scan::new(self.pager(), self.usable, t.root, false) {
+            for e in Scan::new(self.pager(), self.usable.get(), t.root, false) {
                 let e = e?;
                 rows.push((e.rowid, assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values));
             }
@@ -1895,7 +2141,7 @@ impl<'d> W<'d> {
         match kind {
             DropKind::Table => {
                 self.drop_refused(name, false)?;
-                let Some(t) = self.db.cached_table(name) else { return missing("table") };
+                let Some(t) = self.cached_table(name) else { return missing("table") };
                 if t.name.to_ascii_lowercase().starts_with("sqlite_") && !may_drop(&t.name) {
                     return Err(sql_err(format!("table {} may not be dropped", t.name)));
                 }
@@ -1917,7 +2163,7 @@ impl<'d> W<'d> {
                 if let Some(seq) = self.own_table("sqlite_sequence") {
                     let st = self.tree(seq.root, false);
                     let mut gone = Vec::new();
-                    for e in Scan::new(self.pager(), self.usable, seq.root, false) {
+                    for e in Scan::new(self.pager(), self.usable.get(), seq.root, false) {
                         let e = e?;
                         if matches!(record::decode(&e.payload, self.enc)?.first(), Some(Value::Text(x)) if x.eq_ignore_ascii_case(&tn)) {
                             gone.push(e.rowid);
@@ -1929,7 +2175,7 @@ impl<'d> W<'d> {
                 }
             }
             DropKind::Index => {
-                let Some(ix) = self.db.cached_index(name) else { return missing("index") };
+                let Some(ix) = self.cached_index(name) else { return missing("index") };
                 if ix.sql.is_none() {
                     return Err(sql_err("index associated with UNIQUE or PRIMARY KEY constraint cannot be dropped"));
                 }
@@ -1968,7 +2214,7 @@ impl<'d> W<'d> {
         if matches!(n.as_str(), "sqlite_temp_master" | "sqlite_temp_schema") {
             return Err(sql_err("table sqlite_temp_master may not be dropped"));
         }
-        let table = self.db.cached_table(name);
+        let table = self.cached_table(name);
         if let Some(t) = &table {
             if t.name.to_ascii_lowercase().starts_with("sqlite_") && !may_drop(&t.name) {
                 return Err(sql_err(format!("table {} may not be dropped", t.name)));
@@ -1988,7 +2234,7 @@ impl<'d> W<'d> {
 
     fn add_column(&self, table: &str, column: &str) -> Result<usize> {
         self.alter_refused(table, "add column")?;
-        let t = self.db.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
+        let t = self.cached_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
         // SQLITE_MAX_COLUMN, as SQLite's ALTER finds it adding the column to its copy of the table.
         if t.columns.len() >= super::parser::MAX_COLUMN {
             return Err(sql_err(format!("too many columns on sqlite_altertab_{}", t.name)));
@@ -2052,7 +2298,7 @@ impl<'d> W<'d> {
         }
         // sqlite3AlterFinishAddColumn's rules, each one only refusing when the table has a row
         // (sqlite3ErrorIfNotEmpty), in its order. A DEFAULT of a literal NULL is none.
-        let has_rows = crate::file::btree::Scan::new(self.db.pager_for(t.temp), self.usable, t.root, t.without_rowid).next().is_some();
+        let has_rows = crate::file::btree::Scan::new(self.db_of(&t).pager(), self.usable.get(), t.root, t.without_rowid).next().is_some();
         if has_rows {
             if c.generated.is_none() {
                 let dflt = c.default_unreadable || c.default.as_ref().is_some_and(|v| !matches!(v, Value::Null));
@@ -2108,7 +2354,13 @@ impl<'d> W<'d> {
         // Lower-cased only when it has capitals: no new string for every statement otherwise.
         let lower: std::borrow::Cow<str> = if name.bytes().any(|b| b.is_ascii_uppercase()) { name.to_ascii_lowercase().into() } else { name.into() };
         // A TEMP table hides a table of the file with its name: kept apart.
-        let key: std::borrow::Cow<str> = if self.db.temp().is_some_and(|t| t.schema().tables.iter().any(|x| x.name.eq_ignore_ascii_case(name))) { format!("temp.{lower}").into() } else { lower };
+        // A TEMP table hides a table of the file with its name, and an attached file's table is
+        // another than main's of its name: each kept apart by its slot.
+        let key: std::borrow::Cow<str> = match self.table_rc(name).map_or(0, |t| t.db) {
+            0 => lower,
+            1 => format!("temp.{lower}").into(),
+            k => format!("{k}.{lower}").into(),
+        };
         if let Some(i) = self.db.memo.borrow().get(key.as_ref()).cloned() {
             if let Ok(i) = i.downcast::<Info>() {
                 return Ok(i);
@@ -2138,15 +2390,9 @@ impl<'d> W<'d> {
 
     fn writable_table(&self, name: &str) -> Result<Table> {
         if let Some((schema, n)) = split_qualified(name) {
-            if self.db.slot_named(schema).is_some_and(|k| k >= 2) {
-                return Err(attached_write(&format!("{schema}.{n}")));
-            }
             return Err(sql_err(format!("no such table: {schema}.{n}")));
         }
-        let t = self.db.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
-        if t.db >= 2 {
-            return Err(attached_write(&t.name));
-        }
+        let t = self.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
@@ -2182,7 +2428,7 @@ impl<'d> W<'d> {
 
     fn indexes_plain(&self, t: &Table) -> Result<Vec<Ix>> {
         let mut out = Vec::new();
-        for (pos, ix) in self.db.schema_for(t.temp).indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0).enumerate() {
+        for (pos, ix) in self.db.schema_of_table(t).indexes.iter().filter(|i| i.table.eq_ignore_ascii_case(&t.name) && i.root > 0).enumerate() {
             if let (Some(sql), true) = (&ix.sql, ix.partial || ix.columns.is_none()) {
                 let unique = sql.trim_start().to_ascii_uppercase().starts_with("CREATE UNIQUE");
                 let mut c = self.computed_index(t, &ix.name, ix.root, sql, unique)?;
@@ -2288,7 +2534,7 @@ impl<'d> W<'d> {
     fn entry(&self, key: &[Value], ix: &Ix, rowid: i64) -> Vec<u8> {
         let r = Value::Integer(rowid);
         let k = key.len();
-        record::encode_fields(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
+        record::encode_fields(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints.get(), &|i| ix.reals.get(i).copied().unwrap_or(false))
     }
 
     fn insert_ix_cell_hinted(&self, ix: &Ix, cell: &[u8], at: usize, hint: &std::cell::Cell<IxHint>) -> Result<()> {
@@ -2375,7 +2621,7 @@ impl<'d> W<'d> {
             let r = Value::Integer(rowid);
             let k = ix.cols.len();
             let mut cell = self.ix_buf.borrow_mut();
-            let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
+            let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints.get(), None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
             if self.enc == TextEncoding::Utf8 && k < 8 {
                 let mut pbuf = [record::Raw::Null; 8];
                 for i in 0..k {
@@ -2391,7 +2637,7 @@ impl<'d> W<'d> {
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
         let r = Value::Integer(rowid);
         let k = key.len();
-        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false));
+        let (cell, at) = record::encode_cell(k + 1, |i| if i < k { &key[i] } else { &r }, self.enc, self.small_ints.get(), None, &|i| ix.reals.get(i).copied().unwrap_or(false));
         self.insert_ix_cell(ix, &cell, at)
     }
 
@@ -2400,7 +2646,7 @@ impl<'d> W<'d> {
             let r = Value::Integer(rowid);
             let k = ix.cols.len();
             let mut cell = self.ix_buf.borrow_mut();
-            let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints, None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
+            let at = record::encode_cell_buf(k + 1, |i| if i < k { &vals[ix.cols[i]] } else { &r }, self.enc, self.small_ints.get(), None, &|i| ix.reals.get(i).copied().unwrap_or(false), &mut cell);
             return self.delete_ix_entry(ix, &cell[at..]);
         }
         let Some(key) = self.ix_key(ix, vals, rowid)? else { return Ok(()) };
@@ -2428,7 +2674,7 @@ impl<'d> W<'d> {
             }
             Ok(Ordering::Equal)
         };
-        let mut scan = Scan::new(self.pager(), self.usable, ix.root, true);
+        let mut scan = Scan::new(self.pager(), self.usable.get(), ix.root, true);
         scan.seek_index(&prefix)?;
         let mut out = Vec::new();
         for e in scan {
@@ -2446,7 +2692,7 @@ impl<'d> W<'d> {
     }
 
     pub(super) fn read_row(&self, t: &Table, rowid: i64) -> Result<Option<Vec<Value>>> {
-        match Scan::new(self.pager(), self.usable, t.root, false).lookup(rowid)? {
+        match Scan::new(self.pager(), self.usable.get(), t.root, false).lookup(rowid)? {
             Some(e) => {
                 let mut v = assemble(t, rowid, record::decode(&e.payload, self.enc)?)?.values;
                 self.fill_generated(t, &mut v)?;
@@ -2489,7 +2735,7 @@ impl<'d> W<'d> {
                 if Some(c) == t.rowid_alias { &NULL } else { &vals[c] }
             },
             self.enc,
-            self.small_ints,
+            self.small_ints.get(),
             Some(rowid),
             &|i| t.columns[t.storage[i]].affinity == Affinity::Real,
         )
@@ -2769,7 +3015,7 @@ impl<'d> W<'d> {
     /// sqlite_sequence's row for a table: its rowid there and the sequence.
     fn sequence(&self, table: &str) -> Result<Option<(i64, i64)>> {
         let Some(seq) = self.own_table("sqlite_sequence") else { return Ok(None) };
-        for e in Scan::new(self.pager(), self.usable, seq.root, false) {
+        for e in Scan::new(self.pager(), self.usable.get(), seq.root, false) {
             let e = e?;
             let v = record::decode(&e.payload, self.enc)?;
             if matches!(v.first(), Some(Value::Text(x)) if x.eq_ignore_ascii_case(table)) {
@@ -3268,7 +3514,7 @@ impl<'d> W<'d> {
                                 cellbuf = c;
                                 (false, a)
                             } else {
-                                match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
+                                match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints.get(), rowid, &real_cols, &mut fields, &mut cellbuf) {
                                     record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name))),
                                     record::Spliced::Unchanged => (true, 0),
                                     record::Spliced::Made(a) => (false, a),
@@ -3294,7 +3540,7 @@ impl<'d> W<'d> {
                                 }
                                 if !made_unchanged {
                                     let over;
-                                    let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
+                                    let final_cell: &[u8] = if cellbuf.len() - at <= self.usable.get() - 35 {
                                         &cellbuf
                                     } else {
                                         over = tree.make_cell(Some(rowid), &cellbuf[at..])?;
@@ -3453,7 +3699,7 @@ impl<'d> W<'d> {
                                     cellbuf = c;
                                     (false, a)
                                 } else {
-                                    match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
+                                    match record::splice_parsed(payload, &kinds, cols, &fix, self.enc, self.small_ints.get(), rowid, &real_cols, &mut fields, &mut cellbuf) {
                                         record::Spliced::Short => {
                                             crate::counters::add(&crate::counters::ROWS_SCANNED, scanned);
                                             return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields", t.name)));
@@ -3478,7 +3724,7 @@ impl<'d> W<'d> {
                                     i += 1;
                                     continue;
                                 }
-                                let local_ok = ovfl == 0 && cellbuf.len() - at <= self.usable - 35;
+                                let local_ok = ovfl == 0 && cellbuf.len() - at <= self.usable.get() - 35;
                                 if can_batch_leaf && local_ok {
                                     if !plan.changed.is_empty() && !same {
                                         let r_val = Value::Integer(rowid);
@@ -3491,7 +3737,7 @@ impl<'d> W<'d> {
                                         for &x in &plan.changed {
                                             let ix = &info.ixs[x];
                                             let k = ix.cols.len();
-                                            let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                                            let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints.get(), None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                                             let cs = ix_bytes.len() as u32;
                                             ix_bytes.extend_from_slice(&scratch_ix);
                                             ix_ops.push((x as u16, false, ea as u8, cs, ix_bytes.len() as u32));
@@ -3502,7 +3748,7 @@ impl<'d> W<'d> {
                                         for &x in &plan.changed {
                                             let ix = &info.ixs[x];
                                             let k = ix.cols.len();
-                                            let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                                            let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints.get(), None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                                             let cs = ix_bytes.len() as u32;
                                             ix_bytes.extend_from_slice(&scratch_ix);
                                             ix_ops.push((x as u16, true, ea as u8, cs, ix_bytes.len() as u32));
@@ -3605,7 +3851,7 @@ impl<'d> W<'d> {
                                 rebuilding = false;
                                 if !unchanged {
                                     let over;
-                                    let final_cell: &[u8] = if cellbuf.len() - at <= self.usable - 35 {
+                                    let final_cell: &[u8] = if cellbuf.len() - at <= self.usable.get() - 35 {
                                         &cellbuf
                                     } else {
                                         over = tree.make_cell(Some(rowid), &cellbuf[at..])?;
@@ -3764,7 +4010,7 @@ impl<'d> W<'d> {
                 continue;
             }
             record::parse_fields(&buf, &mut fields)?;
-            match record::splice_parsed(&buf, &kinds, &vals, &fix, self.enc, self.small_ints, rowid, &real_cols, &mut fields, &mut cellbuf) {
+            match record::splice_parsed(&buf, &kinds, &vals, &fix, self.enc, self.small_ints.get(), rowid, &real_cols, &mut fields, &mut cellbuf) {
                 record::Spliced::Short => return Err(Error::Corrupt(format!("table {}: row {rowid} changed its fields while being updated", t.name))),
                 record::Spliced::Unchanged => {}
                 record::Spliced::Made(at) => tree.update_row_encoded(rowid, &cellbuf, at, &self.row_hint)?,
@@ -3797,7 +4043,7 @@ impl<'d> W<'d> {
         }
         Select {
             with: self.with.borrow().clone(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: None }, joins }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: self.src_schema() }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -3831,7 +4077,7 @@ impl<'d> W<'d> {
         let fks = self.db.fk_on.get() && (!t.foreign_keys.is_empty() || !super::fkey::children_of(self.db, &t.name).is_empty());
         let trig = self.has_triggers(&t.name) && (self.fires(&t.name, Timing::Before, super::trigger::Ev::Delete)? || self.fires(&t.name, Timing::After, super::trigger::Ev::Delete)?);
         if filter.is_none() && self.ret.borrow().is_none() && !fks && !trig {
-            let n = Scan::new(self.pager(), self.usable, t.root, false).count();
+            let n = Scan::new(self.pager(), self.usable.get(), t.root, false).count();
             self.tree(t.root, false).clear()?;
             for ix in ixs {
                 self.tree(ix.root, true).clear()?;
@@ -4070,7 +4316,7 @@ impl<'d> W<'d> {
                                     let r_val = Value::Integer(rowid);
                                     for (x, ix) in info.ixs.iter().enumerate() {
                                         let k = ix.cols.len();
-                                        let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints, None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
+                                        let ea = record::encode_cell_buf(k + 1, |m| if m < k { &cols[ix.cols[m]] } else { &r_val }, self.enc, self.small_ints.get(), None, &|m| ix.reals.get(m).copied().unwrap_or(false), &mut scratch_ix);
                                         let es = ix_bytes.len() as u32;
                                         ix_bytes.extend_from_slice(&scratch_ix[ea..]);
                                         ix_ops.push((x as u32, es, ix_bytes.len() as u32));
@@ -4427,7 +4673,7 @@ impl W<'_> {
     }
 
     fn wr_record(&self, t: &Table, wr: &Wr, vals: &[Value]) -> Vec<u8> {
-        record::encode_fields(t.storage.len(), |i| &vals[t.storage[i]], self.enc, self.small_ints, &|i| wr.reals.get(i).copied().unwrap_or(false))
+        record::encode_fields(t.storage.len(), |i| &vals[t.storage[i]], self.enc, self.small_ints.get(), &|i| wr.reals.get(i).copied().unwrap_or(false))
     }
 
     fn wr_key(&self, wr: &Wr, vals: &[Value]) -> Vec<Value> {
@@ -4456,7 +4702,7 @@ impl W<'_> {
             }
             Ok(Ordering::Equal)
         };
-        let mut scan = Scan::new(self.pager(), self.usable, t.root, true);
+        let mut scan = Scan::new(self.pager(), self.usable.get(), t.root, true);
         scan.seek_index(&prefix)?;
         if let Some(e) = scan.next() {
             let e = e?;
@@ -4469,7 +4715,7 @@ impl W<'_> {
 
     fn wr_ix_entry(&self, ix: &Ix, vals: &[Value]) -> Vec<u8> {
         let fields: Vec<&Value> = ix.cols.iter().chain(&ix.tail).map(|&c| &vals[c]).collect();
-        record::encode_fields(fields.len(), |i| fields[i], self.enc, self.small_ints, &|i| ix.reals.get(i).copied().unwrap_or(false))
+        record::encode_fields(fields.len(), |i| fields[i], self.enc, self.small_ints.get(), &|i| ix.reals.get(i).copied().unwrap_or(false))
     }
 
     fn wr_ix_add(&self, ix: &Ix, vals: &[Value]) -> Result<()> {
@@ -4506,7 +4752,7 @@ impl W<'_> {
             }
             Ok(Ordering::Equal)
         };
-        let mut scan = Scan::new(self.pager(), self.usable, ix.root, true);
+        let mut scan = Scan::new(self.pager(), self.usable.get(), ix.root, true);
         scan.seek_index(&prefix)?;
         let mut out = Vec::new();
         for e in scan {
@@ -4644,7 +4890,7 @@ impl W<'_> {
         cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         let sel = Select {
             with: self.with.borrow().clone(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: self.src_schema() }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -4681,7 +4927,7 @@ impl W<'_> {
             }
             let mut cols: Vec<ResultCol> = exprs.iter().cloned().map(|e| ResultCol::Expr(e, None, String::new())).collect();
             cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
-            let sel = Select { with: self.with.borrow().clone(), first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: None }, joins: Vec::new() }), filter: at, group: Vec::new(), having: None }, rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
+            let sel = Select { with: self.with.borrow().clone(), first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: self.src_schema() }, joins: Vec::new() }), filter: at, group: Vec::new(), having: None }, rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
             Some(super::exec::compile_select(self.db, &sel)?)
         } else {
             None
@@ -4736,7 +4982,7 @@ impl W<'_> {
         self.wr_refuse_fks(t)?;
         let wr = self.wr(t)?;
         if filter.is_none() && self.ret.borrow().is_none() {
-            let n = Scan::new(self.pager(), self.usable, t.root, true).count();
+            let n = Scan::new(self.pager(), self.usable.get(), t.root, true).count();
             self.tree(t.root, true).clear()?;
             for ix in &info.ixs {
                 self.tree(ix.root, true).clear()?;
@@ -4772,7 +5018,7 @@ impl W<'_> {
         ix.root = self.alloc_root()?;
         self.tree(ix.root, true).init_root(ix.root)?;
         self.insert_schema_row("index", name, &t.name, ix.root, Some(sql))?;
-        let rows: Vec<Vec<Value>> = Scan::new(self.pager(), self.usable, t.root, true).map(|e| e.and_then(|e| Ok(assemble(t, 0, record::decode(&e.payload, self.enc)?)?.values))).collect::<Result<_>>()?;
+        let rows: Vec<Vec<Value>> = Scan::new(self.pager(), self.usable.get(), t.root, true).map(|e| e.and_then(|e| Ok(assemble(t, 0, record::decode(&e.payload, self.enc)?)?.values))).collect::<Result<_>>()?;
         for vals in rows {
             if unique && !self.wr_unique(&ix, &wr, &vals, Some(&self.wr_key(&wr, &vals)))?.is_empty() {
                 return Err(sql_err(format!("UNIQUE constraint failed: {}", self.ix_cols(t, &ix))));
@@ -5296,6 +5542,11 @@ fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]
     if db.has_attached() || !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
         return None;
     }
+    // `main.t` or `temp.t`: as the bare name when that finds the same table, else the usual way.
+    let st = &*resolve_qualified(db, st);
+    if qualified_name(st).is_some() {
+        return None;
+    }
     // As run_one does: the write lock (and with it the schema as the file holds it now) before
     // the plan is made from the schema.
     if let Err(e) = db.check_writable() {
@@ -5614,7 +5865,7 @@ impl FastDeletePlan {
         let r = match &self.sel_plan {
             None => (|| -> Result<usize> {
                 let t = &self.info.t;
-                let n = Scan::new(w.pager(), w.usable, t.root, false).count();
+                let n = Scan::new(w.pager(), w.usable.get(), t.root, false).count();
                 w.tree(t.root, false).clear()?;
                 for ix in &self.info.ixs {
                     w.tree(ix.root, true).clear()?;
@@ -5790,9 +6041,9 @@ fn compile_fast_insert(
     Ok(Some(FastInsertPlan {
         info,
         conflict,
-        usable: w.usable,
+        usable: w.usable.get(),
         enc: w.enc,
-        small_ints: w.small_ints,
+        small_ints: w.small_ints.get(),
         col_srcs,
         affs,
         not_nulls,

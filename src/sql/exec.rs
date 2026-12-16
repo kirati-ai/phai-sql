@@ -2458,7 +2458,9 @@ impl<'d> Runner<'d> {
     /// The pages of a table's database: main's, temp's or an attached one's, whose read is begun
     /// for the statement (held until the connection's own read ends).
     fn pager(&self, t: &Table) -> Result<&crate::file::pager::Pager> {
-        if t.db < 2 {
+        // An attached file asked something itself (`PRAGMA aux.integrity_check`): its tables
+        // carry its slot in the connection that attached it, and are its own.
+        if t.db < 2 || t.db == self.db.slot() {
             return Ok(self.db.pager_for(t.temp));
         }
         let a = self.pin.get(t.db as usize - 2).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
@@ -6765,8 +6767,8 @@ pub(crate) fn run_stmt(db: &Database, stmt: Stmt, params: &[Value], emit: &mut d
             }
             Ok(["Field", "Type", "Null", "Key", "Default", "Extra"].iter().map(|s| s.to_string()).collect())
         }
-        Stmt::Pragma { name, value } => {
-            let r = db.pragma(&name, value.as_deref())?;
+        Stmt::Pragma { schema, name, value } => {
+            let r = db.pragma_in(schema.as_deref(), &name, value.as_deref())?;
             for row in &r.rows {
                 if !emit(row) {
                     break;

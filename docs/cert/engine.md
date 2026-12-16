@@ -48,7 +48,7 @@ test อยู่ใน `tests/limits.rs` (ทุก test ในไฟล์ใ�
 | ขนาดหน้า | 65536 | ค่าที่เกินหรือไม่ใช่กำลังสองถูกละ | `page_size_and_count` | ผ่าน |
 | จำนวนหน้าสูงสุด (`PRAGMA max_page_count`) | 4294967294 | — | `page_size_and_count`: ปฏิเสธชัดเจน (Unsupported) | ยังไม่ทำ |
 | ความลึกของตัวแยกคำ (parser) | 2500 | Recursion limit | `tests/deep_sql.rs` | ไม่ครบ (หมายเหตุ 2) |
-| ATTACH | 10 | too many attached databases - max 10 | `tests/attach.rs` (`names_and_the_limit`) | ผ่าน (ระยะ 1: อ่านจากไฟล์ที่ต่อ; การเขียนลงไฟล์ที่ต่อยังปฏิเสธชัดเจน, docs/attach.md) |
+| ATTACH | 10 | too many attached databases - max 10 | `tests/attach.rs` (`names_and_the_limit`) | ผ่าน (ระยะ 1-2: อ่านและเขียนตารางกับดัชนีของไฟล์ที่ต่อ; view, trigger และธุรกรรมที่เขียนหลายไฟล์ยังปฏิเสธชัดเจน, docs/attach.md) |
 
 หมายเหตุ
 1. ชุดยาว (`PHAI_LONG_LIMITS=1`, หน่วยความจำราว 3 GB) รันใน release เท่านั้น: ใน debug ฟังก์ชันที่สร้างสตริงพันล้านไบต์ช้าเกินไป
@@ -79,5 +79,5 @@ test อยู่ใน `tests/limits.rs` (ทุก test ในไฟล์ใ�
 ## ผล
 
 ขีดจำกัด: 13 จาก 15 เพดานผ่าน, 2 ข้อยังไม่ครบ (max_page_count, ความลึกของ parser) ทุกข้อที่ไม่ครบปฏิเสธชัดเจน ไม่มีข้อใดทำต่างอย่างเงียบ
-ที่ยังต้องทำเพื่อให้ทั้งใบผ่าน: ATTACH ระยะ 2-4 (เขียนลงไฟล์ที่ต่อ, ธุรกรรมข้ามไฟล์, KEY), max_page_count,
+ที่ยังต้องทำเพื่อให้ทั้งใบผ่าน: ATTACH ที่เหลือ (view และ trigger ของไฟล์ที่ต่อ, ธุรกรรมข้ามไฟล์, KEY), max_page_count,
 TCL test ของ SQLite (เมื่อได้รับอนุญาตดาวน์โหลด)

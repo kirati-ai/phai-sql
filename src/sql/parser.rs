@@ -266,12 +266,12 @@ impl<'a> Parser<'a> {
             if if_exists {
                 self.expect_kw("EXISTS")?;
             }
-            let name = self.table_name()?;
+            let name = self.target_name()?;
             return Ok(Stmt::Drop { kind, name, if_exists });
         }
         if self.eat_kw("ALTER") {
             self.expect_kw("TABLE")?;
-            let table = self.table_name()?;
+            let table = self.target_name()?;
             if self.eat_kw("ADD") {
                 self.eat_kw("COLUMN");
                 // parse.y's `ADD COLUMN columnname carglist`: read by the CREATE TABLE column
@@ -343,10 +343,10 @@ impl<'a> Parser<'a> {
         }
         if self.eat_kw("PRAGMA") {
             let mut name = self.name()?;
+            let mut schema = None;
             if self.eat_op(".") {
-                if !name.eq_ignore_ascii_case("main") {
-                    return Err(Error::Sql(format!("unknown database {name}")));
-                }
+                // Which databases there are is known when it runs (ATTACH may come first).
+                schema = Some(name);
                 name = self.name()?;
             }
             let value = if self.eat_op("=") {
@@ -358,7 +358,7 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            return Ok(Stmt::Pragma { name: name.to_ascii_lowercase(), value });
+            return Ok(Stmt::Pragma { schema, name: name.to_ascii_lowercase(), value });
         }
         if self.eat_kw("REINDEX") {
             let name = if self.peek().k == K::End || self.is_op(";") { None } else { Some(self.table_name()?) };
@@ -437,6 +437,18 @@ impl<'a> Parser<'a> {
     /// A table's name, with an optional `main.` before it.
     fn is_op_at(&self, k: usize, op: &str) -> bool {
         self.toks.get(self.pos + k).is_some_and(|t| t.k == K::Op && t.text == op)
+    }
+
+    /// The table (or index, view, trigger) a change names: `main.t` and `temp.t` kept with their
+    /// schema too, for the statement to decide when it runs which table that is
+    /// (dml::resolve_qualified: main's `t` even when a TEMP `t` hides it).
+    fn target_name(&mut self) -> Result<String> {
+        let first = self.name()?;
+        if self.eat_op(".") {
+            let second = self.name()?;
+            return Ok(schema_qualified(&first, &second));
+        }
+        Ok(first)
     }
 
     fn table_name(&mut self) -> Result<String> {
@@ -548,7 +560,7 @@ impl<'a> Parser<'a> {
     /// UPDATE (the keyword read) ...
     fn update(&mut self) -> Result<Stmt> {
         let conflict = self.conflict()?;
-        let table = self.table_name()?;
+        let table = self.target_name()?;
         self.no_dml_alias("UPDATE")?;
         self.expect_kw("SET")?;
         let sets = self.sets()?;
@@ -561,7 +573,7 @@ impl<'a> Parser<'a> {
     /// DELETE (the keyword read) FROM ...
     fn delete(&mut self) -> Result<Stmt> {
         self.expect_kw("FROM")?;
-        let table = self.table_name()?;
+        let table = self.target_name()?;
         self.no_dml_alias("DELETE")?;
         let filter = if self.eat_kw("WHERE") { Some(self.expr()?) } else { None };
         let returning = self.returning();
@@ -576,7 +588,7 @@ impl<'a> Parser<'a> {
             self.conflict()?
         };
         self.expect_kw("INTO")?;
-        let table = self.table_name()?;
+        let table = self.target_name()?;
         let alias = if self.eat_kw("AS") { Some(self.name()?) } else { None };
         let mut columns = Vec::new();
         if self.eat_op("(") {

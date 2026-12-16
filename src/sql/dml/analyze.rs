@@ -206,12 +206,14 @@ pub(crate) fn log_est(mut x: u64) -> i32 {
 impl<'d> W<'d> {
     /// The schema's hash as SQLite has it in this connection, built from the schema when it is
     /// not kept (sqlite3InitOne: sqlite_master, then the tables and views in rowid order).
-    pub(super) fn tbl_hash(&self) -> Result<TblHash> {
-        if let Some(h) = self.db.tbl_hash.borrow().as_ref() {
+    /// Each database has its own (the TEMP one's begins with sqlite_temp_master).
+    pub(crate) fn tbl_hash(&self) -> Result<TblHash> {
+        let db = self.target();
+        if let Some(h) = db.tbl_hash.borrow().as_ref() {
             return Ok(h.clone());
         }
         let mut h = TblHash::new();
-        h.insert("sqlite_master");
+        h.insert(if db.slot() == 1 { "sqlite_temp_master" } else { "sqlite_master" });
         for (_, v) in self.schema_rows()? {
             if matches!(v.first(), Some(Value::Text(k)) if k == "table" || k == "view") {
                 if let Some(Value::Text(n)) = v.get(1) {
@@ -219,26 +221,20 @@ impl<'d> W<'d> {
                 }
             }
         }
-        *self.db.tbl_hash.borrow_mut() = Some(h.clone());
+        *db.tbl_hash.borrow_mut() = Some(h.clone());
         Ok(h)
     }
 
     /// A table or view made: into the hash (if it is kept; else it is read with the rest).
     pub(super) fn tbl_created(&self, name: &str) {
-        if self.temp.get() {
-            return;
-        }
-        if let Some(h) = self.db.tbl_hash.borrow_mut().as_mut() {
+        if let Some(h) = self.target().tbl_hash.borrow_mut().as_mut() {
             h.insert(name);
         }
     }
 
     /// A table or view dropped (the hash read before the drop by `tbl_hash`).
     pub(super) fn tbl_dropped(&self, name: &str) {
-        if self.temp.get() {
-            return;
-        }
-        if let Some(h) = self.db.tbl_hash.borrow_mut().as_mut() {
+        if let Some(h) = self.target().tbl_hash.borrow_mut().as_mut() {
             h.remove(name);
         }
     }
@@ -256,6 +252,22 @@ impl<'d> W<'d> {
     }
 
     fn analyze_inner(&self, schema: Option<&str>, name: Option<&str>) -> Result<()> {
+        // An attached database's statistics: its own tables' order and sqlite_stat1, and with no
+        // name every database at once (one file a transaction until phase 3): a later stage,
+        // refused before anything is written, never main's alone in their place.
+        if self.db.has_attached() {
+            let later = |what: &str| Err(Error::Unsupported(format!("ANALYZE of {what} (a later stage: docs/attach.md)")));
+            let attached = |s: &str| self.db.slot_named(s).is_some_and(|k| k >= 2);
+            if schema.is_some_and(attached) || (schema.is_none() && name.is_some_and(|n| attached(n) && self.db.table_rc(n).is_none())) {
+                return later("an attached database");
+            }
+            if schema.is_none() && name.is_none() {
+                return later("every database while files are attached (ANALYZE main does main's)");
+            }
+            if schema.is_none() && name.is_some_and(|n| self.db.table_rc(n).is_some_and(|t| t.db >= 2) || (self.db.cached_index(n).is_none() && self.db.attached_dbs().iter().any(|a| a.schema().indexes.iter().any(|i| i.name.eq_ignore_ascii_case(n))))) {
+                return later("a table or index of an attached database");
+            }
+        }
         let main = |s: &str| s.eq_ignore_ascii_case("main");
         let temp = |s: &str| s.eq_ignore_ascii_case("temp");
         match (schema, name) {
@@ -269,10 +281,10 @@ impl<'d> W<'d> {
             (_, Some(n)) => {
                 let s = self.db.schema();
                 if let Some(ix) = s.indexes.iter().find(|i| i.name.eq_ignore_ascii_case(n)) {
-                    let t = self.db.cached_table(&ix.table).ok_or_else(|| sql_err(format!("no such table: {}", ix.table)))?;
+                    let t = self.cached_table(&ix.table).ok_or_else(|| sql_err(format!("no such table: {}", ix.table)))?;
                     return self.analyze_table(&t, Some(&ix.name));
                 }
-                if let Some(t) = self.db.cached_table(n).filter(|t| !t.temp) {
+                if let Some(t) = self.cached_table(n).filter(|t| !t.temp) {
                     return self.analyze_table(&t, None);
                 }
                 // A view: the statistics tables made and its rows (none) cleared, nothing scanned.
@@ -292,7 +304,7 @@ impl<'d> W<'d> {
         let order = self.tbl_hash()?.names();
         self.open_stat_tables(None)?;
         for name in order {
-            if let Some(t) = self.db.cached_table(&name).filter(|t| !t.temp) {
+            if let Some(t) = self.cached_table(&name).filter(|t| !t.temp) {
                 self.analyze_one_table(&t, None)?;
             }
         }
@@ -325,7 +337,7 @@ impl<'d> W<'d> {
                     Some((key, col)) => {
                         let at = if col == "tbl" { 0 } else { 1 };
                         let mut gone = Vec::new();
-                        for e in Scan::new(self.pager(), self.usable, t.root, false) {
+                        for e in Scan::new(self.pager(), self.usable.get(), t.root, false) {
                             let e = e?;
                             let v = assemble(&t, e.rowid, record::decode(&e.payload, self.enc)?)?.values;
                             if matches!(v.get(at), Some(Value::Text(s)) if s == key) {
@@ -347,7 +359,7 @@ impl<'d> W<'d> {
     fn stat_row(&self, table: &str, vals: &[Value]) -> Result<()> {
         let t = self.own_table(table).ok_or_else(|| sql_err(format!("no such table: {table}")))?;
         let mut last = 0i64;
-        for e in Scan::new(self.pager(), self.usable, t.root, false) {
+        for e in Scan::new(self.pager(), self.usable.get(), t.root, false) {
             last = last.max(e?.rowid);
         }
         self.tree(t.root, false).insert_row(last + 1, &self.encode(vals))?;
@@ -380,7 +392,7 @@ impl<'d> W<'d> {
             self.analyze_index(t, &info, wr.as_ref(), ix, name, partial, limit)?;
         }
         if only.is_none() && need_table_count {
-            let n = Scan::new(self.pager(), self.usable, t.root, t.without_rowid).count() as i64;
+            let n = Scan::new(self.pager(), self.usable.get(), t.root, t.without_rowid).count() as i64;
             if n > 0 {
                 self.stat_row("sqlite_stat1", &[Value::Text(t.name.clone()), Value::Null, Value::Text(n.to_string())])?;
             }
@@ -418,9 +430,9 @@ impl<'d> W<'d> {
         // always differs), all but the rowid otherwise; a WITHOUT ROWID key's all but its last.
         let n_col_test = if !is_pk && uniq_not_null { n_key.saturating_sub(1) } else { n_col.saturating_sub(1) };
         let single_unique = n_col_test == 1 && n_key == 1 && unique;
-        let n_est = Scan::new(self.pager(), self.usable, root, true).count() as u64;
+        let n_est = Scan::new(self.pager(), self.usable.get(), root, true).count() as u64;
         let mut acc = Accum::new(n_col, n_key, n_est, limit);
-        let mut scan = Scan::new(self.pager(), self.usable, root, true);
+        let mut scan = Scan::new(self.pager(), self.usable.get(), root, true);
         let mut prev: Vec<Value> = vec![Value::Null; n_col_test];
         let mut chng = 0usize;
         let mut first = true;
@@ -468,7 +480,7 @@ impl<'d> W<'d> {
             }
             let rowid = if wr.is_some() {
                 let key: Vec<Value> = pk_pos.iter().map(|&k| at(k)).collect();
-                Value::Blob(record::encode(&key, self.enc, self.small_ints))
+                Value::Blob(record::encode(&key, self.enc, self.small_ints.get()))
             } else {
                 at(n_col - 1)
             };
@@ -529,7 +541,7 @@ impl<'d> W<'d> {
                 (None, Some(w)) => w.pk.iter().map(|&c| realify(row[c].clone(), t.columns[c].affinity == Affinity::Real)).collect(),
                 (None, None) => Vec::new(),
             };
-            let sample = record::encode(&vals, self.enc, self.small_ints);
+            let sample = record::encode(&vals, self.enc, self.small_ints.get());
             self.stat_row("sqlite_stat4", &[Value::Text(t.name.clone()), Value::Text(name.to_string()), Value::Text(neq), Value::Text(nlt), Value::Text(ndlt), Value::Blob(sample)])?;
         }
         Ok(())
@@ -567,14 +579,14 @@ impl<'d> W<'d> {
         let mut has_stat1: Vec<String> = Vec::new();
         let mut row_log: Vec<(String, i32)> = Vec::new();
         if let Some(st) = self.own_table("sqlite_stat1") {
-            for e in Scan::new(self.pager(), self.usable, st.root, false) {
+            for e in Scan::new(self.pager(), self.usable.get(), st.root, false) {
                 let e = e?;
                 let v = assemble(&st, e.rowid, record::decode(&e.payload, self.enc)?)?.values;
                 let (Some(Value::Text(tbl)), Some(stat)) = (v.first(), v.get(2)) else { continue };
                 if matches!(stat, Value::Null) {
                     continue;
                 }
-                let Some(table) = self.db.cached_table(tbl) else { continue };
+                let Some(table) = self.cached_table(tbl) else { continue };
                 let first: u64 = match stat {
                     Value::Text(s) => s.bytes().take_while(u8::is_ascii_digit).fold(0u64, |a, d| a.wrapping_mul(10).wrapping_add(u64::from(d - b'0'))),
                     Value::Integer(i) => *i as u64,
@@ -603,7 +615,7 @@ impl<'d> W<'d> {
         let mut todo: Vec<(Table, i32)> = Vec::new();
         let mut n_btree = 0usize;
         for name in self.tbl_hash()?.names() {
-            let Some(t) = self.db.cached_table(&name).filter(|t| !t.temp && t.virtual_module.is_none()) else { continue };
+            let Some(t) = self.cached_table(&name).filter(|t| !t.temp && t.virtual_module.is_none()) else { continue };
             if t.name.len() >= 7 && t.name[..7].eq_ignore_ascii_case("sqlite_") {
                 continue;
             }
@@ -637,7 +649,7 @@ impl<'d> W<'d> {
         }
         let mut out = Vec::new();
         for (t, threshold) in todo {
-            let go = if threshold >= 0 { self.size_moved(&t, threshold)? } else { Scan::new(self.pager(), self.usable, t.root, t.without_rowid).next().is_some() };
+            let go = if threshold >= 0 { self.size_moved(&t, threshold)? } else { Scan::new(self.pager(), self.usable.get(), t.root, t.without_rowid).next().is_some() };
             if !go {
                 continue;
             }
