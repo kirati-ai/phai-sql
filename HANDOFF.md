@@ -7114,3 +7114,8 @@ passed, 0 failed, doc-tests included. busy_load's `writers_take_fair_turns_rollb
 time; it failed in the run before ("starved: [20, 20, 21, 20, 19, 19, 0, 2]"): the known gap of
 2026-12-15 (a thread still opening the file is not in the turn line), not from this work.
 Studio's garden check: nothing about phai-sql.
+
+sqllogictest on this code (a25f6e4, at the owner's word, release): 622 of 622 files clean,
+210,786 statements and 5,729,093 queries, none failed, 1,466,249 skipped (as before); 187.4 s.
+docs/cert/engine.md updated: the SQL row passes on the current code; fuzzing is what is left to
+run again.

@@ -22,7 +22,7 @@
 | มาตรฐาน | หลักฐาน | ผล |
 |---|---|---|
 | รูปแบบไฟล์ SQLite (sqlite.org/fileformat2.html) | ทุกไฟล์ที่ phai-sql เขียนผ่าน `PRAGMA integrity_check` ของ SQLite (`tests/integrity.rs`, `write.rs`, `wal.rs`, `vacuum.rs`, `auto_vacuum.rs`); SQLite อ่านไฟล์ของ phai-sql และ phai-sql อ่านไฟล์ของ SQLite (`tests/differential.rs`); ไฟล์ 6.9 GB ผ่าน | ผ่าน |
-| ภาษา SQL ของ SQLite | sqllogictest 622 จาก 622 ไฟล์, 5,729,093 query และ 210,786 คำสั่ง ผิด 0 (รันล่าสุดบน commit 8e4f461); test ที่เทียบกับ SQLite 70 ไฟล์ | ผ่าน บนโค้ดก่อนงานขีดจำกัด (ต้องรันอีกครั้งบนโค้ดนี้) |
+| ภาษา SQL ของ SQLite | sqllogictest 622 จาก 622 ไฟล์, 5,729,093 query และ 210,786 คำสั่ง ผิด 0 (ข้าม 1,466,249 query ที่เป็นของฐานข้อมูลอื่น; รันบนโค้ดหลังงานขีดจำกัด, release 187 วินาที); test ที่เทียบกับ SQLite 70 ไฟล์ | ผ่าน |
 | สิ่งที่ทำต่างจาก SQLite ไม่ได้ | ปฏิเสธด้วย `Error::Unsupported` เสมอ ไม่ทำต่างโดยเงียบ (`tests/quiet_differences.rs`) | ผ่าน |
 | SQLCipher 4 (AES-256-CBC, HMAC-SHA512, PBKDF2-HMAC-SHA512 256,000 รอบ) | เปิดไฟล์ที่ SQLCipher ทำ และ SQLCipher เปิดไฟล์ของ phai-sql (`tests/sqlcipher.rs`, `tests/sqlcipher/`); บิตที่ถูกพลิกถูกจับ (`tests/encrypt.rs`); การเข้ารหัสจาก RustCrypto เท่านั้น | ผ่าน |
 | WAL และล็อกร่วมกับโปรแกรมอื่น | สองโปรแกรมบนไฟล์เดียว (`tests/wal.rs`, `tests/concurrency.rs`, `tests/journal_sqlite.rs`) | ผ่าน |
@@ -72,12 +72,12 @@ test อยู่ใน `tests/limits.rs` (ทุก test ในไฟล์ใ�
 
 | ชุด | ผล |
 |---|---|
-| sqllogictest (SQLite, public domain) | 622/622 ไฟล์ (บน 8e4f461) |
+| sqllogictest (SQLite, public domain) | 622/622 ไฟล์ ผิด 0 (บนโค้ดหลังงานขีดจำกัด) |
 | ไคลเอนต์ MySQL 8.0 `mysql`, `mysqldump`, PHP 8.2 mysqli และ PDO (`tests/server.rs`) | ผ่าน (เป็นของใบประตู) |
 | TCL test ของ SQLite (ชุดหลักของ SQLite เอง) | ยังไม่มี: ต้องดาวน์โหลด รอเจ้าของอนุญาต |
 
 ## ผล
 
 ขีดจำกัด: 12 จาก 15 เพดานผ่าน, 3 ข้อยังไม่ครบ (max_page_count, ความลึกของ parser, ATTACH) ทุกข้อที่ไม่ครบปฏิเสธชัดเจน ไม่มีข้อใดทำต่างอย่างเงียบ
-ที่ยังต้องทำเพื่อให้ทั้งใบผ่าน: รัน sqllogictest และ fuzz อีกครั้งบนโค้ดนี้, คิวที่เป็นธรรมของผู้อ่านและผู้เปิดไฟล์, ATTACH, max_page_count,
+ที่ยังต้องทำเพื่อให้ทั้งใบผ่าน: รัน fuzz อีกครั้งบนโค้ดนี้, คิวที่เป็นธรรมของผู้อ่านและผู้เปิดไฟล์, ATTACH, max_page_count,
 TCL test ของ SQLite (เมื่อได้รับอนุญาตดาวน์โหลด)
