@@ -7119,3 +7119,14 @@ sqllogictest on this code (a25f6e4, at the owner's word, release): 622 of 622 fi
 210,786 statements and 5,729,093 queries, none failed, 1,466,249 skipped (as before); 187.4 s.
 docs/cert/engine.md updated: the SQL row passes on the current code; fuzzing is what is left to
 run again.
+
+Fuzzing on this code (cargo +nightly fuzz, ASan): `sql` 36,402 runs, `sidecar` 10,713, `mysql`
+265,607, an hour each, nothing found. `file` found one after about 30 minutes: a damaged file
+whose DELETE (the fast DML path) changed page 2,195,765,378 of an 8-page file, and the commit grew
+the storage toward 1 TB. The commit now refuses a changed page past the file's end as damaged
+("database disk image is malformed", as SQLite), before writing anything (c1e9f2a; test
+`a_changed_page_past_the_end_of_the_file` in tests/integrity.rs with the found file in
+tests/found/). After the fix: the 10-minute soak OK (rollback and WAL, integrity_check ok), the
+write-path tests pass (write, wal, journal_modes, auto_vacuum, vacuum, savepoint, full_disk, spill,
+crash_encrypted 940 s), and `file` ran again for 3 hours: 643,748 runs, nothing found.
+docs/cert/engine.md: the fuzz row passes on the current code.
