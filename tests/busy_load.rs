@@ -122,3 +122,60 @@ fn writers_take_fair_turns_rollback() {
 fn writers_take_fair_turns_wal() {
     writers_take_fair_turns(true);
 }
+
+/// Readers and openers of one program get their turn beside a stream of writers (src/turns.rs): in
+/// rollback mode a writer's PENDING/EXCLUSIVE keeps SHARED out, and writers handing the turn on at
+/// once left a reader sleeping its back-off almost no moment to get in. 4 writers and 4 readers
+/// (each read opens the file again, as a new connection does) for about a second: every reader
+/// reads, and no read waits long.
+#[test]
+fn readers_and_openers_take_fair_turns_rollback() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let p = temp("fair-readers");
+    {
+        let a = Database::create(&p).unwrap();
+        a.execute("CREATE TABLE t(w, n)", &[]).unwrap();
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let writers: Vec<_> = (0..4i64)
+        .map(|w| {
+            let (p, stop) = (p.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let db = Database::open_writable(&p).unwrap();
+                let mut n = 0i64;
+                while !stop.load(Ordering::Relaxed) {
+                    db.execute("INSERT INTO t VALUES (?, ?)", &[w.into(), n.into()]).unwrap();
+                    n += 1;
+                }
+                n
+            })
+        })
+        .collect();
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let (p, stop) = (p.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let (mut reads, mut longest) = (0u64, Duration::ZERO);
+                while !stop.load(Ordering::Relaxed) {
+                    let t0 = Instant::now();
+                    let db = Database::open_writable(&p).unwrap();
+                    db.query("SELECT count(*) FROM t", &[]).unwrap();
+                    drop(db);
+                    reads += 1;
+                    longest = longest.max(t0.elapsed());
+                }
+                (reads, longest)
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(1000));
+    stop.store(true, Ordering::Relaxed);
+    let written: i64 = writers.into_iter().map(|h| h.join().unwrap()).sum();
+    let got: Vec<(u64, Duration)> = readers.into_iter().map(|h| h.join().unwrap()).collect();
+    let reads: Vec<u64> = got.iter().map(|g| g.0).collect();
+    let longest = got.iter().map(|g| g.1).max().unwrap();
+    assert!(written > 0, "the writers wrote nothing");
+    assert!(reads.iter().all(|&r| r >= 10), "a reader starved: {reads:?}, longest {longest:?}");
+    assert!(longest < Duration::from_millis(500), "a read waited {longest:?}: {reads:?}");
+}

@@ -5,6 +5,11 @@
 //! before, so other programs (SQLite's among them) see the same lock protocol; the line only
 //! decides which of this program's connections tries next.
 //!
+//! Readers and openers stand in the same line, but only after SHARED was refused once (a writer's
+//! PENDING or EXCLUSIVE in rollback mode): first, they take SHARED and leave at once, so a reader
+//! costs nothing while the file is free and waits only for the writers ahead of it when it is not
+//! (database.rs, `wait_in_line`).
+//!
 //! What if:
 //! - the same file is opened under two spellings: the key is the canonical path (the caller's);
 //! - a writer panics, or its connection is dropped, holding a turn: [`Turn`]'s Drop leaves the line

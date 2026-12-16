@@ -50,6 +50,25 @@ fn wait_more(start: Instant, tries: &mut usize, timeout_ms: u64) -> bool {
     true
 }
 
+/// The key of this program's line for a file (crate::turns): its canonical path.
+fn line_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A reader or an opener that could not get SHARED at once takes a place in the line of this
+/// program's writers of the file and waits to be first, what is left of `timeout_ms` since `start`.
+/// Writers hand the turn on at once, so in rollback mode PENDING or EXCLUSIVE is held almost all
+/// the time and a reader sleeping its back-off rarely met a moment to get in (1 to 5 reads a second
+/// beside 4 writers, waits over a second). Once first, no writer of this program holds a write
+/// lock: the caller tries again at once, keeps the place while another program's lock keeps it
+/// out, and leaves the line as soon as it has SHARED, so readers take a moment each, never a
+/// writer's whole turn. None: the time ran out. Some(None): storage that isn't a file has no line.
+fn wait_in_line(key: Option<&Path>, start: Instant, timeout_ms: u64) -> Option<Option<crate::turns::Turn>> {
+    let Some(key) = key else { return Some(None) };
+    let left = Duration::from_millis(timeout_ms).saturating_sub(start.elapsed());
+    crate::turns::take(key, left, || crate::counters::add(&crate::counters::LOCK_WAITS, 1)).map(Some)
+}
+
 /// A file operation tried again for a while when it fails the way Windows fails while a virus
 /// scanner or the search indexer has the file open for a moment (access denied, sharing or lock
 /// violation), as SQLite's os_win.c does.
@@ -682,6 +701,8 @@ impl Database {
         let jpath: Option<PathBuf> = None;
         let start = Instant::now();
         let mut tries = 0;
+        // A place in this program's line, taken only once SHARED was refused (see wait_in_line).
+        let mut place: Option<Option<crate::turns::Turn>> = None;
         loop {
             if storage.lock(Lock::Shared)? {
                 match recover(&*storage, jpath.as_deref()) {
@@ -694,10 +715,16 @@ impl Database {
                 }
                 storage.unlock(Lock::None)?;
             }
+            if place.is_none() {
+                let key = path.as_deref().map(line_key);
+                place = Some(wait_in_line(key.as_deref(), start, DEFAULT_BUSY_TIMEOUT_MS).ok_or_else(busy)?);
+                continue;
+            }
             if !wait_more(start, &mut tries, DEFAULT_BUSY_TIMEOUT_MS) {
                 return Err(busy());
             }
         }
+        drop(place);
         // read_open gives the storage back on failure only by dropping it, which unlocks.
         let db = Database::read_open(storage, cache_pages, path, jpath, key)?;
         db.held.set(Lock::Shared);
@@ -1025,6 +1052,9 @@ impl Database {
         let timeout = if wait { self.busy_ms.get() } else { 0 };
         let had = self.held.get();
         if had == Lock::None {
+            // A place in this program's line (see wait_in_line), unless this connection already
+            // holds the turn as a writer.
+            let mut place: Option<Option<crate::turns::Turn>> = if self.turn.borrow().is_some() { Some(None) } else { None };
             loop {
                 if s.lock(Lock::Shared)? {
                     match recover(s, self.journal.as_deref()) {
@@ -1042,10 +1072,15 @@ impl Database {
                     }
                     s.unlock(Lock::None)?;
                 }
+                if place.is_none() && wait {
+                    place = Some(wait_in_line(self.line_key().map(|k| k.as_path()), start, timeout).ok_or_else(busy)?);
+                    continue;
+                }
                 if !wait_more(start, &mut tries, timeout) {
                     return Err(busy());
                 }
             }
+            drop(place);
             self.held.set(Lock::Shared);
         }
         let r = self.notice_changes(start, &mut tries, timeout);
@@ -1241,8 +1276,7 @@ impl Database {
         if self.turn.borrow().is_some() {
             return true;
         }
-        let key = self.turn_key.get_or_init(|| self.path.as_ref().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
-        let Some(key) = key else { return true };
+        let Some(key) = self.line_key() else { return true };
         let left = if wait { Duration::from_millis(self.busy_ms.get()).saturating_sub(start.elapsed()) } else { Duration::ZERO };
         match crate::turns::take(key, left, || crate::counters::add(&crate::counters::LOCK_WAITS, 1)) {
             Some(t) => {
@@ -1251,6 +1285,12 @@ impl Database {
             }
             None => false,
         }
+    }
+
+    /// The key of this program's line for the file (see line_key), found once; None for storage
+    /// that isn't a file.
+    fn line_key(&self) -> Option<&PathBuf> {
+        self.turn_key.get_or_init(|| self.path.as_deref().map(line_key)).as_ref()
     }
 
     /// Hands the turn to the next writer once this connection holds no write lock.

@@ -7130,3 +7130,31 @@ tests/found/). After the fix: the 10-minute soak OK (rollback and WAL, integrity
 write-path tests pass (write, wal, journal_modes, auto_vacuum, vacuum, savepoint, full_disk, spill,
 crash_encrypted 940 s), and `file` ran again for 3 hours: 643,748 runs, nothing found.
 docs/cert/engine.md: the fuzz row passes on the current code.
+
+## 2026-12-16: fair turns for readers and openers (phai-sql's session)
+
+The gap of 2026-12-15 mended: a reader or an opener of this program that cannot get SHARED at once
+(a writer's PENDING or EXCLUSIVE, rollback mode) now takes a place in the writers' line
+(src/turns.rs) and waits to be first; there it tries again at once, keeps the place only while
+another program's lock keeps it out, and leaves the line as soon as it holds SHARED. Before, it
+slept its back-off (up to 100 ms a try) while writers handed the turn on at once, and rarely met a
+moment to get in. A reader that gets SHARED at the first try never touches the line, so a free file
+costs nothing more. `src/database.rs`: `line_key`, `wait_in_line`, the SHARED loops of `build`
+(open) and `take_shared` (a connection that already holds the turn as a writer does not queue
+twice); `take_turn` uses the same key.
+
+What if: the same thread holds the turn through another connection (EXCLUSIVE in an open
+transaction): the reader waits its busy timeout and gets Busy, as before; a reader never holds a
+lock while it waits in the line, so it cannot hold up the writer in front of it; in-memory storage
+has no line; WAL readers are not held up by writers and are left as they were (their -shm read
+lock loop unchanged).
+
+Test: tests/busy_load.rs `readers_and_openers_take_fair_turns_rollback`: 4 writers and 4 readers
+that open the file anew for each read, for 1 s: every reader reads at least 10 times and no read
+waits 500 ms. It failed on the code before (`a reader starved: [4, 2, 1, 5], longest 1.13 s`); with
+the change busy_load's 5 tests passed 6 runs in a row on a busy machine (90 % CPU from other
+sessions), `writers_take_fair_turns_rollback` (which failed now and then: its writers open the file
+in the loop's first moments) among them. Also run (debug, -j 4, 4 threads): lib 81, concurrency,
+journal_modes, journal_sqlite, savepoint, wal, integrity, restore, vacuum, write, spill, full_disk:
+all pass. The busy_load example's rows were not measured again (the machine was busy).
+docs/cert/engine.md: the row passes.
