@@ -72,7 +72,7 @@ test อยู่ใน `tests/limits.rs` (ทุก test ในไฟล์ใ�
 
 | ชุด | ผล |
 |---|---|
-| sqllogictest (SQLite, public domain) | 622/622 ไฟล์ ผิด 0 (บนโค้ดหลังงานขีดจำกัด) |
+| sqllogictest (SQLite, public domain) | 622/622 ไฟล์ ผิด 0 (บนโค้ดหลัง ATTACH ระยะ 2, view และ trigger ของไฟล์ที่ต่อ: 2026-12-16) |
 | ไคลเอนต์ MySQL 8.0 `mysql`, `mysqldump`, PHP 8.2 mysqli และ PDO (`tests/server.rs`) | ผ่าน (เป็นของใบประตู) |
 | TCL test ของ SQLite (ชุดหลักของ SQLite เอง) | ยังไม่มี: ต้องดาวน์โหลด รอเจ้าของอนุญาต |
 

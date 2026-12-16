@@ -7322,3 +7322,10 @@ gave "main t 1" in the TEMP log for an insert into the TEMP t (main's trigger fi
 The whole suite (debug, -j 4, 4 threads): 75 binaries, 456 passed, 9 failed, all in tests/server.rs
 (PHP and mysql clients losing their connection while other sessions built); tests/server.rs with
 one thread: 13 of 13. sqllogictest not run (exec, parser, dml changed: at the owner's word).
+
+## 2026-12-16: sqllogictest after ATTACH phase 2 (phai-sql's session, at the owner's word)
+
+On ca3c0fa (ATTACH phase 2 with views and triggers of attached files): 622 of 622 files clean,
+210,786 statements and 5,729,093 queries, 0 failed, 1,466,249 skipped (other databases' records),
+169.6 s in release. The same counts as the run before ATTACH. docs/cert/engine.md's row now names
+this code.
