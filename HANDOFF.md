@@ -7359,3 +7359,15 @@ and "อธิบายให้ user เข้าใจด้วย". The speed
   Thai name first). Now ฐานข้อมูลไผ่ with PHAI SQL under it, and the page titles start "ฐานข้อมูลไผ่ · Phai SQL";
   site.css under 520 px hides the header's GitHub link (it is in the hero too) so name and Download sit side by side.
   index.php and site.css uploaded alone; seen at 375 px in Thai and English.
+
+## 2026-12-16: a PRAGMA with no columns answers OK through the server (Studio's session, sub-agent: for PHS's board)
+
+`PRAGMA foreign_keys = ON` through phai-sql's MySQL server was sent as a result set of 0 columns
+(`Session::rows`, the "not a SELECT" branch in src/server/session.rs): its first packet, the
+count 0, is what an OK starts with, so the client took it for an OK and read the EOF/OK after it
+as the next statement's answer. MySQL's own client said "Malformed packet"; phai-data's waited, so
+PHS's board (Phai Studio's site under PHS, which sends `PRAGMA foreign_keys = ON` before its
+`CREATE TABLE IF NOT EXISTS topics`) answered 503 after 30 s. Now a statement whose result has no
+columns answers MySQL's OK. Test: tests/server.rs `a_pragma_without_rows_then_more` (fails as
+"Malformed packet" before, passes after); the whole of tests/server.rs passes (14, 12 s). phs-db's
+tests/pdo_board.rs (in phai-phs) runs the board's statements in order.

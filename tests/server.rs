@@ -270,6 +270,23 @@ $pdo->rollBack();
 echo "count ", $pdo->query('SELECT count(*) FROM people')->fetchColumn(), "\n";
 "#;
 
+/// A PRAGMA that sets and gives nothing back (`PRAGMA foreign_keys = ON`, as a site written for
+/// SQLite sends first) is answered OK, and the statements after it on the connection answer: a
+/// result of 0 columns was sent once, which a client took for an OK, and then read the rest as
+/// the next statement's answer (PHS's board waited on its CREATE TABLE forever, 2026-12-16).
+#[test]
+fn a_pragma_without_rows_then_more() {
+    let Some(bin) = tool("PHAI_MYSQL", r"D:\DesktopServer\mysql80\bin\mysql.exe") else {
+        eprintln!("no mysql here: skipped");
+        return;
+    };
+    let (_dir, port) = start("pragma");
+    mysql(&bin, port, None, "ลับ-123", "CREATE DATABASE board").unwrap();
+    let sql = "PRAGMA foreign_keys = ON; CREATE TABLE IF NOT EXISTS topics (id INTEGER PRIMARY KEY, title TEXT NOT NULL); INSERT INTO topics (title) VALUES ('ไผ่'); SELECT id, title FROM topics";
+    assert_eq!(mysql(&bin, port, Some("board"), "ลับ-123", sql).unwrap(), "id\ttitle\n1\tไผ่\n");
+    assert_eq!(mysql(&bin, port, Some("board"), "ลับ-123", "PRAGMA journal_mode = WAL; PRAGMA foreign_keys").unwrap(), "journal_mode\nwal\nforeign_keys\n1\n");
+}
+
 #[test]
 fn php_mysqli_and_pdo() {
     let Some(php) = tool("PHAI_PHP", r"D:\DesktopServer\php82\php.exe") else {

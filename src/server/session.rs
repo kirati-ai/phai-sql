@@ -1323,6 +1323,13 @@ impl Session<'_> {
         let Some((cols, _read)) = described else {
             // Not a SELECT (PRAGMA, RETURNING): all its rows, then sent.
             let r = db.query(sql, params).map_err(|e| mysql_error(&e, dbname))?;
+            // No columns (a PRAGMA that sets, `PRAGMA foreign_keys = ON`): MySQL's OK, as for any
+            // statement without a result. A result set of 0 columns can't be sent: its first
+            // packet, the count 0, is what an OK starts with, so the client took it for one and
+            // the rest of the answer was read as the next statement's, which then never came.
+            if r.columns.is_empty() {
+                return self.ok(c, 0, 0, more);
+            }
             let cols: Vec<(String, Option<Affinity>)> = r.columns.iter().map(|n| (n.clone(), None)).collect();
             let defs = self.defs(&cols, r.rows.first().map(|x| x.as_slice()));
             self.header(c, &defs).map_err(io_err)?;
