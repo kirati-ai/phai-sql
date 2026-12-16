@@ -90,6 +90,9 @@ pub struct Table {
     pub autoindexes: Vec<AutoIndex>,
     /// A TEMP table: in the connection's temporary database, not in the file.
     pub temp: bool,
+    /// Which of the connection's databases holds it, as SQLite numbers them (iDb): 0 main,
+    /// 1 temp, 2 and on the attached ones in the order they came (`temp` is `db == 1`).
+    pub db: u8,
     /// The table's foreign keys, in the order written.
     pub foreign_keys: Vec<ForeignKey>,
     /// The INTEGER PRIMARY KEY's ON CONFLICT clause (SQLite's keyConf; None: OE_Default).
@@ -849,6 +852,7 @@ pub(crate) fn table(name: String, root: u32, sql: String) -> Table {
         pk_collations: Vec::new(),
         autoindexes: Vec::new(),
         temp: false,
+        db: 0,
         foreign_keys: Vec::new(),
         key_conflict: None,
         conflicting_clauses: false,

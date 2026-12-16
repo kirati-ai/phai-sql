@@ -215,6 +215,89 @@ fn guard(db: &Database, st: &Stmt) -> Result<()> {
 
 pub(crate) const AUDIT_TABLE: &str = "_phai_audit";
 
+/// An ATTACH or DETACH argument worked out, as SQLite's sqlite3_value_text gives it to attachFunc:
+/// NULL is '', a number its text.
+fn attach_arg(db: &Database, e: &Expr, params: &[Value]) -> Result<String> {
+    let sel = Select { with: Vec::new(), first: Core::Select { distinct: false, cols: vec![ResultCol::Expr(e.clone(), None, String::new())], from: None, filter: None, group: Vec::new(), having: None }, rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
+    let plan = super::exec::compile_select(db, &sel)?;
+    let mut v = Value::Null;
+    super::exec::run_plan(db, &plan, params, &mut |row| {
+        v = row[0].clone();
+        false
+    })?;
+    Ok(match v {
+        Value::Null => String::new(),
+        Value::Text(s) => s,
+        Value::Blob(b) => String::from_utf8_lossy(&b).into_owned(),
+        v => super::convert::to_text(&v).unwrap_or_default(),
+    })
+}
+
+/// A statement whose object is named with a database other than main or temp (`x.t`): an
+/// attached database's is refused clearly (the next phase of docs/attach.md); one that names no
+/// database gets SQLite's error. Ok(false): nothing to do (DROP ... IF EXISTS of nothing).
+fn qualified_target(db: &Database, st: &Stmt) -> Result<bool> {
+    enum What {
+        Create,
+        Table,
+        Drop(DropKind, bool),
+    }
+    let (name, what) = match st {
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => (table, What::Table),
+        Stmt::CreateTable { name, .. } | Stmt::CreateTableAs { name, .. } | Stmt::CreateView { name, .. } | Stmt::CreateIndex { name, .. } => (name, What::Create),
+        Stmt::CreateTrigger { def, .. } => (&def.name, What::Create),
+        Stmt::Reindex(Some(name)) => (name, What::Create),
+        Stmt::Drop { kind, name, if_exists } => (name, What::Drop(*kind, *if_exists)),
+        _ => return Ok(true),
+    };
+    let Some((schema, n)) = split_qualified(name) else { return Ok(true) };
+    if db.slot_named(schema).is_some_and(|k| k >= 2) {
+        return Err(attached_write(&format!("{schema}.{n}")));
+    }
+    Err(sql_err(match what {
+        What::Create => format!("unknown database {schema}"),
+        What::Table => format!("no such table: {schema}.{n}"),
+        What::Drop(_, true) => return Ok(false),
+        What::Drop(kind, false) => {
+            let k = match kind {
+                DropKind::Table => "table",
+                DropKind::Index => "index",
+                DropKind::View => "view",
+                DropKind::Trigger => "trigger",
+            };
+            format!("no such {k}: {schema}.{n}")
+        }
+    }))
+}
+
+/// A change to an attached database: the next phase of docs/attach.md.
+fn attached_write(what: &str) -> Error {
+    Error::Unsupported(format!("changing {what} in an attached database (a later stage: docs/attach.md)"))
+}
+
+/// A change a statement would make in an attached database, refused before anything is done.
+fn no_attached_change(db: &Database, st: &Stmt) -> Result<()> {
+    if !db.has_attached() {
+        return Ok(());
+    }
+    let in_attached = |name: &str| db.table_rc(name).is_some_and(|t| t.db >= 2);
+    // An index, view or trigger only an attached database has (none of main's or temp's).
+    let only_attached = |name: &str| {
+        let has = |s: &crate::database::Schema| s.indexes.iter().any(|i| i.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)) || s.triggers.iter().any(|t| t.0.eq_ignore_ascii_case(name));
+        !has(&db.schema()) && !db.temp().is_some_and(|t| has(&t.schema())) && db.attached_dbs().iter().any(|a| has(&a.schema()))
+    };
+    let refused = match st {
+        Stmt::CreateIndex { table, .. } => in_attached(table).then_some(table.as_str()),
+        Stmt::Drop { kind: DropKind::Table, name, .. } => in_attached(name).then_some(name.as_str()),
+        Stmt::Drop { name, .. } => only_attached(name).then_some(name.as_str()),
+        _ => target(st).filter(|n| in_attached(n)),
+    };
+    match refused {
+        Some(n) => Err(attached_write(n)),
+        None => Ok(()),
+    }
+}
+
 /// The audit log's line for a change, in the same transaction as the change: a rolled-back
 /// change leaves none.
 fn audit(db: &Database, w: &W, sql: &str, rows: usize) -> Result<()> {
@@ -245,7 +328,11 @@ fn no_thai_in_schema(st: &Stmt) -> Result<()> {
 }
 
 fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usize> {
+    if !qualified_target(db, st)? {
+        return Ok(0);
+    }
     guard(db, st)?;
+    no_attached_change(db, st)?;
     no_thai_in_schema(st)?;
     match st {
         Stmt::Select(_) | Stmt::ShowTables | Stmt::ShowColumns(_) => {
@@ -319,6 +406,20 @@ fn run_one(db: &Database, st: &Stmt, params: &[Value], sql: &str) -> Result<usiz
         }
         Stmt::Pragma { name, value } => {
             db.pragma(name, value.as_deref())?;
+            Ok(0)
+        }
+        Stmt::Attach { file, name, key } => {
+            if key.is_some() {
+                return Err(Error::Unsupported("ATTACH ... KEY (an encrypted file: a later stage, docs/attach.md)".into()));
+            }
+            let file = attach_arg(db, file, params)?;
+            let name = attach_arg(db, name, params)?;
+            db.attach(&file, &name)?;
+            Ok(0)
+        }
+        Stmt::Detach(name) => {
+            let name = attach_arg(db, name, params)?;
+            db.detach(&name)?;
             Ok(0)
         }
         Stmt::Other(w) => Err(Error::Unsupported(format!("{w} (a later stage)"))),
@@ -2036,7 +2137,16 @@ impl<'d> W<'d> {
     }
 
     fn writable_table(&self, name: &str) -> Result<Table> {
+        if let Some((schema, n)) = split_qualified(name) {
+            if self.db.slot_named(schema).is_some_and(|k| k >= 2) {
+                return Err(attached_write(&format!("{schema}.{n}")));
+            }
+            return Err(sql_err(format!("no such table: {schema}.{n}")));
+        }
         let t = self.db.cached_table(name).ok_or_else(|| sql_err(format!("no such table: {name}")))?;
+        if t.db >= 2 {
+            return Err(attached_write(&t.name));
+        }
         if let Some(why) = &t.unsupported {
             return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
         }
@@ -3687,7 +3797,7 @@ impl<'d> W<'d> {
         }
         Select {
             with: self.with.borrow().clone(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: None }, joins }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -4534,7 +4644,7 @@ impl W<'_> {
         cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
         let sel = Select {
             with: self.with.borrow().clone(),
-            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
+            first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: None }, joins: Vec::new() }), filter, group: Vec::new(), having: None },
             rest: Vec::new(),
             order: Vec::new(),
             limit: None,
@@ -4571,7 +4681,7 @@ impl W<'_> {
             }
             let mut cols: Vec<ResultCol> = exprs.iter().cloned().map(|e| ResultCol::Expr(e, None, String::new())).collect();
             cols.extend(t.columns.iter().map(|c| ResultCol::Expr(Expr::Col { table: Some(t.name.clone()), name: c.name.clone(), dq: false }, None, String::new())));
-            let sel = Select { with: self.with.borrow().clone(), first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None }, joins: Vec::new() }), filter: at, group: Vec::new(), having: None }, rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
+            let sel = Select { with: self.with.borrow().clone(), first: Core::Select { distinct: false, cols, from: Some(From { first: Source::Table { name: t.name.clone(), alias: None, indexed: None, schema: None }, joins: Vec::new() }), filter: at, group: Vec::new(), having: None }, rest: Vec::new(), order: Vec::new(), limit: None, offset: None };
             Some(super::exec::compile_select(self.db, &sel)?)
         } else {
             None
@@ -5181,7 +5291,9 @@ fn literal_insert(st: &Stmt, params: &[Value]) -> Option<(String, Stmt, Vec<Valu
 }
 
 fn try_compile_and_run_dml(db: &Database, sql: &str, st: &Stmt, params: &[Value]) -> Option<Result<usize>> {
-    if !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
+    // With a database attached a name may mean a table of another file: the usual way, no plan
+    // kept (an ATTACH or a DETACH forgets the kept ones).
+    if db.has_attached() || !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. }) {
         return None;
     }
     // As run_one does: the write lock (and with it the schema as the file holds it now) before

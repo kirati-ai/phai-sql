@@ -302,9 +302,31 @@ pub struct Database {
     /// The connection's temporary database (TEMP tables, views and their indexes), made in
     /// memory on first use with this file's page size and reserved bytes.
     temp: std::cell::OnceCell<Box<Database>>,
-    /// This is such a temporary database: its tables are marked TEMP.
-    is_temp: Cell<bool>,
+    /// This database's number in its connection, as SQLite numbers them (iDb): 0 main, 1 the
+    /// temporary database, 2 and on the attached ones. Its tables carry it (`Table::db`).
+    slot: Cell<u8>,
+    /// The databases ATTACHed to this connection, in the order they came: slots 2, 3, ...
+    /// (docs/attach.md). DETACH closes the gap and numbers the later ones again.
+    attached: RefCell<Vec<Attached>>,
+    /// The attached databases this connection began a read on, for the statement or the explicit
+    /// transaction running; those reads end when this connection's own do (`unlock_if_idle`), as
+    /// SQLite's read transaction on each database it used.
+    att_reads: RefCell<Vec<Rc<Database>>>,
 }
+
+/// A database ATTACHed to a connection (docs/attach.md).
+pub(crate) struct Attached {
+    /// Its name in SQL (`aux` in `aux.t`), as written.
+    pub(crate) name: String,
+    /// The file as `PRAGMA database_list` gives it: the full path, '' for one in memory.
+    pub(crate) file: String,
+    /// The database itself: its own pager, locks, journal, schema and cache. A statement keeps
+    /// a copy of the Rc while it runs, so a DETACH never frees what it still reads.
+    pub(crate) db: Rc<Database>,
+}
+
+/// SQLite's SQLITE_LIMIT_ATTACHED.
+pub(crate) const MAX_ATTACHED: usize = 10;
 
 /// Who a connection is for (docs/blueprint.md, "AI agents and private data").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -895,7 +917,9 @@ impl Database {
             savepoint_began: Cell::new(false),
             returned: RefCell::new(None),
             temp: std::cell::OnceCell::new(),
-            is_temp: Cell::new(false),
+            slot: Cell::new(0),
+            attached: RefCell::new(Vec::new()),
+            att_reads: RefCell::new(Vec::new()),
         })
     }
 
@@ -925,9 +949,214 @@ impl Database {
                 (h.page_size as usize, h.reserved)
             };
             let db = Database::from_storage(Box::new(crate::storage::MemoryStorage::new(empty_file(ps, reserved))), DEFAULT_CACHE_PAGES).expect("an empty database in memory");
-            db.is_temp.set(true);
+            db.set_slot(1);
             Box::new(db)
         })
+    }
+
+    /// Marks this database's tables with its number in the connection (`Table::db`).
+    fn stamp(&self, s: &mut Schema) {
+        let k = self.slot.get();
+        if k != 0 {
+            s.tables = s.tables.iter().map(|t| Rc::new(Table { temp: k == 1, db: k, ..(**t).clone() })).collect();
+        }
+    }
+
+    /// Gives this database its number in the connection, its tables marked again.
+    fn set_slot(&self, k: u8) {
+        if self.slot.replace(k) != k {
+            let mut s = (**self.schema.borrow()).clone();
+            self.stamp(&mut s);
+            *self.schema.borrow_mut() = Rc::new(s);
+        }
+    }
+
+    /// What was worked out from names (plans, the tables' memo, the INSERT shapes) forgotten: an
+    /// ATTACH or a DETACH may change which table a name means.
+    fn forget_names(&self) {
+        self.clear_plans();
+        self.memo.borrow_mut().clear();
+        self.literal_shapes.borrow_mut().clear();
+    }
+
+    /// Whether any database is attached to this connection.
+    #[inline]
+    pub(crate) fn has_attached(&self) -> bool {
+        !self.attached.borrow().is_empty()
+    }
+
+    /// The attached databases, in slot order from 2: a copy a statement keeps while it runs.
+    pub(crate) fn attached_dbs(&self) -> Vec<Rc<Database>> {
+        let a = self.attached.borrow();
+        if a.is_empty() {
+            return Vec::new();
+        }
+        a.iter().map(|x| x.db.clone()).collect()
+    }
+
+    /// The attached databases' names and files, in slot order (PRAGMA database_list).
+    pub(crate) fn attached_names(&self) -> Vec<(String, String)> {
+        self.attached.borrow().iter().map(|a| (a.name.clone(), a.file.clone())).collect()
+    }
+
+    /// The slot of the database named so in SQL (case ignored): 0 main, 1 temp, 2 and on the
+    /// attached ones. None: no such database.
+    pub(crate) fn slot_named(&self, name: &str) -> Option<u8> {
+        if name.eq_ignore_ascii_case("main") {
+            return Some(0);
+        }
+        if name.eq_ignore_ascii_case("temp") {
+            return Some(1);
+        }
+        self.attached.borrow().iter().position(|a| a.name.eq_ignore_ascii_case(name)).map(|i| (i + 2) as u8)
+    }
+
+    /// The name in SQL of the database in slot `k`: main, temp or an attached one's.
+    pub(crate) fn slot_name(&self, k: u8) -> Option<String> {
+        match k {
+            0 => Some("main".into()),
+            1 => Some("temp".into()),
+            _ => self.attached.borrow().get(k as usize - 2).map(|a| a.name.clone()),
+        }
+    }
+
+    /// The attached database in slot `k` (2 and on).
+    pub(crate) fn attached_at(&self, k: u8) -> Option<Rc<Database>> {
+        self.attached.borrow().get((k as usize).checked_sub(2)?).map(|a| a.db.clone())
+    }
+
+    /// The schema of the database in slot `k`, read again first if another program changed it.
+    /// The temporary database's is made when asked for.
+    pub(crate) fn schema_of(&self, k: u8) -> Option<Rc<Schema>> {
+        match k {
+            0 => Some(self.schema()),
+            1 => Some(self.temp_db().schema()),
+            _ => {
+                let a = self.attached_at(k)?;
+                self.touch_attached(&a);
+                Some(a.schema())
+            }
+        }
+    }
+
+    /// A table of an attached database, by name: in slot order, the first that has it.
+    fn attached_table(&self, name: &str) -> Option<Rc<Table>> {
+        let find = |a: &Database| a.schema().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned();
+        for a in self.attached_dbs() {
+            if find(&a).is_none() {
+                a.refresh_quietly();
+            }
+            if find(&a).is_some() {
+                // Its read begun (its schema read again if it changed), then the table as it is now.
+                self.touch_attached(&a);
+                return find(&a);
+            }
+        }
+        None
+    }
+
+    /// An attached database a statement is about to use: inside a read of this connection its
+    /// own read begins (held until this connection's ends, its schema read again if another
+    /// program changed it); outside one it only notices changes. A failure here (busy) shows
+    /// again, with its error, when the statement reads the table (`read_attached`).
+    fn touch_attached(&self, a: &Rc<Database>) {
+        if self.readers.get() > 0 || self.explicit.get() {
+            let _ = self.read_attached(a);
+        } else {
+            a.refresh_quietly();
+        }
+    }
+
+    /// Begins a read on an attached database for the statement or the explicit transaction
+    /// running, once: SHARED taken (waiting this connection's busy timeout), what another program
+    /// changed noticed. It ends when this connection's own reads do.
+    pub(crate) fn read_attached(&self, a: &Rc<Database>) -> Result<()> {
+        if self.att_reads.borrow().iter().any(|d| Rc::ptr_eq(d, a)) {
+            return Ok(());
+        }
+        a.busy_ms.set(self.busy_ms.get());
+        let r = a.begin_read()?;
+        std::mem::forget(r);
+        self.att_reads.borrow_mut().push(a.clone());
+        Ok(())
+    }
+
+    /// Whether this connection's statement or transaction began a read on that attached
+    /// database (DETACH: "database X is locked").
+    fn reading_attached(&self, a: &Rc<Database>) -> bool {
+        self.att_reads.borrow().iter().any(|d| Rc::ptr_eq(d, a)) || a.readers.get() > 0
+    }
+
+    /// Ends the reads begun on attached databases (this connection's own have ended).
+    fn end_attached_reads(&self) {
+        if self.att_reads.borrow().is_empty() {
+            return;
+        }
+        let reads = std::mem::take(&mut *self.att_reads.borrow_mut());
+        for a in reads {
+            a.readers.set(a.readers.get().saturating_sub(1));
+            a.unlock_if_idle();
+        }
+    }
+
+    /// ATTACH: opens `file` (a path, ':memory:' or '' for a new database in memory) as `name`
+    /// (SQLite's attach.c, attachFunc).
+    pub(crate) fn attach(&self, file: &str, name: &str) -> Result<()> {
+        if self.attached.borrow().len() >= MAX_ATTACHED {
+            return Err(Error::Sql(format!("too many attached databases - max {MAX_ATTACHED}")));
+        }
+        if self.slot_named(name).is_some() {
+            return Err(Error::Sql(format!("database {name} is already in use")));
+        }
+        if self.pager.codec().is_some() {
+            return Err(Error::Unsupported("ATTACH beside an encrypted file (SQLCipher attaches with the main file's key: a later stage)".into()));
+        }
+        let unable = || Error::Sql(format!("unable to open database: {file}"));
+        let (db, shown) = if file.is_empty() || file == ":memory:" {
+            let ps = self.header.borrow().page_size as usize;
+            let db = Database::from_storage(Box::new(crate::storage::MemoryStorage::new(empty_file(ps, 0))), DEFAULT_CACHE_PAGES)?;
+            (db, String::new())
+        } else {
+            let p = Path::new(file);
+            let full = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+            let db = if full.exists() { Database::open_writable(&full) } else { Database::create(&full) };
+            let db = db.map_err(|e| match e {
+                Error::Io(_) => unable(),
+                e => e,
+            })?;
+            (db, full.display().to_string())
+        };
+        if db.header.borrow().text_encoding != self.header.borrow().text_encoding && db.pager.page_count() > 0 && !db.schema().tables.is_empty() {
+            return Err(Error::Sql("attached databases must use the same text encoding as main database".into()));
+        }
+        db.busy_ms.set(self.busy_ms.get());
+        let k = (self.attached.borrow().len() + 2) as u8;
+        db.set_slot(k);
+        self.attached.borrow_mut().push(Attached { name: name.to_string(), file: shown, db: Rc::new(db) });
+        self.forget_names();
+        Ok(())
+    }
+
+    /// DETACH (attach.c, detachFunc): the database is let go once no statement holds it; the ones
+    /// after it are numbered again.
+    pub(crate) fn detach(&self, name: &str) -> Result<()> {
+        // The temporary database is one only once it exists (attach.c skips a slot with no btree).
+        let Some(k) = self.slot_named(name).filter(|&k| k != 1 || self.temp().is_some()) else {
+            return Err(Error::Sql(format!("no such database: {name}")));
+        };
+        if k < 2 {
+            return Err(Error::Sql(format!("cannot detach database {name}")));
+        }
+        let a = self.attached_at(k).expect("a slot found by name");
+        if self.reading_attached(&a) || a.in_explicit() {
+            return Err(Error::Sql(format!("database {name} is locked")));
+        }
+        self.attached.borrow_mut().remove(k as usize - 2);
+        for (i, x) in self.attached.borrow().iter().enumerate() {
+            x.db.set_slot((i + 2) as u8);
+        }
+        self.forget_names();
+        Ok(())
     }
 
     /// The temporary database, if there is one.
@@ -938,6 +1167,15 @@ impl Database {
     /// The pages of a TEMP table (`temp`) or of the file's.
     pub(crate) fn pager_for(&self, temp: bool) -> &Pager {
         if temp { &self.temp_db().pager } else { &self.pager }
+    }
+
+    /// The schema of a table's own database (main's, temp's or an attached one's).
+    pub(crate) fn schema_of_table(&self, t: &Table) -> Rc<Schema> {
+        match t.db {
+            0 => self.schema(),
+            1 => self.temp_db().schema(),
+            k => self.attached_at(k).map_or_else(|| Rc::new(Schema::default()), |a| a.schema()),
+        }
     }
 
     /// The temporary database's schema (`temp`) or the file's.
@@ -1179,7 +1417,9 @@ impl Database {
             *self.tbl_hash.borrow_mut() = None;
             self.stat1_stale.set(false);
             let h = self.header.borrow().clone();
-            *self.schema.borrow_mut() = Rc::new(load_schema(&self.pager, &h)?);
+            let mut s = load_schema(&self.pager, &h)?;
+            self.stamp(&mut s);
+            *self.schema.borrow_mut() = Rc::new(s);
             self.memo.borrow_mut().clear();
             self.plans.borrow_mut().clear();
             *self.last_select.borrow_mut() = None;
@@ -1361,6 +1601,7 @@ impl Database {
         }
         if self.readers.get() == 0 {
             self.pager.wal_end_read();
+            self.end_attached_reads();
         }
         let to = if self.readers.get() > 0 || self.pager.is_wal() { Lock::Shared } else { Lock::None };
         if self.held.get() > to {
@@ -1549,6 +1790,11 @@ impl Database {
         if let crate::sql::ast::Stmt::Select(s) = &stmt {
             let _read = self.begin_read()?;
             let plan = crate::sql::exec::compile_select(self, s)?;
+            // With a database attached, no plan is kept: another program may change that file's
+            // schema, which this connection's cookie doesn't show (docs/attach.md).
+            if self.has_attached() {
+                return crate::sql::exec::run_plan(self, &plan, params, f);
+            }
             let cookie = self.header.borrow().schema_cookie;
             let mut plans = self.plans.borrow_mut();
             if plans.len() >= 256 {
@@ -1993,7 +2239,22 @@ impl Database {
         if let Some(t) = self.temp().and_then(|d| d.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()) {
             return Some(t);
         }
-        self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()
+        if let Some(t) = self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned() {
+            return Some(t);
+        }
+        if self.has_attached() {
+            return self.attached_table(name);
+        }
+        None
+    }
+
+    /// A table in the database of slot `k` (`aux.t`, `main.t`, `temp.t`).
+    pub(crate) fn table_in(&self, k: u8, name: &str) -> Option<Rc<Table>> {
+        match k {
+            0 => self.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned(),
+            1 => self.temp().and_then(|d| d.schema.borrow().tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned()),
+            _ => self.schema_of(k)?.tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).cloned(),
+        }
     }
 
     pub(crate) fn cached_index(&self, name: &str) -> Option<Index> {
@@ -2087,9 +2348,7 @@ impl Database {
     pub(crate) fn reload_schema(&self) -> Result<()> {
         let h = Header::parse(self.pager.page(1)?[..100].try_into().expect("100 bytes"))?;
         let mut s = load_schema(&self.pager, &h)?;
-        if self.is_temp.get() {
-            s.tables = s.tables.iter().map(|t| Rc::new(Table { temp: true, ..(**t).clone() })).collect();
-        }
+        self.stamp(&mut s);
         *self.header.borrow_mut() = h;
         *self.schema.borrow_mut() = Rc::new(s);
         self.memo.borrow_mut().clear();
@@ -2662,8 +2921,16 @@ impl Database {
                 crate::sql::pragma::table_list(self)
             }
             "database_list" => {
+                // main, temp once it exists, then the attached ones, each with its slot.
                 let file = self.path.as_ref().map_or(String::new(), |p| p.display().to_string());
-                Ok(QueryResult { columns: vec!["seq".into(), "name".into(), "file".into()], rows: vec![vec![Value::Integer(0), Value::Text("main".into()), Value::Text(file)]] })
+                let mut rows = vec![vec![Value::Integer(0), Value::Text("main".into()), Value::Text(file)]];
+                if self.temp().is_some() {
+                    rows.push(vec![Value::Integer(1), Value::Text("temp".into()), Value::Text(String::new())]);
+                }
+                for (i, (name, file)) in self.attached_names().into_iter().enumerate() {
+                    rows.push(vec![Value::Integer(i as i64 + 2), Value::Text(name), Value::Text(file)]);
+                }
+                Ok(QueryResult { columns: vec!["seq".into(), "name".into(), "file".into()], rows })
             }
             "encoding" => {
                 let e = match self.header().text_encoding {

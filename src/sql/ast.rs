@@ -178,10 +178,29 @@ pub enum ResultCol {
     Expr(Expr, Option<String>, String),
 }
 
+/// The table of a column named `schema.table.column`: the two names joined by a NUL, which no
+/// name can hold (SQLite's names are C strings), so `"x.y".c` (a table named x.y) stays apart
+/// from `x.y.c` (table y of database x). `split_qualified` takes it apart; `shown_qualified`
+/// gives it as written, for messages.
+pub fn schema_qualified(schema: &str, table: &str) -> String {
+    format!("{schema}\0{table}")
+}
+
+/// The database and the table of a `schema.table` qualifier (None: a table's name alone).
+pub fn split_qualified(q: &str) -> Option<(&str, &str)> {
+    q.split_once('\0')
+}
+
+/// A qualifier as SQL wrote it: `schema.table` or the table's name.
+pub fn shown_qualified(q: &str) -> String {
+    q.replace('\0', ".")
+}
+
 #[derive(Clone, Debug)]
 pub enum Source {
     /// `indexed`: INDEXED BY this index; an empty name for NOT INDEXED.
-    Table { name: String, alias: Option<String>, indexed: Option<String> },
+    /// `schema`: the database named before it (`aux` in `aux.t`; None: none named).
+    Table { name: String, alias: Option<String>, indexed: Option<String>, schema: Option<String> },
     Sub { sel: Box<Select>, alias: Option<String> },
     /// A table-valued function: json_each(...), json_tree(...).
     Func { name: String, args: Vec<Expr>, alias: Option<String> },
@@ -335,6 +354,11 @@ pub enum Stmt {
     Pragma { name: String, value: Option<String> },
     /// REINDEX [name]: an index, a table's indexes, or (a collation's name, or none) all.
     Reindex(Option<String>),
+    /// ATTACH [DATABASE] file AS name [KEY key]: each an expression, a bare name read as its
+    /// text (attach.c's resolveAttachExpr).
+    Attach { file: Expr, name: Expr, key: Option<Expr> },
+    /// DETACH [DATABASE] name.
+    Detach(Expr),
     /// A statement this stage doesn't do, kept for a clear error.
     Other(String),
 }

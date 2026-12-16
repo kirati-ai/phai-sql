@@ -7176,3 +7176,51 @@ Writes, best of 3 (ms), old / new: insert 7925 / 7907, update a tenth 662 / 782,
 No change beyond the noise, with one to look at again on an idle machine: group by month, 155 ms
 before and 179-182 ms in the quiet runs after (the stack checks and the split of eval into methods
 are the likely places). The old build is at the scratchpad's old-target until then.
+
+## 2026-12-16: ATTACH, phase 1: reading attached files (phai-sql's session, at the owner's word)
+
+docs/attach.md is the plan (four phases). Phase 1 is done: ATTACH and DETACH, read-only.
+
+As SQLite does it (attach.c read from SQLite's public-domain source; every message checked against
+SQLite):
+- `ATTACH [DATABASE] file AS name`: a file (opened or made), ':memory:' or '' (a new one in
+  memory); each argument an expression, a bare name standing for its text, NULL for ''. Errors:
+  "too many attached databases - max 10", "database X is already in use" (main and temp too),
+  "unable to open database: F", the text encoding check. `KEY` and an encrypted main file are
+  refused clearly (phase 4).
+- `DETACH [DATABASE] name`: "no such database: X" (temp too, until the temporary database exists),
+  "cannot detach database main", "database X is locked" once the transaction read that file.
+- Slots as SQLite's iDb: 0 main, 1 temp, 2 and on attached; `Table::db` carries it; DETACH numbers
+  the later ones again. `PRAGMA database_list` lists temp once it exists and the attached ones;
+  `table_list` lists their tables.
+- Names: `aux.t` in FROM, unqualified names in the order temp, main, attached; `aux.t.c` (the
+  qualifier keeps the database apart from a table named "x.y": ast::schema_qualified); `main.t`
+  in FROM is main's even beside a TEMP t; `main.t JOIN aux.t USING (k)`; `aux.sqlite_schema`.
+- Each attached file is a whole Database of its own. A run keeps a copy of the list of Rc's, its
+  scans borrow the pagers from there, so a DETACH frees nothing still read and nothing grows with
+  ATTACH/DETACH repeated (300 rounds tested). A file's read lock is taken when a statement first
+  uses it and held until the connection's own read ends (to COMMIT inside a transaction).
+- While anything is attached, no SELECT or DML plan is kept (another program may change that
+  file's schema, which main's cookie doesn't show); ATTACH and DETACH forget the kept plans.
+- Every change in an attached file (DML, CREATE, DROP, ALTER, also through an unqualified name)
+  and a view of one are refused before anything is done ("a later stage"). Writes naming a
+  database that isn't attached now get SQLite's words ("unknown database X" for CREATE, "no such
+  table: X.t" for INSERT/UPDATE/DELETE/ALTER/DROP, DROP ... IF EXISTS does nothing); before, all
+  said "unknown database X".
+
+Tests: tests/attach.rs, 8 tests against SQLite (reading, names and the limit, a file that can't be
+opened, DETACH in a transaction, changes refused with the files untouched, writes to an unknown
+database, 300 attach/detach rounds, another program changing the attached file in WAL mode with the
+file attached twice). The whole suite (debug, -j 4, 4 threads, --no-fail-fast): 75 test binaries,
+457 tests passed, 0 failed. sqllogictest was not run (parser, exec and dml changed: it should be,
+at the owner's word). docs/cert/engine.md: the ATTACH limit passes, 13 of 15.
+
+Found on the way: busy_load's fairness tests bounded the waits at a fixed 500 ms and the reads at
+10 a second; with other sessions' builds at 75 % CPU a commit took 20-200 ms and they failed on the
+code before this work too. Their bounds now grow with the time a commit took in the run. Not
+mended: in 3 of about 20 runs under that load the share check failed once (`[1, 2, 10, 45, 0, 0,
+8, 9]`: two writers with no commit in the second), the mode not known then (the message names it
+now). The next run on a loaded machine shows which; then find why a writer in the line gets no
+turn.
+
+Next for ATTACH: phase 2 (docs/attach.md).

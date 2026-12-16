@@ -35,12 +35,23 @@ SQLite 3.54.1 (attach.c, read from SQLite's public-domain source) and tested aga
      "unable to open database: F", "attached databases must use the same text encoding as main
      database", "no such database: X", "cannot detach database main", "database X is locked";
    - `PRAGMA database_list`;
-   - reads with `aux.t` and without a name;
-   - `aux.sqlite_schema`.
+   - reads with `aux.t` and without a name, `aux.t.c`, a join of `main.t` and `aux.t`;
+   - `aux.sqlite_schema`;
+   - a read lock on an attached file only once a statement uses it, held to the end of the
+     transaction (DETACH: "database X is locked");
+   - every change in an attached file, and a view of one, refused clearly ("a later stage");
+   - writes naming a database that isn't attached answered with SQLite's words ("unknown
+     database X", "no such table: X.t", DROP ... IF EXISTS doing nothing).
+
+   While a file is attached, no SELECT or DML plan is kept: another program may change that
+   file's schema, which the main file's cookie doesn't show.
 2. Writes in an attached file:
    - INSERT, UPDATE and DELETE;
    - CREATE and DROP of TABLE, INDEX, VIEW and TRIGGER, and ALTER;
-   - `PRAGMA aux.x` for the schema pragmas.
+   - `PRAGMA aux.x` for the schema pragmas;
+   - views and triggers of an attached file (their names found in their own file);
+   - `main.t` naming main's table when a TEMP `t` exists, in changes too;
+   - plans kept again, each with the cookies of the files it read.
 
    One transaction may change main and temp and one attached file. A transaction that changes
    two files or more is refused clearly ("a transaction that changes more than one file (a later

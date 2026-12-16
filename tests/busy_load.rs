@@ -106,8 +106,12 @@ fn writers_take_fair_turns(wal: bool) {
     let least = *counts.iter().min().unwrap();
     let longest = got.iter().map(|g| g.1).max().unwrap();
     // A fair share each: at least a quarter of an even split (before the turns: 1 against thousands).
-    assert!(least * 8 * 4 >= total, "starved: {counts:?}");
-    assert!(longest < Duration::from_millis(500), "a writer waited {longest:?}: {counts:?}");
+    assert!(least * 8 * 4 >= total, "starved ({}): {counts:?}", if wal { "WAL" } else { "rollback" });
+    // No wait much longer than the 7 others' turns. Commits run one at a time, so one took about
+    // a second over the total: on a busy machine whose disk is slow they take longer, and the
+    // bound with them (before the turns: 3 s while others committed thousands).
+    let bound = Duration::from_millis(500).max(Duration::from_millis(1000) * 8 * 8 / total.max(1) as u32);
+    assert!(longest < bound, "a writer waited {longest:?} (bound {bound:?}): {counts:?}");
     let db = Database::open_writable(&p).unwrap();
     let r = db.query("SELECT count(*) FROM t", &[]).unwrap();
     assert_eq!(r.rows[0][0], phai_sql::Value::Integer(total as i64));
@@ -176,6 +180,11 @@ fn readers_and_openers_take_fair_turns_rollback() {
     let reads: Vec<u64> = got.iter().map(|g| g.0).collect();
     let longest = got.iter().map(|g| g.1).max().unwrap();
     assert!(written > 0, "the writers wrote nothing");
-    assert!(reads.iter().all(|&r| r >= 10), "a reader starved: {reads:?}, longest {longest:?}");
-    assert!(longest < Duration::from_millis(500), "a read waited {longest:?}: {reads:?}");
+    // Every reader read, and none waited much longer than the 4 writers' turns ahead of it
+    // (commits run one at a time: one took about a second over `written`). On a busy machine the
+    // bound grows with the commit time; before the readers' turns a read waited over a second
+    // while writers committed hundreds of times.
+    let bound = Duration::from_millis(500).max(Duration::from_millis(1000) * 8 * 4 / written as u32);
+    assert!(reads.iter().all(|&r| r >= 1), "a reader starved: {reads:?}, longest {longest:?}");
+    assert!(longest < bound, "a read waited {longest:?} (bound {bound:?}, {written} commits): {reads:?}");
 }

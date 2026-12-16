@@ -375,11 +375,19 @@ impl<'a> Parser<'a> {
             }
             return Ok(Stmt::Analyze { schema: None, name: Some(first) });
         }
-        for w in ["ATTACH", "DETACH"] {
-            if self.is_kw(w) {
-                self.skip_statement();
-                return Ok(Stmt::Other(w.to_string()));
+        if self.eat_kw("ATTACH") {
+            self.eat_kw("DATABASE");
+            let file = self.attach_expr()?;
+            if !self.eat_kw("AS") {
+                return Err(self.syntax());
             }
+            let name = self.attach_expr()?;
+            let key = if self.eat_kw("KEY") { Some(self.attach_expr()?) } else { None };
+            return Ok(Stmt::Attach { file, name, key });
+        }
+        if self.eat_kw("DETACH") {
+            self.eat_kw("DATABASE");
+            return Ok(Stmt::Detach(self.attach_expr()?));
         }
         Err(self.syntax())
     }
@@ -416,6 +424,16 @@ impl<'a> Parser<'a> {
         end
     }
 
+    /// An ATTACH or DETACH argument: an expression, a bare name standing for its own text, as
+    /// SQLite's resolveAttachExpr turns TK_ID into a string.
+    fn attach_expr(&mut self) -> Result<Expr> {
+        let e = self.expr()?;
+        Ok(match e {
+            Expr::Col { table: None, name, .. } => Expr::Lit(Value::Text(name)),
+            e => e,
+        })
+    }
+
     /// A table's name, with an optional `main.` before it.
     fn is_op_at(&self, k: usize, op: &str) -> bool {
         self.toks.get(self.pos + k).is_some_and(|t| t.k == K::Op && t.text == op)
@@ -424,11 +442,14 @@ impl<'a> Parser<'a> {
     fn table_name(&mut self) -> Result<String> {
         let first = self.name()?;
         if self.eat_op(".") {
-            // main.x and temp.x: a TEMP table is found first anyway (as SQLite looks).
+            // main.x and temp.x: a TEMP table is found first anyway (as SQLite looks). Another
+            // database's name is kept with the name (ast::schema_qualified), for the statement
+            // to answer when it runs (dml::qualified_target).
+            let second = self.name()?;
             if !first.eq_ignore_ascii_case("main") && !first.eq_ignore_ascii_case("temp") {
-                return Err(Error::Sql(format!("unknown database {first}")));
+                return Ok(schema_qualified(&first, &second));
             }
-            return self.name();
+            return Ok(second);
         }
         Ok(first)
     }
@@ -1217,13 +1238,11 @@ impl<'a> Parser<'a> {
             return Err(Error::Unsupported("a parenthesised join in FROM".into()));
         }
         let mut name = self.name()?;
+        let mut schema = None;
         if self.eat_op(".") {
-            // schema.table: only the main database exists.
-            let schema = name;
-            name = self.name()?;
-            if !schema.eq_ignore_ascii_case("main") && !schema.eq_ignore_ascii_case("temp") {
-                return Err(Error::Sql(format!("unknown database {schema}")));
-            }
+            // schema.table: main, temp or an attached database's name, found when the statement
+            // runs ("no such table: x.t" if there is none of that name).
+            schema = Some(std::mem::replace(&mut name, self.name()?));
             self.qualified.push(name.clone());
         }
         if self.eat_op("(") {
@@ -1242,7 +1261,7 @@ impl<'a> Parser<'a> {
             self.pos += 2;
             indexed = Some(String::new());
         }
-        Ok(Source::Table { name, alias, indexed })
+        Ok(Source::Table { name, alias, indexed, schema })
     }
 
     fn alias(&mut self) -> Result<Option<String>> {
@@ -1560,7 +1579,7 @@ impl<'a> Parser<'a> {
                 first: Core::Select {
                     distinct: false,
                     cols: vec![ResultCol::Star],
-                    from: Some(From { first: Source::Table { name, alias: None, indexed: None }, joins: Vec::new() }),
+                    from: Some(From { first: Source::Table { name, alias: None, indexed: None, schema: None }, joins: Vec::new() }),
                     filter: None,
                     group: Vec::new(),
                     having: None,
@@ -1990,10 +2009,7 @@ impl<'a> Parser<'a> {
                 // schema.table.column: a schema other than main or temp names no column (the
                 // whole name in the message, as SQLite gives it).
                 let third = self.name()?;
-                if !first.eq_ignore_ascii_case("main") && !first.eq_ignore_ascii_case("temp") {
-                    return Ok(Expr::Col { table: Some(format!("{first}.{second}")), name: third, dq: false });
-                }
-                return Ok(Expr::Col { table: Some(second), name: third, dq: false });
+                return Ok(Expr::Col { table: Some(schema_qualified(&first, &second)), name: third, dq: false });
             }
             return Ok(Expr::Col { table: Some(first), name: second, dq: false });
         }

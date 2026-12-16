@@ -426,5 +426,10 @@ pub(crate) fn table_list(db: &Database) -> Result<QueryResult> {
     if let Some(t) = db.temp() {
         add("temp", &t.schema(), "sqlite_temp_schema");
     }
+    for (k, (name, _)) in db.attached_names().into_iter().enumerate() {
+        if let Some(s) = db.schema_of(k as u8 + 2) {
+            add(&name, &s, "sqlite_schema");
+        }
+    }
     Ok(result(columns_of("table_list").expect("known"), rows))
 }

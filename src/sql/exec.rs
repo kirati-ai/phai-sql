@@ -30,6 +30,20 @@ pub struct QueryResult {
     pub rows: Vec<Vec<Value>>,
 }
 
+/// Whether a column's table qualifier names this source: its alias or its table's name, and
+/// with `schema.table` its table in that database too (SQLite's lookupName).
+fn names_src(db: &Database, q: &str, src: &SrcInfo) -> bool {
+    match split_qualified(q) {
+        Some((schema, table)) => table.eq_ignore_ascii_case(&src.name) && src.db.is_some() && db.slot_named(schema) == src.db,
+        None => q.eq_ignore_ascii_case(&src.name),
+    }
+}
+
+/// A view of an attached database: the next phase of docs/attach.md.
+fn attached_view(name: &str) -> Error {
+    Error::Unsupported(format!("the view {name} of an attached database (a later stage: docs/attach.md)"))
+}
+
 fn sql_err(s: impl Into<String>) -> Error {
     Error::Sql(s.into())
 }
@@ -317,6 +331,9 @@ struct SrcInfo {
     /// (or FULL): a USING column named alone is the right table's after a RIGHT JOIN and
     /// coalesce() of both after a FULL JOIN (SQLite's lookupName).
     using: Vec<String>,
+    /// The database of its table (`Table::db`); None for a subquery, a view or a CTE. A column
+    /// named `schema.table.column` must be of a table in that database.
+    db: Option<u8>,
     /// INDEXED BY (Some(name)) or NOT INDEXED (Some("")): the indexes the planner may use.
     hint: Option<String>,
     jright: bool,
@@ -754,7 +771,7 @@ impl<'d> Compiler<'d> {
             };
             let Core::Select { cols, .. } = &sel.first else { return Err(sql_err("a generated column's expression")) };
             let Some(ResultCol::Expr(e, ..)) = cols.first() else { return Err(sql_err("a generated column's expression")) };
-            let own = Scope { srcs: vec![SrcInfo { name: info.name.clone(), cols: info.cols.clone(), offset: info.offset, rowid: info.rowid, alias: info.alias, using: Vec::new(), jright: false, jleft: false, hint: None }], parent: None, outer_used: Cell::new(false) };
+            let own = Scope { srcs: vec![SrcInfo { name: info.name.clone(), cols: info.cols.clone(), offset: info.offset, rowid: info.rowid, alias: info.alias, using: Vec::new(), db: info.db, jright: false, jleft: false, hint: None }], parent: None, outer_used: Cell::new(false) };
             let no_aliases: Vec<(String, Expr)> = Vec::new();
             let expanding = RefCell::new(Vec::new());
             let cx = Cx { scope: &own, aggs: None, aliases: &no_aliases, expanding: &expanding };
@@ -791,6 +808,38 @@ impl<'d> Compiler<'d> {
             return r;
         }
         self.table_source(name, parent)
+    }
+
+    /// `schema.name` in FROM: a table, a view or the schema table of that database only, never a
+    /// CTE (SQLite's sqlite3LocateTableItem with zDatabase).
+    fn qualified_source(&mut self, schema: &str, name: &str) -> Result<(Src, Vec<ColInfo>, bool)> {
+        let missing = || sql_err(format!("no such table: {schema}.{name}"));
+        let k = self.db.slot_named(schema).ok_or_else(missing)?;
+        let lower = name.to_ascii_lowercase();
+        let schema_table = matches!(lower.as_str(), "sqlite_schema" | "sqlite_master") || (k == 1 && matches!(lower.as_str(), "sqlite_temp_schema" | "sqlite_temp_master"));
+        if schema_table {
+            let mut t = crate::schema::table(name.to_string(), 1, "CREATE TABLE sqlite_schema(type text, name text, tbl_name text, rootpage int, sql text)".into());
+            t.temp = k == 1;
+            t.db = k;
+            let cols = t.columns.iter().map(|c| ColInfo { name: c.name.clone(), aff: Some(c.affinity), coll: None, hidden: false }).collect();
+            return Ok((Src::Table(Rc::new(t)), cols, true));
+        }
+        if let Some(t) = self.db.table_in(k, name) {
+            if let Some(why) = &t.unsupported {
+                return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
+            }
+            let cols = t.columns.iter().map(|c| Ok(ColInfo { name: c.name.clone(), aff: Some(c.affinity), coll: coll_of(&c.collation)?, hidden: false })).collect::<Result<Vec<_>>>()?;
+            let rowid = !t.without_rowid;
+            return Ok((Src::Table(t), cols, rowid));
+        }
+        let is_view = self.db.schema_of(k).is_some_and(|s| s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)));
+        if is_view {
+            if k >= 2 {
+                return Err(attached_view(name));
+            }
+            return self.table_source(name, None);
+        }
+        Err(missing())
     }
 
     /// A CTE as a source (named_source has set what it sees).
@@ -841,6 +890,9 @@ impl<'d> Compiler<'d> {
                 .map(|i| ColInfo { name: vcols.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: false })
                 .collect();
             return Ok((Src::Sub(plan), cols, false));
+        }
+        if self.db.has_attached() && self.db.attached_dbs().iter().any(|a| a.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(name))) {
+            return Err(attached_view(name));
         }
         // pragma_table_list and the like named with no arguments.
         if let Some(pcols) = name.to_ascii_lowercase().strip_prefix("pragma_").and_then(super::pragma::columns_of) {
@@ -940,15 +992,19 @@ impl<'d> Compiler<'d> {
             }
             for (src, join) in all {
                 let alias_col = match src {
+                    Source::Table { name, schema: Some(sc), .. } => self.db.slot_named(sc).and_then(|k| self.db.table_in(k, name)).and_then(|t| t.rowid_alias),
                     Source::Table { name, .. } => self.db.table_rc(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
                     _ => None,
                 };
                 let (s, mut cols, rowid, alias) = match src {
-                    Source::Table { name, alias, indexed } => {
-                        let (s, cols, rowid) = self.named_source(name, parent)?;
+                    Source::Table { name, alias, indexed, schema } => {
+                        let (s, cols, rowid) = match schema {
+                            Some(sc) => self.qualified_source(sc, name)?,
+                            None => self.named_source(name, parent)?,
+                        };
                         // INDEXED BY must name one of the table's indexes (sqlite3IndexedByLookup).
                         if let Some(ix) = indexed.as_ref().filter(|x| !x.is_empty()) {
-                            let known = matches!(&s, Src::Table(t) if self.db.schema_for(t.temp).indexes.iter().any(|i| i.name.eq_ignore_ascii_case(ix) && i.table.eq_ignore_ascii_case(&t.name)));
+                            let known = matches!(&s, Src::Table(t) if self.db.schema_of_table(t).indexes.iter().any(|i| i.name.eq_ignore_ascii_case(ix) && i.table.eq_ignore_ascii_case(&t.name)));
                             if !known {
                                 return Err(sql_err(if matches!(&s, Src::Table(_)) { format!("no such index: {ix}") } else { format!("no such index: \"{ix}\"") }));
                             }
@@ -1031,7 +1087,17 @@ impl<'d> Compiler<'d> {
                         let lsrc = scope.srcs.iter().find(|s| s.cols.iter().any(|x| !x.hidden && x.name.eq_ignore_ascii_case(u))).ok_or_else(|| sql_err(format!("cannot join using column {u} - column not present in both tables")))?;
                         let ci = cols.iter().position(|x| x.name.eq_ignore_ascii_case(u)).ok_or_else(|| sql_err(format!("cannot join using column {u} - column not present in both tables")))?;
                         cols[ci].hidden = true;
-                        on.push(Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(lsrc.name.clone()), name: u.clone(), dq: false }), Box::new(Expr::Col { table: Some(alias.clone()), name: u.clone(), dq: false })));
+                        // Each side named with its database too: main.t JOIN aux.t USING (k) has two
+                        // sources named t.
+                        let rdb = match &s {
+                            Src::Table(t) => Some(t.db),
+                            _ => None,
+                        };
+                        let named = |n: &str, db: Option<u8>| match db.and_then(|k| self.db.slot_name(k)) {
+                            Some(schema) => schema_qualified(&schema, n),
+                            None => n.to_string(),
+                        };
+                        on.push(Expr::Bin(BinOp::Eq, Box::new(Expr::Col { table: Some(named(&lsrc.name, lsrc.db)), name: u.clone(), dq: false }), Box::new(Expr::Col { table: Some(named(&alias, rdb)), name: u.clone(), dq: false })));
                     }
                     using_names = using;
                     if let Some(e) = &j.on {
@@ -1048,7 +1114,11 @@ impl<'d> Compiler<'d> {
                     Source::Table { indexed, .. } => indexed.clone(),
                     _ => None,
                 };
-                scope.srcs.push(SrcInfo { name: alias, cols, offset: width, rowid, alias: alias_col, using: using_names, jright: right, jleft: left, hint });
+                let db = match &s {
+                    Src::Table(t) => Some(t.db),
+                    _ => None,
+                };
+                scope.srcs.push(SrcInfo { name: alias, cols, offset: width, rowid, alias: alias_col, using: using_names, db, jright: right, jleft: left, hint });
                 width += n + 1;
                 drafts.push((s, left, right, on));
             }
@@ -1444,7 +1514,7 @@ impl<'d> Compiler<'d> {
             return None;
         }
         let tab = super::dml::log_est(4 * (t.columns.iter().map(|c| sz_est(&c.decl_type)).sum::<u64>() + u64::from(t.rowid_alias.is_none())));
-        let schema = self.db.schema_for(t.temp);
+        let schema = self.db.schema_of_table(&t);
         let mut best: Option<(i32, Access)> = None;
         for ix in schema.indexes.iter().rev().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0) {
             let Some(icols) = ix.columns.as_ref().or_else(|| t.autoindex(&ix.name).map(|a| &a.columns)) else { continue };
@@ -1574,7 +1644,7 @@ impl<'d> Compiler<'d> {
         // An index: `=` on its leading columns, then perhaps a range on the next. Scored as two
         // points for each `=` and one for a range.
         let mut best: Option<(usize, Access, Vec<*const CE>)> = None;
-        let schema = self.db.schema_for(t.temp);
+        let schema = self.db.schema_of_table(&t);
         // INDEXED BY: that index only; NOT INDEXED: none.
         let allowed = |name: &str| info.hint.as_deref().is_none_or(|h| h.eq_ignore_ascii_case(name));
         for ix in schema.indexes.iter().filter(|x| x.table.eq_ignore_ascii_case(&t.name) && !x.partial && x.root > 0 && allowed(&x.name)) {
@@ -1649,10 +1719,8 @@ impl<'d> Compiler<'d> {
             let mut found: Option<Typed> = None;
             let mut count = 0;
             for src in &s.srcs {
-                if let Some(t) = table {
-                    if !t.eq_ignore_ascii_case(&src.name) {
-                        continue;
-                    }
+                if table.is_some_and(|t| !names_src(self.db, t, src)) {
+                    continue;
                 }
                 let col_typed = |ci: usize, c: &ColInfo| Typed { e: CE::Col { depth, idx: src.offset + 1 + ci }, aff: c.aff, coll: Some((c.coll.unwrap_or(Coll::Binary), false)), name: Some(c.name.clone()) };
                 // A USING column of a RIGHT JOIN named alone: the right table's; of a FULL JOIN,
@@ -1681,7 +1749,7 @@ impl<'d> Compiler<'d> {
             }
             if count == 0 && is_rowid_name(name) {
                 for src in &s.srcs {
-                    if table.is_some_and(|t| !t.eq_ignore_ascii_case(&src.name)) || !src.rowid {
+                    if table.is_some_and(|t| !names_src(self.db, t, src)) || !src.rowid {
                         continue;
                     }
                     count += 1;
@@ -1690,7 +1758,7 @@ impl<'d> Compiler<'d> {
                 }
             }
             if count > 1 {
-                return Err(sql_err(format!("ambiguous column name: {}", table.map_or(name.to_string(), |t| format!("{t}.{name}")))));
+                return Err(sql_err(format!("ambiguous column name: {}", table.map_or(name.to_string(), |t| format!("{}.{name}", shown_qualified(t))))));
             }
             if let Some(f) = found {
                 for w in &walked {
@@ -1752,7 +1820,7 @@ impl<'d> Compiler<'d> {
             // A bare "name" that names no column is a string (SQLite's lookupName, with
             // double-quoted strings on, as they are by default).
             Res::Missing if *dq && table.is_none() => typed(CE::Lit(Value::Text(name.clone()))),
-            Res::Missing => return Err(sql_err(format!("no such column: {}", table.as_ref().map_or(name.clone(), |t| format!("{t}.{name}"))))),
+            Res::Missing => return Err(sql_err(format!("no such column: {}", table.as_ref().map_or(name.clone(), |t| format!("{}.{name}", shown_qualified(t)))))),
         })
     }
 
@@ -2346,6 +2414,9 @@ pub(crate) struct Runner<'d> {
     /// the current `k`-th worst value, both taken as the outer table scan starts.
     top_raw: Cell<Option<(usize, SortSpec, bool)>>,
     top_worst: RefCell<Option<Rc<RefCell<Option<Value>>>>>,
+    /// The attached databases as the run began (slots 2, 3, ...): the run's scans borrow their
+    /// pagers from here, so a DETACH meanwhile frees nothing still read (docs/attach.md).
+    pin: Vec<Rc<Database>>,
 }
 
 static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2367,6 +2438,7 @@ impl<'d> Runner<'d> {
             counted: Cell::new(0),
             top_raw: Cell::new(None),
             top_worst: RefCell::new(None),
+            pin: db.attached_dbs(),
         }
     }
 
@@ -2379,7 +2451,19 @@ impl<'d> Runner<'d> {
             counted: Cell::new(0),
             top_raw: Cell::new(None),
             top_worst: RefCell::new(None),
+            pin: db.attached_dbs(),
         }
+    }
+
+    /// The pages of a table's database: main's, temp's or an attached one's, whose read is begun
+    /// for the statement (held until the connection's own read ends).
+    fn pager(&self, t: &Table) -> Result<&crate::file::pager::Pager> {
+        if t.db < 2 {
+            return Ok(self.db.pager_for(t.temp));
+        }
+        let a = self.pin.get(t.db as usize - 2).ok_or_else(|| sql_err(format!("no such table: {}", t.name)))?;
+        self.db.read_attached(a)?;
+        Ok(a.pager())
     }
 
     fn eval(&self, e: &CE, env: &Env) -> Result<Value> {
@@ -3436,7 +3520,7 @@ impl<'d> Runner<'d> {
                 let (root, index) = match &c.levels[0].access {
                     Access::Index { root, .. } => (*root, true),
                     _ => {
-                        let schema = self.db.schema_for(t.temp);
+                        let schema = self.db.schema_of_table(&t);
                         schema
                             .indexes
                             .iter()
@@ -3445,7 +3529,7 @@ impl<'d> Runner<'d> {
                             .map_or((t.root, t.without_rowid), |x| (x.root, true))
                     }
                 };
-                let n = Scan::new(self.db.pager_for(t.temp), self.db.cached_header().usable_size() as usize, root, index).count_entries()?;
+                let n = Scan::new(self.pager(&t)?, self.db.cached_header().usable_size() as usize, root, index).count_entries()?;
                 let mut g = new_group(vec![Value::Null; c.width]);
                 g.states[0] = AggState::Count(n as i64);
                 groups.insert(Key { vals: Vec::new(), colls: c.group_colls.clone() }, g);
@@ -3727,7 +3811,7 @@ impl<'d> Runner<'d> {
             agg_cols.push((Some((sk, t.columns[col].affinity == Affinity::Real)), a.coll));
         }
         let usable = self.db.cached_header().usable_size() as usize;
-        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
+        let mut scan = Scan::new(self.pager(&t)?, usable, t.root, false);
         crate::counters::add(&crate::counters::FULL_SCANS, 1);
         crate::counters::add(&crate::counters::FIRST_SCANS, 1);
         let mut scanned = Scanned(0);
@@ -4095,7 +4179,7 @@ impl<'d> Runner<'d> {
                             let more = rest.iter().any(|&b| b) || mask.iter().all(|&b| !b);
                             (!all && more).then_some((mask, rest))
                         })();
-                        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
+                        let mut scan = Scan::new(self.pager(&t)?, usable, t.root, false);
                         crate::counters::add(&crate::counters::FULL_SCANS, 1);
                         crate::counters::add(if lv.offset == 0 { &crate::counters::FIRST_SCANS } else { &crate::counters::FULL_JOINS }, 1);
                         let mut scanned = Scanned(0);
@@ -4182,7 +4266,7 @@ impl<'d> Runner<'d> {
                         crate::counters::add(&crate::counters::FULL_SCANS, 1);
                         crate::counters::add(if lv.offset == 0 { &crate::counters::FIRST_SCANS } else { &crate::counters::FULL_JOINS }, 1);
                         let mut scanned = Scanned(0);
-                        for e in Scan::new(self.db.pager_for(t.temp), usable, t.root, t.without_rowid) {
+                        for e in Scan::new(self.pager(&t)?, usable, t.root, t.without_rowid) {
                             let e = e?;
                             scanned.0 += 1;
                             fill(e.rowid, &e.payload, row)?;
@@ -4203,7 +4287,7 @@ impl<'d> Runner<'d> {
                         }
                         ids.sort_unstable();
                         ids.dedup();
-                        let pager = self.db.pager_for(t.temp);
+                        let pager = self.pager(&t)?;
                         if lv.gen.is_empty() {
                             for id in ids {
                                 if Scan::decode_rowid(pager, usable, t.root, id, |payload| fill(id, payload, row))? {
@@ -4226,7 +4310,7 @@ impl<'d> Runner<'d> {
                     }
                     Access::Rowid { eq: Some(k), .. } => {
                         if let Some(id) = rowid_key(key_env_eval(k, row)?) {
-                            let pager = self.db.pager_for(t.temp);
+                            let pager = self.pager(&t)?;
                             if lv.gen.is_empty() {
                                 if Scan::decode_rowid(pager, usable, t.root, id, |payload| fill(id, payload, row))? {
                                     if !each(row, &mut matched)? {
@@ -4254,7 +4338,7 @@ impl<'d> Runner<'d> {
                         };
                         let lo_v = bound(lo, row)?;
                         let hi_v = bound(hi, row)?;
-                        let mut scan = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
+                        let mut scan = Scan::new(self.pager(&t)?, usable, t.root, false);
                         if let Some(l) = lo_v {
                             scan.seek_rowid(if l <= -9.2e18 { i64::MIN } else { l.floor() as i64 })?;
                         }
@@ -4317,7 +4401,7 @@ impl<'d> Runner<'d> {
                             if let Some((l, _)) = &lo_v {
                                 start.push(l.clone());
                             }
-                            let mut scan = Scan::new(self.db.pager_for(t.temp), usable, *root, true);
+                            let mut scan = Scan::new(self.pager(&t)?, usable, *root, true);
                             if !start.is_empty() {
                                 scan.seek_index(&|p| prefix(p, &start))?;
                             }
@@ -4367,7 +4451,7 @@ impl<'d> Runner<'d> {
                             }
                             let want = |col: usize| lv.wanted.as_ref().is_none_or(|w| w.get(col).copied().unwrap_or(true));
                             let base = lv.offset + 1;
-                            let mut table = Scan::new(self.db.pager_for(t.temp), usable, t.root, false);
+                            let mut table = Scan::new(self.pager(&t)?, usable, t.root, false);
                             let mut caller_stopped = false;
                             scan.for_each_index_payload(|payload| {
                                 if n > 0 && prefix(payload, &key)? != Ordering::Equal {
@@ -4432,7 +4516,7 @@ impl<'d> Runner<'d> {
                                     return Ok(true);
                                 }
                                 if lv.gen.is_empty() {
-                                    if Scan::decode_rowid(self.db.pager_for(t.temp), usable, t.root, id, |tp| fill(id, tp, row))? {
+                                    if Scan::decode_rowid(self.pager(&t)?, usable, t.root, id, |tp| fill(id, tp, row))? {
                                         if !each(row, &mut matched)? {
                                             caller_stopped = true;
                                             return Ok(false);

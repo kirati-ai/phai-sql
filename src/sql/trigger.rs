@@ -295,7 +295,7 @@ impl W<'_> {
             first: Core::Select {
                 distinct: false,
                 cols: std::iter::once(ResultCol::Star).chain(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new()))).collect(),
-                from: Some(From { first: Source::Table { name: view.to_string(), alias: None, indexed: None }, joins: Vec::new() }),
+                from: Some(From { first: Source::Table { name: view.to_string(), alias: None, indexed: None, schema: None }, joins: Vec::new() }),
                 filter,
                 group: Vec::new(),
                 having: None,
