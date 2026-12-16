@@ -7158,3 +7158,21 @@ in the loop's first moments) among them. Also run (debug, -j 4, 4 threads): lib 
 journal_modes, journal_sqlite, savepoint, wal, integrity, restore, vacuum, write, spill, full_disk:
 all pass. The busy_load example's rows were not measured again (the machine was busy).
 docs/cert/engine.md: the row passes.
+
+## 2026-12-16: speed before and after the day's work (phai-sql's session)
+
+288d3de (before the deep-statement, limits, fuzz and fair-reader work) against 26d55d9, release,
+taken in turns, 3 runs each (`bench_db 1000000`; `bench_write 1000000 --only ours`, and `--only
+sqlite`). The machine was quiet for the first runs and busier by the third (SQLite's own insert
+went from 9.6 s to 28.5 s), so the best of each side is compared and nothing goes into facts.md.
+
+Reads, phai-sql, best of 3 runs (ms), old / new: id 0.03 / 0.03, indexed name 0.02 / 0.03, name
+range 0.04 / 0.07, first 50 0.03 / 0.06, id range 0.05 / 0.06, count(*) 5.72 / 5.40, sum and avg
+44.05 / 41.03, filter 38.59 / 43.19, group by month 155.0 / 182.0, sort top 10 34.24 / 38.05.
+Against SQLite in the same run the ratios are the same before and after (0.1x-0.6x).
+Writes, best of 3 (ms), old / new: insert 7925 / 7907, update a tenth 662 / 782, delete a tenth
+415 / 417; peak memory 22 MB both.
+
+No change beyond the noise, with one to look at again on an idle machine: group by month, 155 ms
+before and 179-182 ms in the quiet runs after (the stack checks and the split of eval into methods
+are the likely places). The old build is at the scratchpad's old-target until then.
