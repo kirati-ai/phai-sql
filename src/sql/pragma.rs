@@ -413,7 +413,7 @@ pub(crate) fn index_info(db: &Database, name: &str, x: bool) -> Result<QueryResu
 pub(crate) fn table_list(db: &Database) -> Result<QueryResult> {
     let rows = RefCell::new(Vec::new());
     // Each database's tables and views in the order of its schema hash, as pragma.c walks it.
-    let add = |schema: &str, d: &Database| -> Result<()> {
+    let add = |schema: &str, d: &Database, k: u8| -> Result<()> {
         let mut rows = rows.borrow_mut();
         let s = d.schema();
         for name in super::dml::W::new(d).tbl_hash()?.names() {
@@ -425,22 +425,22 @@ pub(crate) fn table_list(db: &Database) -> Result<QueryResult> {
                 let ty = if t.virtual_module.is_some() { "virtual" } else { "table" };
                 rows.push(vec![Value::Text(schema.into()), Value::Text(t.name.clone()), Value::Text(ty.into()), Value::Integer(t.columns.len() as i64), Value::Integer(t.without_rowid as i64), Value::Integer(t.strict as i64)]);
             } else if let Some(v) = s.views.iter().find(|v| v.name.eq_ignore_ascii_case(&name)) {
-                let n = super::parser::parse_view(&v.sql).ok().and_then(|(cols, sel)| if cols.is_empty() { super::exec::compile_select(d, &sel).ok().map(|p| p.result_columns().0.len()) } else { Some(cols.len()) }).unwrap_or(0);
+                let n = super::parser::parse_view(&v.sql).ok().and_then(|(cols, _)| if cols.is_empty() { super::exec::view_columns(db, k, v).ok() } else { Some(cols.len()) }).unwrap_or(0);
                 rows.push(vec![Value::Text(schema.into()), Value::Text(v.name.clone()), Value::Text("view".into()), Value::Integer(n as i64), Value::Integer(0), Value::Integer(0)]);
             }
         }
         Ok(())
     };
-    add("main", db)?;
+    add("main", db, 0)?;
     // The TEMP schema is always there in SQLite, its own table at least (not made here for it).
     match db.temp() {
-        Some(t) => add("temp", t)?,
+        Some(t) => add("temp", t, 1)?,
         None => rows.borrow_mut().push(vec![Value::Text("temp".into()), Value::Text("sqlite_temp_schema".into()), Value::Text("table".into()), Value::Integer(5), Value::Integer(0), Value::Integer(0)]),
     }
     for (name, _) in db.attached_names() {
         if let Some(a) = db.attached_dbs().into_iter().find(|a| db.slot_name(a.slot()).is_some_and(|n| n == name)) {
             db.read_attached(&a)?;
-            add(&name, &a)?;
+            add(&name, &a, a.slot())?;
         }
     }
     Ok(result(columns_of("table_list").expect("known"), rows.into_inner()))

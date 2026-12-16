@@ -772,7 +772,8 @@ impl<'a> Parser<'a> {
             TriggerEvent::Update(cols)
         };
         self.expect_kw("ON")?;
-        let table = self.table_name()?;
+        // `ON main.t` kept: a trigger of a file may only be on its own database's table.
+        let table = self.target_name()?;
         if self.eat_kw("FOR") {
             self.expect_kw("EACH")?;
             if !self.eat_kw("ROW") {

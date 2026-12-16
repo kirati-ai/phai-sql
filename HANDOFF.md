@@ -7283,3 +7283,42 @@ The whole suite (debug, -j 4, 4 threads, --no-fail-fast): 75 binaries, 461 passe
 server tests whose PHP lost its connection at connect while other sessions built ("server has gone
 away"); tests/server.rs again with one thread: 13 of 13 pass. sqllogictest was not run (parser,
 exec, dml changed: at the owner's word). Studio's check: nothing about phai-sql.
+
+## 2026-12-16: ATTACH, views and triggers of attached files (phai-sql's session, at the owner's word)
+
+As SQLite does it (attach.c's DbFixer, trigger.c, select.c read from SQLite's public-domain source;
+checked statement by statement against SQLite):
+- A view of main or of an attached file finds the names in it in its own database alone; a TEMP
+  view as anywhere (`Compiler::fixed`, `view_source`). Unqualified names are looked up database by
+  database, each one's tables and views together (temp, main, attached: a main view before an
+  attached file's table of its name). A missing table inside such a view: "no such table: aux.x".
+- CREATE VIEW in an attached file; a view (or trigger) not TEMP that names another database's
+  object: "view v cannot reference objects in database main" (`ast::each_source` walks every
+  FROM of a query, subqueries and CTEs too; `W::own_names_only`). DROP VIEW there.
+- Triggers: CREATE TRIGGER aux.tr ON t (t must be aux's: "no such table: aux.t"; `ON main.t`
+  from aux: the cross-database error), DROP TRIGGER, firing on the file's writes: the TEMP
+  triggers, then the table's own database's (`trigger_schemas`). While a trigger of main or of a
+  file runs, `Database::fixed_names` holds its slot: its statements' targets and their queries
+  (WHEN, INSERT ... SELECT, subqueries) find names there alone. INSTEAD OF triggers on an attached
+  file's view.
+- `PRAGMA table_list` counts a view's columns in the connection, in the view's own database.
+
+Found and mended on the way:
+- A main view, or a main trigger's statements, read or wrote a TEMP table that hid main's table of
+  that name; SQLite's read main's. As SQLite now.
+- A TEMP table's writes fired main's triggers on a main table of the same name (and a main
+  table's, TEMP triggers meant for the TEMP table): each database's triggers now fire on its own
+  table only.
+- `INSERT INTO aux.v` on a view of an attached file said "no such table"; SQLite's "cannot modify
+  v because it is a view" (or the INSTEAD OF triggers) now.
+- SHOW CREATE TRIGGER (the MySQL server) shows the table's name alone when the trigger was
+  written `ON main.t`.
+
+Still refused clearly: a TEMP trigger on an attached file's table; the rest as the section before.
+Tests: tests/attach.rs, 16 against SQLite (views_of_an_attached_file,
+triggers_of_an_attached_file new).
+Also tests/attach.rs main_and_temp_tables_of_one_name (17 in all); the build before this change
+gave "main t 1" in the TEMP log for an insert into the TEMP t (main's trigger fired), SQLite none.
+The whole suite (debug, -j 4, 4 threads): 75 binaries, 456 passed, 9 failed, all in tests/server.rs
+(PHP and mysql clients losing their connection while other sessions built); tests/server.rs with
+one thread: 13 of 13. sqllogictest not run (exec, parser, dml changed: at the owner's word).

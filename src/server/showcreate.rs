@@ -359,8 +359,10 @@ pub(crate) fn mysql_trigger(sql: &str) -> Result<(String, String, String, String
         }
         body.push(format!("  {};", expr_text(text.trim())?));
     }
-    let create = format!("CREATE DEFINER=`root`@`%` TRIGGER {} {timing} {event} ON {} FOR EACH ROW BEGIN\n{}\nEND", bq(&def.name), bq(&def.table), body.join("\n"));
-    Ok((def.name.clone(), event.to_string(), def.table.clone(), timing.to_string(), create))
+    // `ON main.t` as written in the file: the table's name alone (the database is the one shown).
+    let table = crate::sql::ast::split_qualified(&def.table).map_or(def.table.as_str(), |(_, n)| n).to_string();
+    let create = format!("CREATE DEFINER=`root`@`%` TRIGGER {} {timing} {event} ON {} FOR EACH ROW BEGIN\n{}\nEND", bq(&def.name), bq(&table), body.join("\n"));
+    Ok((def.name.clone(), event.to_string(), table, timing.to_string(), create))
 }
 
 /// A view's CREATE VIEW in MySQL's form (SHOW CREATE TABLE / VIEW of a view): its SELECT with

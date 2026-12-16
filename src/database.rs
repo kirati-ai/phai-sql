@@ -289,6 +289,9 @@ pub struct Database {
     pub(crate) dml_pick: Cell<u32>,
     /// How many triggers are running (RAISE() is only for them).
     pub(crate) in_trigger: Cell<u32>,
+    /// While a trigger of main or of an attached file runs: its database's slot, where the names
+    /// of its statements are found alone (SQLite's DbFixer); None for a TEMP trigger or none.
+    pub(crate) fixed_names: Cell<Option<u8>>,
     /// Foreign key violations outstanding: of immediate keys in the statement running, and of
     /// deferred keys in the transaction (checked at COMMIT). See sql/fkey.rs.
     pub(crate) fk_statement: Cell<i64>,
@@ -912,6 +915,7 @@ impl Database {
             stat1_stale: Cell::new(false),
             dml_pick: Cell::new(0),
             in_trigger: Cell::new(0),
+            fixed_names: Cell::new(None),
             fk_statement: Cell::new(0),
             fk_deferred: Cell::new(0),
             savepoints: RefCell::new(Vec::new()),

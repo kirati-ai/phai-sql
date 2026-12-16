@@ -66,21 +66,43 @@ fn text_of(pieces: &[Piece], cols: &[String]) -> Result<String> {
 }
 
 impl W<'_> {
-    /// Every trigger on `table`, in the order SQLite runs them: the temporary database's, then
-    /// the file's, each newest first.
-    fn triggers_on(&self, table: &str) -> Result<Vec<Rc<TriggerDef>>> {
+    /// The schemas whose triggers may be on `table` of the database being changed, in the order
+    /// SQLite runs them (sqlite3TriggerList: the TEMP ones, then the table's own database's), with
+    /// their slots. A TEMP trigger names its table without its database: on a main table only
+    /// when no TEMP table of that name is there (then it is that one's).
+    fn trigger_schemas(&self, table: &str) -> Vec<(u8, Rc<crate::database::Schema>)> {
         let mut out = Vec::new();
-        let mut schemas = Vec::new();
-        if let Some(t) = self.db.temp() {
-            schemas.push(("temp", t.schema()));
+        let k = self.slot.get();
+        let temp = self.db.temp().map(|t| t.schema());
+        match k {
+            1 => out.extend(temp.map(|s| (1, s))),
+            0 => {
+                if let Some(s) = temp {
+                    if !s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(table)) {
+                        out.push((1, s));
+                    }
+                }
+                out.push((0, self.db.schema()));
+            }
+            _ => out.push((k, self.own_schema())),
         }
-        schemas.push(("main", self.db.schema()));
-        for (si, s) in &schemas {
+        out
+    }
+
+    /// Every trigger on `table`, in the order SQLite runs them: the temporary database's, then
+    /// the file's, each newest first; each with the slot of the database it is in.
+    fn triggers_on(&self, table: &str) -> Result<Vec<(Rc<TriggerDef>, u8)>> {
+        let mut out = Vec::new();
+        for (k, s) in self.trigger_schemas(table) {
             for (name, tbl, sql) in s.triggers.iter().rev() {
                 if !tbl.eq_ignore_ascii_case(table) {
                     continue;
                 }
-                let key = format!("\u{1}trigger {si} {}", name.to_ascii_lowercase());
+                // An attached file's by its text: another file may come under the same name.
+                let key = match k {
+                    0 | 1 => format!("\u{1}trigger {k} {}", name.to_ascii_lowercase()),
+                    _ => format!("\u{1}trigger text {sql}"),
+                };
                 let cached = self.db.memo.borrow().get(&key).cloned().and_then(|d| d.downcast::<TriggerDef>().ok());
                 let def = match cached {
                     Some(d) => d,
@@ -90,7 +112,7 @@ impl W<'_> {
                         d
                     }
                 };
-                out.push(def);
+                out.push((def, k));
             }
         }
         Ok(out)
@@ -99,13 +121,12 @@ impl W<'_> {
     /// Whether any trigger is on `table` (checked once a statement, so tables without any pay
     /// nothing per row).
     pub(super) fn has_triggers(&self, table: &str) -> bool {
-        let on = |s: &crate::database::Schema| s.triggers.iter().any(|(_, t, _)| t.eq_ignore_ascii_case(table));
-        on(&self.db.schema()) || self.db.temp().is_some_and(|t| on(&t.schema()))
+        self.trigger_schemas(table).iter().any(|(_, s)| s.triggers.iter().any(|(_, t, _)| t.eq_ignore_ascii_case(table)))
     }
 
     /// Whether some trigger on `table` would fire for this event and timing.
     pub(super) fn fires(&self, table: &str, timing: Timing, ev: Ev) -> Result<bool> {
-        Ok(self.triggers_on(table)?.iter().any(|d| d.timing == timing && matches!((&d.event, ev), (TriggerEvent::Insert, Ev::Insert) | (TriggerEvent::Delete, Ev::Delete) | (TriggerEvent::Update(_), Ev::Update))))
+        Ok(self.triggers_on(table)?.iter().any(|(d, _)| d.timing == timing && matches!((&d.event, ev), (TriggerEvent::Insert, Ev::Insert) | (TriggerEvent::Delete, Ev::Delete) | (TriggerEvent::Update(_), Ev::Update))))
     }
 
     /// Runs the triggers on `table` for this event and timing on one row. `cols`: the column
@@ -124,7 +145,7 @@ impl W<'_> {
         let defs = self.triggers_on(table)?;
         let n = cols.len();
         let mut params: Option<Vec<Value>> = None;
-        for d in defs {
+        for (d, k) in defs {
             if d.timing != timing {
                 continue;
             }
@@ -150,7 +171,7 @@ impl W<'_> {
                 }
                 p
             });
-            match self.run_trigger(&d, cols, params) {
+            match self.run_trigger(&d, k, cols, params) {
                 Ok(()) => {}
                 Err(Error::Sql(m)) if m == IGNORE => return Ok(false),
                 Err(e) => return Err(e),
@@ -159,7 +180,9 @@ impl W<'_> {
         Ok(true)
     }
 
-    fn run_trigger(&self, d: &TriggerDef, cols: &[String], params: &[Value]) -> Result<()> {
+    /// `k`: the slot of the trigger's database; one of main or of an attached file finds the
+    /// names of its statements there alone (SQLite's DbFixer), a TEMP one as anywhere.
+    fn run_trigger(&self, d: &TriggerDef, k: u8, cols: &[String], params: &[Value]) -> Result<()> {
         // SQLITE_MAX_TRIGGER_DEPTH, in SQLite 3.54.1's words; and this thread's stack, as `fkey`'s
         // actions check it.
         let depth = self.depth.get();
@@ -174,6 +197,7 @@ impl W<'_> {
         // from before the trigger comes back after it (sqlite3VdbeSetChanges in the
         // sub-program, its frame keeping the caller's nChange).
         let saved_changes = self.db.changes.get();
+        let saved_fixed = self.db.fixed_names.replace((k != 1).then_some(k));
         let r = (|| {
             if let Some(w) = &d.when {
                 let sql = format!("SELECT ({})", text_of(w, cols)?);
@@ -215,6 +239,7 @@ impl W<'_> {
             }
             Ok(())
         })();
+        self.db.fixed_names.set(saved_fixed);
         self.db.changes.set(saved_changes);
         self.db.in_trigger.set(self.db.in_trigger.get() - 1);
         self.firing.borrow_mut().pop();
@@ -225,16 +250,32 @@ impl W<'_> {
     /// CREATE TRIGGER: checked as SQLite checks it, then kept in sqlite_schema.
     pub(super) fn create_trigger(&self, def: &TriggerDef, if_not_exists: bool, sql: &str) -> Result<usize> {
         let s = self.own_schema();
-        let system = def.table.to_ascii_lowercase().starts_with("sqlite_");
-        let table = self.cached_table(&def.table);
-        let view = self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(&def.table)));
+        let k = self.slot.get();
+        // `ON aux.t`: the database named must be the trigger's own (sqlite3FixSrcList), a TEMP
+        // trigger's any.
+        let on: &str = match split_qualified(&def.table) {
+            Some((sc, n)) => {
+                if k != 1 && self.db.slot_named(sc) != Some(k) {
+                    return Err(sql_err(format!("trigger {} cannot reference objects in database {sc}", def.name)));
+                }
+                n
+            }
+            None => &def.table,
+        };
+        let system = on.to_ascii_lowercase().starts_with("sqlite_");
+        // A trigger not TEMP is on a table or view of its own database only.
+        let (table, view) = if k == 1 {
+            (self.cached_table(on), self.db.cached_views().iter().any(|v| v.name.eq_ignore_ascii_case(on)))
+        } else {
+            (self.db.table_in(k, on).map(|t| (*t).clone()), s.views.iter().any(|v| v.name.eq_ignore_ascii_case(on)))
+        };
         // sqlite3BeginTrigger's order: the table, the trigger's name (sqlite3CheckObjectName),
         // a trigger of that name, a system table.
         let name = match (&table, view) {
             (Some(t), _) => t.name.clone(),
-            (None, true) => def.table.clone(),
-            (None, false) if system => def.table.clone(),
-            (None, false) => return Err(sql_err(format!("no such table: main.{}", def.table))),
+            (None, true) => on.to_string(),
+            (None, false) if system => on.to_string(),
+            (None, false) => return Err(sql_err(format!("no such table: {}.{on}", self.db.slot_name(k).unwrap_or_default()))),
         };
         if def.name.to_ascii_lowercase().starts_with("sqlite_") {
             return Err(sql_err(format!("object name reserved for internal use: {}", def.name)));
@@ -246,11 +287,14 @@ impl W<'_> {
             return Err(sql_err("cannot create trigger on system table"));
         }
         if table.is_some() && def.timing == Timing::InsteadOf {
-            return Err(sql_err(format!("cannot create INSTEAD OF trigger on table: {}", def.table)));
+            return Err(sql_err(format!("cannot create INSTEAD OF trigger on table: {on}")));
         }
         if table.is_none() && def.timing != Timing::InsteadOf {
             let w = if def.timing == Timing::Before { "BEFORE" } else { "AFTER" };
-            return Err(sql_err(format!("cannot create {w} trigger on view: {}", def.table)));
+            return Err(sql_err(format!("cannot create {w} trigger on view: {on}")));
+        }
+        if k != 1 {
+            self.trigger_own_names_only(def, table.as_ref().map(|t| t.columns.iter().map(|c| c.name.clone()).collect()).unwrap_or_default())?;
         }
         if let Some(t) = &table {
             if t.without_rowid {
@@ -262,9 +306,70 @@ impl W<'_> {
         Ok(0)
     }
 
+    /// SQLite's DbFixer for a trigger not TEMP: its WHEN and its statements name no other
+    /// database's objects ("trigger tr cannot reference objects in database X").
+    fn trigger_own_names_only(&self, def: &TriggerDef, _cols: Vec<String>) -> Result<()> {
+        // NEW.x and OLD.x stand as NULL here: only the names of tables matter.
+        let text = |pieces: &[Piece]| {
+            let mut s = String::new();
+            for p in pieces {
+                match p {
+                    Piece::Text(t) => s.push_str(t),
+                    Piece::Ref { .. } => s.push_str(" NULL "),
+                }
+            }
+            s
+        };
+        let mut bad: Option<String> = None;
+        let me = self.slot.get();
+        let mut check = |s: &Source| {
+            if let Source::Table { schema: Some(sc), .. } = s {
+                if bad.is_none() && self.db.slot_named(sc) != Some(me) {
+                    bad = Some(sc.clone());
+                }
+            }
+        };
+        let mut stmts: Vec<String> = def.body.iter().map(|b| text(b)).collect();
+        if let Some(w) = &def.when {
+            stmts.push(format!("SELECT ({})", text(w)));
+        }
+        for sql in stmts {
+            let Ok(parsed) = super::parser::parse_all(&sql) else { continue };
+            for st in &parsed {
+                match st {
+                    Stmt::Select(sel) | Stmt::Insert { source: InsertSource::Select(sel), .. } => each_source(sel, &mut check),
+                    Stmt::Update { sets, from, filter, .. } => {
+                        for (_, e) in sets {
+                            expr_sources(e, &mut check);
+                        }
+                        if let Some(f) = from {
+                            for s in std::iter::once(&f.first).chain(f.joins.iter().map(|j| &j.src)) {
+                                source_sources(s, &mut check);
+                            }
+                        }
+                        if let Some(e) = filter {
+                            expr_sources(e, &mut check);
+                        }
+                    }
+                    Stmt::Delete { filter: Some(e), .. } => expr_sources(e, &mut check),
+                    _ => {}
+                }
+            }
+        }
+        match bad {
+            Some(sc) => Err(sql_err(format!("trigger {} cannot reference objects in database {sc}", def.name))),
+            None => Ok(()),
+        }
+    }
+
     /// The columns of a view, by name.
     fn view_columns(&self, view: &str) -> Result<Vec<String>> {
-        let st = parsed(self.db, &format!("SELECT * FROM {} LIMIT 0", super::dml::quote_pub(view)))?;
+        // A view of an attached file (or main's, named beside a TEMP one): by its database.
+        let name = match self.src_schema() {
+            Some(sc) => format!("{}.{}", super::dml::quote_pub(&sc), super::dml::quote_pub(view)),
+            None => super::dml::quote_pub(view),
+        };
+        let st = parsed(self.db, &format!("SELECT * FROM {name} LIMIT 0"))?;
         let st = st.first().cloned().ok_or_else(|| sql_err("view"))?;
         super::exec::run_stmt(self.db, st, &[], &mut |_| true)
     }
@@ -295,7 +400,7 @@ impl W<'_> {
             first: Core::Select {
                 distinct: false,
                 cols: std::iter::once(ResultCol::Star).chain(extra.into_iter().map(|e| ResultCol::Expr(e, None, String::new()))).collect(),
-                from: Some(From { first: Source::Table { name: view.to_string(), alias: None, indexed: None, schema: None }, joins: Vec::new() }),
+                from: Some(From { first: Source::Table { name: view.to_string(), alias: None, indexed: None, schema: self.src_schema() }, joins: Vec::new() }),
                 filter,
                 group: Vec::new(),
                 having: None,

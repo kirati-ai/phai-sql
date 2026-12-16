@@ -61,16 +61,20 @@ SQLite 3.54.1 (attach.c, read from SQLite's public-domain source) and tested aga
      table_list), asked of that file; `PRAGMA temp.x` and `PRAGMA main.x` too; integrity_check
      and quick_check without a name check every database, as SQLite's do;
    - `main.t` in a change means main's table when a TEMP `t` hides it, and `temp.t` the TEMP
-     one only ("no such table: temp.t" when there is none).
+     one only ("no such table: temp.t" when there is none);
+   - views and triggers of an attached file: read, made and dropped there, fired by its writes,
+     INSTEAD OF triggers on its views. A view or trigger of main or of an attached file finds
+     the names in it in its own database alone (SQLite's DbFixer: a main view reads main's `t`
+     even beside a TEMP `t`), and may not name another database's objects ("view v cannot
+     reference objects in database main"); a TEMP one finds names as anywhere.
 
    One transaction changes main (with temp), or one attached file (with temp). A change in a
    second file is refused clearly ("a transaction that changes more than one file ... a later
    stage"), before anything is written to it, until phase 3.
 
    Still refused clearly, for the rest of this phase:
-   - views and triggers of an attached file: reading a view, CREATE or DROP of one, changing a
-     table that has triggers, a TEMP trigger on an attached table (their names must be found
-     in their own file);
+   - a TEMP trigger on an attached file's table (`CREATE TEMP TRIGGER ... ON aux.t`): the TEMP
+     schema's row would have to keep which database its table is in;
    - an attached file's foreign keys while they are enforced (PRAGMA foreign_keys = ON);
    - ANALYZE of an attached file, and ANALYZE with no name while files are attached (every
      database at once); REINDEX with no name (or a collation's) when an attached file has

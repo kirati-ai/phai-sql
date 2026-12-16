@@ -39,11 +39,6 @@ fn names_src(db: &Database, q: &str, src: &SrcInfo) -> bool {
     }
 }
 
-/// A view of an attached database: the next phase of docs/attach.md.
-fn attached_view(name: &str) -> Error {
-    Error::Unsupported(format!("the view {name} of an attached database (a later stage: docs/attach.md)"))
-}
-
 fn sql_err(s: impl Into<String>) -> Error {
     Error::Sql(s.into())
 }
@@ -493,6 +488,9 @@ fn reads_table(c: &Core, table: &str) -> bool {
 
 pub(crate) struct Compiler<'d> {
     db: &'d Database,
+    /// Compiling a view of main or of an attached file: its names are that database's alone
+    /// (SQLite's DbFixer gives each FROM item of a view not TEMP its own schema).
+    fixed: Option<u8>,
     ctes: Vec<Rc<Cte>>,
     /// For each of `ctes`, where its WITH's names end: a CTE sees all the names of its own WITH
     /// (later ones too) and those of the WITHs around it.
@@ -515,7 +513,7 @@ pub(crate) struct Compiler<'d> {
 
 impl<'d> Compiler<'d> {
     pub(crate) fn new(db: &'d Database) -> Compiler<'d> {
-        Compiler { db, ctes: Vec::new(), cte_ends: Vec::new(), busy: Vec::new(), rec: Vec::new(), depth: 0, order_colls: Vec::new(), arm_types: Vec::new(), cmp_terms: Vec::new(), cmp_found: Vec::new() }
+        Compiler { db, fixed: db.fixed_names.get(), ctes: Vec::new(), cte_ends: Vec::new(), busy: Vec::new(), rec: Vec::new(), depth: 0, order_colls: Vec::new(), arm_types: Vec::new(), cmp_terms: Vec::new(), cmp_found: Vec::new() }
     }
 
     /// One arm's core compiled, with the compound's ORDER BY terms still unmatched matched
@@ -832,14 +830,38 @@ impl<'d> Compiler<'d> {
             let rowid = !t.without_rowid;
             return Ok((Src::Table(t), cols, rowid));
         }
-        let is_view = self.db.schema_of(k).is_some_and(|s| s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name)));
-        if is_view {
-            if k >= 2 {
-                return Err(attached_view(name));
-            }
-            return self.table_source(name, None);
+        let view = match k {
+            1 => self.db.temp().and_then(|t| t.schema().views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).cloned()),
+            _ => self.db.schema_of(k).and_then(|s| s.views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).cloned()),
+        };
+        if let Some(v) = view {
+            return self.view_source(k, &v);
         }
         Err(missing())
+    }
+
+    /// A view of the database in slot `k`, compiled as a subquery: it sees no WITH of the query
+    /// that reads it, and a view not TEMP sees only its own database's names.
+    fn view_source(&mut self, k: u8, v: &crate::schema::View) -> Result<(Src, Vec<ColInfo>, bool)> {
+        let (vcols, sel) = super::parser::parse_view(&v.sql)?;
+        // SQLite: WITH t AS (...) SELECT * FROM v reads the table t in v.
+        let ctes = std::mem::take(&mut self.ctes);
+        let ends = std::mem::take(&mut self.cte_ends);
+        let rec = std::mem::take(&mut self.rec);
+        let fixed = std::mem::replace(&mut self.fixed, (k != 1).then_some(k));
+        let plan = self.select(&sel, None);
+        self.fixed = fixed;
+        self.ctes = ctes;
+        self.cte_ends = ends;
+        self.rec = rec;
+        let plan = plan?;
+        if !vcols.is_empty() && vcols.len() != plan.names.len() {
+            return Err(sql_err(format!("expected {} columns for '{}' but got {}", vcols.len(), v.name, plan.names.len())));
+        }
+        let cols = (0..plan.names.len())
+            .map(|i| ColInfo { name: vcols.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: false })
+            .collect();
+        Ok((Src::Sub(plan), cols, false))
     }
 
     /// A CTE as a source (named_source has set what it sees).
@@ -862,6 +884,33 @@ impl<'d> Compiler<'d> {
 
     /// A table or view by name (no CTE), as a source.
     fn table_source(&mut self, name: &str, parent: Option<&Scope>) -> Result<(Src, Vec<ColInfo>, bool)> {
+        // Inside a view of main or of an attached file: that database's alone ("no such table:
+        // aux.x" when it has none), its pragma functions as anywhere.
+        if let Some(k) = self.fixed {
+            if !name.to_ascii_lowercase().starts_with("pragma_") {
+                let schema = self.db.slot_name(k).unwrap_or_default();
+                return self.qualified_source(&schema, name);
+            }
+        }
+        // The databases in SQLite's order, each one's tables and views together: temp, main,
+        // then the attached ones (a view of main before an attached file's table of its name).
+        if self.db.has_attached() {
+            let mut slots: Vec<u8> = Vec::with_capacity(12);
+            if self.db.temp().is_some() {
+                slots.push(1);
+            }
+            slots.push(0);
+            slots.extend((2u8..).take(self.db.attached_dbs().len()));
+            for k in slots {
+                let s = if k == 1 { self.db.temp().map(|t| t.schema()) } else { self.db.schema_of(k) };
+                let Some(s) = s else { continue };
+                let found = s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) || s.views.iter().any(|v| v.name.eq_ignore_ascii_case(name));
+                if found {
+                    let schema = self.db.slot_name(k).unwrap_or_default();
+                    return self.qualified_source(&schema, name);
+                }
+            }
+        }
         if let Some(t) = self.db.table_rc(name) {
             if let Some(why) = &t.unsupported {
                 return Err(Error::Unsupported(format!("table {}: {why}", t.name)));
@@ -870,29 +919,14 @@ impl<'d> Compiler<'d> {
             let rowid = !t.without_rowid;
             return Ok((Src::Table(t), cols, rowid));
         }
-        if let Some(v) = self.db.cached_views().iter().find(|v| v.name.eq_ignore_ascii_case(name)) {
-            let (vcols, sel) = super::parser::parse_view(&v.sql)?;
-            let _ = parent;
-            // A view sees no WITH of the query that reads it: its names are the schema's
-            // (SQLite: WITH t AS (...) SELECT * FROM v reads the table t in v).
-            let ctes = std::mem::take(&mut self.ctes);
-            let ends = std::mem::take(&mut self.cte_ends);
-            let rec = std::mem::take(&mut self.rec);
-            let plan = self.select(&sel, None);
-            self.ctes = ctes;
-            self.cte_ends = ends;
-            self.rec = rec;
-            let plan = plan?;
-            if !vcols.is_empty() && vcols.len() != plan.names.len() {
-                return Err(sql_err(format!("expected {} columns for '{}' but got {}", vcols.len(), v.name, plan.names.len())));
-            }
-            let cols = (0..plan.names.len())
-                .map(|i| ColInfo { name: vcols.get(i).cloned().unwrap_or_else(|| plan.names[i].clone()), aff: plan.affs[i], coll: plan.colls[i], hidden: false })
-                .collect();
-            return Ok((Src::Sub(plan), cols, false));
+        let _ = parent;
+        let temp_view = self.db.temp().and_then(|t| t.schema().views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).cloned());
+        if let Some(v) = temp_view {
+            return self.view_source(1, &v);
         }
-        if self.db.has_attached() && self.db.attached_dbs().iter().any(|a| a.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(name))) {
-            return Err(attached_view(name));
+        let main_view = self.db.schema().views.iter().find(|v| v.name.eq_ignore_ascii_case(name)).cloned();
+        if let Some(v) = main_view {
+            return self.view_source(0, &v);
         }
         // pragma_table_list and the like named with no arguments.
         if let Some(pcols) = name.to_ascii_lowercase().strip_prefix("pragma_").and_then(super::pragma::columns_of) {
@@ -993,7 +1027,12 @@ impl<'d> Compiler<'d> {
             for (src, join) in all {
                 let alias_col = match src {
                     Source::Table { name, schema: Some(sc), .. } => self.db.slot_named(sc).and_then(|k| self.db.table_in(k, name)).and_then(|t| t.rowid_alias),
-                    Source::Table { name, .. } => self.db.table_rc(name).filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name))).and_then(|t| t.rowid_alias),
+                    Source::Table { name, .. } => match self.fixed {
+                        Some(k) => self.db.table_in(k, name),
+                        None => self.db.table_rc(name),
+                    }
+                    .filter(|_| !self.ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name)))
+                    .and_then(|t| t.rowid_alias),
                     _ => None,
                 };
                 let (s, mut cols, rowid, alias) = match src {
@@ -5317,6 +5356,11 @@ pub(crate) fn select_each_ref(db: &Database, s: &Select, params: &[Value], f: &m
 /// A SELECT compiled, to be kept and run again (a prepared statement).
 pub(crate) fn compile_select(db: &Database, s: &Select) -> Result<Rc<SelPlan>> {
     Compiler::new(db).select(s, None)
+}
+
+/// How many columns a view of the database in slot `k` gives, compiled as a query reads it.
+pub(crate) fn view_columns(db: &Database, k: u8, v: &crate::schema::View) -> Result<usize> {
+    Ok(Compiler::new(db).view_source(k, v)?.1.len())
 }
 
 /// One step of the plan the engine chose for a SELECT - how it will read each table, what it

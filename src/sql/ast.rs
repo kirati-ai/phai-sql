@@ -411,3 +411,138 @@ pub enum TableCons {
     Check(Expr, String),
     ForeignKey { cols: Vec<String>, parent_cols: Vec<String> },
 }
+
+/// Every FROM source of a query, its subqueries' and CTEs' too, given to `f` (for the check that a
+/// view or trigger of a file names objects of its own database only: SQLite's DbFixer).
+pub fn each_source(sel: &Select, f: &mut dyn FnMut(&Source)) {
+    for c in &sel.with {
+        each_source(&c.sel, f);
+    }
+    core_sources(&sel.first, f);
+    for (_, c) in &sel.rest {
+        core_sources(c, f);
+    }
+    for o in &sel.order {
+        expr_sources(&o.e, f);
+    }
+    for e in sel.limit.iter().chain(sel.offset.iter()) {
+        expr_sources(e, f);
+    }
+}
+
+fn core_sources(c: &Core, f: &mut dyn FnMut(&Source)) {
+    match c {
+        Core::Select { cols, from, filter, group, having, .. } => {
+            for col in cols {
+                if let ResultCol::Expr(e, ..) = col {
+                    expr_sources(e, f);
+                }
+            }
+            if let Some(from) = from {
+                for s in std::iter::once(&from.first).chain(from.joins.iter().map(|j| &j.src)) {
+                    source_sources(s, f);
+                }
+                for j in &from.joins {
+                    if let Some(on) = &j.on {
+                        expr_sources(on, f);
+                    }
+                }
+            }
+            for e in filter.iter().chain(group.iter()).chain(having.iter()) {
+                expr_sources(e, f);
+            }
+        }
+        Core::Values(rows) => {
+            for e in rows.iter().flatten() {
+                expr_sources(e, f);
+            }
+        }
+    }
+}
+
+pub fn source_sources(s: &Source, f: &mut dyn FnMut(&Source)) {
+    f(s);
+    match s {
+        Source::Sub { sel, .. } => each_source(sel, f),
+        Source::Window { input, .. } => each_source(input, f),
+        Source::Func { args, .. } => {
+            for a in args {
+                expr_sources(a, f);
+            }
+        }
+        Source::Table { .. } => {}
+    }
+}
+
+/// The queries inside an expression (IN (SELECT ...), EXISTS, scalar subqueries).
+pub fn expr_sources(e: &Expr, f: &mut dyn FnMut(&Source)) {
+    let mut go = |x: &Expr| expr_sources(x, f);
+    match e {
+        Expr::Lit(_) | Expr::Param(_) | Expr::Col { .. } => {}
+        Expr::Unary(_, a) | Expr::Cast(a, _) | Expr::Collate(a, _) => go(a),
+        Expr::Bin(_, a, b) | Expr::Is { l: a, r: b, .. } => {
+            go(a);
+            go(b);
+        }
+        Expr::Between { e, lo, hi, .. } => {
+            go(e);
+            go(lo);
+            go(hi);
+        }
+        Expr::InList { e, list, .. } => {
+            go(e);
+            list.iter().for_each(go);
+        }
+        Expr::InSelect { e, sel, .. } => {
+            go(e);
+            each_source(sel, f);
+        }
+        Expr::Like { e, pat, esc, .. } => {
+            go(e);
+            go(pat);
+            if let Some(x) = esc {
+                go(x);
+            }
+        }
+        Expr::Case { base, whens, otherwise } => {
+            if let Some(b) = base {
+                go(b);
+            }
+            for (a, b) in whens {
+                go(a);
+                go(b);
+            }
+            if let Some(o) = otherwise {
+                go(o);
+            }
+        }
+        Expr::Func { args, order, filter, .. } => {
+            args.iter().for_each(&mut go);
+            for o in order {
+                go(&o.e);
+            }
+            if let Some(x) = filter {
+                go(x);
+            }
+        }
+        Expr::Exists(s) | Expr::Subquery(s) => each_source(s, f),
+        Expr::Row(list) => list.iter().for_each(go),
+        Expr::Window { func, filter, over } => {
+            go(func);
+            if let Some(x) = filter {
+                go(x);
+            }
+            if let WindowOver::Spec(s) = over {
+                s.partition.iter().for_each(&mut go);
+                for o in &s.order {
+                    go(&o.e);
+                }
+            }
+        }
+        Expr::Raise(_, m) => {
+            if let Some(m) = m {
+                go(m);
+            }
+        }
+    }
+}

@@ -240,7 +240,10 @@ pub(super) fn target_slot(db: &Database, st: &Stmt) -> u8 {
     if let Some(k) = qualifier_slot(db, st) {
         return k;
     }
-    let of_table = |name: &str| db.table_rc(name).map_or(0, |t| t.db);
+    let of_table = |name: &str| match split_qualified(name) {
+        Some((sc, _)) => db.slot_named(sc).unwrap_or(0),
+        None => db.table_rc(name).map_or(0, |t| t.db),
+    };
     // The first database, in the order names are looked up, whose schema has an index, view or
     // trigger of this name.
     let of_other = |name: &str| {
@@ -254,6 +257,8 @@ pub(super) fn target_slot(db: &Database, st: &Stmt) -> u8 {
         db.attached_dbs().iter().position(|a| has(&a.schema())).map_or(0, |i| i as u8 + 2)
     };
     match st {
+        // A view written to (its INSTEAD OF triggers): the database it is in.
+        Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } if db.table_rc(table).is_none() => of_other(table),
         Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } | Stmt::CreateIndex { table, .. } | Stmt::AddColumn { table, .. } | Stmt::RenameTable { table, .. } | Stmt::RenameColumn { table, .. } | Stmt::DropColumn { table, .. } => of_table(table),
         Stmt::CreateTable { temp: true, .. } | Stmt::CreateTableAs { temp: true, .. } | Stmt::CreateView { temp: true, .. } | Stmt::CreateTrigger { temp: true, .. } => 1,
         // A trigger on a TEMP table is TEMP too.
@@ -370,7 +375,7 @@ fn qualified_target(db: &Database, st: &Stmt) -> Result<bool> {
         };
         return match what {
             What::Create => Ok(true),
-            What::Table if has(DropKind::Table) => Ok(true),
+            What::Table if has(DropKind::Table) || has(DropKind::View) => Ok(true),
             What::Table => Err(sql_err(format!("no such table: {schema}.{n}"))),
             What::Drop(kind, _) if has(kind) => Ok(true),
             What::Drop(_, true) => Ok(false),
@@ -408,35 +413,22 @@ fn no_attached_change(db: &Database, st: &Stmt) -> Result<()> {
     if !db.has_attached() {
         return Ok(());
     }
-    if let Stmt::CreateTrigger { def, .. } = st {
-        let on = split_qualified(&def.table).map_or(def.table.as_str(), |(_, n)| n);
-        if qualifier_slot(db, st).is_some() || split_qualified(&def.table).is_some_and(|(s, _)| db.slot_named(s).is_some_and(|k| k >= 2)) || db.table_rc(on).is_some_and(|t| t.db >= 2) {
-            return Err(attached_write(&format!("a trigger on {on}")));
+    if let Stmt::CreateTrigger { def, temp, .. } = st {
+        // A TEMP trigger on an attached file's table: SQLite keeps which database its table is
+        // in, which the TEMP schema's row here doesn't say yet.
+        let on_attached = split_qualified(&def.table).is_some_and(|(s, _)| db.slot_named(s).is_some_and(|k| k >= 2));
+        if *temp && on_attached {
+            return Err(attached_write(&format!("a TEMP trigger on {}", shown_qualified(&def.table))));
         }
         return Ok(());
     }
-    if let Stmt::CreateView { name, .. } = st {
-        if qualifier_slot(db, st).is_some() {
-            return Err(attached_write(&format!("view {}", shown_qualified(name))));
-        }
-        return Ok(());
-    }
+
     let k = target_slot(db, st);
     if k < 2 || !matches!(st, Stmt::Insert { .. } | Stmt::Update { .. } | Stmt::Delete { .. } | Stmt::CreateTable { .. } | Stmt::CreateTableAs { .. } | Stmt::Drop { .. } | Stmt::AddColumn { .. } | Stmt::RenameTable { .. } | Stmt::RenameColumn { .. } | Stmt::DropColumn { .. }) {
         return Ok(());
     }
     let Some(s) = db.schema_of(k) else { return Ok(()) };
     let bare = qualified_name(st).and_then(split_qualified).map(|(_, n)| n.to_string()).or_else(|| target(st).map(str::to_string)).unwrap_or_default();
-    if let Stmt::Drop { kind, name, .. } = st {
-        let n = split_qualified(name).map_or(name.as_str(), |(_, n)| n);
-        if matches!(kind, DropKind::View | DropKind::Trigger) && (s.views.iter().any(|v| v.name.eq_ignore_ascii_case(n)) || s.triggers.iter().any(|t| t.0.eq_ignore_ascii_case(n))) {
-            return Err(attached_write(&format!("{} {n}", drop_word(*kind))));
-        }
-    }
-    let triggered = s.triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&bare)) || db.temp().is_some_and(|t| t.schema().triggers.iter().any(|(_, tb, _)| tb.eq_ignore_ascii_case(&bare)));
-    if triggered {
-        return Err(attached_write(&format!("table {bare}, which has triggers,")));
-    }
     if db.fk_on.get() {
         let t = s.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&bare));
         let child = t.is_some_and(|t| !t.foreign_keys.is_empty());
@@ -1588,6 +1580,23 @@ impl<'d> W<'d> {
         (self.slot.get() >= 2 || self.named.get()).then(|| self.db.slot_name(self.slot.get())).flatten()
     }
 
+    /// SQLite's DbFixer for a view or trigger not TEMP: a source named with another database is
+    /// "<kind> <name> cannot reference objects in database X".
+    pub(super) fn own_names_only(&self, kind: &str, name: &str, sel: &Select) -> Result<()> {
+        let mut bad = None;
+        each_source(sel, &mut |s| {
+            if let Source::Table { schema: Some(sc), .. } = s {
+                if bad.is_none() && self.db.slot_named(sc) != Some(self.slot.get()) {
+                    bad = Some(sc.clone());
+                }
+            }
+        });
+        match bad {
+            Some(sc) => Err(sql_err(format!("{kind} {name} cannot reference objects in database {sc}"))),
+            None => Ok(()),
+        }
+    }
+
     /// The pages of the database the table being changed is in.
     pub(super) fn pager(&self) -> &crate::file::pager::Pager {
         self.target().pager()
@@ -1642,9 +1651,11 @@ impl<'d> W<'d> {
 
     /// `st` on the right database: the temporary one for a TEMP table (or a TEMP CREATE).
     pub(super) fn change(&self, st: &Stmt, params: &[Value]) -> Result<usize> {
-        let k = target_slot(self.db, st);
+        // A statement of a trigger of main or of an attached file: that database's names alone.
+        let fixed = self.db.fixed_names.get().filter(|_| qualifier_slot(self.db, st).is_none() && !matches!(st, Stmt::CreateTable { temp: true, .. } | Stmt::CreateView { temp: true, .. }));
+        let k = fixed.unwrap_or_else(|| target_slot(self.db, st));
         let bare;
-        let named = qualifier_slot(self.db, st).is_some();
+        let named = qualifier_slot(self.db, st).is_some() || fixed.is_some();
         let st = if named {
             bare = unqualified(st);
             &bare
@@ -1700,7 +1711,9 @@ impl<'d> W<'d> {
             }
         }
         if let Stmt::Insert { table, .. } | Stmt::Update { table, .. } | Stmt::Delete { table, .. } = st {
-            if self.cached_table(table).is_none() && (self.db.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)) || self.db.temp().is_some_and(|t| t.schema().views.iter().any(|v| v.name.eq_ignore_ascii_case(table)))) {
+            let is_view = |s: &crate::database::Schema| s.views.iter().any(|v| v.name.eq_ignore_ascii_case(table));
+            let view = if self.slot.get() >= 2 || self.named.get() { is_view(&self.own_schema()) } else { is_view(&self.db.schema()) || self.db.temp().is_some_and(|t| is_view(&t.schema())) };
+            if self.cached_table(table).is_none() && view {
                 return self.view_change(table, st, params);
             }
         }
@@ -1738,6 +1751,10 @@ impl<'d> W<'d> {
                 self.name_free(name, *if_not_exists)?;
                 if self.exists(name) {
                     return Ok(0);
+                }
+                if self.slot.get() != 1 {
+                    let (_, sel) = super::parser::parse_view(sql)?;
+                    self.own_names_only("view", name, &sel)?;
                 }
                 self.insert_schema_row("view", name, name, 0, Some(sql))?;
                 self.schema_changed()?;

@@ -330,6 +330,155 @@ fn main_and_temp_named_in_changes() {
     p.finish();
 }
 
+/// Views of an attached file: read with and without its name, their names found in their own
+/// file only (a main or TEMP table of the same name never), made and dropped there; a view of a
+/// file may not name another database's objects; a main view reads main's table beside a TEMP one.
+#[test]
+fn views_of_an_attached_file() {
+    let p = Pair::new("attach-views");
+    let aux = aux_files("attach-views", "CREATE TABLE a(y); CREATE TABLE t(x); INSERT INTO a VALUES (1), (2); INSERT INTO t VALUES ('aux t'); CREATE VIEW av AS SELECT y * 10 AS w FROM a; CREATE VIEW tv AS SELECT x FROM t; CREATE VIEW nested AS SELECT w + 1 AS n FROM av WHERE w IN (SELECT y * 10 FROM a); CREATE VIEW broken AS SELECT * FROM nosuch;");
+    for sql in [
+        "CREATE TABLE t(x)",
+        "INSERT INTO t VALUES ('main t')",
+        "CREATE VIEW mv AS SELECT x FROM t",
+        "CREATE TEMP TABLE t(x)",
+        "INSERT INTO temp.t VALUES ('temp t')",
+        "CREATE TEMP VIEW tmv AS SELECT x FROM t",
+    ] {
+        p.run(sql);
+    }
+    attach(&p, &aux, "aux");
+    for sql in [
+        "CREATE VIEW aux.v2 AS SELECT count(*) AS c FROM a",
+        "CREATE VIEW aux.v3 AS SELECT * FROM t JOIN a ON 1",
+        "CREATE VIEW aux.bad AS SELECT * FROM main.t",
+        "CREATE VIEW aux.bad AS SELECT * FROM a WHERE y IN (SELECT x FROM temp.t)",
+        "CREATE VIEW bad2 AS SELECT * FROM aux.a",
+        "CREATE TEMP VIEW tv2 AS SELECT * FROM aux.a JOIN main.t ON 1",
+        "CREATE VIEW aux.av AS SELECT 1",
+        "CREATE VIEW IF NOT EXISTS aux.av AS SELECT 1",
+        "CREATE VIEW aux.gone AS SELECT 1",
+        "DROP VIEW aux.gone",
+        "DROP VIEW IF EXISTS aux.gone",
+        "DROP VIEW aux.gone",
+        "INSERT INTO a VALUES (3)",
+    ] {
+        p.run(sql);
+    }
+    for sql in [
+        "SELECT * FROM aux.av ORDER BY w",
+        "SELECT * FROM av ORDER BY w",
+        "SELECT * FROM aux.tv",
+        "SELECT * FROM aux.nested ORDER BY n",
+        "SELECT * FROM aux.v2",
+        "SELECT * FROM aux.v3 ORDER BY y",
+        "SELECT * FROM tv2 ORDER BY y",
+        "SELECT * FROM mv",
+        "SELECT * FROM main.mv",
+        "SELECT * FROM tmv",
+        "SELECT name, sql FROM aux.sqlite_schema WHERE type = 'view' ORDER BY name",
+        "PRAGMA aux.table_list",
+    ] {
+        p.same(sql);
+    }
+    p.run("SELECT * FROM aux.broken");
+    p.run("DETACH aux");
+    common::integrity(&aux.1);
+    assert_eq!(common::contents(&aux.0), common::contents(&aux.1));
+    p.finish();
+}
+
+/// Triggers of an attached file: made and dropped there, fired by its writes, their statements
+/// finding names in their own file only (never main's or TEMP's table of the same name); one may
+/// not name another database's objects; a main trigger writes main's table beside a TEMP one;
+/// INSTEAD OF triggers on an attached file's view.
+#[test]
+fn triggers_of_an_attached_file() {
+    let p = Pair::new("attach-triggers");
+    let aux = aux_files("attach-triggers", "CREATE TABLE a(y); CREATE TABLE log(m); CREATE TABLE t(x); CREATE TRIGGER a_ins AFTER INSERT ON a BEGIN INSERT INTO log VALUES ('aux ins ' || new.y); INSERT INTO t VALUES (new.y); END; CREATE VIEW av AS SELECT y FROM a;");
+    for sql in [
+        "CREATE TABLE t(x)",
+        "CREATE TABLE log(m)",
+        "CREATE TABLE src(s)",
+        "INSERT INTO src VALUES (100), (200)",
+        "CREATE TRIGGER m_ins AFTER INSERT ON src BEGIN INSERT INTO t VALUES (new.s); END",
+        "CREATE TEMP TABLE t(x)",
+    ] {
+        p.run(sql);
+    }
+    attach(&p, &aux, "aux");
+    for sql in [
+        "INSERT INTO aux.a VALUES (1)",
+        "INSERT INTO a VALUES (2)",
+        "INSERT INTO aux.a SELECT s FROM src",
+        "CREATE TRIGGER aux.a_upd BEFORE UPDATE OF y ON a WHEN new.y > 10 BEGIN INSERT INTO log VALUES ('upd ' || old.y || '>' || new.y); END",
+        "UPDATE aux.a SET y = y + 10",
+        "CREATE TRIGGER aux.a_del AFTER DELETE ON a BEGIN DELETE FROM t WHERE x = old.y; INSERT INTO log SELECT 'left ' || count(*) FROM t; END",
+        "DELETE FROM aux.a WHERE y = 12",
+        "CREATE TRIGGER aux.bad AFTER INSERT ON a BEGIN INSERT INTO main.log VALUES (1); END",
+        "CREATE TRIGGER aux.bad AFTER INSERT ON a BEGIN INSERT INTO log SELECT x FROM main.t; END",
+        "CREATE TRIGGER aux.bad AFTER INSERT ON a WHEN (SELECT count(*) FROM temp.t) BEGIN SELECT 1; END",
+        "CREATE TRIGGER aux.bad AFTER INSERT ON main.src BEGIN SELECT 1; END",
+        "CREATE TRIGGER aux.bad AFTER INSERT ON src BEGIN SELECT 1; END",
+        "CREATE TRIGGER bad2 AFTER INSERT ON a BEGIN SELECT 1; END",
+        "CREATE TRIGGER aux.a_ins AFTER INSERT ON a BEGIN SELECT 1; END",
+        "CREATE TRIGGER IF NOT EXISTS aux.a_ins AFTER INSERT ON a BEGIN SELECT 1; END",
+        "CREATE TRIGGER aux.av_ins INSTEAD OF INSERT ON av BEGIN INSERT INTO a VALUES (new.y * 1000); END",
+        "INSERT INTO aux.av VALUES (5)",
+        "INSERT INTO av VALUES (6)",
+        "UPDATE aux.av SET y = 0",
+        "DROP TRIGGER aux.a_upd",
+        "DROP TRIGGER IF EXISTS aux.a_upd",
+        "DROP TRIGGER aux.a_upd",
+        "UPDATE aux.a SET y = y + 1",
+        "INSERT INTO src VALUES (300)",
+    ] {
+        p.run(sql);
+    }
+    for sql in [
+        "SELECT * FROM aux.a ORDER BY y",
+        "SELECT * FROM aux.log ORDER BY rowid",
+        "SELECT * FROM aux.t ORDER BY x",
+        "SELECT * FROM main.t ORDER BY x",
+        "SELECT * FROM temp.t ORDER BY x",
+        "SELECT * FROM main.log",
+        "SELECT name, tbl_name, sql FROM aux.sqlite_schema WHERE type = 'trigger' ORDER BY name",
+    ] {
+        p.same(sql);
+    }
+    p.run("DETACH aux");
+    common::integrity(&aux.1);
+    assert_eq!(common::contents(&aux.0), common::contents(&aux.1));
+    p.finish();
+}
+
+/// Main's triggers fire on main's table and the TEMP ones on the TEMP table of the same name; a
+/// main trigger's statements and a main view find main's tables, not the TEMP ones beside them.
+#[test]
+fn main_and_temp_tables_of_one_name() {
+    let p = Pair::new("attach-same-name");
+    for sql in [
+        "CREATE TABLE t(x)",
+        "CREATE TABLE log(m)",
+        "CREATE TABLE other(o)",
+        "CREATE TRIGGER main_t AFTER INSERT ON t BEGIN INSERT INTO log VALUES ('main t ' || new.x); END",
+        "CREATE TRIGGER main_o AFTER INSERT ON other BEGIN INSERT INTO log VALUES ('other ' || new.o); INSERT INTO t VALUES (new.o * 10); END",
+        "CREATE VIEW mv AS SELECT count(*) AS c FROM t",
+        "CREATE TEMP TABLE t(x)",
+        "CREATE TEMP TABLE log(m)",
+        "CREATE TEMP TRIGGER temp_t AFTER INSERT ON t BEGIN INSERT INTO log VALUES ('temp t ' || new.x); END",
+        "INSERT INTO t VALUES (1)",
+        "INSERT INTO main.t VALUES (2)",
+        "INSERT INTO other VALUES (3)",
+    ] {
+        p.run(sql);
+    }
+    for sql in ["SELECT * FROM main.log ORDER BY rowid", "SELECT * FROM temp.log ORDER BY rowid", "SELECT * FROM main.t ORDER BY x", "SELECT * FROM temp.t ORDER BY x", "SELECT * FROM mv"] {
+        p.same(sql);
+    }
+    p.finish();
+}
+
 /// An attached file's changes go with the transaction: ROLLBACK, a failed statement, SAVEPOINT,
 /// COMMIT; a DETACH of a file the transaction changed is refused.
 #[test]
@@ -393,14 +542,7 @@ fn what_is_still_refused() {
     refused("INSERT INTO aux.a VALUES (4)", "more than one file");
     p.db.execute("ROLLBACK", &[]).unwrap();
     for (sql, what) in [
-        ("CREATE VIEW aux.v AS SELECT 1", "view"),
-        ("CREATE TRIGGER aux.tr2 AFTER INSERT ON a BEGIN SELECT 1; END", "trigger"),
-        ("CREATE TRIGGER tr3 AFTER INSERT ON a BEGIN SELECT 1; END", "trigger"),
         ("CREATE TEMP TRIGGER tr4 AFTER INSERT ON aux.a BEGIN SELECT 1; END", "trigger"),
-        ("INSERT INTO aux.trg VALUES (1)", "triggers"),
-        ("DROP VIEW aux.av", "view"),
-        ("DROP TRIGGER aux.tr", "trigger"),
-        ("SELECT * FROM aux.av", "view"),
         ("ANALYZE", "ANALYZE"),
         ("ANALYZE aux", "ANALYZE"),
         ("ANALYZE aux.a", "ANALYZE"),
