@@ -89,6 +89,10 @@ commit.
 
 ## Rules in every Phai repository
 
+- **Every app is built for both Linux and Windows** (decided 2026-12-16). A program people run (Phai Studio, Phai DB Studio,
+  Phai Desk, every program made with Studio) is built and released for Windows (x86-64) and Linux (x86-64, and ARM64 where it
+  runs) from the same source, every release; what is bound to Win32 lives only in phai-ui's backends. A release that builds for
+  one alone is not finished: say which part stops the other and fix it there (Studio's crates first).
 - **Commit locally.** Pushing and releasing are decided by the maintainers.
 - **Downloading anything from outside** (crates, toolchains, packages, test corpora, models, data)
   is agreed with the maintainers before it happens.
