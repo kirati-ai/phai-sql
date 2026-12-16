@@ -7349,3 +7349,13 @@ and "อธิบายให้ user เข้าใจด้วย". The speed
     static; **not run** (no ARM machine here).
 - Not done: the site built and uploaded (the owner's word), the speed measured (tomorrow morning). No engine code
   changed, so no test suite was run for this; sqllogictest was run on this code earlier today (622/622).
+
+## 2026-12-16: 0.2.0 on phai-sql.monrak.net (phai-sql's session, the owner: "Upload both")
+
+- `bash site/deploy.sh`: the site, the guide and three downloads. Checked live: / answers 200 and says 0.2.0,
+  aarch64 and `uname -m`; /download/server, /download/linux, /download/linux-arm64 answer 302 to files/; each file
+  downloaded from files/ has the size and SHA-256 made here (zip c0bbb864..., x86_64 136dd70f..., aarch64 e988b064...).
+- Found while checking at 375 px: the header still said "Phai SQL" alone (the names decision of 2026-12-10 puts the
+  Thai name first). Now ฐานข้อมูลไผ่ with PHAI SQL under it, and the page titles start "ฐานข้อมูลไผ่ · Phai SQL";
+  site.css under 520 px hides the header's GitHub link (it is in the hero too) so name and Download sit side by side.
+  index.php and site.css uploaded alone; seen at 375 px in Thai and English.

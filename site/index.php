@@ -107,7 +107,7 @@ $preview = !empty($release['preview']);
 $learn = $B . 'learn/' . ($th ? 'th' : 'en') . '/index.html';
 
 $T = $th ? [
-    'title' => 'Phai SQL — ฐานข้อมูลของตระกูลไผ่ เขียนด้วย Rust ไฟล์ SQLite เข้ารหัสได้ ให้ AI ใช้อย่างปลอดภัย ใช้ฟรี',
+    'title' => 'ฐานข้อมูลไผ่ · Phai SQL — ฐานข้อมูลของตระกูลไผ่ เขียนด้วย Rust ไฟล์ SQLite เข้ารหัสได้ ให้ AI ใช้อย่างปลอดภัย ใช้ฟรี',
     'desc' => 'Phai SQL ฐานข้อมูลที่เขียนด้วย Rust อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสได้ ให้ AI อ่านข้อมูลโดยไม่เห็นข้อมูลส่วนตัว มีเซิร์ฟเวอร์ที่โปรแกรมแบบ MySQL ต่อได้ เรียงภาษาไทยตามพจนานุกรม พร้อมคู่มือเรียน SQL ภาษาไทย 36 บท',
     'tag' => 'วิทยาทาน · ใช้ฟรี · ภาษาไทย',
     'h1' => 'ฐานข้อมูลของตระกูลไผ่ <em>ทำงานในเครื่องของคุณ ข้อมูลเป็นของคุณ</em>',
@@ -203,7 +203,7 @@ $T = $th ? [
         ['https://www.monrak.net/', 'Monrak Net', 'บ้านของซอฟต์แวร์ตระกูลไผ่ ตั้งแต่ปี 2545', 'monrak.png'],
     ],
 ] : [
-    'title' => 'Phai SQL — the Phai family\'s database, in Rust: SQLite files, encryption, safe for AI, free',
+    'title' => 'ฐานข้อมูลไผ่ · Phai SQL — the Phai family\'s database, in Rust: SQLite files, encryption, safe for AI, free',
     'desc' => 'Phai SQL, a database written in Rust: it reads and writes SQLite files both ways, encrypts them, lets an AI read without seeing private data, serves programs that speak MySQL\'s protocol, sorts Thai in dictionary order, with a 36-chapter SQL guide in Thai and English.',
     'tag' => 'A gift of knowledge · Free · Thai first',
     'h1' => 'The Phai family\'s database <em>on your own machine, your data your own</em>',
@@ -407,7 +407,7 @@ $base = 'https://phai-sql.monrak.net/';
 
 <header class="top">
     <div class="wrap top-row">
-        <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.png') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai SQL</b></span></a>
+        <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.png') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>ฐานข้อมูลไผ่</b><small>PHAI SQL</small></span></a>
         <nav class="nav">
             <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?= e($T['featH']) ?></a>
             <a class="hide-sm" href="#secure"><i class="ti ti-lock"></i> <?= e($T['secNav']) ?></a>

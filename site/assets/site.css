@@ -66,6 +66,8 @@ main, .foot { position: relative; z-index: 2; }
 @media (max-width: 1240px) { .nav { gap: 14px; } .nav a.hide-sm:not(.gh) .ti { display: none; } }
 @media (max-width: 1060px) { .nav .hide-md { display: none; } }
 @media (max-width: 860px) { .nav .hide-sm { display: none; } }
+/* a phone: the Thai name and the Download button side by side, nothing over another */
+@media (max-width: 520px) { .nav { gap: 12px; } .nav .gh { display: none; } .brand { min-width: 0; } .brand b { font-size: .95rem; white-space: nowrap; } .nav .cta { padding: 7px 10px; white-space: nowrap; } }
 
 /* buttons */
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: var(--radius-sm); border: 1px solid transparent; font-weight: 600; text-decoration: none; transition: background .2s, border-color .2s, color .2s, transform .2s; }
