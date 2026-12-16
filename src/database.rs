@@ -2119,6 +2119,12 @@ impl Database {
         let ps = self.pager.page_size();
         let orig = self.pager.orig_count();
         let dirty = self.pager.dirty_pages();
+        // A changed page past the file's end: only a damaged file gives one (a page number read
+        // from it, past its page count). Written, it would grow the file to that page (fuzzing
+        // found 1 TB asked for); refused before anything is written.
+        if let Some((n, _)) = dirty.iter().find(|(n, _)| *n > self.pager.page_count()) {
+            return Err(crate::error::corrupt(format!("page {n} is past the end of the file ({} pages)", self.pager.page_count())));
+        }
         let db = self.pager.storage();
         // From here a failure may leave the file half written (its journal hot): read it all
         // again next time.

@@ -270,3 +270,26 @@ fn cells_that_overlap_on_a_leaf() {
         assert_eq!(ours.is_err(), theirs.is_err(), "{sql}: phai-sql {ours:?}, SQLite {theirs:?}");
     }
 }
+
+/// A damaged file (512-byte pages, auto_vacuum) whose DELETE changed a page numbered 2,195,765,378
+/// in a file of 8 pages; the commit wrote it, growing the storage toward 1 TB (cargo-fuzz,
+/// 2026-12-16). Now the commit refuses it as damaged before writing anything, as SQLite refuses
+/// the DELETE ("database disk image is malformed"), and the file reads as it did.
+#[test]
+fn a_changed_page_past_the_end_of_the_file() {
+    let data = include_bytes!("found/page-past-the-end.db").to_vec();
+    let db = phai_sql::Database::from_storage(Box::new(phai_sql::MemoryStorage::new(data.clone())), 64).unwrap();
+    let e = db.execute("DELETE FROM \"g\" WHERE rowid % 3 = 0", &[]).unwrap_err();
+    assert!(matches!(e, phai_sql::Error::Corrupt(_)), "{e}");
+    assert!(db.query("SELECT count(*) FROM sqlite_schema", &[]).is_ok());
+    let p = std::env::temp_dir().join(format!("phai-sql-past-end-{}.db", std::process::id()));
+    std::fs::write(&p, &data).unwrap();
+    let theirs = Connection::open(&p).unwrap().execute_batch("DELETE FROM \"g\" WHERE rowid % 3 = 0");
+    assert!(theirs.is_err(), "SQLite ran it");
+    // On a file on disk too: refused, and the file not grown.
+    let db = Database::open_writable(&p).unwrap();
+    assert!(db.execute("DELETE FROM \"g\" WHERE rowid % 3 = 0", &[]).is_err());
+    drop(db);
+    assert!(std::fs::metadata(&p).unwrap().len() <= data.len() as u64);
+    let _ = std::fs::remove_file(&p);
+}
