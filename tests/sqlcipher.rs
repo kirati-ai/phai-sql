@@ -19,6 +19,10 @@ fn probe_exe() -> Option<PathBuf> {
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("sqlcipher");
     let exe = dir.join("probe.exe");
+    // One build at a time: on a fresh target every test found no probe and built it at once, and
+    // one ran the probe while another was still writing it ("cannot find the file").
+    static BUILDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
     if !exe.exists() {
         std::fs::create_dir_all(&dir).unwrap();
         let bat = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("sqlcipher").join("build_probe.bat");

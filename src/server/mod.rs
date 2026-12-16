@@ -13,8 +13,9 @@
 //! Safe by default (docs/blueprint.md, stage 5): it listens on 127.0.0.1 unless told otherwise;
 //! packets are capped (64 KB before the password is checked, 64 MB after); connections are
 //! limited, each with a deadline for logging in and an idle timeout; a wrong password costs a
-//! second. Not yet: TLS (so the password's proof travels in the clear; use it on this computer
-//! or over a VPN only).
+//! second. TLS when it has a certificate (SChannel with a PFX on Windows, rustls with PEM files
+//! anywhere); `require_tls` refuses a connection without it, except a unix socket. What a
+//! stranger may send and how much: docs/cert/server.md.
 
 mod alter;
 mod auth;
@@ -367,12 +368,16 @@ fn refuse(stream: session::Stream, _id: u32) {
     let _ = c.flush();
 }
 
-/// For the fuzzer (fuzz/fuzz_targets/mysql.rs): untrusted bytes through what a client's packets
-/// reach first, the SQL rewrite and the binary parameters. Errors are fine; a panic is a bug.
+/// For the fuzzer (fuzz/fuzz_targets/mysql.rs, tests/server_cert.rs): untrusted bytes through
+/// what a client's packets reach first: the handshake response (first byte 2 mod 4), the SQL
+/// rewrite (0 mod 4) and the binary parameters (odd). Errors are fine; a panic is a bug.
 #[doc(hidden)]
 pub fn fuzz_input(data: &[u8]) {
     let Some((&which, rest)) = data.split_first() else { return };
-    if which & 1 == 0 {
+    if which & 3 == 2 {
+        // A stranger's handshake response, before any password is checked.
+        let _ = session::parse_response(rest);
+    } else if which & 1 == 0 {
         let sql = String::from_utf8_lossy(rest);
         if let Ok(toks) = mysql::tokens(&sql) {
             for st in mysql::split(toks) {

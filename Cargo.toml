@@ -53,6 +53,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rsa]
 opt-level = 3
+# Each login checks Argon2 (19 MB, two passes): unoptimised it took about 1.5 s, and the tests
+# that log in often (tests/server_cert.rs) waited on it.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 opt-level = 3

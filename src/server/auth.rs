@@ -195,7 +195,7 @@ pub(crate) fn check(kept: &[u8], scramble: &[u8], response: &[u8]) -> bool {
         return false;
     }
     if response.is_empty() {
-        return kept == verifier("");
+        return same(kept, &verifier(""));
     }
     if response.len() != 32 {
         return false;

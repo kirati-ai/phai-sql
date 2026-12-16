@@ -337,6 +337,41 @@ impl Watchdog {
     }
 }
 
+/// What a client's handshake response (HandshakeResponse41) says.
+pub(super) struct Response {
+    pub(super) caps: u32,
+    pub(super) user: String,
+    pub(super) answer: Vec<u8>,
+    pub(super) db: Option<String>,
+    pub(super) plugin: String,
+}
+
+/// Reads a handshake response, the first thing a stranger sends: `None` for a client older than
+/// protocol 4.1, an error for one cut short. Never panics, whatever the bytes (fuzzed through
+/// `server::fuzz_input`).
+pub(super) fn parse_response(resp: &[u8]) -> io::Result<Option<Response>> {
+    let mut r = Reader::new(resp);
+    let caps = r.u32()?;
+    if caps & CLIENT_PROTOCOL_41 == 0 {
+        return Ok(None);
+    }
+    let _max = r.u32()?;
+    let _charset = r.u8()?;
+    r.bytes(23)?;
+    let user = String::from_utf8_lossy(r.nul_str()).into_owned();
+    let answer = if caps & CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA != 0 {
+        r.lenenc_bytes()?.to_vec()
+    } else if caps & CLIENT_SECURE_CONNECTION != 0 {
+        let n = r.u8()?;
+        r.bytes(usize::from(n))?.to_vec()
+    } else {
+        r.nul_str().to_vec()
+    };
+    let db = if caps & CLIENT_CONNECT_WITH_DB != 0 && r.left() > 0 { Some(String::from_utf8_lossy(r.nul_str()).into_owned()).filter(|d| !d.is_empty()) } else { None };
+    let plugin = if caps & CLIENT_PLUGIN_AUTH != 0 && r.left() > 0 { String::from_utf8_lossy(r.nul_str()).into_owned() } else { String::new() };
+    Ok(Some(Response { caps, user, answer, db, plugin }))
+}
+
 pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
     // Where the client is: a user made for this computer only ('u'@'localhost') may not log in
     // from another. A unix socket has no address: it is this computer.
@@ -383,26 +418,10 @@ pub(super) fn serve(stream: Stream, cfg: &Config, id: u32) -> io::Result<()> {
         c.write(&err_packet(3159, "HY000", "Connections using insecure transport are prohibited while --require_secure_transport=ON."))?;
         return c.flush();
     }
-    let mut r = Reader::new(&resp);
-    let caps = r.u32()?;
-    if caps & CLIENT_PROTOCOL_41 == 0 {
+    let Some(Response { caps, user, mut answer, db, plugin }) = parse_response(&resp)? else {
         c.write(&err_packet(1251, "08004", "Client does not support authentication protocol requested by server; consider upgrading MySQL client"))?;
         return c.flush();
-    }
-    let _max = r.u32()?;
-    let _charset = r.u8()?;
-    r.bytes(23)?;
-    let user = String::from_utf8_lossy(r.nul_str()).into_owned();
-    let mut answer = if caps & CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA != 0 {
-        r.lenenc_bytes()?.to_vec()
-    } else if caps & CLIENT_SECURE_CONNECTION != 0 {
-        let n = r.u8()?;
-        r.bytes(usize::from(n))?.to_vec()
-    } else {
-        r.nul_str().to_vec()
     };
-    let db = if caps & CLIENT_CONNECT_WITH_DB != 0 && r.left() > 0 { Some(String::from_utf8_lossy(r.nul_str()).into_owned()).filter(|d| !d.is_empty()) } else { None };
-    let plugin = if caps & CLIENT_PLUGIN_AUTH != 0 && r.left() > 0 { String::from_utf8_lossy(r.nul_str()).into_owned() } else { String::new() };
     if !plugin.is_empty() && plugin != auth::PLUGIN {
         // Another method (mysql_native_password): asked to answer with ours instead.
         let mut sw = vec![0xfe];

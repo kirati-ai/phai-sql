@@ -140,9 +140,16 @@ impl<S: Read + Write> Conn<S> {
             if payload.len() + len > self.max {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "packet bigger than max_allowed_packet"));
             }
+            // Grown as the bytes come, a megabyte at a time, not as the header claims: a header
+            // alone (16 MB, 64 MB in four) takes no memory from a client that sends nothing more.
             let at = payload.len();
-            payload.resize(at + len, 0);
-            self.take(&mut payload[at..])?;
+            let mut got = 0;
+            while got < len {
+                let step = (len - got).min(1 << 20);
+                payload.resize(at + got + step, 0);
+                self.take(&mut payload[at + got..at + got + step])?;
+                got += step;
+            }
             super::stats::add(&super::stats::BYTES_RECEIVED, len as u64 + 4);
             if len < 0xff_ffff {
                 return Ok(());
@@ -674,7 +681,8 @@ pub(crate) fn binary_param(r: &mut Reader, ty: u8, unsigned: bool) -> io::Result
             let b = r.bytes(usize::from(n))?;
             let get = |i: usize| b.get(i).copied().unwrap_or(0);
             let days = u32::from_le_bytes([get(1), get(2), get(3), get(4)]);
-            let h = days * 24 + u32::from(get(5));
+            // In u64: a client may send any days (4,294,967,295 at most), MySQL's own TIME ends at 34.
+            let h = u64::from(days) * 24 + u64::from(get(5));
             let mut s = format!("{}{:02}:{:02}:{:02}", if get(0) == 1 { "-" } else { "" }, h, get(6), get(7));
             if n >= 12 {
                 let us = u32::from_le_bytes([get(8), get(9), get(10), get(11)]);
@@ -741,6 +749,52 @@ pub(crate) fn binary_param_into(r: &mut Reader, ty: u8, unsigned: bool, slot: &m
 
 #[cfg(test)]
 mod tests {
+
+    /// A TIME parameter of any number of days (found by tests/server_cert.rs's fuzz: days * 24
+    /// overflowed and panicked).
+    #[test]
+    fn a_time_of_any_days() {
+        let mut p = vec![12, 1];
+        p.extend_from_slice(&u32::MAX.to_le_bytes());
+        p.extend_from_slice(&[23, 59, 59, 0, 0, 0, 0]);
+        let v = binary_param(&mut Reader::new(&p), T_TIME, false).unwrap();
+        assert_eq!(v, Value::Text("-103079215103:59:59".into()));
+    }
+
+    /// A header that claims more than comes: the payload grows with what arrives, so a client
+    /// announcing 16 MB and sending ten bytes costs a megabyte at most, never the 16.
+    #[test]
+    fn a_header_alone_takes_no_memory() {
+        struct Io(std::io::Cursor<Vec<u8>>);
+        impl Read for Io {
+            fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+                self.0.read(b)
+            }
+        }
+        impl Write for Io {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut sent = vec![0xff, 0xff, 0xfe, 0];
+        sent.extend_from_slice(&[7; 10]);
+        let mut c = Conn::new(Io(std::io::Cursor::new(sent)));
+        c.max = MAX_PACKET;
+        let mut p = Vec::new();
+        assert!(c.read_into(&mut p).is_err());
+        assert!(p.capacity() <= 2 << 20, "took {} bytes for a header", p.capacity());
+        // Over the cap: refused before anything is taken.
+        let mut c = Conn::new(Io(std::io::Cursor::new(vec![0x01, 0x00, 0x01, 0])));
+        let mut p = Vec::new();
+        assert_eq!(c.read_into(&mut p).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(p.capacity(), 0);
+        // What fits arrives whole.
+        let mut c = Conn::new(Io(std::io::Cursor::new(vec![3, 0, 0, 0, b'a', b'b', b'c'])));
+        assert_eq!(c.read().unwrap(), b"abc");
+    }
 
     /// Each as MySQL 8.0.27 stores and sends the value in a DECIMAL of that scale (2026-12-06).
     #[test]
