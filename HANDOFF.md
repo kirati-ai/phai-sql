@@ -7329,3 +7329,23 @@ On ca3c0fa (ATTACH phase 2 with views and triggers of attached files): 622 of 62
 210,786 statements and 5,729,093 queries, 0 failed, 1,466,249 skipped (other databases' records),
 169.6 s in release. The same counts as the run before ATTACH. docs/cert/engine.md's row now names
 this code.
+
+## 2026-12-16: version 0.2.0, Windows, Linux x86_64 and, new, Linux ARM64 (phai-sql's session, at the owner's word)
+
+The owner: "phai sql เอง ก็จะ อัพเวอร์ชั่นด้วย", "compile ทั้ง windows และ linux ด้วย", then ARM64 ("เห็นด้วย จัดไป"),
+and "อธิบายให้ user เข้าใจด้วย". The speed against SQLite and MySQL is measured tomorrow morning (the owner), not here.
+- Cargo.toml 0.2.0; CHANGELOG `16 ธันวาคม 2569 · รุ่น 0.2.0` (Thai and English): the two certificates, ATTACH,
+  fair turns, sturdier, more MySQL, fixes, server::running, ARM64. The site: four news items, the release fallback
+  0.2.0, sqllogictest "last run 16 December"; packaging readmes start with "ฐานข้อมูลไผ่ · Phai SQL ... รุ่น 0.2.0".
+- packaging/linux/make.sh takes the processor: none or `x86_64`, or `aarch64`; anything else refused. Each stages
+  in dist/linux-<arch>/ (the old dist/linux/ of 0.1.0 is left). site/build.py puts `linux_arm64` in release.json when
+  the file is there; the download page has its card and /download/linux-arm64 (counted as the others); the Linux
+  install text says how to choose (`uname -m`) and that every file is static, for any Linux.
+- Made (none is committed; dist/ is not in git):
+  - dist/phai-sql-preview-windows/phai-sql-server.exe, 7,399,424 bytes; `--version` says 0.2.0.
+  - dist/phai-sql-0.2.0-linux-x86_64.tar.gz, 3,194,531 bytes, sha256 136dd70f...49ac6d2f: unpacked and run on the
+    VPS (Ubuntu 24.04): `--version` 0.2.0, SHA256SUMS OK, then removed from it.
+  - dist/phai-sql-0.2.0-linux-aarch64.tar.gz, 2,978,316 bytes, sha256 e988b064...9aade0: an AArch64 ELF (machine 183),
+    static; **not run** (no ARM machine here).
+- Not done: the site built and uploaded (the owner's word), the speed measured (tomorrow morning). No engine code
+  changed, so no test suite was run for this; sqllogictest was run on this code earlier today (622/622).

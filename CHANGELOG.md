@@ -2,9 +2,35 @@
 
 [ภาษาไทย](#ภาษาไทย) · [English](#english)
 
-รุ่นยังเป็น 0.1.0 ทดลอง (ก่อนเกณฑ์ 1.0) ทุกข้อมีเทสต์ และตัวเลขทุกตัวมีที่มาใน [docs/facts.md](docs/facts.md)
+รุ่น 0.2.0 ยังเป็นรุ่นทดลอง (ก่อนเกณฑ์ 1.0) ทุกข้อมีเทสต์ และตัวเลขทุกตัวมีที่มาใน [docs/facts.md](docs/facts.md)
 
 ## ภาษาไทย
+
+### 16 ธันวาคม 2569 · รุ่น 0.2.0
+
+- **ใบรับรองของเครื่องยนต์** ([docs/cert/engine.md](docs/cert/engine.md)): แต่ละข้อมีหลักฐานที่รันได้ ได้แก่
+  รูปแบบไฟล์ SQLite, ภาษา SQL (sqllogictest 622 จาก 622 ไฟล์ ผิด 0), SQLCipher 4, ไฟดับกลางการเขียน,
+  ดิสก์เต็ม, fuzz และขีดจำกัดของ SQLite 13 จาก 15 ข้อ ที่ถึงเพดานแล้วตอบด้วยคำเดียวกับ SQLite
+  (สองข้อที่เหลือปฏิเสธชัดเจน)
+- **ใบรับรองของเซิร์ฟเวอร์** ([docs/cert/server.md](docs/cert/server.md)): โปรโตคอล MySQL ตรวจกับไคลเอนต์จริง
+  login ที่ผิดรหัสผ่านกับผู้ใช้ที่ไม่มีอยู่ตอบเหมือนกันทุกอย่าง, ขีดจำกัด 13 ข้อ, fuzz ทั้งก่อนและหลัง login
+  แก้สองจุดที่เจอ: ค่า TIME หลายวันทำให้ session ล้ม, header ของ packet ทำให้จองหน่วยความจำก่อนข้อมูลมา
+  (ยังเป็นรุ่นทดลอง: ใช้ใน LAN ที่ไว้ใจได้ ยังไม่ควรเปิดสู่ภายนอก)
+- **ATTACH DATABASE:** ต่อไฟล์ฐานข้อมูลอื่นได้สูงสุด 10 ไฟล์ อ่านและเขียนตาราง ดัชนี view และ trigger
+  ในไฟล์ที่ต่อ (`aux.t`), ALTER, REINDEX, PRAGMA ของแต่ละไฟล์, savepoint ข้อจำกัดตอนนี้: หนึ่ง transaction
+  เขียนได้ไฟล์เดียว ไฟล์ที่สองถูกปฏิเสธชัดเจน รายละเอียดใน [docs/attach.md](docs/attach.md)
+- **คิวที่เป็นธรรม:** หลายคนเขียนไฟล์เดียวกันในโปรแกรมเดียว ได้คิวตามลำดับที่มา ไม่มีใครรอนานผิดปกติ
+  คนอ่านที่รอก็เข้าคิวเดียวกัน
+- **ทนขึ้น:** คำสั่งที่ซ้อนลึกมากบนสแตกเล็กตอบหรือปฏิเสธเสมอ ไม่ล้ม; fuzz เจอไฟล์เสียที่ทำให้ DELETE
+  ขยายไฟล์ไปเกือบ 1 TB แก้แล้ว; commit ที่ดิสก์เต็มกลางทางคืนไฟล์เป็นของเดิม
+- **MySQL เพิ่ม:** DECIMAL แบบ MySQL ในนิพจน์และที่เก็บ, CAST / TRUNCATE / MOD, ตัวเลขฐานสอง `b'0101'`,
+  `UPDATE` / `DELETE ... LIMIT`, CREATE / DROP DATABASE แบบ prepared statement, เขตเวลาของแต่ละฐานข้อมูล
+  ชุดทดสอบของ Phai ERP 14 ชุดผ่าน (903 ข้อ)
+- **แก้:** ตัวนำเข้าหยุดเมื่อบรรทัดขึ้นต้นด้วยภาษาไทย; DEFAULT ที่คำนวณใน INSERT (เช่น CURRENT_TIMESTAMP)
+  ปล่อยการเขียนก่อนเวลาในโหมด WAL
+- **เซิร์ฟเวอร์บอกว่ารันอยู่ที่ไหน** (`server::running`) ให้ สตูดิโอฐานข้อมูลไผ่ เติมที่อยู่ให้เอง
+- **Linux ARM 64-bit ใหม่:** นอกจาก Windows และ Linux x86_64 มีไฟล์สำหรับ Raspberry Pi 4 / 5 และเซิร์ฟเวอร์ ARM
+  เลือกตาม `uname -m` ทุกไฟล์ Linux รวมทุกอย่างในตัว (static) ใช้ได้กับ Linux ทุกค่าย
 
 ### 6 ธันวาคม 2569
 
@@ -96,6 +122,33 @@
 - เซิร์ฟเวอร์รันบน Linux ได้, prepared INSERT เร็วขึ้น
 
 ## English
+
+### 16 December 2026 · version 0.2.0
+
+- **The engine's certificate** ([docs/cert/engine.md](docs/cert/engine.md)): runnable evidence for each line:
+  SQLite's file format, its SQL (sqllogictest 622 of 622 files, 0 wrong), SQLCipher 4, a power cut at every
+  write, a full disk, fuzzing, and 13 of SQLite's 15 limits answered in SQLite's own words at the ceiling
+  (the other two refused clearly).
+- **The server's certificate** ([docs/cert/server.md](docs/cert/server.md)): the MySQL protocol checked with
+  real clients, a wrong password and an unknown user answered alike, 13 limits, fuzzing before and after
+  login. Two things found and fixed: a TIME of many days took its session down; a packet header reserved
+  memory before the bytes came. (Still a preview: use it on a LAN you trust, not open to the internet yet.)
+- **ATTACH DATABASE:** up to 10 other files; their tables, indexes, views and triggers read and written
+  (`aux.t`), ALTER, REINDEX, each file's PRAGMAs, savepoints. For now one transaction changes one file; a
+  second is refused clearly. [docs/attach.md](docs/attach.md) has the details.
+- **Fair turns:** writers on one file in one program take turns in the order they came, none waits
+  unduly; waiting readers join the same line.
+- **Sturdier:** very deep statements on a small stack always answer or refuse, never crash; fuzzing found a
+  damaged file whose DELETE grew the file toward 1 TB, fixed; a commit that hits a full disk part way
+  puts the file back.
+- **More MySQL:** DECIMAL as MySQL computes and stores it, CAST / TRUNCATE / MOD, `b'0101'` literals,
+  `UPDATE` / `DELETE ... LIMIT`, CREATE / DROP DATABASE as prepared statements, each database's time zone.
+  Phai ERP's 14 test suites pass (903 checks).
+- **Fixed:** the importer stopped at a line starting with Thai; a DEFAULT worked out in an INSERT (such as
+  CURRENT_TIMESTAMP) let go of the write too early in WAL mode.
+- **The server says where it runs** (`server::running`), so Phai DB Studio fills in the address itself.
+- **New: 64-bit ARM Linux:** besides Windows and x86_64 Linux, a file for Raspberry Pi 4 / 5 and ARM servers;
+  choose by `uname -m`. Every Linux file has everything inside (static) and runs on any Linux.
 
 ### 6 December 2026
 

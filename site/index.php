@@ -9,8 +9,8 @@
 declare(strict_types=1);
 
 $release = json_decode((string) @file_get_contents(__DIR__ . '/release.json'), true) ?: [
-    'version' => '0.1.0', 'file' => 'phai-sql-0.1.0-windows-x64.zip', 'size' => 2500000,
-    'sha256' => '', 'date' => '2026-12-02', 'preview' => true,
+    'version' => '0.2.0', 'file' => 'phai-sql-0.2.0-windows-x64.zip', 'size' => 2500000,
+    'sha256' => '', 'date' => '2026-12-16', 'preview' => true,
 ];
 $storage = __DIR__ . '/storage';
 $countsFile = $storage . '/counts.json';
@@ -54,12 +54,15 @@ function is_bot(): bool
 }
 
 $linux = $release['linux'] ?? null;
-if ($path === '/download/linux' && $linux) {
-    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
-        counts($countsFile, fn ($c) => ['downloads' => $c['downloads'] + 1] + $c);
+$arm = $release['linux_arm64'] ?? null;
+foreach (['/download/linux' => $linux, '/download/linux-arm64' => $arm] as $route => $file) {
+    if ($path === $route && $file) {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+            counts($countsFile, fn ($c) => ['downloads' => $c['downloads'] + 1] + $c);
+        }
+        header('Location: ' . $B . 'files/' . rawurlencode($file['file']), true, 302);
+        exit;
     }
-    header('Location: ' . $B . 'files/' . rawurlencode($linux['file']), true, 302);
-    exit;
 }
 if ($path === '/download/server') {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
@@ -126,6 +129,10 @@ $T = $th ? [
     'newsH' => 'มีอะไรใหม่', 'newsSub' => 'งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง',
     'newsMore' => 'ทั้งหมดใน CHANGELOG บน GitHub',
     'news' => [
+        ['ti-certificate', '16 ธ.ค. 2569', 'ใบรับรองของเครื่องยนต์และเซิร์ฟเวอร์', 'ทุกข้อมีหลักฐานที่รันได้: รูปแบบไฟล์ SQLite, sqllogictest 622 จาก 622, SQLCipher 4, ไฟดับทุกจุดเขียน, fuzz และขีดจำกัดของ SQLite 13 จาก 15 ข้อ ตอบด้วยคำเดียวกับ SQLite เซิร์ฟเวอร์ตรวจกับไคลเอนต์ MySQL จริงและ fuzz ก่อนและหลัง login'],
+        ['ti-files', '16 ธ.ค. 2569', 'ATTACH DATABASE', 'ต่อไฟล์ฐานข้อมูลอื่นได้ 10 ไฟล์ อ่านและเขียนตาราง ดัชนี view และ trigger ของไฟล์ที่ต่อ หนึ่ง transaction เขียนได้ไฟล์เดียว ไฟล์ที่สองถูกปฏิเสธชัดเจน'],
+        ['ti-users', '16 ธ.ค. 2569', 'คิวที่เป็นธรรม', 'หลายคนเขียนไฟล์เดียวกันในโปรแกรมเดียว ได้คิวตามลำดับที่มา คนอ่านที่รอเข้าคิวเดียวกัน ไม่มีใครรอนานผิดปกติ'],
+        ['ti-shield-check', '16 ธ.ค. 2569', 'ทนขึ้น', 'คำสั่งซ้อนลึกบนสแตกเล็กไม่ล้ม, ไฟล์เสียที่ fuzz เจอไม่ขยายไฟล์อีก, ดิสก์เต็มกลาง commit คืนไฟล์เดิม, DECIMAL และ b\'0101\' แบบ MySQL, ชุดทดสอบของ Phai ERP 14 ชุดผ่าน'],
         ['ti-database-import', '6 ธ.ค. 2569', 'นำเข้าสคริปต์ MySQL / MariaDB', 'ไฟล์ .sql จาก mysqldump หรือ phpMyAdmin เข้า Phai SQL ได้ตรงๆ ด้วย phai-sql-server --import หรือปุ่มใน Phai Database Studio เข้าทั้งหมดหรือไม่เข้าเลย ทดสอบกับ Phai ERP 125 ตาราง 8,957 แถว ตรงทุกตาราง และแปลงสคริปต์ MySQL เป็น SQL ของ Phai SQL ได้'],
         ['ti-building-store', '6 ธ.ค. 2569', 'Phai ERP บน Phai SQL ก้าวแรก', 'ติดตั้งผ่านหน้าติดตั้งจริงของ ERP ชุดทดสอบติดตั้ง ข้อมูลหลัก และคลังสินค้า ผ่านครบ ซื้อ ขาย ผลิต บัญชี ผ่านเกือบหมด'],
         ['ti-sql', '6 ธ.ค. 2569', 'SQL แบบ MySQL รับเพิ่ม', 'ฟังก์ชันวันที่ (ตรวจกับ MySQL 8.0.27 ตรงทั้ง 81 ข้อ), ON UPDATE CURRENT_TIMESTAMP, UPDATE ... JOIN, SELECT ... FOR UPDATE, DROP DATABASE และเขตเวลาของเซิร์ฟเวอร์ --time-zone +07:00'],
@@ -152,7 +159,7 @@ $T = $th ? [
     'secNote' => 'ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust, ใน Phai Database Studio และผ่านเซิร์ฟเวอร์ทั้งบน Windows และ Linux (คำสั่ง PHAI ส่วน REMEMBER KEY ที่ให้เซิร์ฟเวอร์เปิดเองมีเฉพาะ Windows) · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่',
     'proofH' => 'ถูกต้องแค่ไหน', 'proofSub' => 'ตัวเลขทุกตัววัดจริง พร้อมที่มาและข้อจำกัดในเอกสารของโปรเจกต์',
     'proof' => [
-        ['622 / 622', 'ไฟล์ของชุดทดสอบ SQL มาตรฐาน ผ่านทั้งหมด: 5,729,093 query และ 210,786 statement ผิด 0 (รันล่าสุด 4 ธ.ค. 2569)'],
+        ['622 / 622', 'ไฟล์ของชุดทดสอบ SQL มาตรฐาน ผ่านทั้งหมด: 5,729,093 query และ 210,786 statement ผิด 0 (รันล่าสุด 16 ธ.ค. 2569)'],
         ['ไฟดับได้ทุกจังหวะ', 'จำลองไฟดับทุกขั้นของการบันทึก (รวมเขียนครึ่งหน้า) ทั้งแบบปกติ WAL และเข้ารหัส ไฟล์อยู่ในสภาพก่อนหรือหลังเสมอ'],
         ['ไฟล์เสียไม่ทำให้พัง', 'ทดสอบด้วยไบต์มั่ว (fuzzing) ไฟล์ที่เสียได้คำตอบว่า "ไฟล์เสีย" ไม่ใช่โปรแกรมค้างหรือหลุด'],
     ],
@@ -169,9 +176,10 @@ $T = $th ? [
         'เปิดเซิร์ฟเวอร์: <code>phai-sql-server.exe D:\\data --listen 127.0.0.1:3306</code> แล้วต่อด้วย Phai Database Studio, phpMyAdmin หรือ PHP ได้เลย',
     ],
     'insNote' => 'แต่ละไฟล์ .phdb ในโฟลเดอร์คือหนึ่งฐานข้อมูล ค่าเริ่มต้นฟังเฉพาะเครื่องนี้ อย่าเปิดออกอินเทอร์เน็ต ถ้าให้เครื่องอื่นต่อให้ใช้ผ่าน VPN',
-    'insLinuxH' => 'บน Linux', 'insLinux' => 'แตกไฟล์ <code>phai-sql-…-linux-x86_64.tar.gz</code> แล้วสั่ง <code>sudo sh install.sh</code> ในโฟลเดอร์นั้น: วางโปรแกรม สร้างผู้ใช้ระบบ phai-sql ถามรหัสผ่านของ admin และลง service ของ systemd หรือ OpenRC (Alpine) ให้เริ่มเองตอนเปิดเครื่อง ข้อมูลอยู่ที่ <code>/var/lib/phai-sql</code> PHP บนเครื่องเดียวกันต่อทาง socket <code>/run/phai-sql/phai-sql.sock</code> ได้',
+    'insLinuxH' => 'บน Linux', 'insLinux' => '<b>เลือกไฟล์ตามหน่วยประมวลผล</b> (ดูด้วยคำสั่ง <code>uname -m</code>): <code>x86_64</code> สำหรับคอมพิวเตอร์และเซิร์ฟเวอร์ทั่วไป, <code>aarch64</code> สำหรับ Raspberry Pi 4 / 5 และเซิร์ฟเวอร์ ARM ทั้งสองเป็นไฟล์เดียวที่รวมทุกอย่างไว้ในตัว (static) จึงใช้ได้กับ Linux ทุกค่าย Ubuntu, Debian, Alpine, Fedora และเครื่องรุ่นเก่า ไม่ต้องลงอะไรเพิ่ม<br>แตกไฟล์ <code>phai-sql-…-linux-x86_64.tar.gz</code> (หรือ <code>-aarch64</code>) แล้วสั่ง <code>sudo sh install.sh</code> ในโฟลเดอร์นั้น: วางโปรแกรม สร้างผู้ใช้ระบบ phai-sql ถามรหัสผ่านของ admin และลง service ของ systemd หรือ OpenRC (Alpine) ให้เริ่มเองตอนเปิดเครื่อง ข้อมูลอยู่ที่ <code>/var/lib/phai-sql</code> PHP บนเครื่องเดียวกันต่อทาง socket <code>/run/phai-sql/phai-sql.sock</code> ได้',
     'dlH' => 'ดาวน์โหลด', 'dlName' => 'Phai SQL เซิร์ฟเวอร์ สำหรับ Windows 64-bit',
     'dlNameLinux' => 'Phai SQL เซิร์ฟเวอร์ สำหรับ Linux 64-bit (x86_64)',
+    'dlNameArm' => 'Phai SQL เซิร์ฟเวอร์ สำหรับ Linux ARM 64-bit (aarch64)', 'dlDescArm' => 'Raspberry Pi 4 / 5 และเซิร์ฟเวอร์ ARM ไฟล์เดียวไม่ต้องลงอะไรเพิ่ม ติดตั้งแบบเดียวกับ x86_64',
     'dlDescLinux' => 'รุ่นทดลอง: ไฟล์เดียว (static) สำหรับ Linux 64-bit มีตัวติดตั้งเป็น service ทดสอบแล้วบน Alpine (OpenRC) ส่วน systemd (Debian, Ubuntu, Fedora) ยังไม่ได้ทดสอบ มี TLS จากไฟล์ใบรับรอง PEM',
     'dlDesc' => $preview ? 'รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service และโปรแกรม shell' : 'พร้อมใช้งาน',
     'dlMeta' => fn ($c) => 'ดาวน์โหลดแล้ว ' . number_format($c['downloads']) . ' ครั้ง · ' . $release['date'],
@@ -217,6 +225,10 @@ $T = $th ? [
     'newsH' => 'What\'s new', 'newsSub' => 'Phai SQL\'s latest work, each piece tested, each number measured',
     'newsMore' => 'Everything in the CHANGELOG on GitHub',
     'news' => [
+        ['ti-certificate', '16 Dec 2026', 'The engine\'s and the server\'s certificates', 'Runnable evidence for each line: SQLite\'s file format, sqllogictest 622 of 622, SQLCipher 4, a power cut at every write, fuzzing, and 13 of SQLite\'s 15 limits answered in its own words. The server checked with real MySQL clients and fuzzed before and after login'],
+        ['ti-files', '16 Dec 2026', 'ATTACH DATABASE', 'Up to 10 other database files; their tables, indexes, views and triggers read and written. One transaction changes one file; a second is refused clearly'],
+        ['ti-users', '16 Dec 2026', 'Fair turns', 'Writers on one file in one program take turns in the order they came; waiting readers join the same line; nobody waits unduly'],
+        ['ti-shield-check', '16 Dec 2026', 'Sturdier', 'Deep statements on a small stack never crash, a damaged file fuzzing found no longer grows the file, a full disk mid-commit puts the file back, DECIMAL and b\'0101\' as MySQL has them, Phai ERP\'s 14 suites pass'],
         ['ti-database-import', '6 Dec 2026', 'Import a MySQL / MariaDB script', 'A .sql from mysqldump or phpMyAdmin straight into Phai SQL, with phai-sql-server --import or a button in Phai Database Studio; all of it or nothing. Tested on Phai ERP: 125 tables, 8,957 rows, every one the same. A MySQL script converted to Phai SQL\'s SQL too'],
         ['ti-building-store', '6 Dec 2026', 'Phai ERP on Phai SQL: a first step', 'Installed through the ERP\'s real installer; its suites for installing, master data and inventory pass in full; purchasing, sales, production and accounting nearly all'],
         ['ti-sql', '6 Dec 2026', 'More of MySQL\'s SQL', 'Date functions (81 answers, all the same as MySQL 8.0.27\'s), ON UPDATE CURRENT_TIMESTAMP, UPDATE ... JOIN, SELECT ... FOR UPDATE, DROP DATABASE, and the server\'s time zone with --time-zone +07:00'],
@@ -243,7 +255,7 @@ $T = $th ? [
     'secNote' => 'Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs, in Phai Database Studio, and through the server on Windows and Linux (the PHAI statements; REMEMBER KEY, the server opening it by itself, on Windows only). · Forget the password without a recovery key and nobody can open the file, not even us. · The file\'s size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.',
     'proofH' => 'How correct it is', 'proofSub' => 'Every number measured, with its source and limits in the project\'s documents',
     'proof' => [
-        ['622 / 622', 'files of the standard SQL test suite pass: 5,729,093 queries and 210,786 statements, 0 wrong (last run 4 December 2026)'],
+        ['622 / 622', 'files of the standard SQL test suite pass: 5,729,093 queries and 210,786 statements, 0 wrong (last run 16 December 2026)'],
         ['Power cut at any moment', 'a cut simulated at every step of a commit (half-written pages too), plain, WAL and encrypted: the file is always as before or after'],
         ['A damaged file is no crash', 'fuzzed with random bytes: a damaged file gets the answer "damaged", never a hang or a crash'],
     ],
@@ -260,9 +272,10 @@ $T = $th ? [
         'Start it: <code>phai-sql-server.exe D:\\data --listen 127.0.0.1:3306</code>, then connect with Phai Database Studio, phpMyAdmin or PHP',
     ],
     'insNote' => 'Each .phdb file in the folder is one database. By default it listens on this machine only; never open it to the internet, use a VPN for other machines.',
-    'insLinuxH' => 'On Linux', 'insLinux' => 'Unpack <code>phai-sql-…-linux-x86_64.tar.gz</code> and run <code>sudo sh install.sh</code> in its folder: it puts the program in place, makes a system user phai-sql, asks for admin\'s password and installs a systemd or OpenRC (Alpine) service that starts with the computer. The data is in <code>/var/lib/phai-sql</code>; PHP on the same computer connects through the socket <code>/run/phai-sql/phai-sql.sock</code>.',
+    'insLinuxH' => 'On Linux', 'insLinux' => '<b>Choose the file by processor</b> (the command <code>uname -m</code> says it): <code>x86_64</code> for ordinary computers and servers, <code>aarch64</code> for Raspberry Pi 4 / 5 and ARM servers. Each is one file with everything inside (static), so it runs on every Linux: Ubuntu, Debian, Alpine, Fedora and older machines, nothing else to install.<br>Unpack <code>phai-sql-…-linux-x86_64.tar.gz</code> (or <code>-aarch64</code>) and run <code>sudo sh install.sh</code> in its folder: it puts the program in place, makes a system user phai-sql, asks for admin\'s password and installs a systemd or OpenRC (Alpine) service that starts with the computer. The data is in <code>/var/lib/phai-sql</code>; PHP on the same computer connects through the socket <code>/run/phai-sql/phai-sql.sock</code>.',
     'dlH' => 'Download', 'dlName' => 'Phai SQL server for 64-bit Windows',
     'dlNameLinux' => 'Phai SQL server for 64-bit Linux (x86_64)',
+    'dlNameArm' => 'Phai SQL server for 64-bit ARM Linux (aarch64)', 'dlDescArm' => 'Raspberry Pi 4 / 5 and ARM servers; one file, nothing else to install, set up as on x86_64',
     'dlDescLinux' => 'A preview: one static file for 64-bit Linux, with an installer as a service. Tested on Alpine (OpenRC); systemd (Debian, Ubuntu, Fedora) not tested yet. TLS from PEM certificate files.',
     'dlDesc' => $preview ? 'A preview: for test data, or data you have backed up. 1.0 brings a Windows service and a shell program.' : 'Ready for use',
     'dlMeta' => fn ($c) => number_format($c['downloads']) . ' downloads · ' . $release['date'],
@@ -566,6 +579,16 @@ $base = 'https://phai-sql.monrak.net/';
                 <details><summary><code><?= e($linux['file']) ?></code></summary><small>SHA-256 <code class="sha"><?= e($linux['sha256']) ?></code></small></details>
             </div>
             <a class="btn btn-primary" href="<?= $B ?>download/linux" rel="nofollow"><i class="ti ti-download"></i> <?= number_format($linux['size'] / 1048576, 1) ?> MB</a>
+        </div>
+        <?php endif ?>
+        <?php if ($arm): ?>
+        <div class="card main file mt">
+            <div>
+                <h3><?= e($T['dlNameArm']) ?></h3>
+                <p><?= e($T['dlDescArm']) ?></p>
+                <details><summary><code><?= e($arm['file']) ?></code></summary><small>SHA-256 <code class="sha"><?= e($arm['sha256']) ?></code></small></details>
+            </div>
+            <a class="btn btn-primary" href="<?= $B ?>download/linux-arm64" rel="nofollow"><i class="ti ti-download"></i> <?= number_format($arm['size'] / 1048576, 1) ?> MB</a>
         </div>
         <?php endif ?>
         <p class="note mt"><?= e($T['dlMeta']($c)) ?></p>

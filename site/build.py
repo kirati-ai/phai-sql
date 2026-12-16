@@ -9,7 +9,8 @@ size, SHA-256, date).
 
 The zip is made from dist/phai-sql-preview-windows (phai-sql-server.exe, built with
 `cargo build --release --bin phai-sql-server`, and packaging/windows/อ่านก่อน.txt). The Linux
-tar.gz is dist/phai-sql-<version>-linux-x86_64.tar.gz, from `bash packaging/linux/make.sh`. Build the guide first with
+tar.gz files are dist/phai-sql-<version>-linux-x86_64.tar.gz and -linux-aarch64.tar.gz, from
+`bash packaging/linux/make.sh` and `bash packaging/linux/make.sh aarch64`. Build the guide first with
 `cargo run --release --example learn`. Uploading keeps the server's storage/ folder (the download
 and visitor counts).
 """
@@ -76,12 +77,13 @@ def main():
         "preview": True,
     }
     # The Linux server, made by packaging/linux/make.sh, beside it when it is there.
-    linux = ROOT / "dist" / f"phai-sql-{v}-linux-x86_64.tar.gz"
-    if linux.exists():
-        ldata = linux.read_bytes()
-        shutil.copy2(linux, OUT / "files" / linux.name)
-        release["linux"] = {"file": linux.name, "size": len(ldata), "sha256": hashlib.sha256(ldata).hexdigest()}
-        print(f"  and {linux.name}, {len(ldata)} bytes, sha256 {release['linux']['sha256']}")
+    for key, arch in (("linux", "x86_64"), ("linux_arm64", "aarch64")):
+        linux = ROOT / "dist" / f"phai-sql-{v}-linux-{arch}.tar.gz"
+        if linux.exists():
+            ldata = linux.read_bytes()
+            shutil.copy2(linux, OUT / "files" / linux.name)
+            release[key] = {"file": linux.name, "size": len(ldata), "sha256": hashlib.sha256(ldata).hexdigest()}
+            print(f"  and {linux.name}, {len(ldata)} bytes, sha256 {release[key]['sha256']}")
     (OUT / "release.json").write_text(json.dumps(release, indent=2), encoding="utf-8")
     print(f"built {OUT}: {name}, {len(data)} bytes, sha256 {release['sha256']}")
     if "--local" in sys.argv:
