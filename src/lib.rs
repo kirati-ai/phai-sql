@@ -15,13 +15,17 @@
 //! # Ok::<(), phai_sql::Error>(())
 //! ```
 
+// Without the server some helpers only it calls are unused; the default build still warns of
+// any dead code.
+#![cfg_attr(not(feature = "server"), allow(dead_code))]
+
 mod counters;
 mod database;
 mod error;
 mod keyslots;
 pub mod file;
 mod schema;
-#[cfg(any(windows, unix))]
+#[cfg(all(feature = "server", any(windows, unix)))]
 pub mod server;
 mod stack;
 mod sql;

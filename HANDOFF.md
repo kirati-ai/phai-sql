@@ -7378,3 +7378,19 @@ phai-sql is under the one Phai License 1.0 (ใบอนุญาตไผ่ 1.
 `LICENSES/Phai-License-1.0.md` (Studio's garden check says when it is not), Cargo.toml takes `license-file`, the MIT
 text is `LICENSES/MIT.txt` for releases up to 0.1.0 preview 2, NOTICE says so and lists Tabler Icons (MIT). The server's
 `@@license` says `Phai License 1.0`. README, the website and the blueprint say the new licence.
+
+## 2026-12-17: the engine under Phai Browser's storage (phai-browser's ช4 session)
+
+Phai Browser's IndexedDB, Web Storage, client storage registry, HTTP disk cache and cookie jar now run on phai-sql
+(phai-browser crates/phai-rusqlite: rusqlite's API on phai-sql). What that needed here:
+- A `server` feature (default on): the MySQL server (src/server, the phai-sql-server program) and what only it
+  uses (rsa, sha1, rustls, rustls-rustcrypto) are optional, so the browser takes `default-features = false` and
+  carries no server, TLS or RSA. Cargo.toml's half of this went in with the licence commit 0e79593 (the licence
+  session committed the file while this was being made); lib.rs's `cfg(feature = "server")` is in this commit.
+  Without the server some helpers only it calls are dead code: allowed in that build only.
+- `PRAGMA synchronous`, `mmap_size`, `journal_size_limit` were refused ("a later stage"); Servo sets all three on
+  every file it opens. Now taken: synchronous answers 2 whatever is asked (phai-sql syncs every commit in full),
+  mmap_size 0 (it never maps the file), journal_size_limit kept and reported (-1 by default). tests/program_pragmas.rs.
+- Tried from the browser's side: every SQLite file of a real browser profile (65 files, UTF-16, 8 with a WAL) opens
+  and passes integrity_check; WPT IndexedDB on phai-sql 903 subtests against SQLite's 893.
+- Whole suite run once (debug): every test file, 0 failed (460 tests counted).

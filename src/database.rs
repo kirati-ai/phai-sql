@@ -240,6 +240,8 @@ pub struct Database {
     readers: Cell<u32>,
     /// How long to wait for another program's lock.
     busy_ms: Cell<u64>,
+    /// PRAGMA journal_size_limit, as set (-1: no limit): kept and reported.
+    journal_size_limit: Cell<i64>,
     /// Locks are kept once taken (SQLite's locking_mode = EXCLUSIVE).
     keep_locks: Cell<bool>,
     /// This program's line of writers for the file (crate::turns): the key (the canonical path,
@@ -894,6 +896,7 @@ impl Database {
             held: Cell::new(Lock::None),
             readers: Cell::new(0),
             busy_ms: Cell::new(DEFAULT_BUSY_TIMEOUT_MS),
+            journal_size_limit: Cell::new(-1),
             keep_locks: Cell::new(false),
             turn_key: std::cell::OnceCell::new(),
             turn: RefCell::new(None),
@@ -2969,6 +2972,33 @@ impl Database {
                     self.busy_ms.set(number(v)?.max(0) as u64);
                 }
                 Ok(one("timeout", Value::Integer(self.busy_ms.get() as i64)))
+            }
+            // Pragmas programs written for SQLite set as they open a file (Phai Browser's storage does):
+            // taken, so the program goes on, and answered with what phai-sql really does.
+            // synchronous: every commit is synced to the disk (FULL, 2), whatever is asked; a lower
+            // level would only risk the last commits on a power cut.
+            "synchronous" => {
+                if let Some(v) = value.as_deref() {
+                    let v = v.trim_matches(|c| c == '\'' || c == '"');
+                    let ok = ["off", "normal", "full", "extra", "0", "1", "2", "3"].iter().any(|k| v.eq_ignore_ascii_case(k));
+                    if !ok {
+                        return Err(Error::Sql(format!("unknown synchronous level: {v}")));
+                    }
+                }
+                Ok(one("synchronous", Value::Integer(2)))
+            }
+            // mmap_size: phai-sql reads through its own page cache and never maps the file, so 0.
+            "mmap_size" => {
+                if let Some(v) = value.as_deref() {
+                    number(v)?;
+                }
+                Ok(one("mmap_size", Value::Integer(0)))
+            }
+            "journal_size_limit" => {
+                if let Some(v) = value.as_deref() {
+                    self.journal_size_limit.set(number(v)?.max(-1));
+                }
+                Ok(one("journal_size_limit", Value::Integer(self.journal_size_limit.get())))
             }
             "locking_mode" => {
                 match value.as_deref() {
