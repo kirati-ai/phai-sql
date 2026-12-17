@@ -1,0 +1,14 @@
+ฐานข้อมูลไผ่ · Phai SQL
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
+
+ใบอนุญาต: ใบอนุญาตไผ่ 1.0 · Phai License 1.0 (LICENSE) ตั้งแต่ 2026-12-17 รุ่นที่ออกไปจนถึง 0.1.0 preview 2
+(v0.1.0-preview.2) และทุกอย่างก่อนวันนั้น อยู่ภายใต้ MIT License และยังเป็นแบบนั้นต่อไป (LICENSES/MIT.txt)
+Licence: the Phai License 1.0 (LICENSE) from 2026-12-17. Releases up to 0.1.0 preview 2 (v0.1.0-preview.2),
+and everything before that day, came under the MIT License and stay so (LICENSES/MIT.txt).
+
+ส่วนที่คนอื่นทำ ใช้ใบอนุญาตของมันเอง / Parts by others keep their own licences
+--------------------------------------------------------------------------------
+- site/assets/tabler-icons: Tabler Icons 3.48.0 (https://tabler.io), MIT License, Copyright (c) Paweł Kuna.
+- The crates phai-sql builds on (RustCrypto, rustls and the rest, in Cargo.lock) keep their own licences
+  (MIT / Apache-2.0); they are fetched by Cargo, not kept here.
+- SQLite's sqllogictest files, which the tests read, are kept outside this repository (sqllogictest-dl).

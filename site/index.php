@@ -183,7 +183,7 @@ $T = $th ? [
     'dlDescLinux' => 'รุ่นทดลอง: ไฟล์เดียว (static) สำหรับ Linux 64-bit มีตัวติดตั้งเป็น service ทดสอบแล้วบน Alpine (OpenRC) ส่วน systemd (Debian, Ubuntu, Fedora) ยังไม่ได้ทดสอบ มี TLS จากไฟล์ใบรับรอง PEM',
     'dlDesc' => $preview ? 'รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service และโปรแกรม shell' : 'พร้อมใช้งาน',
     'dlMeta' => fn ($c) => 'ดาวน์โหลดแล้ว ' . number_format($c['downloads']) . ' ครั้ง · ' . $release['date'],
-    'license' => 'ใช้ฟรีทุกงาน (MIT) · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net',
+    'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: ใช้ฟรีทุกงาน ของที่สร้างด้วยมันขายได้ · การเอาตัว Phai SQL ไปขายต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net',
     'quote' => 'เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็เรียน ใช้ และต่อยอดได้ ฟรี',
     'family' => 'ตระกูลไผ่',
     'suite' => [
@@ -279,7 +279,7 @@ $T = $th ? [
     'dlDescLinux' => 'A preview: one static file for 64-bit Linux, with an installer as a service. Tested on Alpine (OpenRC); systemd (Debian, Ubuntu, Fedora) not tested yet. TLS from PEM certificate files.',
     'dlDesc' => $preview ? 'A preview: for test data, or data you have backed up. 1.0 brings a Windows service and a shell program.' : 'Ready for use',
     'dlMeta' => fn ($c) => number_format($c['downloads']) . ' downloads · ' . $release['date'],
-    'license' => 'Free for any work (MIT) · The Phai SQL name and logo are Monrak Net\'s',
+    'license' => 'Phai License 1.0: free for any work, what you make with it is yours to sell · Selling Phai SQL itself needs a licence signed by Kirati Kittikhun · The Phai SQL name and logo are Monrak Net\'s',
     'quote' => 'We have learned a great deal from other people\'s software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
     'family' => 'The Phai family',
     'suite' => [

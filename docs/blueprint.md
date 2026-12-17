@@ -62,7 +62,7 @@ protocol documents only.
 
 ## How it is built
 
-The crate `phai-sql`, in its own repository, MIT like the other runtime libraries. It has no C.
+The crate `phai-sql`, in its own repository, under the one Phai License 1.0 as every Phai project. It has no C.
 Its dependencies are RustCrypto for the encryption, and rustls over RustCrypto for the server's
 TLS from PEM files, until phai-os's `phai-crypto` and `phai-tls` take their place (stage 4.5).
 rusqlite (SQLite and SQLCipher) is a dev-dependency only: the referee in the tests, never
@@ -639,7 +639,7 @@ All of this works with no error on any page.
 
 1. **Licences.** sqllogictest's licence (remembered as public domain). The RustCrypto crates'
    (MIT / Apache-2.0). SQLCipher's (BSD-3-Clause; we only test against it, never ship it). Check
-   that all of them fit our MIT runtime.
+   that all of them fit a runtime that goes into programs people sell.
 2. **The application ID** `0x50484149` is not in SQLite's `magic.txt`.
 3. **SQLCipher 4's exact defaults** from its design page: KDF iterations, HMAC algorithm, the
    page-1 layout and the reserve size. Check them against a file it makes before writing

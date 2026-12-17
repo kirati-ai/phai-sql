@@ -750,7 +750,7 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         ("hostname", t("localhost")),
         ("init_connect", t("")),
         ("interactive_timeout", i(28800)),
-        ("license", t("MIT")),
+        ("license", t("Phai License 1.0")),
         ("lower_case_table_names", i(1)),
         ("max_allowed_packet", i(MAX_PACKET as i64)),
         ("max_connections", i(s.cfg.max_connections as i64)),

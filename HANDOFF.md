@@ -7371,3 +7371,10 @@ PHS's board (Phai Studio's site under PHS, which sends `PRAGMA foreign_keys = ON
 columns answers MySQL's OK. Test: tests/server.rs `a_pragma_without_rows_then_more` (fails as
 "Malformed packet" before, passes after); the whole of tests/server.rs passes (14, 12 s). phs-db's
 tests/pdo_board.rs (in phai-phs) runs the board's statements in order.
+
+## 2026-12-17: Phai License 1.0 (Studio's session, sub-agent)
+
+phai-sql is under the one Phai License 1.0 (ใบอนุญาตไผ่ 1.0): `LICENSE` is a copy of phai-studio's
+`LICENSES/Phai-License-1.0.md` (Studio's garden check says when it is not), Cargo.toml takes `license-file`, the MIT
+text is `LICENSES/MIT.txt` for releases up to 0.1.0 preview 2, NOTICE says so and lists Tabler Icons (MIT). The server's
+`@@license` says `Phai License 1.0`. README, the website and the blueprint say the new licence.

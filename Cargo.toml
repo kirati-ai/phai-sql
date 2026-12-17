@@ -3,7 +3,7 @@ name = "phai-sql"
 version = "0.2.0"
 edition = "2021"
 publish = false
-license = "MIT"
+license-file = "LICENSE"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own database engine: a .phdb file is a SQLite 3 file, read and written in Rust"
 
@@ -24,12 +24,24 @@ zeroize = "1"
 getrandom = "0.2"
 # The server's RSA key for caching_sha2_password's full authentication outside TLS
 # (RustCrypto; 0.10 for its constant-time arithmetic, after RUSTSEC-2023-0071).
-rsa = { version = "0.10", features = ["sha1", "encoding"] }
-sha1 = "0.11"
+rsa = { version = "0.10", features = ["sha1", "encoding"], optional = true }
+sha1 = { version = "0.11", optional = true }
 # TLS for the server outside SChannel (Linux, and Windows with PEM files): rustls, with
 # RustCrypto as its cryptography (the owner, 2026-12-04: option 1).
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
-rustls-rustcrypto = "=0.1.0-pre.0"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"], optional = true }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", optional = true }
+
+# The MySQL server (src/server, the phai-sql-server program) and what only it needs. On by default;
+# a program that only keeps its own data in a file (Phai Browser's storage) takes
+# `default-features = false` and leaves the server, its TLS and its RSA out.
+[features]
+default = ["server"]
+server = ["dep:rsa", "dep:sha1", "dep:rustls", "dep:rustls-rustcrypto"]
+
+[[bin]]
+name = "phai-sql-server"
+path = "src/bin/phai-sql-server.rs"
+required-features = ["server"]
 
 # File locks as SQLite takes them, so SQLite and phai-sql can use one file at once.
 [target.'cfg(windows)'.dependencies]
