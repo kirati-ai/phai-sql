@@ -7481,7 +7481,8 @@ yet put up before, went up with it.
   run (their scripts carry PHS's nonce).
 - **Tests.** `cargo test` in site/: 4 passed (counts as the PHP wrote them, counting under the lock with a broken file
   left alone, old addresses, numbers). `phs audit`: passed. Studio's check of the garden: nothing about phai-sql.
-- **Not done, the owner's word.** The PHP's files in /www/wwwroot/phai-sql.monrak.net (index.php, learn/, assets/,
-  files/, storage/...) are still there, served by nobody; delete them only when the owner says so, keeping `.user.ini`,
-  `.htaccess`, `.well-known`, `404.html` and `502.html`. The lessons' prev/next links wrap to two lines at 375 px, as
+- **The PHP's files deleted** (the owner, 2026-12-18: "ลบได้ทั้งสองเว็บ"; done by phai-os's session): everything in
+  /www/wwwroot/phai-sql.monrak.net but aaPanel's own (`.user.ini`, `.htaccess`, `.well-known`, `404.html`, `502.html`);
+  /, /learn/th, robots.txt and ?lang=en checked live after. The backup in /home/ubuntu/backups/phai-sql-php-20261218/
+  is kept. Still as before: the lessons' prev/next links wrap to two lines at 375 px, as
   they did on the PHP site (the guide's own look, cards rather than buttons).
