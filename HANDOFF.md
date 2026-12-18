@@ -7422,3 +7422,66 @@ not yet put up), the blueprint and AGENTS.md say the new rights. The server's `@
 ("Phai License 1.1") in src/server/session.rs, and a new unit test (`license_variable_names_the_licence_in_license`)
 checks it against LICENSE's first line, so the two cannot drift again. The decision is in docs/decisions.md.
 Tests: `cargo test -p phai-sql --lib server::session`: 4 passed, 0 failed (the new one among them).
+
+## 2026-12-18: phai-sql.monrak.net on PHS (phai-sql's session)
+
+The owner: "ต้องเป็น .phs เท่านั้น", and for this site "ฝากเว็บ Studio กับ SQL ย้ายไป .phs ด้วย", put up as part of the move.
+The site is no longer PHP and static .html: `site/` is a site of ภาษาไผ่ · PHS (`Cargo.toml`, `phai-sql-website.phj`), run by
+phs serve on 118.27.149.7, as phai-os.monrak.net and phai-phs.monrak.net are. The Phai License 1.1 text, committed and not
+yet put up before, went up with it.
+
+- **Pages.** `pages/index.phs`: the home page, Thai and English in one file by PHS's `?lang=en` (and its cookie); the words
+  and numbers lifted from index.php into `src/site.rs` (as data: FEAT, NEWS, SEC, PROOF, SPEED, FAMILY, MORE), the release in
+  `src/release.rs`. The lessons: `build.py` writes docs/learn/{th,en}/X.html as `pages/learn/{th,en}/X.phs` (74 pages, git
+  ignores them: docs/learn stays the one source), every link made absolute without .html (`/learn/th/03-where`), its
+  learn.css/js/mark.svg and src/practice.sql into `public/learn/`. Lessons keep /learn/th and /learn/en as paths (each
+  page is in one language, as the guide is built); `/learn` sends to the visitor's language.
+- **What the PHP kept on the server, carried over.** storage/counts.json (downloads 42, visitors 103) is now
+  `/var/lib/phs/data/phai-sql-website/counts.json`, written by `site.rs` `count()` whole and renamed, under a mutex and a
+  lock file (the old and new version run together for a moment at a swap), a file that does not read as counts left as
+  it is (tests). `/download/server`, `/download/linux`, `/download/linux-arm64`: 302 to `/files/...`, counted on GET.
+  `/seen`: one visitor a year per browser, never a bot (the PHP's User-Agent list); a GET from the page's script (the PHP
+  took sendBeacon's POST; a POST to PHS needs the CSRF token). release.json became `src/release.rs`; `build.py --release`
+  makes a new release from dist/ as the old build.py did. The files on offer (`public/files/`, 15 MB, the 0.1.0 ones kept
+  so their addresses still answer) are not in git: they were copied from the server, and build.py checks them against
+  `release.rs`'s SHA-256 before every pack.
+- **Old addresses.** `pages/[...rest].rs` answers 301: `/learn/th/X.html` → `/learn/th/X`, `/learn/{th,en}/index.html` →
+  `/learn/{th,en}`, `/learn/index.html` → `/learn`, `/index.php` and `/index.html` → `/`, the query kept
+  (`/index.php?lang=en` → `/?lang=en`); phs itself sends `/learn/th/` to `/learn/th` (308). The PHP's `?lang=en` is PHS's.
+  phai-dbstudio's links to `/learn/th/index.html` land on `/learn/th`.
+- **Changed on purpose.** Phai Suite is out of the family cards (ended 2026-12-18; its logo gone); PHS's signature line is
+  under every page; the icon CSS names only the woff2 it ships. Not kept: the PHP's choosing English from the browser's
+  Accept-Language and its own `lang` cookie (PHS's rule for every Phai site: Thai unless `?lang=en` or `phs_lang`).
+- **The server.** `/etc/phs/sites/phai-sql-website.toml` (listen 127.0.0.1:9104, fastcgi false, trust_proxy 127.0.0.1),
+  `/etc/phs/keys/phai-sql-website.pub`; the signing key's private half is `~/.phs/phai-sql-website.key` on this computer,
+  never on a server. aaPanel: the rewrite file emptied (its `location /` to index.php would clash with the proxy), its own
+  CreateProxy (`/` → `http://127.0.0.1:9104`, which also turned PHP off: `enable-php-00`), and in the proxy file three
+  lines of ours: `proxy_cache off`, `proxy_set_header X-Forwarded-Proto $scheme`, `expires 1m` commented out. Saving the
+  proxy in aaPanel's panel writes that file again without them. The PHP's vhost, rewrite file and storage/, release.json,
+  index.php are backed up in `/home/ubuntu/backups/phai-sql-php-20261218/`.
+- **Found and fixed on the way.** aaPanel's global `proxy_cache cache_one` makes nginx send a HEAD to the site as a GET: my
+  checks with `curl -I` were counted as downloads (42 → 52); the site's proxy now has `proxy_cache off` (phs answers its
+  files itself, a year's cache for `?v=` addresses) and HEAD is HEAD again (checked: three HEADs, the count unchanged); the
+  counts were put back to the PHP's last true numbers (42 and 103: the 3 GETs of my first crawl, at 21:55, taken out too).
+  phai-os.monrak.net and phai-phs.monrak.net sit behind the same global setting and no X-Forwarded-Proto: told to their
+  sessions through the shared notes, not changed here.
+- **deploy.sh** (`sh site/deploy.sh`): phai-sql (site/, docs/learn, LICENSE), phai-phs, phai-os's crates and phai-studio's
+  crates and apps at their last commits (git archive into a scratch folder), builds that phs, `build.py`, `phs pack
+  --target x86_64-unknown-linux-musl --sign`, `sudo phs put phai-sql-website --wait 120`. First run 4 min 23 s: build
+  66646768314d (phai-sql 98c0c94, phai-phs 0decc05, phai-os 1baa9f0, phai-studio 224ef91), 21.1 MB.
+  Second run 3 min 25 s: build 589cf42da84b (phai-sql 01fdafd, the icon font), phs serve checked all 75 pages before
+  the swap; the counts unchanged by it.
+- **Checked.** Local (`phs dev`): every page, both languages; the text of /, /?lang=en and three lessons the same as the
+  live PHP site's, line by line, but the licence, Phai Suite and the signature. Live from outside with curl, 120
+  addresses (the PHP site's crawl: 106, and the unlinked old forms): 29 answer 200, 78 answer 301 and then 200, the
+  downloads 302 then 200, `/learn` 303, trailing slashes 308; 404 only for what was never there or is gone
+  (`/release.json`, `/nope`, the Suite logo, the two font fallbacks, the latter fixed after). Every response carries phs's
+  Server-Timing; HSTS from phs. A crawl of the new site: 100 addresses, none with .html. In the browser at 375 px, Thai and
+  English: no button on two lines, no broken picture, nothing wider than the screen; the lessons' menu and copy buttons
+  run (their scripts carry PHS's nonce).
+- **Tests.** `cargo test` in site/: 4 passed (counts as the PHP wrote them, counting under the lock with a broken file
+  left alone, old addresses, numbers). `phs audit`: passed. Studio's check of the garden: nothing about phai-sql.
+- **Not done, the owner's word.** The PHP's files in /www/wwwroot/phai-sql.monrak.net (index.php, learn/, assets/,
+  files/, storage/...) are still there, served by nobody; delete them only when the owner says so, keeping `.user.ini`,
+  `.htaccess`, `.well-known`, `404.html` and `502.html`. The lessons' prev/next links wrap to two lines at 375 px, as
+  they did on the PHP site (the guide's own look, cards rather than buttons).
