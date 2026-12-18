@@ -189,6 +189,7 @@ $T = $th ? [
     'suite' => [
         ['https://phai-studio.monrak.net/', 'Phai Studio', 'เขียนโปรแกรม Windows ด้วย Rust ออกแบบหน้าจอแบบลากวาง', 'phai-studio.svg'],
         ['https://phai-dbstudio.monrak.net/', 'Phai Database Studio', 'ดูแลฐานข้อมูลทั้งไฟล์และเซิร์ฟเวอร์ หน้าจอภาษาไทย', 'phai-dbstudio.png'],
+        ['https://phai-os.monrak.net/', 'ระบบปฏิบัติการไผ่ · Phai OS', 'ระบบปฏิบัติการของไผ่ Phai Server และ Phai Desktop เขียนด้วย Rust ทำงานได้โดยไม่ต้องต่อเน็ต', 'phai-os.svg'],
         ['https://phai-erp.monrak.net/', 'Phai ERP', 'ERP ภาษาไทย จัดซื้อ ขาย คลัง ผลิต บัญชี และภาษีไทย', 'phai-erp.svg'],
         ['https://phai-desk.monrak.net/', 'Phai Desk', 'รีโมทและดูแลเครื่อง Windows ในสำนักงาน', 'phai-desk.svg'],
         ['https://phai-suite.monrak.net/', 'Phai Suite', 'เซิร์ฟเวอร์สำนักงานสำเร็จรูป ลงครั้งเดียวได้ Phai ERP และ Phai Desk', 'phai-suite.svg'],
@@ -285,6 +286,7 @@ $T = $th ? [
     'suite' => [
         ['https://phai-studio.monrak.net/', 'Phai Studio', 'Build Windows programs in Rust, screens designed by drag and drop', 'phai-studio.svg'],
         ['https://phai-dbstudio.monrak.net/', 'Phai Database Studio', 'Care for databases, files and servers, in Thai', 'phai-dbstudio.png'],
+        ['https://phai-os.monrak.net/', 'Phai OS', 'Phai\'s own operating system, Phai Server and Phai Desktop, written in Rust; works with no internet', 'phai-os.svg'],
         ['https://phai-erp.monrak.net/', 'Phai ERP', 'A Thai ERP: purchasing, sales, inventory, production, accounting and Thai tax', 'phai-erp.svg'],
         ['https://phai-desk.monrak.net/', 'Phai Desk', 'Remote support and care for the office\'s Windows computers', 'phai-desk.svg'],
         ['https://phai-suite.monrak.net/', 'Phai Suite', 'A ready-made office server: Phai ERP and Phai Desk in one install', 'phai-suite.svg'],

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<!-- Phai OS's logo in 3D (the owner's choice of 2026-12-05): the mark (bamboo.svg) with light and
+     shade, drawn by phai-icon as a logo (docs/icons.md 5). Each segment is a round culm lit from the
+     upper left (a highlight left of its middle, dark at its edges) with a green rim on the right;
+     each leaf is lighter at its upper edge. For 48 px and up; smaller, the flat mark. -->
+<defs>
+<linearGradient id="culm" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#055526"/>
+<stop offset="0.22" stop-color="#2fc26f"/>
+<stop offset="0.3" stop-color="#7cecaa"/>
+<stop offset="0.42" stop-color="#16a554"/>
+<stop offset="0.82" stop-color="#076a33"/>
+<stop offset="1" stop-color="#25b062"/>
+</linearGradient>
+<linearGradient id="leaf" x1="0" y1="0" x2="0.4" y2="1">
+<stop offset="0" stop-color="#8ff5b8"/>
+<stop offset="0.45" stop-color="#35d575"/>
+<stop offset="1" stop-color="#14a052"/>
+</linearGradient>
+</defs>
+<g fill="url(#culm)">
+<rect x="7.74" y="2" width="3.2" height="5.6" rx="0.6"/>
+<rect x="7.74" y="7.95" width="3.2" height="6.6" rx="0.6"/>
+<rect x="7.74" y="14.9" width="3.2" height="7.1" rx="0.6"/>
+<rect x="12.34" y="2" width="3.2" height="7.9" rx="0.6"/>
+<rect x="12.34" y="10.25" width="3.2" height="6" rx="0.6"/>
+<rect x="12.34" y="16.6" width="3.2" height="5.4" rx="0.6"/>
+</g>
+<g fill="url(#leaf)">
+<path d="M15.54 10.1c1.4-2.8 4-4.2 7.2-3.8-1.4 2.6-4 4-7.2 3.8z"/>
+<path d="M7.74 14.72c-1.26-2.52-3.6-3.78-6.48-3.42 1.26 2.34 3.6 3.6 6.48 3.42z"/>
+</g>
+</svg>

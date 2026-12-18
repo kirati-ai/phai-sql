@@ -7400,3 +7400,14 @@ Phai Browser's IndexedDB, Web Storage, client storage registry, HTTP disk cache 
 กติกาของ Studio (phai-studio docs/decisions.md 2026-12-18, เจ้านายสั่ง "ทำเลย"): build แบบ debug เก็บเลขบรรทัด ไม่เก็บตัวแปรทุกตัว target เล็กลงราวครึ่ง
 F5 ใน Studio ยัง build โปรแกรมที่รันพร้อมตัวแปร; ต้องการตัวแปรใน debugger อื่น: `cargo build --config 'profile.dev.package."NAME".debug="full"'`
 เปลี่ยน profile แล้ว build ครั้งถัดไป compile ใหม่ทั้งหมดครั้งเดียว; ของเก่า Studio กวาดเองหลังหนึ่งวัน (phai-studio check)
+
+
+## 2026-12-18: Phai OS in the site's ตระกูลไผ่ (phai-os's session)
+
+The owner: "ใส่ Phai OS ในแถบตระกูลไผ่ของเว็บอื่นด้วย จัดไปเลย". A card for ระบบปฏิบัติการไผ่ · Phai OS
+(https://phai-os.monrak.net/, its new site) before Phai ERP in the Thai and English family lists of site/index.php
+(with assets/family/phai-os.svg, monrak-site's logo, where the cards carry logos). Put up by replacing only the live
+index.php (the live file had the card added the same way, so nothing else of this repository went up with it) and the
+logo; checked live, Thai and English.
+
+On phai-sql: site/index.php here is ahead of the live one (the Phai License text, committed and not yet put up); that stays for this repository's own deploy.
