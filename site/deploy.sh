@@ -6,6 +6,10 @@
 #   - sudo phs put on the server: phs serve checks every page and swaps with no gap
 #   - the old addresses (/learn/th/X.html, /index.php...) are answered 301 by the site itself (pages/[...rest].rs)
 #   - the counts (downloads, visitors) stay in /var/lib/phs/data/phai-sql-website/counts.json on the server
+#   - aaPanel's proxy file (/www/server/panel/vhost/nginx/proxy/phai-sql.monrak.net/*.conf) carries three lines of
+#     ours: proxy_cache off (nginx's cache turned HEAD into GET, counted as downloads), X-Forwarded-Proto $scheme
+#     (Secure cookies, HSTS from phs) and expires 1m commented out. Saving the proxy in aaPanel writes the file
+#     again without them: put them back (site HANDOFF, 2026-12-18)
 # Everything comes from the last commits of phai-sql (site/, docs/learn), phai-phs, phai-os and phai-studio (git
 # archive into a scratch folder), so no session's uncommitted work goes live. public/files/ (the downloads, not in
 # git) is taken from this folder, checked by build.py against src/release.rs. Run: sh site/deploy.sh
@@ -41,5 +45,5 @@ sed -i "s|^phs = { path = \"[^\"]*\" }|phs = { path = \"$WN/phai-phs/crates/phs\
 scp -q -i "$SSHKEY" "$W/phai-sql/site.phsa" "$HOST:/tmp/phai-sql-website.phsa"
 ssh -i "$SSHKEY" "$HOST" 'sudo phs put phai-sql-website /tmp/phai-sql-website.phsa --wait 120; rc=$?; rm -f /tmp/phai-sql-website.phsa; exit $rc'
 for u in / "/?lang=en" /learn/th /learn/en /learn/th/02-select.html; do
-    curl -s -o /dev/null -w "https://phai-sql.monrak.net$u %{http_code}\n" "https://phai-sql.monrak.net$u"
+    echo "https://phai-sql.monrak.net$u $(curl -s -o /dev/null -w '%{http_code}' "https://phai-sql.monrak.net$u")"
 done
