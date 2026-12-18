@@ -1,0 +1,22 @@
+# phai-sql.monrak.net: ฐานข้อมูลไผ่ · Phai SQL's own website, a site of ภาษาไผ่ · PHS (the owner, 2026-12-18:
+# "ต้องเป็น .phs เท่านั้น"). `python build.py` makes the lessons' pages from ../docs/learn, then `phs dev` runs it;
+# `sh deploy.sh` puts it up on phai-sql.monrak.net (phs serve on 127.0.0.1:9104 behind aaPanel's nginx).
+[package]
+name = "phai-sql-website"
+version = "0.1.0"
+edition = "2021"
+publish = false
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+license-file = "../LICENSE"
+
+[package.metadata.phs]
+title = "ฐานข้อมูลไผ่ · Phai SQL"
+
+[dependencies]
+phs = { path = "D:/Project.Rust/phai-phs/crates/phs" }
+
+# a site is a workspace of its own
+[workspace]
+
+[profile.dev]
+debug = 0

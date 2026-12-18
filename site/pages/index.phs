@@ -1,0 +1,284 @@
+<?# phai-sql.monrak.net: Phai SQL's own page, in the look of the other Phai sites (phai-studio's styles and
+    scripts). Thai or English by PHS's ?lang=en. The words and numbers are in src/site.rs; the release in
+    src/release.rs; the counts in the site's data folder (site.rs, count). ?>
+<?phs let en = req.lang() == "en"; ?>
+<?phs let r = &RELEASE; ?>
+<?phs let learn = learn_href(req); ?>
+<!doctype html>
+<html lang="<?= req.lang() ?>">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?t "ฐานข้อมูลไผ่ · Phai SQL — ฐานข้อมูลของตระกูลไผ่ เขียนด้วย Rust ไฟล์ SQLite เข้ารหัสได้ ให้ AI ใช้อย่างปลอดภัย ใช้ฟรี" | "ฐานข้อมูลไผ่ · Phai SQL — the Phai family's database, in Rust: SQLite files, encryption, safe for AI, free" ?></title>
+    <meta name="description" content="<?t "Phai SQL ฐานข้อมูลที่เขียนด้วย Rust อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสได้ ให้ AI อ่านข้อมูลโดยไม่เห็นข้อมูลส่วนตัว มีเซิร์ฟเวอร์ที่โปรแกรมแบบ MySQL ต่อได้ เรียงภาษาไทยตามพจนานุกรม พร้อมคู่มือเรียน SQL ภาษาไทย 36 บท" | "Phai SQL, a database written in Rust: it reads and writes SQLite files both ways, encrypts them, lets an AI read without seeing private data, serves programs that speak MySQL's protocol, sorts Thai in dictionary order, with a 36-chapter SQL guide in Thai and English." ?>">
+    <link rel="canonical" href="https://phai-sql.monrak.net/">
+    <link rel="alternate" hreflang="th" href="https://phai-sql.monrak.net/?lang=th">
+    <link rel="alternate" hreflang="en" href="https://phai-sql.monrak.net/?lang=en">
+    <meta property="og:title" content="Phai SQL">
+    <meta property="og:description" content="<?t "Phai SQL ฐานข้อมูลที่เขียนด้วย Rust อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสได้ ให้ AI อ่านข้อมูลโดยไม่เห็นข้อมูลส่วนตัว มีเซิร์ฟเวอร์ที่โปรแกรมแบบ MySQL ต่อได้ เรียงภาษาไทยตามพจนานุกรม พร้อมคู่มือเรียน SQL ภาษาไทย 36 บท" | "Phai SQL, a database written in Rust: it reads and writes SQLite files both ways, encrypts them, lets an AI read without seeing private data, serves programs that speak MySQL's protocol, sorts Thai in dictionary order, with a 36-chapter SQL guide in Thai and English." ?>">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="https://phai-sql.monrak.net/assets/logo.png">
+    <link rel="icon" href="<?= BUILD.asset("/assets/logo.png") ?>" type="image/png">
+    <link rel="stylesheet" href="<?= BUILD.asset("/assets/tabler-icons/tabler-icons.min.css") ?>">
+    <link rel="stylesheet" href="<?= BUILD.asset("/assets/site.css") ?>">
+</head>
+<body>
+<div id="grid-bg" aria-hidden="true"></div>
+
+<header class="top">
+    <div class="wrap top-row">
+        <a class="brand" href="/"><img src="<?= BUILD.asset("/assets/logo.png") ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>ฐานข้อมูลไผ่</b><small>PHAI SQL</small></span></a>
+        <nav class="nav">
+            <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?t "ความสามารถ" | "What it does" ?></a>
+            <a class="hide-sm" href="#secure"><i class="ti ti-lock"></i> <?t "ปลอดภัย" | "Security" ?></a>
+            <a class="hide-sm" href="#proof"><i class="ti ti-shield-check"></i> <?t "ถูกต้องแค่ไหน" | "How correct it is" ?></a>
+            <a class="hide-sm" href="#speed"><i class="ti ti-gauge"></i> <?t "Rust เร็วกว่า C" | "Rust faster than C" ?></a>
+            <a class="hide-sm hide-md" href="<?= learn ?>"><i class="ti ti-school"></i> <?t "เรียน SQL กับ Phai" | "Learn SQL with Phai" ?></a>
+            <a class="hide-sm hide-md" href="#install"><i class="ti ti-package"></i> <?t "ติดตั้งเซิร์ฟเวอร์" | "Installing the server" ?></a>
+            <a class="gh hide-sm" href="https://github.com/kirati-ai/phai-sql" title="<?t "ซอร์สโค้ดบน GitHub" | "Source code on GitHub" ?>"><i class="ti ti-brand-github"></i> GitHub</a>
+            <?phs if en { ?>
+            <a class="lang" href="<?= req.lang_href("th") ?>" hreflang="th" lang="th"><i class="ti ti-world"></i> ไทย</a>
+            <?phs } else { ?>
+            <a class="lang" href="<?= req.lang_href("en") ?>" hreflang="en" lang="en"><i class="ti ti-world"></i> EN</a>
+            <?phs } ?>
+            <a class="cta" href="#download"><?t "ดาวน์โหลด" | "Download" ?> <i class="ti ti-arrow-right"></i></a>
+        </nav>
+    </div>
+</header>
+
+<main>
+<section class="hero">
+    <div class="wrap hero-row">
+        <div>
+            <span class="label"><i class="ti ti-bolt"></i> <?t "วิทยาทาน · ใช้ฟรี · ภาษาไทย" | "A gift of knowledge · Free · Thai first" ?></span>
+            <?th ?>
+            <h1>ฐานข้อมูลของตระกูลไผ่ <em>ทำงานในเครื่องของคุณ ข้อมูลเป็นของคุณ</em></h1>
+            <p class="lead">Phai SQL เขียนด้วยภาษา Rust ตั้งแต่ศูนย์ อ่านและเขียนไฟล์ SQLite ได้ทั้งสองทาง เข้ารหัสไฟล์ได้ ให้ AI ใช้ข้อมูลโดยไม่เห็นเลขบัตร เบอร์โทร หรือเงินเดือน และเปิดเป็นเซิร์ฟเวอร์ให้โปรแกรมในสำนักงานต่อได้ ไม่ต้องพึ่งบริการบนคลาวด์ วัดจริงแล้วเร็วกว่า SQLite ที่เขียนด้วย C และ MySQL ในงานส่วนใหญ่</p>
+            <?en ?>
+            <h1>The Phai family's database <em>on your own machine, your data your own</em></h1>
+            <p class="lead">Phai SQL is written in Rust from the ground up. It reads and writes SQLite files both ways, encrypts them, lets an AI use your data without seeing ID numbers, phone numbers or salaries, and runs as a server for the office's programs. No cloud service needed. Measured: faster than SQLite, written in C, and than MySQL in most tasks.</p>
+            <?/lang ?>
+            <div class="actions">
+                <a class="btn btn-primary" href="#download"><i class="ti ti-download"></i> <?t "ดาวน์โหลดเซิร์ฟเวอร์" | "Download the server" ?></a>
+                <a class="btn btn-ghost" href="<?= learn ?>"><i class="ti ti-school"></i> <?t "เรียน SQL กับ Phai" | "Learn SQL with Phai" ?></a>
+                <a class="btn btn-ghost" href="https://github.com/kirati-ai/phai-sql" rel="noopener"><i class="ti ti-brand-github"></i> GitHub</a>
+            </div>
+            <div class="stats">
+                <div><small><?t "ชุดทดสอบ SQL" | "SQL test suite" ?></small><b>622 / 622</b></div>
+                <div><small><?t "ใช้บน" | "Runs on" ?></small><b><?phs if r.linux.is_some() { ?>Windows · Linux<?phs } else { ?>Windows<?phs } ?></b></div>
+                <div><small><?t "เวอร์ชัน" | "Version" ?></small><b><?= r.version ?><?phs if r.preview { ?><?t " ทดลอง" | " preview" ?><?phs } ?></b></div>
+            </div>
+        </div>
+        <div class="hero-art" aria-hidden="true"><img src="<?= BUILD.asset("/assets/logo.png") ?>" alt="" width="300" height="300"></div>
+    </div>
+</section>
+
+<section id="news" class="section">
+    <div class="wrap">
+        <span class="label">What's new</span>
+        <h2><?t "มีอะไรใหม่" | "What's new" ?></h2>
+        <p class="sub"><?t "งานล่าสุดของ Phai SQL ทุกข้อมีเทสต์ ตัวเลขวัดจริง" | "Phai SQL's latest work, each piece tested, each number measured" ?></p>
+        <div class="grid g3">
+            <?phs for n in NEWS.iter() { ?>
+                <article class="card"><div class="icon"><i class="ti <?= n.0 ?>"></i></div><span class="label"><?= req.tr(n.1, n.4) ?></span><h3><?= req.tr(n.2, n.5) ?></h3><p><?= req.tr(n.3, n.6) ?></p></article>
+            <?phs } ?>
+        </div>
+        <p class="note mt"><i class="ti ti-list-details"></i> <a href="https://github.com/kirati-ai/phai-sql/blob/main/CHANGELOG.md" rel="noopener"><?t "ทั้งหมดใน CHANGELOG บน GitHub" | "Everything in the CHANGELOG on GitHub" ?></a></p>
+    </div>
+</section>
+
+<section id="secure" class="section tint">
+    <div class="wrap">
+        <span class="label">Security</span>
+        <h2><?t "ขโมยไฟล์ไป ก็อ่านไม่ได้" | "Stolen, and still unreadable" ?></h2>
+        <p class="sub"><?t "ไฟล์ที่ Phai SQL เข้ารหัส ถ้าไม่มีรหัสผ่าน จะไม่เห็นอะไรเลย ไม่ใช่แค่ไม่เห็นข้อมูล แต่ไม่เห็นแม้แต่ชื่อตาราง ทั้งไฟล์เป็นไบต์สุ่ม" | "A file Phai SQL encrypts shows nothing without its password: not the data, not even the names of its tables. The whole file is random bytes." ?></p>
+        <div class="grid g3">
+            <?phs for (i, s) in SEC.iter().enumerate() { ?>
+                <article class="<?= if i == 0 { "card main" } else { "card" } ?>"><div class="icon"><i class="ti <?= s.0 ?>"></i></div><h3><?= req.tr(s.1, s.3) ?></h3><p><?= req.tr(s.2, s.4) ?></p></article>
+            <?phs } ?>
+        </div>
+        <?th ?>
+        <p class="note mt"><i class="ti ti-info-circle"></i> ข้อควรรู้: การเข้ารหัสต้องเปิดใช้ (ไฟล์ที่ไม่ตั้งรหัสเป็นไฟล์ SQLite ธรรมดา) ใช้ได้ในโปรแกรมที่เขียนด้วย Rust, ใน Phai Database Studio และผ่านเซิร์ฟเวอร์ทั้งบน Windows และ Linux (คำสั่ง PHAI ส่วน REMEMBER KEY ที่ให้เซิร์ฟเวอร์เปิดเองมีเฉพาะ Windows) · ลืมรหัสผ่านและไม่มีกุญแจกู้คืน ไม่มีใครเปิดได้ แม้แต่เรา · ขนาดไฟล์ยังบอกได้ว่ามีข้อมูลมากแค่ไหน · การเข้ารหัสปกป้องไฟล์ที่ถูกขโมยไป ไม่ใช่เครื่องที่กำลังเปิดฐานข้อมูลอยู่</p>
+        <?en ?>
+        <p class="note mt"><i class="ti ti-info-circle"></i> Good to know: encryption is turned on per file (a file without a password is a plain SQLite file). It works in Rust programs, in Phai Database Studio, and through the server on Windows and Linux (the PHAI statements; REMEMBER KEY, the server opening it by itself, on Windows only). · Forget the password without a recovery key and nobody can open the file, not even us. · The file's size still shows roughly how much it holds. · Encryption protects a file that is taken away, not a computer while the database is open on it.</p>
+        <?/lang ?>
+    </div>
+</section>
+
+<section id="features" class="section tint">
+    <div class="wrap">
+        <span class="label">Features</span>
+        <h2><?t "ความสามารถ" | "What it does" ?></h2>
+        <p class="sub"><?t "ทุกข้อทดสอบทีละคำสั่งว่าให้ผลเหมือนต้นแบบ ทั้งผลลัพธ์ ข้อความ error และไฟล์" | "Each checked statement by statement to give the same results, error messages and file as the reference" ?></p>
+        <div class="grid g3">
+            <?phs for f in FEAT.iter() { ?>
+                <article class="card"><div class="icon"><i class="ti <?= f.0 ?>"></i></div><h3><?= req.tr(f.1, f.3) ?></h3><p><?= req.tr(f.2, f.4) ?></p></article>
+            <?phs } ?>
+        </div>
+    </div>
+</section>
+
+<section id="proof" class="section">
+    <div class="wrap">
+        <span class="label">Tested</span>
+        <h2><?t "ถูกต้องแค่ไหน" | "How correct it is" ?></h2>
+        <p class="sub"><?t "ตัวเลขทุกตัววัดจริง พร้อมที่มาและข้อจำกัดในเอกสารของโปรเจกต์" | "Every number measured, with its source and limits in the project's documents" ?></p>
+        <div class="grid g3">
+            <?phs for p in PROOF.iter() { ?>
+                <article class="card"><h3><?= req.tr(p.0, p.2) ?></h3><p><?= req.tr(p.1, p.3) ?></p></article>
+            <?phs } ?>
+        </div>
+    </div>
+</section>
+
+<section id="speed" class="section tint">
+    <div class="wrap">
+        <span class="label">Speed</span>
+        <h2><?t "Rust เร็วกว่า C" | "Rust faster than C" ?></h2>
+        <p class="sub"><?t "Phai SQL เขียนด้วย Rust วัดจริงเทียบกับ SQLite ที่เขียนด้วย C และ MySQL ที่เขียนด้วย C++ บนเครื่องเดียวกัน ตั้งค่าให้เท่ากันทุกตัว แสดงทั้งข้อที่เร็วกว่าและข้อที่ยังไม่เร็วกว่า" | "Phai SQL is written in Rust. Measured against SQLite, written in C, and MySQL, written in C++, on one machine, every engine set up alike: where Phai SQL is faster and where it is not yet" ?></p>
+        <div class="speed">
+            <?phs for tb in SPEED.iter() { ?>
+            <article class="card">
+                <h3><?= req.tr(tb.h.0, tb.h.1) ?></h3>
+                <p class="cond"><?= req.tr(tb.cond.0, tb.cond.1) ?></p>
+                <table>
+                    <thead><tr><th><?t "งาน" | "Task" ?></th><th>Phai SQL</th><th><?= tb.other ?></th><th></th></tr></thead>
+                    <tbody>
+                    <?phs for row in tb.rows.iter() { ?>
+                    <?phs let (class, words) = verdict(req, row.4, row.5); ?>
+                        <tr><td><?= req.tr(row.0, row.1) ?></td><td class="us"><?= row.2 ?></td><td><?= row.3 ?></td><td><span class="<?= class ?>"><?= words ?></span></td></tr>
+                    <?phs } ?>
+                    </tbody>
+                </table>
+            </article>
+            <?phs } ?>
+        </div>
+        <p class="speed-promise"><i class="ti ti-trending-up"></i><span><?t "ข้อที่ยังไม่เร็วกว่า เราจะทำให้ดีขึ้น: RAM ที่ยังมากกว่า SQLite และ MySQL และ insert ก้อนใหญ่ผ่านเซิร์ฟเวอร์ที่ยังสูสีกับ MySQL ทุกครั้งที่ดีขึ้นจะวัดใหม่และขึ้นเว็บตามจริง" | "Where it is not ahead yet, we will make it better: RAM, still above SQLite's and MySQL's, and a big insert through the server, still close to MySQL's. Each time it improves, it is measured again and shown here as it is." ?></span></p>
+        <p class="note mt"><i class="ti ti-cpu"></i> <?t "เครื่องที่วัด: Intel Core Ultra 7 155H, RAM 32 GB, NVMe SSD, Windows 11 ตัวเลขดิบ คำสั่งที่ใช้ และข้อจำกัดทั้งหมด อยู่ในเอกสารของโปรเจกต์ (docs/facts.md)" | "The machine: Intel Core Ultra 7 155H, 32 GB RAM, NVMe SSD, Windows 11. The raw numbers, the commands and every limit are in the project's documents (docs/facts.md)." ?></p>
+    </div>
+</section>
+
+<section id="ai" class="section">
+    <div class="wrap">
+        <span class="label">AI</span>
+        <h2><?t "ข้อมูลของคุณ กับ AI ของคุณ" | "Your data, your AI" ?></h2>
+        <p class="sub"><?t "Phai SQL คือส่วนค้นหาของ RAG: เก็บเอกสารและ vector ค้นตามความหมาย และคุมสิทธิ์ว่าใครค้นอะไรได้ ข้อมูลลับถูกบังก่อนถึงมือ AI ทุกครั้ง เมื่อทำงานคู่กับ Phai AI (กำลังสร้าง) จะได้ AI ที่ตอบจากข้อมูลของคุณเอง ทำงานบนเครื่องของคุณ ไม่ต้องส่งข้อมูลออกไปไหน" | "Phai SQL is the retrieval half of RAG: it keeps the documents and vectors, searches by meaning, and decides who may find what; private data is masked before any AI sees it. Paired with Phai AI (in the making), you get an AI that answers from your own data, on your own machine, with nothing sent away." ?></p>
+    </div>
+</section>
+
+<section id="learn" class="section tint">
+    <div class="wrap">
+        <span class="label">Guide</span>
+        <h2><?t "เรียน SQL กับ Phai" | "Learn SQL with Phai" ?></h2>
+        <p class="sub"><?t "คู่มือ SQL ภาษาไทยและอังกฤษ 36 บท ตั้งแต่ SELECT แรก จนถึง window function, trigger, JSON และภาษาไทย บนข้อมูลร้านค้าฝึกหัด ทุกตัวอย่างรันจริงและตรวจผลก่อนขึ้นเว็บ" | "An SQL guide in Thai and English, 36 chapters from the first SELECT to window functions, triggers, JSON and Thai text, on a practice shop. Every example is run and its result checked before the site is built." ?></p>
+        <p><a class="btn btn-ghost" href="<?= learn ?>"><i class="ti ti-book"></i> <?t "เปิดคู่มือ" | "Open the guide" ?></a></p>
+    </div>
+</section>
+
+<section id="install" class="section">
+    <div class="wrap">
+        <span class="label">Install</span>
+        <h2><?t "ติดตั้งเซิร์ฟเวอร์" | "Installing the server" ?></h2>
+        <p class="sub"><?t "ไฟล์เดียว ไม่ต้องลงโปรแกรมอื่นเพิ่ม" | "One file, nothing else to install" ?></p>
+        <div class="grid g3">
+            <?th ?>
+            <article class="card step"><span class="num">1</span><p>ดาวน์โหลดและแตกไฟล์ <code><?= r.windows.file ?></code> ได้ <code>phai-sql-server.exe</code></p></article>
+            <article class="card step"><span class="num">2</span><p>ตั้งรหัสผ่านครั้งแรก: <code>phai-sql-server.exe D:\data --set-password admin</code></p></article>
+            <article class="card step"><span class="num">3</span><p>เปิดเซิร์ฟเวอร์: <code>phai-sql-server.exe D:\data --listen 127.0.0.1:3306</code> แล้วต่อด้วย Phai Database Studio, phpMyAdmin หรือ PHP ได้เลย</p></article>
+            <?en ?>
+            <article class="card step"><span class="num">1</span><p>Download and unpack <code><?= r.windows.file ?></code>: you get <code>phai-sql-server.exe</code></p></article>
+            <article class="card step"><span class="num">2</span><p>Set a password the first time: <code>phai-sql-server.exe D:\data --set-password admin</code></p></article>
+            <article class="card step"><span class="num">3</span><p>Start it: <code>phai-sql-server.exe D:\data --listen 127.0.0.1:3306</code>, then connect with Phai Database Studio, phpMyAdmin or PHP</p></article>
+            <?/lang ?>
+        </div>
+        <p class="note mt"><i class="ti ti-shield-exclamation"></i> <?t "แต่ละไฟล์ .phdb ในโฟลเดอร์คือหนึ่งฐานข้อมูล ค่าเริ่มต้นฟังเฉพาะเครื่องนี้ อย่าเปิดออกอินเทอร์เน็ต ถ้าให้เครื่องอื่นต่อให้ใช้ผ่าน VPN" | "Each .phdb file in the folder is one database. By default it listens on this machine only; never open it to the internet, use a VPN for other machines." ?></p>
+        <?phs if r.linux.is_some() { ?>
+        <h3 class="mt"><i class="ti ti-brand-ubuntu"></i> <?t "บน Linux" | "On Linux" ?></h3>
+        <?th ?>
+        <p><b>เลือกไฟล์ตามหน่วยประมวลผล</b> (ดูด้วยคำสั่ง <code>uname -m</code>): <code>x86_64</code> สำหรับคอมพิวเตอร์และเซิร์ฟเวอร์ทั่วไป, <code>aarch64</code> สำหรับ Raspberry Pi 4 / 5 และเซิร์ฟเวอร์ ARM ทั้งสองเป็นไฟล์เดียวที่รวมทุกอย่างไว้ในตัว (static) จึงใช้ได้กับ Linux ทุกค่าย Ubuntu, Debian, Alpine, Fedora และเครื่องรุ่นเก่า ไม่ต้องลงอะไรเพิ่ม<br>แตกไฟล์ <code>phai-sql-…-linux-x86_64.tar.gz</code> (หรือ <code>-aarch64</code>) แล้วสั่ง <code>sudo sh install.sh</code> ในโฟลเดอร์นั้น: วางโปรแกรม สร้างผู้ใช้ระบบ phai-sql ถามรหัสผ่านของ admin และลง service ของ systemd หรือ OpenRC (Alpine) ให้เริ่มเองตอนเปิดเครื่อง ข้อมูลอยู่ที่ <code>/var/lib/phai-sql</code> PHP บนเครื่องเดียวกันต่อทาง socket <code>/run/phai-sql/phai-sql.sock</code> ได้</p>
+        <?en ?>
+        <p><b>Choose the file by processor</b> (the command <code>uname -m</code> says it): <code>x86_64</code> for ordinary computers and servers, <code>aarch64</code> for Raspberry Pi 4 / 5 and ARM servers. Each is one file with everything inside (static), so it runs on every Linux: Ubuntu, Debian, Alpine, Fedora and older machines, nothing else to install.<br>Unpack <code>phai-sql-…-linux-x86_64.tar.gz</code> (or <code>-aarch64</code>) and run <code>sudo sh install.sh</code> in its folder: it puts the program in place, makes a system user phai-sql, asks for admin's password and installs a systemd or OpenRC (Alpine) service that starts with the computer. The data is in <code>/var/lib/phai-sql</code>; PHP on the same computer connects through the socket <code>/run/phai-sql/phai-sql.sock</code>.</p>
+        <?/lang ?>
+        <?phs } ?>
+    </div>
+</section>
+
+<section id="download" class="section tint">
+    <div class="wrap">
+        <span class="label">Download</span>
+        <h2><?t "ดาวน์โหลด" | "Download" ?></h2>
+        <div class="card main file mt">
+            <div>
+                <h3><?t "Phai SQL เซิร์ฟเวอร์ สำหรับ Windows 64-bit" | "Phai SQL server for 64-bit Windows" ?></h3>
+                <?phs if r.preview { ?>
+                <p><?t "รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service และโปรแกรม shell" | "A preview: for test data, or data you have backed up. 1.0 brings a Windows service and a shell program." ?></p>
+                <?phs } else { ?>
+                <p><?t "พร้อมใช้งาน" | "Ready for use" ?></p>
+                <?phs } ?>
+                <details><summary><code><?= r.windows.file ?></code></summary><small>SHA-256 <code class="sha"><?= r.windows.sha256 ?></code></small></details>
+            </div>
+            <a class="btn btn-primary" href="/download/server" rel="nofollow"><i class="ti ti-download"></i> <?= mb(r.windows.size) ?> MB</a>
+        </div>
+        <?phs if let Some(f) = &r.linux { ?>
+        <div class="card main file mt">
+            <div>
+                <h3><?t "Phai SQL เซิร์ฟเวอร์ สำหรับ Linux 64-bit (x86_64)" | "Phai SQL server for 64-bit Linux (x86_64)" ?></h3>
+                <p><?t "รุ่นทดลอง: ไฟล์เดียว (static) สำหรับ Linux 64-bit มีตัวติดตั้งเป็น service ทดสอบแล้วบน Alpine (OpenRC) ส่วน systemd (Debian, Ubuntu, Fedora) ยังไม่ได้ทดสอบ มี TLS จากไฟล์ใบรับรอง PEM" | "A preview: one static file for 64-bit Linux, with an installer as a service. Tested on Alpine (OpenRC); systemd (Debian, Ubuntu, Fedora) not tested yet. TLS from PEM certificate files." ?></p>
+                <details><summary><code><?= f.file ?></code></summary><small>SHA-256 <code class="sha"><?= f.sha256 ?></code></small></details>
+            </div>
+            <a class="btn btn-primary" href="/download/linux" rel="nofollow"><i class="ti ti-download"></i> <?= mb(f.size) ?> MB</a>
+        </div>
+        <?phs } ?>
+        <?phs if let Some(f) = &r.linux_arm64 { ?>
+        <div class="card main file mt">
+            <div>
+                <h3><?t "Phai SQL เซิร์ฟเวอร์ สำหรับ Linux ARM 64-bit (aarch64)" | "Phai SQL server for 64-bit ARM Linux (aarch64)" ?></h3>
+                <p><?t "Raspberry Pi 4 / 5 และเซิร์ฟเวอร์ ARM ไฟล์เดียวไม่ต้องลงอะไรเพิ่ม ติดตั้งแบบเดียวกับ x86_64" | "Raspberry Pi 4 / 5 and ARM servers; one file, nothing else to install, set up as on x86_64" ?></p>
+                <details><summary><code><?= f.file ?></code></summary><small>SHA-256 <code class="sha"><?= f.sha256 ?></code></small></details>
+            </div>
+            <a class="btn btn-primary" href="/download/linux-arm64" rel="nofollow"><i class="ti ti-download"></i> <?= mb(f.size) ?> MB</a>
+        </div>
+        <?phs } ?>
+        <p class="note mt"><?phs if en { ?><?= thousands(counts.downloads) ?> downloads · <?= r.date ?><?phs } else { ?>ดาวน์โหลดแล้ว <?= thousands(counts.downloads) ?> ครั้ง · <?= r.date ?><?phs } ?></p>
+    </div>
+</section>
+</main>
+
+<footer class="foot">
+    <div class="wrap">
+        <p class="note"><?t "ใบอนุญาตไผ่ 1.1 · Phai License 1.1: ใช้ฟรีทุกงาน ซอร์สโค้ดเปิดให้อ่านและเรียน ของที่สร้างด้วยมันขายได้ · การแก้ตัว Phai SQL แล้ว compile หรือแจกฉบับที่แก้ ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม ฉบับที่ไผ่ปล่อยเอง แจกต่อได้ฟรีโดยไม่แก้ · การเอาตัว Phai SQL ไปขายต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net" | "Phai License 1.1: free for any work, the source open to read and to learn from, what you make with it is yours to sell · Changing Phai SQL and compiling or giving out the changed version needs a licence signed by Kirati Kittikhun; Phai's own releases may be passed on free, unchanged · Selling Phai SQL itself needs a licence signed by Kirati Kittikhun · The Phai SQL name and logo are Monrak Net's" ?></p>
+        <blockquote><?t "เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็ใช้ อ่าน และเรียนได้ ฟรี" | "We have learned a great deal from other people's software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may use it, read it and learn from it, free." ?></blockquote>
+        <h3><?t "ตระกูลไผ่" | "The Phai family" ?></h3>
+        <div class="grid g3 family">
+            <?phs for k in FAMILY.iter() { ?>
+                <a class="card" href="<?= k.0 ?>"><?phs if k.5.starts_with("ti-") { ?><span class="family-logo icon-only"><i class="ti <?= k.5 ?>"></i></span><?phs } else { ?><img class="family-logo" src="<?= family_logo(k.5) ?>" alt="" width="40" height="40" loading="lazy"><?phs } ?><b><?= req.tr(k.1, k.3) ?></b><span><?= req.tr(k.2, k.4) ?></span></a>
+            <?phs } ?>
+        </div>
+        <h3 class="mt"><?t "ซอฟต์แวร์อื่นจาก Monrak Net" | "More from Monrak Net" ?></h3>
+        <div class="grid g3 family">
+            <?phs for k in MORE.iter() { ?>
+                <a class="card" href="<?= k.0 ?>"><img class="family-logo" src="<?= family_logo(k.5) ?>" alt="" width="40" height="40" loading="lazy"><b><?= req.tr(k.1, k.3) ?></b><span><?= req.tr(k.2, k.4) ?></span></a>
+            <?phs } ?>
+        </div>
+        <p class="copy">© 2026 <a href="https://www.monrak.net/">Monrak Net</a> · <a href="https://github.com/kirati-ai/phai-sql"><i class="ti ti-brand-github"></i> <?t "ซอร์สโค้ดบน GitHub" | "Source on GitHub" ?></a> · <?t "ทำด้วยความรักในอินเทอร์เน็ต" | "made with a love of the internet" ?></p>
+    </div>
+</footer>
+
+<script src="<?= BUILD.asset("/assets/thai-wrap.js") ?>"></script>
+<script src="<?= BUILD.asset("/assets/site.js") ?>"></script>
+<script>
+// A visitor is counted once a person does something on the page, not when a robot only opens it (pages/seen.rs).
+(() => {
+    let done = false;
+    const kinds = ['pointermove', 'scroll', 'touchstart', 'keydown'];
+    const seen = () => {
+        if (done) return;
+        done = true;
+        kinds.forEach((e) => removeEventListener(e, seen));
+        setTimeout(() => fetch('/seen', { credentials: 'same-origin', keepalive: true, cache: 'no-store' }).catch(() => {}), 800);
+    };
+    kinds.forEach((e) => addEventListener(e, seen, { passive: true }));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+# Phai Studio project: a website of ภาษาไผ่ · PHS (docs/phaiproject.md in phai-studio).
+language = "phs"
+name = "เว็บฐานข้อมูลไผ่ · Phai SQL website"
+about = "เว็บไซต์ของฐานข้อมูลไผ่ (phai-sql.monrak.net): หน้าแรก ดาวน์โหลด และคู่มือเรียน SQL 36 บท สองภาษา"
+cargo = "Cargo.toml"
+open = "pages/index.phs"

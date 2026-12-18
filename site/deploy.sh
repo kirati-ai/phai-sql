@@ -1,24 +1,45 @@
-#!/usr/bin/env bash
-# Builds phai-sql.monrak.net and uploads it to the VPS (aaPanel), as the other Phai sites are:
-#   bash site/deploy.sh
-# The site must exist in aaPanel first (domain phai-sql.monrak.net, PHP 8, its URL rewrite from
-# nginx.conf.example). storage/ on the server (the download and visitor counts) is never replaced.
-set -euo pipefail
-
+#!/bin/sh
+# Puts phai-sql.monrak.net up: phs serve on 118.27.149.7 runs it (the owner, 2026-12-18: "ต้องเป็น .phs เท่านั้น"),
+# as phai-os.monrak.net and phai-phs.monrak.net are:
+#   - the site packed as one signed .phsa (phs pack, key ~/.phs/phai-sql-website.key; its .pub in the server's
+#     /etc/phs/keys); /etc/phs/sites/phai-sql-website.toml: listen 127.0.0.1:9104; aaPanel's proxy sends the site there
+#   - sudo phs put on the server: phs serve checks every page and swaps with no gap
+#   - the old addresses (/learn/th/X.html, /index.php...) are answered 301 by the site itself (pages/[...rest].rs)
+#   - the counts (downloads, visitors) stay in /var/lib/phs/data/phai-sql-website/counts.json on the server
+# Everything comes from the last commits of phai-sql (site/, docs/learn), phai-phs, phai-os and phai-studio (git
+# archive into a scratch folder), so no session's uncommitted work goes live. public/files/ (the downloads, not in
+# git) is taken from this folder, checked by build.py against src/release.rs. Run: sh site/deploy.sh
+# Putting it up is the owner's word, every time.
+set -eu
+cd "$(dirname "$0")"
+SITE=$(pwd)
+PHAI=${PHAI:-D:/Project.Rust}
+KEY=${KEY:-$HOME/.phs/phai-sql-website.key}
 HOST=ubuntu@118.27.149.7
-KEY=~/.ssh/phaicity_vps
-dest=/www/wwwroot/phai-sql.monrak.net
-root=$(cd "$(dirname "$0")/.." && pwd)
+SSHKEY=$HOME/.ssh/phaicity_vps
+W=$(mktemp -d)
+command -v cygpath >/dev/null && WN=$(cygpath -m "$W") || WN=$W
+trap 'rm -rf "$W"' EXIT
 
-python "$root/site/build.py"
-name=phai-sql-$(date +%s).tgz
-tar --force-local -C "$root/target/site" --exclude=./storage -czf "$root/target/$name" .
-scp -i "$KEY" -q "$root/target/$name" "$HOST:/tmp/$name"
-rm -f "$root/target/$name"
-ssh -i "$KEY" "$HOST" "set -e
-    test -d '$dest' || { echo 'No $dest: add the site in aaPanel first' >&2; rm -f /tmp/$name; exit 1; }
-    sudo tar -xzf /tmp/$name -C '$dest' --no-same-owner
-    sudo mkdir -p '$dest/storage'
-    sudo find '$dest' ! -name .user.ini -exec chown www:www {} +   # .user.ini is aaPanel's, locked
-    rm -f /tmp/$name
-    echo 'uploaded to $dest'"
+mkdir -p "$W/phai-phs" "$W/phai-os" "$W/phai-studio" "$W/phai-sql"
+git -C "$PHAI/phai-phs" archive HEAD | tar -x -C "$W/phai-phs"
+git -C "$PHAI/phai-os" archive HEAD Cargo.toml LICENSE crates | tar -x -C "$W/phai-os"
+git -C "$PHAI/phai-studio" archive HEAD Cargo.toml LICENSE crates apps | tar -x -C "$W/phai-studio"
+git -C "$SITE/.." archive HEAD LICENSE site docs/learn | tar -x -C "$W/phai-sql"
+for r in phai-sql phai-phs phai-os phai-studio; do echo "$r $(git -C "$PHAI/$r" rev-parse --short HEAD)"; done
+cargo build --offline -q -p phs-cli --manifest-path "$W/phai-phs/Cargo.toml"
+PHS="$W/phai-phs/target/debug/phs"
+
+# the site, its lessons' pages made and its downloads beside it, reading that PHS
+S="$W/phai-sql/site"
+mkdir -p "$S/public/files"
+cp "$SITE"/public/files/* "$S/public/files/"
+python "$S/build.py"
+sed -i "s|^phs = { path = \"[^\"]*\" }|phs = { path = \"$WN/phai-phs/crates/phs\" }|" "$S/Cargo.toml"
+( cd "$S" && "$PHS" pack --target x86_64-unknown-linux-musl --sign "$KEY" --out ../site.phsa )
+
+scp -q -i "$SSHKEY" "$W/phai-sql/site.phsa" "$HOST:/tmp/phai-sql-website.phsa"
+ssh -i "$SSHKEY" "$HOST" 'sudo phs put phai-sql-website /tmp/phai-sql-website.phsa --wait 120; rc=$?; rm -f /tmp/phai-sql-website.phsa; exit $rc'
+for u in / "/?lang=en" /learn/th /learn/en /learn/th/02-select.html; do
+    curl -s -o /dev/null -w "https://phai-sql.monrak.net$u %{http_code}\n" "https://phai-sql.monrak.net$u"
+done

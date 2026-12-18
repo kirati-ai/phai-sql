@@ -1,25 +1,26 @@
-r"""Builds phai-sql.monrak.net into target/site: this folder, the SQL guide (docs/learn) under
-learn/, the Windows server as a zip under files/, and release.json describing it (version, file,
-size, SHA-256, date).
+r"""Makes what phai-sql.monrak.net's PHS site is built from but git does not keep (site/.gitignore):
 
-    python site/build.py            # then: bash site/deploy.sh
-    python site/build.py --serve    # and preview it on http://localhost:8792/
-    python site/build.py --local    # and copy it to D:\DesktopServer\www\phai-sql for the owner
-                                    # to look at (http://localhost/phai-sql/) before it goes up
+  1. the SQL guide's pages (docs/learn, built by `cargo run --release --example learn`) as `.phs`
+     pages: docs/learn/th/X.html -> pages/learn/th/X.phs, served at /learn/th/X (no .html); every
+     link in them made absolute and without .html; learn.css, learn.js, mark.svg and
+     src/practice.sql into public/learn/;
+  2. a check that public/files/ holds the release src/release.rs offers, byte for byte (SHA-256).
 
-The zip is made from dist/phai-sql-preview-windows (phai-sql-server.exe, built with
-`cargo build --release --bin phai-sql-server`, and packaging/windows/อ่านก่อน.txt). The Linux
-tar.gz files are dist/phai-sql-<version>-linux-x86_64.tar.gz and -linux-aarch64.tar.gz, from
-`bash packaging/linux/make.sh` and `bash packaging/linux/make.sh aarch64`. Build the guide first with
-`cargo run --release --example learn`. Uploading keeps the server's storage/ folder (the download
-and visitor counts).
+    python site/build.py             # then: phs dev (in site/), or sh site/deploy.sh
+    python site/build.py --release   # first: a new release from dist/ into public/files/ and src/release.rs
+
+--release makes the Windows zip from dist/phai-sql-preview-windows (phai-sql-server.exe, built with
+`cargo build --release --bin phai-sql-server`, and packaging/windows/อ่านก่อน.txt) and takes the Linux
+tar.gz files dist/phai-sql-<version>-linux-x86_64.tar.gz and -linux-aarch64.tar.gz (from
+`bash packaging/linux/make.sh` and `bash packaging/linux/make.sh aarch64`) when they are there. Older
+releases' files stay in public/files/, so their addresses keep working. When public/files/ is empty
+(a new checkout), the files the site offers are on the server: copy them from
+/www/wwwroot/phai-sql.monrak.net/files (before 2026-12-18) or from the live site's /files/.
 """
 
 import hashlib
-import json
 import re
 import shutil
-import subprocess
 import sys
 import zipfile
 from datetime import datetime
@@ -27,9 +28,77 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-OUT = ROOT / "target" / "site"
-SKIP = {"build.py", "router.php", "deploy.sh", "storage", "__pycache__"}
+LEARN = ROOT / "docs" / "learn"
+FILES = HERE / "public" / "files"
 PREVIEW = ROOT / "dist" / "phai-sql-preview-windows"
+
+# a link inside a lesson: ../learn.css, ../en/02-select.html#x, 03-where.html, index.html
+LINK = re.compile(r'(href|src)="([^"]*)"')
+NAME = re.compile(r"^[a-z0-9-]+$")
+
+
+def page_link(lang, target):
+    """Where a lesson's link goes on the PHS site, or None for one left as it is (another site, #x)."""
+    if target.startswith(("http://", "https://", "mailto:", "#", "/")):
+        return None
+    path, frag = (target.split("#", 1) + [""])[:2]
+    frag = "#" + frag if frag else ""
+    if path in ("../learn.css", "../learn.js", "../mark.svg"):
+        return '<?= BUILD.asset("/learn/' + path[3:] + '") ?>'
+    if path.startswith("../src/"):
+        return "/learn/" + path[3:] + frag
+    to_lang = lang
+    if path.startswith("../th/") or path.startswith("../en/"):
+        to_lang, path = path[3:5], path[6:]
+    if path.endswith(".html") and NAME.match(path[:-5]):
+        name = path[:-5]
+        return (f"/learn/{to_lang}" if name == "index" else f"/learn/{to_lang}/{name}") + frag
+    raise SystemExit(f"a link build.py does not know in a {lang} lesson: {target}")
+
+
+def lessons():
+    """docs/learn's pages as pages/learn/{th,en}/*.phs, and its files into public/learn/."""
+    count = 0
+    for lang in ("th", "en"):
+        src, out = LEARN / lang, HERE / "pages" / "learn" / lang
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        for f in sorted(src.glob("*.html")):
+            html = f.read_text(encoding="utf-8")
+            if "<?" in html:
+                raise SystemExit(f"{f}: '<?' would be read as PHS's tag: write it as &lt;? in the guide")
+            html = LINK.sub(lambda m: f'{m.group(1)}="{page_link(lang, m.group(2)) or m.group(2)}"', html)
+            head = f"<?# Written by site/build.py from docs/learn/{lang}/{f.name}: change the guide (docs/learn/src), not this. ?>\n"
+            (out / (f.stem + ".phs")).write_text(head + html, encoding="utf-8", newline="\n")
+            count += 1
+    pub = HERE / "public" / "learn"
+    if pub.exists():
+        shutil.rmtree(pub)
+    (pub / "src").mkdir(parents=True)
+    for f in ("learn.css", "learn.js", "mark.svg"):
+        shutil.copy2(LEARN / f, pub / f)
+    shutil.copy2(LEARN / "src" / "practice.sql", pub / "src" / "practice.sql")
+    print(f"lessons: {count} pages into pages/learn/, their files into public/learn/")
+
+
+def offered():
+    """The files src/release.rs offers: (name, size, sha256)."""
+    rs = (HERE / "src" / "release.rs").read_text(encoding="utf-8")
+    return re.findall(r'file: "([^"]+)", size: (\d+), sha256: "([0-9a-f]{64})"', rs)
+
+
+def check_files():
+    bad = []
+    for name, size, sha in offered():
+        p = FILES / name
+        if not p.exists():
+            bad.append(f"{name}: not in public/files/")
+        elif p.stat().st_size != int(size) or hashlib.sha256(p.read_bytes()).hexdigest() != sha:
+            bad.append(f"{name}: not the file src/release.rs describes")
+    if bad:
+        raise SystemExit("public/files/:\n  " + "\n  ".join(bad) + "\n(see build.py's head for where they are)")
+    print(f"files: {len(offered())} offered, each as src/release.rs says")
 
 
 def version():
@@ -37,66 +106,48 @@ def version():
     return m.group(1)
 
 
-def main():
+def new_release():
     v = version()
     exe = PREVIEW / "phai-sql-server.exe"
     if not exe.exists():
         sys.exit(f"no {exe}: build the server and put it there first")
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
-    for p in HERE.iterdir():
-        if p.name in SKIP:
-            continue
-        if p.is_dir():
-            shutil.copytree(p, OUT / p.name)
-        else:
-            shutil.copy2(p, OUT / p.name)
+    FILES.mkdir(parents=True, exist_ok=True)
 
-    learn = ROOT / "docs" / "learn"
-    shutil.copytree(learn / "th", OUT / "learn" / "th")
-    shutil.copytree(learn / "en", OUT / "learn" / "en")
-    for f in ("index.html", "learn.css", "learn.js", "mark.svg"):
-        shutil.copy2(learn / f, OUT / "learn" / f)
-    (OUT / "learn" / "src").mkdir()
-    shutil.copy2(learn / "src" / "practice.sql", OUT / "learn" / "src" / "practice.sql")
+    def entry(p):
+        data = p.read_bytes()
+        return f'File {{ file: "{p.name}", size: {len(data)}, sha256: "{hashlib.sha256(data).hexdigest()}" }}'
 
     name = f"phai-sql-{v}-windows-x64.zip"
-    (OUT / "files").mkdir()
-    zpath = OUT / "files" / name
+    zpath = FILES / name
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p in sorted(PREVIEW.iterdir()):
             z.write(p, f"phai-sql-{v}/{p.name}")
-    data = zpath.read_bytes()
-    release = {
-        "version": v,
-        "file": name,
-        "size": len(data),
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "date": datetime.fromtimestamp(exe.stat().st_mtime).strftime("%Y-%m-%d"),
-        "preview": True,
-    }
-    # The Linux server, made by packaging/linux/make.sh, beside it when it is there.
+    linux = {}
     for key, arch in (("linux", "x86_64"), ("linux_arm64", "aarch64")):
-        linux = ROOT / "dist" / f"phai-sql-{v}-linux-{arch}.tar.gz"
-        if linux.exists():
-            ldata = linux.read_bytes()
-            shutil.copy2(linux, OUT / "files" / linux.name)
-            release[key] = {"file": linux.name, "size": len(ldata), "sha256": hashlib.sha256(ldata).hexdigest()}
-            print(f"  and {linux.name}, {len(ldata)} bytes, sha256 {release[key]['sha256']}")
-    (OUT / "release.json").write_text(json.dumps(release, indent=2), encoding="utf-8")
-    print(f"built {OUT}: {name}, {len(data)} bytes, sha256 {release['sha256']}")
-    if "--local" in sys.argv:
-        local = Path(r"D:\DesktopServer\www\phai-sql")
-        if local.exists():
-            for p in local.iterdir():
-                if p.name != "storage":
-                    shutil.rmtree(p) if p.is_dir() else p.unlink()
-        shutil.copytree(OUT, local, dirs_exist_ok=True)
-        print(f"copied to {local}: http://localhost/phai-sql/")
-    if "--serve" in sys.argv:
-        php = shutil.which("php") or r"D:\DesktopServer\php82\php.exe"
-        subprocess.run([php, "-S", "localhost:8792", "-t", str(OUT), str(HERE / "router.php")])
+        t = ROOT / "dist" / f"phai-sql-{v}-linux-{arch}.tar.gz"
+        if t.exists():
+            shutil.copy2(t, FILES / t.name)
+            linux[key] = f"Some({entry(FILES / t.name)})"
+        else:
+            linux[key] = "None"
+    date = datetime.fromtimestamp(exe.stat().st_mtime).strftime("%Y-%m-%d")
+    rs = (HERE / "src" / "release.rs").read_text(encoding="utf-8")
+    body = (
+        "pub const RELEASE: Release = Release {\n"
+        f'    version: "{v}",\n    date: "{date}",\n    preview: true,\n'
+        f"    windows: {entry(zpath)},\n    linux: {linux['linux']},\n    linux_arm64: {linux['linux_arm64']},\n}};\n"
+    )
+    rs = re.sub(r"pub const RELEASE: Release = Release \{.*?\n\};\n", lambda _: body, rs, flags=re.S)
+    rs = re.sub(r"^// The release that is live:.*$", f"// The release that is live: {v}, made on {date}.", rs, flags=re.M)
+    (HERE / "src" / "release.rs").write_text(rs, encoding="utf-8", newline="\n")
+    print(f"release {v}: {name} and src/release.rs written")
+
+
+def main():
+    if "--release" in sys.argv:
+        new_release()
+    lessons()
+    check_files()
 
 
 if __name__ == "__main__":

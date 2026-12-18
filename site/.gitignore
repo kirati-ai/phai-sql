@@ -1,0 +1,10 @@
+# written by phs and build.py: never edited, made again from their sources
+/target/
+/data/
+/src/phs_site.rs
+/pages/**/*_page.rs
+/pages/learn/th/
+/pages/learn/en/
+/public/learn/
+# the downloads (release files): too big for git, kept on the server and in dist/ (build.py)
+/public/files/
