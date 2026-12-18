@@ -7394,3 +7394,9 @@ Phai Browser's IndexedDB, Web Storage, client storage registry, HTTP disk cache 
 - Tried from the browser's side: every SQLite file of a real browser profile (65 files, UTF-16, 8 with a WAL) opens
   and passes integrity_check; WPT IndexedDB on phai-sql 903 subtests against SQLite's 893.
 - Whole suite run once (debug): every test file, 0 failed (460 tests counted).
+
+## 2026-12-18: Cargo.toml [profile.dev] debug = "line-tables-only" (Phai Studio's session)
+
+กติกาของ Studio (phai-studio docs/decisions.md 2026-12-18, เจ้านายสั่ง "ทำเลย"): build แบบ debug เก็บเลขบรรทัด ไม่เก็บตัวแปรทุกตัว target เล็กลงราวครึ่ง
+F5 ใน Studio ยัง build โปรแกรมที่รันพร้อมตัวแปร; ต้องการตัวแปรใน debugger อื่น: `cargo build --config 'profile.dev.package."NAME".debug="full"'`
+เปลี่ยน profile แล้ว build ครั้งถัดไป compile ใหม่ทั้งหมดครั้งเดียว; ของเก่า Studio กวาดเองหลังหนึ่งวัน (phai-studio check)
