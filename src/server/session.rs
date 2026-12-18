@@ -704,6 +704,10 @@ fn unquote(t: &str) -> String {
     }
 }
 
+/// What `@@license` says: the English name of the licence in the repository's LICENSE (its first line,
+/// "ใบอนุญาตไผ่ 1.1 · Phai License 1.1"); a test keeps the two the same.
+const LICENSE_NAME: &str = "Phai License 1.1";
+
 const SQL_MODE: &str = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
 
 /// The system variables a client may read, with this server's values.
@@ -750,7 +754,7 @@ fn system_vars(s: &Session) -> Vec<(&'static str, Value)> {
         ("hostname", t("localhost")),
         ("init_connect", t("")),
         ("interactive_timeout", i(28800)),
-        ("license", t("Phai License 1.0")),
+        ("license", t(LICENSE_NAME)),
         ("lower_case_table_names", i(1)),
         ("max_allowed_packet", i(MAX_PACKET as i64)),
         ("max_connections", i(s.cfg.max_connections as i64)),
@@ -2587,6 +2591,13 @@ impl Session<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn license_variable_names_the_licence_in_license() {
+        let first = include_str!("../../LICENSE").lines().next().unwrap_or("");
+        let english = first.rsplit(" · ").next().unwrap_or("").trim();
+        assert_eq!(LICENSE_NAME, english, "@@license and LICENSE's first line ({first}) disagree");
+    }
 
     #[test]
     fn like_as_show_uses_it() {

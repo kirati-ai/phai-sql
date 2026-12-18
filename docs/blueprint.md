@@ -62,7 +62,7 @@ protocol documents only.
 
 ## How it is built
 
-The crate `phai-sql`, in its own repository, under the one Phai License 1.0 as every Phai project. It has no C.
+The crate `phai-sql`, in its own repository, under the one Phai License 1.1 as every Phai project. It has no C.
 Its dependencies are RustCrypto for the encryption, and rustls over RustCrypto for the server's
 TLS from PEM files, until phai-os's `phai-crypto` and `phai-tls` take their place (stage 4.5).
 rusqlite (SQLite and SQLCipher) is a dev-dependency only: the referee in the tests, never

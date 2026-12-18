@@ -25,7 +25,7 @@
   <code>Rust เร็วกว่า C</code>
   <code>SQLCipher 4</code>
   <code>MySQL protocol</code>
-  <code>ใบอนุญาตไผ่ 1.0</code>
+  <code>ใบอนุญาตไผ่ 1.1</code>
 </p>
 
 ---
@@ -41,7 +41,7 @@ Phai SQL คือเครื่องฐานข้อมูล (database eng
   ไฟล์ SQLite ได้ ก็เปิดไฟล์ของ Phai SQL ได้ และ Phai SQL ก็เปิดไฟล์ SQLite ของคนอื่นได้
   เลิกใช้ Phai SQL เมื่อไร ข้อมูลก็ยังอยู่ครบ ไม่ถูกผูกมัด
 - **ข้อมูลอยู่ในเครื่องของคุณ:** ทำงานได้โดยไม่ต้องต่อเน็ต ไม่พึ่งบริการของใคร
-- **ให้เป็นวิทยาทาน:** ใช้ฟรี เรียนจากโค้ดได้ และต่อยอดได้ ของที่สร้างด้วยมันขายได้ (ใบอนุญาตไผ่ 1.0)
+- **ให้เป็นวิทยาทาน:** ใช้ฟรี ซอร์สโค้ดเปิดให้อ่านและเรียนได้ฟรี ของที่สร้างด้วยมันเป็นของคุณ ขายได้ การแก้ตัว Phai SQL แล้ว compile หรือแจกฉบับที่แก้ ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม ฉบับที่ไผ่ปล่อยเอง แจกต่อได้ฟรีโดยไม่แก้ (ใบอนุญาตไผ่ 1.1)
 
 ### มีอะไรบ้าง
 
@@ -204,7 +204,7 @@ published specification of the SQLite file format. It wraps no one else's code.
   Whatever opens SQLite files opens Phai SQL's, and Phai SQL opens theirs. Stop using Phai SQL
   any day and your data is still all there: no lock-in.
 - **Your data stays on your machine:** it works offline and depends on no one's service.
-- **Given freely (วิทยาทาน):** free to use, to learn from and to build on; what you make with it is yours to sell (Phai License 1.0).
+- **Given freely (วิทยาทาน):** free to use; the source is open to read and to learn from; what you make with it is yours to sell. Changing Phai SQL and compiling or giving out the changed version needs a licence signed by Kirati Kittikhun; Phai's own releases may be passed on free, unchanged (Phai License 1.1).
 
 ### What it has
 
@@ -371,5 +371,5 @@ cargo run --release --example ask -- "CREATE TABLE t(x); INSERT INTO t VALUES(1)
 ---
 
 <p align="center">
-  <sub>Phai (ไผ่) · Monrak Net · ใบอนุญาตไผ่ 1.0 · Phai License 1.0, as every Phai project: see <a href="LICENSE">LICENSE</a>; releases up to 0.1.0 preview 2 came under MIT (<a href="NOTICE">NOTICE</a>)</sub>
+  <sub>Phai (ไผ่) · Monrak Net · ใบอนุญาตไผ่ 1.1 · Phai License 1.1, as every Phai project: see <a href="LICENSE">LICENSE</a>; releases up to 0.1.0 preview 2 came under MIT, those of 2026-12-17 under the Phai License 1.0 (<a href="NOTICE">NOTICE</a>)</sub>
 </p>

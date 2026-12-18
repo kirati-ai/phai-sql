@@ -122,13 +122,14 @@ commit.
 - **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is
   English.
 - **Free software only** as targets and parts; skip paid-only things.
-- **One licence for every Phai project: the Phai License 1.0 (ใบอนุญาตไผ่ 1.0).** Free to use, learn from, change
-  and share; what people make with Phai is theirs to sell; selling the project itself, above all renamed, needs a
+- **One licence for every Phai project: the Phai License 1.1 (ใบอนุญาตไผ่ 1.1).** Free to use, to read and to learn
+  from; changing a project and compiling or giving out the changed version needs a licence signed by Kirati
+  Kittikhun, while Phai's own releases may be passed on unchanged; what people make with Phai is theirs to sell; selling the project itself, above all renamed, needs a
   licence signed by Kirati Kittikhun; the name and any signature the software puts on its output stay. The one text
-  is `LICENSES/Phai-License-1.0.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
+  is `LICENSES/Phai-License-1.1.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
   of it (Cargo.toml `license-file`, never an SPDX name), changed only there, and every program's About reads it from
   `phai_ui::license` (its name, the signature, the whole text), never words of its own. Parts by others keep their
-  own licences in NOTICE / LICENSES. Releases made before carry the licence they had. Never call a Phai project
+  own licences in NOTICE / LICENSES. Releases made before carry the licence they had (1.0, which let anyone change and share, until 2026-12-18). Never call a Phai project
   "open source" (it is free, not OSI open source). Website copy never names other products to compare.
 - **Back the vision.** Don't answer each idea with "but". Raise a risk once, briefly, only when
   it changes a decision in front of you. What looks "too big" is judged by the world after AI: a

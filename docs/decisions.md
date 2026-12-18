@@ -80,3 +80,11 @@ The owner, 2026-12-15, on the whole list: "ตามเสนอทั้งห�
   หมดทุกข้อหรือยัง".
 - Why: users trust a claim they can check; each standard is named with the test that proves it,
   in docs/cert/engine.md, in the form of the family's door certificates.
+
+## 2026-12-18: the Phai License 1.1
+- Section: "How it is built" (the licence line).
+- The owner changed point 2 of the one Phai licence: the source is open to read and to learn from; changing the
+  project and compiling or giving out the changed version needs a licence the owner signs; Phai's own releases
+  may be passed on free, unchanged. Point 3 (what people make with Phai is theirs, the libraries go with it) stays.
+- Why: the owner gives the source to be read, not to be changed, built and handed out by others. What came out
+  under 1.0 (2026-12-17 to 2026-12-18) keeps 1.0.

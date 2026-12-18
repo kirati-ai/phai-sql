@@ -183,8 +183,8 @@ $T = $th ? [
     'dlDescLinux' => 'รุ่นทดลอง: ไฟล์เดียว (static) สำหรับ Linux 64-bit มีตัวติดตั้งเป็น service ทดสอบแล้วบน Alpine (OpenRC) ส่วน systemd (Debian, Ubuntu, Fedora) ยังไม่ได้ทดสอบ มี TLS จากไฟล์ใบรับรอง PEM',
     'dlDesc' => $preview ? 'รุ่นทดลอง: ใช้กับข้อมูลทดสอบหรือข้อมูลที่สำรองไว้แล้ว รุ่น 1.0 จะมี Windows Service และโปรแกรม shell' : 'พร้อมใช้งาน',
     'dlMeta' => fn ($c) => 'ดาวน์โหลดแล้ว ' . number_format($c['downloads']) . ' ครั้ง · ' . $release['date'],
-    'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: ใช้ฟรีทุกงาน ของที่สร้างด้วยมันขายได้ · การเอาตัว Phai SQL ไปขายต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net',
-    'quote' => 'เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็เรียน ใช้ และต่อยอดได้ ฟรี',
+    'license' => 'ใบอนุญาตไผ่ 1.1 · Phai License 1.1: ใช้ฟรีทุกงาน ซอร์สโค้ดเปิดให้อ่านและเรียน ของที่สร้างด้วยมันขายได้ · การแก้ตัว Phai SQL แล้ว compile หรือแจกฉบับที่แก้ ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม ฉบับที่ไผ่ปล่อยเอง แจกต่อได้ฟรีโดยไม่แก้ · การเอาตัว Phai SQL ไปขายต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · ชื่อและโลโก้ Phai SQL เป็นของ Monrak Net',
+    'quote' => 'เราได้เรียนรู้มากมายจากซอฟต์แวร์ของคนอื่น จึงให้ซอฟต์แวร์ตระกูลไผ่เป็นวิทยาทาน ใครก็ใช้ อ่าน และเรียนได้ ฟรี',
     'family' => 'ตระกูลไผ่',
     'suite' => [
         ['https://phai-studio.monrak.net/', 'Phai Studio', 'เขียนโปรแกรม Windows ด้วย Rust ออกแบบหน้าจอแบบลากวาง', 'phai-studio.svg'],
@@ -280,8 +280,8 @@ $T = $th ? [
     'dlDescLinux' => 'A preview: one static file for 64-bit Linux, with an installer as a service. Tested on Alpine (OpenRC); systemd (Debian, Ubuntu, Fedora) not tested yet. TLS from PEM certificate files.',
     'dlDesc' => $preview ? 'A preview: for test data, or data you have backed up. 1.0 brings a Windows service and a shell program.' : 'Ready for use',
     'dlMeta' => fn ($c) => number_format($c['downloads']) . ' downloads · ' . $release['date'],
-    'license' => 'Phai License 1.0: free for any work, what you make with it is yours to sell · Selling Phai SQL itself needs a licence signed by Kirati Kittikhun · The Phai SQL name and logo are Monrak Net\'s',
-    'quote' => 'We have learned a great deal from other people\'s software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
+    'license' => 'Phai License 1.1: free for any work, the source open to read and to learn from, what you make with it is yours to sell · Changing Phai SQL and compiling or giving out the changed version needs a licence signed by Kirati Kittikhun; Phai\'s own releases may be passed on free, unchanged · Selling Phai SQL itself needs a licence signed by Kirati Kittikhun · The Phai SQL name and logo are Monrak Net\'s',
+    'quote' => 'We have learned a great deal from other people\'s software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may use it, read it and learn from it, free.',
     'family' => 'The Phai family',
     'suite' => [
         ['https://phai-studio.monrak.net/', 'Phai Studio', 'Build Windows programs in Rust, screens designed by drag and drop', 'phai-studio.svg'],

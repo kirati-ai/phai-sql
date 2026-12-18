@@ -1,10 +1,12 @@
 ฐานข้อมูลไผ่ · Phai SQL
 Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
 
-ใบอนุญาต: ใบอนุญาตไผ่ 1.0 · Phai License 1.0 (LICENSE) ตั้งแต่ 2026-12-17 รุ่นที่ออกไปจนถึง 0.1.0 preview 2
-(v0.1.0-preview.2) และทุกอย่างก่อนวันนั้น อยู่ภายใต้ MIT License และยังเป็นแบบนั้นต่อไป (LICENSES/MIT.txt)
-Licence: the Phai License 1.0 (LICENSE) from 2026-12-17. Releases up to 0.1.0 preview 2 (v0.1.0-preview.2),
-and everything before that day, came under the MIT License and stay so (LICENSES/MIT.txt).
+ใบอนุญาต: ใบอนุญาตไผ่ 1.1 · Phai License 1.1 (LICENSE) ตั้งแต่ 2026-12-18 สิ่งที่ออกไประหว่าง 2026-12-17 ถึง 2026-12-18
+ยังเป็นใบอนุญาตไผ่ 1.0 (ข้อความอยู่ใน LICENSES/Phai-License-1.0.md ของ Phai Studio) รุ่นที่ออกไปจนถึง 0.1.0 preview 2
+(v0.1.0-preview.2) และทุกอย่างก่อน 2026-12-17 อยู่ภายใต้ MIT License และยังเป็นแบบนั้นต่อไป (LICENSES/MIT.txt)
+Licence: the Phai License 1.1 (LICENSE) from 2026-12-18. What came out under the Phai License 1.0, from 2026-12-17
+to 2026-12-18, keeps it (its text is Phai Studio's LICENSES/Phai-License-1.0.md). Releases up to 0.1.0 preview 2 (v0.1.0-preview.2),
+and everything before 2026-12-17, came under the MIT License and stay so (LICENSES/MIT.txt).
 
 ส่วนที่คนอื่นทำ ใช้ใบอนุญาตของมันเอง / Parts by others keep their own licences
 --------------------------------------------------------------------------------

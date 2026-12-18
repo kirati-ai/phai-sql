@@ -7411,3 +7411,14 @@ index.php (the live file had the card added the same way, so nothing else of thi
 logo; checked live, Thai and English.
 
 On phai-sql: site/index.php here is ahead of the live one (the Phai License text, committed and not yet put up); that stays for this repository's own deploy.
+
+## 2026-12-18: Phai License 1.1 (Studio's session)
+
+The owner changed point 2 of the one licence (Phai Studio's `LICENSES/Phai-License-1.1.md`): the source is open to read
+and to learn from; changing phai-sql and compiling or giving out the changed version needs a licence Kirati Kittikhun
+signs; Phai's own releases may be passed on free, unchanged. `LICENSE` is now a copy of 1.1; NOTICE says 1.1 from
+2026-12-18 and that what came out under 1.0 (2026-12-17 to 2026-12-18) keeps it; README, the website (site/index.php,
+not yet put up), the blueprint and AGENTS.md say the new rights. The server's `@@license` is `LICENSE_NAME`
+("Phai License 1.1") in src/server/session.rs, and a new unit test (`license_variable_names_the_licence_in_license`)
+checks it against LICENSE's first line, so the two cannot drift again. The decision is in docs/decisions.md.
+Tests: `cargo test -p phai-sql --lib server::session`: 4 passed, 0 failed (the new one among them).
