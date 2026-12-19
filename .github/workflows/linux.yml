@@ -1,0 +1,20 @@
+# Phai SQL Server for Linux (x86-64 and ARM64) built on GitHub's machines, not on the owner's: a tag `v*` gets the
+# packages on its release, and "Run workflow" makes them to look at. How it is built is written once,
+# in phai-studio/.github/workflows/linux-program.yml.
+name: Linux
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    uses: kirati-ai/phai-studio/.github/workflows/linux-program.yml@main
+    with:
+      package: phai-sql
+      bin: phai-sql-server
+      pack: bash packaging/linux/make.sh $ARCH
