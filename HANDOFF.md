@@ -7493,3 +7493,10 @@ Phai OS went GPL-2.0-only (phai-os docs/decisions.md 2026-12-21) and compiles ph
 dashboard). Cargo.toml says `license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"`, LICENSES/GPL-2.0-only.txt holds the FSF text, NOTICE
 grants it and keeps the name. LICENSE stays the Phai License 1.1 (and `@@license` with it). AGENTS.md's licence section has the
 exception, as D:\Project.Rust\CLAUDE.md.
+
+## 2026-12-21: phai-sql dual, the Phai License 1.1 or GPL-2.0-or-later (phai-os's session)
+
+Phai OS moved from GPL-2.0-only to GPL-2.0-or-later (the owner's approval, 2026-12-21: phai-display's `gpu` build takes
+Apache-2.0-only crates, which GPLv3 can take and GPLv2 cannot). phai-sql's second choice follows: Cargo.toml
+`license = "LicenseRef-Phai-1.1 OR GPL-2.0-or-later"`, NOTICE's licence lines, AGENTS.md's licence section. Phai OS
+carries a copy of phai-sql in its `vendor/` (tools/vendor-sync.sh there), copied again from this repository's HEAD.
