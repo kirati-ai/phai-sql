@@ -3,7 +3,7 @@ name = "phai-sql"
 version = "0.2.0"
 edition = "2021"
 publish = false
-license-file = "LICENSE"
+license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own database engine: a .phdb file is a SQLite 3 file, read and written in Rust"
 

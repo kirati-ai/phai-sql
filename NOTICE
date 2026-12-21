@@ -8,6 +8,14 @@ Licence: the Phai License 1.1 (LICENSE) from 2026-12-18. What came out under the
 to 2026-12-18, keeps it (its text is Phai Studio's LICENSES/Phai-License-1.0.md). Releases up to 0.1.0 preview 2 (v0.1.0-preview.2),
 and everything before 2026-12-17, came under the MIT License and stay so (LICENSES/MIT.txt).
 
+ตั้งแต่ 2026-12-21 crate phai-sql (ทั้งที่เก็บนี้ที่ Cargo build เป็น crate เดียว) อยู่ภายใต้ใบอนุญาตไผ่ 1.1 หรือ GPL-2.0-only
+(LICENSES/GPL-2.0-only.txt) แล้วแต่ผู้รับเลือก ใช้ใน Phai OS (ซึ่งเป็น GPL-2.0-only) และที่อื่นได้ เจ้าของลิขสิทธิ์ให้ไว้เอง
+GPL ให้สิทธิ์ในโค้ด ไม่ได้ให้ชื่อ "ไผ่ / Phai" และ "ฐานข้อมูลไผ่ / Phai SQL" ฉบับที่แก้แล้วแจกจ่ายต้องใช้ชื่ออื่น
+From 2026-12-21 the crate phai-sql (all that Cargo builds of this repository) is under the Phai License 1.1 or the GNU
+General Public License version 2 only (GPL-2.0-only, LICENSES/GPL-2.0-only.txt), at your choice (for use in Phai OS,
+which is GPL-2.0-only, and anywhere else); the owner grants it. The GPL grants the code, not the name: "ไผ่ / Phai" and
+"Phai SQL" stay the owner's, and a changed version given out takes another name.
+
 ส่วนที่คนอื่นทำ ใช้ใบอนุญาตของมันเอง / Parts by others keep their own licences
 --------------------------------------------------------------------------------
 - site/assets/tabler-icons: Tabler Icons 3.48.0 (https://tabler.io), MIT License, Copyright (c) Paweł Kuna.

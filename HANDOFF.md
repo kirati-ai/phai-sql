@@ -7486,3 +7486,10 @@ yet put up before, went up with it.
   /, /learn/th, robots.txt and ?lang=en checked live after. The backup in /home/ubuntu/backups/phai-sql-php-20261218/
   is kept. Still as before: the lessons' prev/next links wrap to two lines at 375 px, as
   they did on the PHP site (the guide's own look, cards rather than buttons).
+
+## 2026-12-21: phai-sql dual, the Phai License 1.1 or GPL-2.0-only (phai-os's session)
+
+Phai OS went GPL-2.0-only (phai-os docs/decisions.md 2026-12-21) and compiles phai-sql in (phai-roles, phai-data under the Server's
+dashboard). Cargo.toml says `license = "LicenseRef-Phai-1.1 OR GPL-2.0-only"`, LICENSES/GPL-2.0-only.txt holds the FSF text, NOTICE
+grants it and keeps the name. LICENSE stays the Phai License 1.1 (and `@@license` with it). AGENTS.md's licence section has the
+exception, as D:\Project.Rust\CLAUDE.md.
