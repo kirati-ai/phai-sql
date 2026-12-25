@@ -1,17 +1,17 @@
 ฐานข้อมูลไผ่ · Phai SQL
 Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
 
-ใบอนุญาต: ใบอนุญาตไผ่ 1.1 · Phai License 1.1 (LICENSE) ตั้งแต่ 2026-12-18 สิ่งที่ออกไประหว่าง 2026-12-17 ถึง 2026-12-18
+ใบอนุญาต: ใบอนุญาตไผ่ 1.2 · Phai License 1.2 (LICENSE) ตั้งแต่ 2026-12-25 (1.1 ตั้งแต่ 2026-12-18 จนถึงวันนั้น) สิ่งที่ออกไประหว่าง 2026-12-17 ถึง 2026-12-18
 ยังเป็นใบอนุญาตไผ่ 1.0 (ข้อความอยู่ใน LICENSES/Phai-License-1.0.md ของ Phai Studio) รุ่นที่ออกไปจนถึง 0.1.0 preview 2
 (v0.1.0-preview.2) และทุกอย่างก่อน 2026-12-17 อยู่ภายใต้ MIT License และยังเป็นแบบนั้นต่อไป (LICENSES/MIT.txt)
-Licence: the Phai License 1.1 (LICENSE) from 2026-12-18. What came out under the Phai License 1.0, from 2026-12-17
+Licence: the Phai License 1.2 (LICENSE) from 2026-12-25 (1.1 from 2026-12-18 until then). What came out under the Phai License 1.0, from 2026-12-17
 to 2026-12-18, keeps it (its text is Phai Studio's LICENSES/Phai-License-1.0.md). Releases up to 0.1.0 preview 2 (v0.1.0-preview.2),
 and everything before 2026-12-17, came under the MIT License and stay so (LICENSES/MIT.txt).
 
-ตั้งแต่ 2026-12-21 crate phai-sql (ทั้งที่เก็บนี้ที่ Cargo build เป็น crate เดียว) อยู่ภายใต้ใบอนุญาตไผ่ 1.1 หรือ GPL-2.0-or-later
+ตั้งแต่ 2026-12-21 crate phai-sql (ทั้งที่เก็บนี้ที่ Cargo build เป็น crate เดียว) อยู่ภายใต้ใบอนุญาตไผ่ 1.2 หรือ GPL-2.0-or-later
 (LICENSES/GPL-2.0-only.txt) แล้วแต่ผู้รับเลือก ใช้ใน Phai OS (ซึ่งเป็น GPL-2.0-or-later) และที่อื่นได้ เจ้าของลิขสิทธิ์ให้ไว้เอง
 GPL ให้สิทธิ์ในโค้ด ไม่ได้ให้ชื่อ "ไผ่ / Phai" และ "ฐานข้อมูลไผ่ / Phai SQL" ฉบับที่แก้แล้วแจกจ่ายต้องใช้ชื่ออื่น
-From 2026-12-21 the crate phai-sql (all that Cargo builds of this repository) is under the Phai License 1.1 or the GNU
+From 2026-12-21 the crate phai-sql (all that Cargo builds of this repository) is under the Phai License 1.2 or the GNU
 General Public License version 2 or (at your option) any later version (GPL-2.0-or-later; LICENSES/GPL-2.0-only.txt holds version 2's text), at your choice (for use in Phai OS,
 which is GPL-2.0-or-later, and anywhere else); the owner grants it. The GPL grants the code, not the name: "ไผ่ / Phai" and
 "Phai SQL" stay the owner's, and a changed version given out takes another name.

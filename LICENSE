@@ -1,4 +1,4 @@
-ใบอนุญาตไผ่ 1.1 · Phai License 1.1
+ใบอนุญาตไผ่ 1.2 · Phai License 1.2
 
 Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
 
@@ -9,9 +9,10 @@ Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
 
 1. ใช้ฟรี: ทุกคนใช้ซอฟต์แวร์นี้ได้ฟรี กับงานใดก็ได้ รวมถึงธุรกิจ
 
-2. อ่านและเรียนได้ฟรี: ซอร์สโค้ดเปิดให้อ่านและเรียนรู้ การแก้ไขตัวโครงการ แล้ว compile หรือแจกจ่าย
-   ฉบับที่แก้ ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ (Kirati Kittikhun) ลงนาม ฉบับที่ไผ่ปล่อยเอง (ไฟล์ติดตั้ง
-   และไฟล์ release) แจกต่อได้ฟรีโดยไม่แก้ไข ทุกกรณีต้องคงไว้ซึ่ง ข้อความลิขสิทธิ์ข้างบน ใบอนุญาตนี้ ชื่อของโครงการ
+2. อ่านและเรียนได้ฟรี: ซอร์สโค้ดส่วนที่ไผ่เผยแพร่ หรือให้มากับโปรแกรม อ่านและเรียนรู้ได้ ไผ่เลือกเองว่าจะเผยแพร่
+   ส่วนใด การแก้ไขตัวโครงการ แล้ว compile หรือแจกจ่ายฉบับที่แก้ ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ
+   (Kirati Kittikhun) ลงนาม ฉบับที่ไผ่ปล่อยเอง (ไฟล์ติดตั้งและไฟล์ release) แจกต่อได้ฟรีโดยไม่แก้ไข
+   ทุกกรณีต้องคงไว้ซึ่ง ข้อความลิขสิทธิ์ข้างบน ใบอนุญาตนี้ ชื่อของโครงการ
    และลายเซ็นที่ซอฟต์แวร์ใส่ไว้เองในสิ่งที่มันแสดงหรือส่งออกไป ตามที่ซอฟต์แวร์ทำ (เช่น ภาษาไผ่ · PHS ใส่บรรทัด
    "หน้านี้ PHS สร้างใน X มิลลิวินาที · วัดอย่างไร" ที่ลิงก์ไป https://phai-phs.monrak.net/speed ท้ายทุกหน้า HTML
    ที่มันส่ง) การเอาสิ่งเหล่านี้ออก ซ่อน หรือเปลี่ยน ทำให้สิทธิ์ตามใบอนุญาตนี้สิ้นสุดลง
@@ -31,7 +32,7 @@ Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
 ส่วนของผู้อื่นที่อยู่ในโครงการ (เช่น ฟอนต์ ข้อมูลทดสอบ หรือโค้ดที่ระบุใบอนุญาตของมันเองไว้) ใช้ใบอนุญาตของมันเอง
 ตามที่เขียนไว้ใน NOTICE หรือในโฟลเดอร์ LICENSES ของโครงการ
 
-ฉบับ 1.1 (2026-12-18) ต่างจากฉบับ 1.0 ที่ข้อ 2 เท่านั้น สิ่งที่ออกไปภายใต้ฉบับ 1.0 ยังเป็นไปตามฉบับนั้น
+ฉบับ 1.2 (2026-12-25) ต่างจากฉบับ 1.1 และ 1.0 ที่ข้อ 2 เท่านั้น สิ่งที่ออกไปภายใต้ฉบับก่อน ยังเป็นไปตามฉบับนั้น
 
 == English ==
 
@@ -40,8 +41,8 @@ name is the name written in its README. Every Phai project uses this same licenc
 
 1. Free to use: anyone may use the Software free of charge, for any work, businesses included.
 
-2. Free to read and learn from: the source is open to read and to learn from. Modifying the project
-   itself, and compiling or distributing a modified version of it, needs a written licence signed by
+2. Free to read and learn from: the source code Phai publishes, or gives with a program, may be read
+   and learnt from; which parts are published is for Phai to choose. Modifying the project itself, and compiling or distributing a modified version of it, needs a written licence signed by
    Kirati Kittikhun (กีรติ กิจติคุณ). The releases Phai makes itself (installers and release files) may
    be passed on free of charge, unmodified. In every case keep the copyright notice above, this
    licence, the project's name, and any signature the Software itself puts on what it shows or serves, as
@@ -68,7 +69,7 @@ name is the name written in its README. Every Phai project uses this same licenc
 Parts by others inside a project (fonts, test data, or code that names its own licence) keep their
 own licences, as the project's NOTICE or LICENSES folder says.
 
-Version 1.1 (2026-12-18) differs from version 1.0 in point 2 only. What came out under version 1.0
-stays under it.
+Version 1.2 (2026-12-25) differs from versions 1.1 and 1.0 in point 2 only. What came out under an
+earlier version stays under it.
 
 The Thai and English texts say the same; the Thai is the owner's own words.

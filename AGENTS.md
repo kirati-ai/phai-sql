@@ -122,11 +122,11 @@ commit.
 - **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is
   English.
 - **Free software only** as targets and parts; skip paid-only things.
-- **One licence for every Phai project: the Phai License 1.1 (ใบอนุญาตไผ่ 1.1).** Free to use, to read and to learn
+- **One licence for every Phai project: the Phai License 1.2 (ใบอนุญาตไผ่ 1.2).** Free to use; the source code Phai publishes, or gives with a program, may be read and learnt
   from; changing a project and compiling or giving out the changed version needs a licence signed by Kirati
   Kittikhun, while Phai's own releases may be passed on unchanged; what people make with Phai is theirs to sell; selling the project itself, above all renamed, needs a
   licence signed by Kirati Kittikhun; the name and any signature the software puts on its output stay. The one text
-  is `LICENSES/Phai-License-1.1.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
+  is `LICENSES/Phai-License-1.2.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
   of it (Cargo.toml `license-file`, never an SPDX name), changed only there, and every program's About reads it from
   `phai_ui::license` (its name, the signature, the whole text), never words of its own. Parts by others keep their
   own licences in NOTICE / LICENSES. Releases made before carry the licence they had (1.0, which let anyone change and share, until 2026-12-18). Never call a Phai project
@@ -136,8 +136,8 @@ commit.
   as the Linux world is, so people can come and help; its `LICENSE` is the GPL-2.0 text (Studio's `LICENSES/GPL-2.0-only.txt`)
   and its Cargo.toml says `license = "GPL-2.0-or-later"`. The crates of other Phai repositories that Phai OS compiles in (Studio's
   phai-ui, phai-surface and the rest, phai-sql, PHS's phs crates; each repository's NOTICE names them) are **the Phai License
-  1.1 or GPL-2.0-or-later, at your choice** (their Cargo.toml `license = "LicenseRef-Phai-1.1 OR GPL-2.0-or-later"`); the rest of
-  those repositories stays 1.1. Phai OS's programs show GPL-2.0 in their About through
+  1.2 or GPL-2.0-or-later, at your choice** (their Cargo.toml `license = "LicenseRef-Phai-1.2 OR GPL-2.0-or-later"`); the rest of
+  those repositories stays 1.2. Phai OS's programs show GPL-2.0 in their About through
   `phai_ui::license::of(env!("CARGO_PKG_LICENSE"))`. The GPL grants the code, not the name: "ไผ่ / Phai" and its marks stay
   the owner's (phai-os NOTICE). Phai OS may be called open source (โอเพนซอร์ส); the other Phai projects still may not.
 - **Back the vision.** Don't answer each idea with "but". Raise a risk once, briefly, only when

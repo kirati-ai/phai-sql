@@ -7500,3 +7500,10 @@ Phai OS moved from GPL-2.0-only to GPL-2.0-or-later (the owner's approval, 2026-
 Apache-2.0-only crates, which GPLv3 can take and GPLv2 cannot). phai-sql's second choice follows: Cargo.toml
 `license = "LicenseRef-Phai-1.1 OR GPL-2.0-or-later"`, NOTICE's licence lines, AGENTS.md's licence section. Phai OS
 carries a copy of phai-sql in its `vendor/` (tools/vendor-sync.sh there), copied again from this repository's HEAD.
+
+## 2026-12-25: Phai License 1.2 (Studio's session)
+
+The owner ("ปิดไว้ แก้ใบอนุญาตเป็น 1.2 เลย"): point 2 of the one licence (Phai Studio's `LICENSES/Phai-License-1.2.md`) now
+says the source Phai publishes, or gives with a program, may be read and learnt from, and Phai chooses which parts are
+published. The rest is as 1.1. LICENSE is the new text and the lines that name it say 1.2; what came out before keeps
+the licence it came with. Not pushed.

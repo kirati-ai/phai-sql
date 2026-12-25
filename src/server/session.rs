@@ -705,8 +705,8 @@ fn unquote(t: &str) -> String {
 }
 
 /// What `@@license` says: the English name of the licence in the repository's LICENSE (its first line,
-/// "ใบอนุญาตไผ่ 1.1 · Phai License 1.1"); a test keeps the two the same.
-const LICENSE_NAME: &str = "Phai License 1.1";
+/// "ใบอนุญาตไผ่ 1.2 · Phai License 1.2"); a test keeps the two the same.
+const LICENSE_NAME: &str = "Phai License 1.2";
 
 const SQL_MODE: &str = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
 
