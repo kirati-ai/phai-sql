@@ -1,5 +1,5 @@
 ##### round 1
-== phai-sql-server (C:/Users/defah/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
+== phai-sql-server (~/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
 admin: password set
 insert in one transaction      11.256 s
 500 single-row commits          0.163 s
@@ -25,7 +25,7 @@ DELETE half                     0.268 s
 peak memory: 24.88671875 MB
 DONE
 ##### round 2
-== phai-sql-server (C:/Users/defah/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
+== phai-sql-server (~/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
 admin: password set
 insert in one transaction      10.398 s
 500 single-row commits          0.156 s
@@ -51,7 +51,7 @@ DELETE half                     0.244 s
 peak memory: 24.8984375 MB
 DONE
 ##### round 3
-== phai-sql-server (C:/Users/defah/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
+== phai-sql-server (~/AppData/Local/Temp/claude/s/719775562593/scratchpad/bench/phai-sql-server.exe @ 07a1fb0)
 admin: password set
 insert in one transaction       8.722 s
 500 single-row commits          0.123 s

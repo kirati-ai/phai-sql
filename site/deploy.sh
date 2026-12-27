@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts phai-sql.monrak.net up: phs serve on 118.27.149.7 runs it (the owner, 2026-12-18: "ต้องเป็น .phs เท่านั้น"),
+# Puts phai-sql.monrak.net up: phs serve on the VPS runs it (the owner, 2026-12-18: "ต้องเป็น .phs เท่านั้น"),
 # as phai-os.monrak.net and phai-phs.monrak.net are:
 #   - the site packed as one signed .phsa (phs pack, key ~/.phs/phai-sql-website.key; its .pub in the server's
 #     /etc/phs/keys); /etc/phs/sites/phai-sql-website.toml: listen 127.0.0.1:9104; aaPanel's proxy sends the site there
@@ -19,8 +19,7 @@ cd "$(dirname "$0")"
 SITE=$(pwd)
 PHAI=${PHAI:-D:/Project.Rust}
 KEY=${KEY:-$HOME/.phs/phai-sql-website.key}
-HOST=ubuntu@118.27.149.7
-SSHKEY=$HOME/.ssh/phaicity_vps
+HOST=phai-vps   # a Host in ~/.ssh/config: the address, user and key stay on the owner's machine
 W=$(mktemp -d)
 command -v cygpath >/dev/null && WN=$(cygpath -m "$W") || WN=$W
 trap 'rm -rf "$W"' EXIT
@@ -42,8 +41,8 @@ python "$S/build.py"
 sed -i "s|^phs = { path = \"[^\"]*\" }|phs = { path = \"$WN/phai-phs/crates/phs\" }|" "$S/Cargo.toml"
 ( cd "$S" && "$PHS" pack --target x86_64-unknown-linux-musl --sign "$KEY" --out ../site.phsa )
 
-scp -q -i "$SSHKEY" "$W/phai-sql/site.phsa" "$HOST:/tmp/phai-sql-website.phsa"
-ssh -i "$SSHKEY" "$HOST" 'sudo phs put phai-sql-website /tmp/phai-sql-website.phsa --wait 120; rc=$?; rm -f /tmp/phai-sql-website.phsa; exit $rc'
+scp -q "$W/phai-sql/site.phsa" "$HOST:/tmp/phai-sql-website.phsa"
+ssh "$HOST" 'sudo phs put phai-sql-website /tmp/phai-sql-website.phsa --wait 120; rc=$?; rm -f /tmp/phai-sql-website.phsa; exit $rc'
 for u in / "/?lang=en" /learn/th /learn/en /learn/th/02-select.html; do
     echo "https://phai-sql.monrak.net$u $(curl -s -o /dev/null -w '%{http_code}' "https://phai-sql.monrak.net$u")"
 done

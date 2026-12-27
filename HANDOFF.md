@@ -7427,7 +7427,7 @@ Tests: `cargo test -p phai-sql --lib server::session`: 4 passed, 0 failed (the n
 
 The owner: "ต้องเป็น .phs เท่านั้น", and for this site "ฝากเว็บ Studio กับ SQL ย้ายไป .phs ด้วย", put up as part of the move.
 The site is no longer PHP and static .html: `site/` is a site of ภาษาไผ่ · PHS (`Cargo.toml`, `phai-sql-website.phj`), run by
-phs serve on 118.27.149.7, as phai-os.monrak.net and phai-phs.monrak.net are. The Phai License 1.1 text, committed and not
+phs serve on the VPS, as phai-os.monrak.net and phai-phs.monrak.net are. The Phai License 1.1 text, committed and not
 yet put up before, went up with it.
 
 - **Pages.** `pages/index.phs`: the home page, Thai and English in one file by PHS's `?lang=en` (and its cookie); the words
@@ -7507,3 +7507,8 @@ The owner ("ปิดไว้ แก้ใบอนุญาตเป็น 1.2
 says the source Phai publishes, or gives with a program, may be read and learnt from, and Phai chooses which parts are
 published. The rest is as 1.1. LICENSE is the new text and the lines that name it say 1.2; what came out before keeps
 the licence it came with. Not pushed.
+
+## 2026-12-27: the VPS's address, user and key name out of the repository (Studio's session)
+
+- The VPS is the ssh Host `phai-vps`, set in `~/.ssh/config` on the owner's machine (HostName, User, IdentityFile). site/deploy.sh uses it: a new machine sets it first.
+- Do not write the address, the key's name or the user folder back in. Older commits still hold them.
